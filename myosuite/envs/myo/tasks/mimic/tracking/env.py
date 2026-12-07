@@ -17,6 +17,7 @@ from gymnasium.utils import EzPickle
 
 from myosuite.envs.gymnasium_env import CpuEnvAccessor, MyoGymnasiumEnv
 from myosuite.envs.muscle_stages import CtrlStageHost
+from myosuite.physics.elastic_muscle import elastic_actuator_mask
 from myosuite.terms import mimic_track as mt
 
 from .config import DEFAULT_PRESET, MimicTaskCfg, resolve_task
@@ -91,7 +92,9 @@ class MimicEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
             "render_fps": max(1, round(1 / self._ctrl_dt)),
         }
         self.info = ModelInfo(self.model)
-        self._muscle_act_ind = self.model.actuator_dyntype == mujoco.mjtDyn.mjDYN_MUSCLE
+        self._muscle_act_ind = (
+            self.model.actuator_dyntype == mujoco.mjtDyn.mjDYN_MUSCLE
+        ) | elastic_actuator_mask(self.model)
         m = self.model
         self._tracked = np.array([m.body(n).id for n in self._model_cfg.tracked_bodies])
         self._tracked_root = m.body_rootid[self._tracked]

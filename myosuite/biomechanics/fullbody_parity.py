@@ -48,6 +48,7 @@ import mujoco
 import numpy as np
 from myo_sim.physics.joint_coupling import JointCouplings, project_joint_couplings
 
+from myosuite.physics import elastic_muscle as em
 from myosuite.biomechanics.parity_contracts import (
     CheckResult,
     OpenSimRefBundle,
@@ -653,10 +654,20 @@ class KinematicProbe:
         return self._tenJ
 
     def muscle_force(self, actuators: Sequence[int], act: float) -> np.ndarray:
-        """Muscle force (tension positive, N) at zero velocity and activation *act*."""
+        """Muscle force (tension positive, N) at zero velocity and activation *act*.
+
+        Elastic muscles report the tendon force at static fiber equilibrium.
+        """
         m, d = self.model, self.data
         out = np.zeros(len(actuators))
+        elastic = em.elastic_actuator_mask(m)[np.asarray(actuators, dtype=int)]
+        if elastic.any():
+            ids = np.asarray(actuators, dtype=int)[elastic]
+            p = em.ElasticMuscleParams.from_model(m, ids)
+            out[elastic] = em.isometric_state(p, d.actuator_length[ids], act).tension
         for k, a in enumerate(actuators):
+            if elastic[k]:
+                continue
             length = float(d.actuator_length[a])
             lr, acc0 = m.actuator_lengthrange[a], float(m.actuator_acc0[a])
             gain = mujoco.mju_muscleGain(
@@ -668,7 +679,12 @@ class KinematicProbe:
 
 
 def peak_isometric_force(model: mujoco.MjModel, actuator: int) -> float:
-    """``F0`` of a muscle: ``gainprm[2]``, or ``scale / acc0`` when it is negative."""
+    """``F0`` of a muscle: ``gainprm[2]``, or ``scale / acc0`` when it is negative.
+
+    Elastic muscles: ``F_max`` (``gainprm[0]``).
+    """
+    if em.elastic_actuator_mask(model)[actuator]:
+        return float(model.actuator_gainprm[actuator, 0])
     f0 = float(model.actuator_gainprm[actuator, 2])
     return (
         f0
@@ -678,8 +694,13 @@ def peak_isometric_force(model: mujoco.MjModel, actuator: int) -> float:
 
 
 def muscle_actuators(model: mujoco.MjModel) -> list[int]:
-    """Indices of ``mjDYN_MUSCLE`` actuators."""
-    return [a for a in range(model.nu) if int(model.actuator_dyntype[a]) == _DYN_MUSCLE]
+    """Indices of ``mjDYN_MUSCLE`` actuators and elastic muscles."""
+    elastic = em.elastic_actuator_mask(model)
+    return [
+        a
+        for a in range(model.nu)
+        if int(model.actuator_dyntype[a]) == _DYN_MUSCLE or elastic[a]
+    ]
 
 
 # --- mirror geometry -----------------------------------------------------------
@@ -2546,16 +2567,22 @@ def opensim_parity(
         }
 
     param_rows = []
+    is_muscle = set(muscle_actuators(model))
+    elastic = em.elastic_actuator_mask(model)
     for muscle, p in params.items():
         a = act_id.get(muscle)
-        if a is None or int(model.actuator_dyntype[a]) != _DYN_MUSCLE:
+        if a is None or a not in is_muscle:
             continue
-        lr = model.actuator_lengthrange[a]
-        rng = model.actuator_gainprm[a, :2]
-        l0 = float((lr[1] - lr[0]) / (rng[1] - rng[0]))
-        lt = float(lr[0] - rng[0] * l0)
-        f0 = peak_isometric_force(model, a)
-        vmax = float(model.actuator_gainprm[a, 6])
+        if elastic[a]:
+            f0, l0, lt = (float(x) for x in model.actuator_gainprm[a, :3])
+            vmax = float(model.actuator_gainprm[a, 4])
+        else:
+            lr = model.actuator_lengthrange[a]
+            rng = model.actuator_gainprm[a, :2]
+            l0 = float((lr[1] - lr[0]) / (rng[1] - rng[0]))
+            lt = float(lr[0] - rng[0] * l0)
+            f0 = peak_isometric_force(model, a)
+            vmax = float(model.actuator_gainprm[a, 6])
         param_rows.append(
             {
                 "muscle": muscle,
@@ -2584,9 +2611,12 @@ def opensim_parity(
     # per-muscle forces exist, else the rigid columns of isometric_torque.csv, else its
     # base columns. Passive torque is fiber-only (no Millard minimum activation).
     ref_torque: dict[tuple[str, str, float], dict[str, Any]] = {}
-    forces = bundle.isometric_muscle_force("rigid")
+    # A model with elastic muscles compares with the file's own tendon models: compliant
+    # where the elastic muscles are, rigid where the source ignores compliance.
+    tendon_model = "model" if elastic.any() else "rigid"
+    forces = bundle.isometric_muscle_force(tendon_model)
     if forces:
-        torque_source = "isometric_muscle_force.csv, rigid tendons: sum F_along_tendon * moment_arm_fd_m (a=1), passive fiber force along tendon * moment_arm_fd_m (a=0)"
+        torque_source = f"isometric_muscle_force.csv, {tendon_model} tendons: sum F_along_tendon * moment_arm_fd_m (a=1), passive fiber force along tendon * moment_arm_fd_m (a=0)"
         for f in forces:
             rec = ref_torque.setdefault(
                 (f.pose_id, f.coordinate, f.angle_rad),
@@ -2619,11 +2649,7 @@ def opensim_parity(
                 "passive": r.torque_passive_nm if passive is None else passive,
                 "muscles": None,
             }
-    all_ref = [
-        act_id[m]
-        for m in params
-        if m in act_id and int(model.actuator_dyntype[act_id[m]]) == _DYN_MUSCLE
-    ]
+    all_ref = [act_id[m] for m in params if m in act_id and act_id[m] in is_muscle]
     peak: dict[tuple[str, str], float] = defaultdict(float)
     for (pose_id, coord, _), rec in ref_torque.items():
         peak[(pose_id, coord)] = max(peak[(pose_id, coord)], abs(rec["max"]))
@@ -2739,7 +2765,7 @@ def opensim_parity(
         "ignored_coordinates": sorted(ignored),
         "moment_arm_convention": "OpenSim, r = -dL/dq along the coordinate with couplings followed",
         "moment_arm_reference": "moment_arm_fd_m (exact -dL/dq) where present, else moment_arm_m; *_vs_computeMomentArm_* compare to moment_arm_m",
-        "torque": "MuJoCo: sum over the reference's muscles of r * F(act) at zero velocity (rigid tendon)",
+        "torque": "MuJoCo: sum over the reference's muscles of r * F(act) at zero velocity (rigid tendon; elastic muscles at static fiber equilibrium)",
         "torque_reference": torque_source,
     }
     return _finish(

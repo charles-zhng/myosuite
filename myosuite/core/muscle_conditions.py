@@ -31,6 +31,8 @@ from myo_sim.physics.fatigue import (  # noqa: F401
     torch_three_cc_r_step,
 )
 
+from myosuite.physics.elastic_muscle import compile_spec, elastic_actuator_mask
+
 if TYPE_CHECKING:
     import mujoco
 
@@ -115,17 +117,26 @@ def apply_sarcopenia_to_spec(
         >>> spec = mujoco.MjSpec.from_file("elbow.xml")
         >>> apply_sarcopenia_to_spec(spec, force_scale=0.5)
     """
-    compiled = spec.compile()
+    compiled = compile_spec(spec)
     peak_force = _peak_force(compiled)
     is_muscle = _muscle_mask(compiled)
     passive, passive_force = _passive_peak_force(compiled)
-    for actuator, force, muscle, has_passive, p_force in zip(
-        spec.actuators, peak_force, is_muscle, passive, passive_force, strict=True
+    elastic = elastic_actuator_mask(compiled)
+    for actuator, force, muscle, has_passive, p_force, el in zip(
+        spec.actuators,
+        peak_force,
+        is_muscle,
+        passive,
+        passive_force,
+        elastic,
+        strict=True,
     ):
         if muscle:
             actuator.gainprm[2] = float(force) * force_scale
         if has_passive:
             actuator.biasprm[2] = float(p_force) * force_scale
+        if el:  # elastic muscle: F_max (gainprm[0]) scales active and passive force
+            actuator.gainprm[0] = float(actuator.gainprm[0]) * force_scale
     return spec
 
 
@@ -148,3 +159,5 @@ def apply_sarcopenia_to_model(model: mujoco.MjModel, force_scale: float = 0.5) -
     model.actuator_gainprm[mask, 2] = _peak_force(model)[mask] * force_scale
     if np.any(passive):
         model.actuator_biasprm[passive, 2] = passive_force[passive] * force_scale
+    elastic = elastic_actuator_mask(model)
+    model.actuator_gainprm[elastic, 0] *= force_scale

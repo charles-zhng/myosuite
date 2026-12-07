@@ -16,6 +16,8 @@ import numpy as np
 from scipy import signal
 from scipy.interpolate import CubicSpline
 
+from myosuite.physics.elastic_muscle import elastic_actuator_mask
+
 _MJ_MINVAL = 1e-15
 
 
@@ -150,7 +152,9 @@ def _resolve_tau(
         ta = np.full(width, float(np.mean(tau_act)), dtype=np.float64)
         td = np.full(width, float(np.mean(tau_deact)), dtype=np.float64)
         ts = np.full(width, float(np.mean(tausmooth)), dtype=np.float64)
-        muscle = model.actuator_dyntype[ids] == mujoco.mjtDyn.mjDYN_MUSCLE
+        muscle = (model.actuator_dyntype[ids] == mujoco.mjtDyn.mjDYN_MUSCLE) | (
+            elastic_actuator_mask(model)[ids]
+        )
         ta[muscle] = model.actuator_dynprm[ids[muscle], 0]
         td[muscle] = model.actuator_dynprm[ids[muscle], 1]
         ts[muscle] = model.actuator_dynprm[ids[muscle], 2]

@@ -38,6 +38,7 @@ from myosuite.integrations.musclemimic.model_versions import (
     apply_models_version,
     resolve_models_version,
 )
+from myosuite.physics.elastic_muscle import is_elastic_spec_actuator
 from myosuite.terms.mimic_reward import MimicTrackingConfig
 
 NATIVE_FULLBODY_MODEL = "myofullbody"
@@ -339,7 +340,9 @@ def _apply_mimic_fullbody_spec_changes(
         )
 
     for actuator in spec.actuators:
-        if actuator.dyntype == mujoco.mjtDyn.mjDYN_MUSCLE:
+        if actuator.dyntype == mujoco.mjtDyn.mjDYN_MUSCLE or is_elastic_spec_actuator(
+            actuator
+        ):
             actuator.ctrlrange = [-1.0, 1.0]
             actuator.ctrllimited = True
 

@@ -251,7 +251,7 @@ class ModelInfo:
             m.tendon(int(t)).name for t in m.actuator_trnid[:, 0]
         ]
         self.qpos0 = m.qpos0.copy()
-        self.act_adr = m.actuator_actadr.copy()
+        self.act_adr = m.actuator_actadr + m.actuator_actnum - 1
 
 
 def root_offset(m: mujoco.MjModel) -> np.ndarray:

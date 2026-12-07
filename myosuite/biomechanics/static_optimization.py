@@ -64,6 +64,7 @@ import osqp
 from scipy import sparse
 
 from myosuite.core.muscle_conditions import _peak_force
+from myosuite.physics.elastic_muscle import has_elastic_muscles
 from myosuite.biomechanics.inverse_dynamics import required_qfrc
 
 # Constraint forces are optimised in units of this force [N m or N].
@@ -247,6 +248,12 @@ class StaticOptimizer:
             for i in range(m.nu)
             if m.actuator_forcelimited[i] or m.actuator_actnum[i] > 1
         ] + [m.joint(j).name for j in np.flatnonzero(m.jnt_actfrclimited)]
+        if has_elastic_muscles(m):
+            raise ValueError(
+                "Elastic-tendon muscles are not supported: their force is the tendon "
+                "force of the fiber state, not affine in activation. Use the rigid-tendon "
+                "model (enable_elastic_muscles=False)."
+            )
         if unsupported:
             raise ValueError(
                 f"Force clamps and multi-state actuators are not supported: {unsupported}"

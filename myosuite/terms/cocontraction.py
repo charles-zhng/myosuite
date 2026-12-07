@@ -30,6 +30,7 @@ import mujoco
 import numpy as np
 
 from myosuite.core.protocols import EnvAccessor
+from myosuite.physics.elastic_muscle import elastic_actuator_mask
 from myosuite.physics.joint_coupling import JointCouplings, projected_joint_couplings
 
 FULLBODY_LEG_JOINTS: tuple[str, ...] = (
@@ -166,7 +167,8 @@ class MomentArmIndex:
 
         actuators, offsets, valids = [], [], []
         for a in np.flatnonzero(
-            model.actuator_gaintype == mujoco.mjtGain.mjGAIN_MUSCLE
+            (model.actuator_gaintype == mujoco.mjtGain.mjGAIN_MUSCLE)
+            | elastic_actuator_mask(model)
         ):
             trn, tid = int(model.actuator_trntype[a]), int(model.actuator_trnid[a, 0])
             if trn == mujoco.mjtTrn.mjTRN_TENDON:

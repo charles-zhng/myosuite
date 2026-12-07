@@ -38,6 +38,7 @@ import numpy as np
 from scipy import signal
 
 from myosuite.core.muscle_conditions import _peak_force
+from myosuite.physics.elastic_muscle import elastic_actuator_mask
 from myosuite.biomechanics.inverse_dynamics import clip_kinematics
 from myosuite.biomechanics.static_optimization import (
     StaticOptimizationConfig,
@@ -200,6 +201,8 @@ def perturbed_model(
     strength = _lognormal(rng, config.strength_cv, m.nu)
     m.actuator_gainprm[muscle, 2] = _peak_force(m)[muscle] * strength[muscle]
     m.actuator_biasprm[passive, 2] = bias[passive] * strength[passive]
+    elastic = elastic_actuator_mask(m)
+    m.actuator_gainprm[elastic, 0] *= strength[elastic]
     moving = m.body_weldid != 0
     mass = _lognormal(rng, config.mass_cv, m.nbody)
     m.body_mass[moving] *= mass[moving]
