@@ -35,9 +35,9 @@ PROPORTIONAL = {"hip_flexion", "knee_angle", "flex_extension", "elv_angle"}
 
 MAX_QVEL = 35.0
 """Peak |qvel| [rad/s] bound of the stability rollouts. Measured with the pass on:
-12-21 rad/s from the contact poses (5 excitation seeds, all three integrators),
-16-19 on the 5 s passive drop and 21-25 under 5 s of random excitation; the pass
-off gives the same within 2 rad/s. The 5% rule without myo_sim's floor reached
+12-22 rad/s from the contact poses (5 excitation seeds, all three integrators),
+19-21 on the 5 s passive drop and 21-25 under 5 s of random excitation; the pass
+off gives the same within ~1 rad/s. The 5% rule without myo_sim's floor reached
 77 (Euler, standing)."""
 
 
@@ -105,6 +105,42 @@ def test_armature_keeps_myo_sim_floor_on_light_dofs(models) -> None:
             d = m.joint(name).dofadr[0]
             assert m.dof_armature[d] > base.dof_armature[d], stem
     assert np.all(m.dof_armature[6:] >= base.dof_armature[6:])
+
+
+def _limit_stiffness(model: mujoco.MjModel, joint: str) -> float:
+    """Moment per radian of overshoot [N m/rad] the limit of *joint* resists at ``qpos0``."""
+    j = model.joint(joint).id
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    M = np.zeros((model.nv, model.nv))
+    mujoco.mj_fullM(model, data, M)
+    dof = model.jnt_dofadr[j]
+    i_eff = 1.0 / np.linalg.inv(M)[dof, dof]
+    tc, zeta = model.jnt_solref[j]
+    dmax = model.jnt_solimp[j, 1]
+    k = 1.0 / (dmax * max(tc, 2 * model.opt.timestep) * zeta) ** 2
+    return float(i_eff * k * dmax / (1 - dmax))
+
+
+def test_limit_parameters(models) -> None:
+    m, base = models["on"], models["off"]
+    names = set(pp.limit_joints(m))
+    dep = pp.dependent_joints(m)
+    assert {"flexion_r", "flexion_l", "mtp_angle_r", "knee_angle_l"} <= names
+    for j in range(m.njnt):
+        name = m.joint(j).name
+        if name in names:
+            np.testing.assert_array_equal(m.jnt_solref[j], pp.LIMIT_SOLREF)
+            np.testing.assert_array_equal(m.jnt_solimp[j], pp.LIMIT_SOLIMP)
+        else:
+            assert j in dep or not m.jnt_limited[j] or m.jnt_type[j] != 3, name
+            np.testing.assert_array_equal(m.jnt_solref[j], base.jnt_solref[j])
+            np.testing.assert_array_equal(m.jnt_solimp[j], base.jnt_solimp[j])
+    # The wrist holds a body-weight-scale moment (~50 N m) within 0.05 rad;
+    # myo_sim's limit lets it through by 0.4 rad.
+    for side in ("r", "l"):
+        assert _limit_stiffness(m, f"flexion_{side}") > 50.0 / 0.05
+        assert _limit_stiffness(base, f"flexion_{side}") < 50.0 / 0.3
 
 
 def test_passive_pass_is_independent_of_ligaments(models) -> None:

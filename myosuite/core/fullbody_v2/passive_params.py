@@ -66,9 +66,11 @@ by a much smaller one, which two MuJoCo mechanisms need there:
   Peaks returned to the pass-off level only near myo_sim's 0.01; at 1e-3, 2e-3
   and 5e-3 they were 56, 39-45 and 20-30 rad/s.
 
-Muscle-tendon mass (``sum m r^2 / 3`` over the crossing muscles, about 7e-4
-kg m^2 on the ankle) is too small to serve either purpose, so myo_sim's
-armature is kept where it exceeds the proportional term.
+The physical counterpart of armature here, the reflected inertia of the
+crossing muscles (``sum m r^2 / 3`` with ``m = rho F_max L0 / sigma``, rho 1056
+kg/m^3, sigma 0.6 MPa, at ``qpos0``), is 6.6e-4 kg m^2 on the ankle and 2.4e-6
+on the toes: too small for either purpose, so myo_sim's armature is kept where
+it exceeds the proportional term.
 """
 
 EXPLICIT_MARGIN = 2.0
@@ -90,6 +92,9 @@ Measured on MuJoCo Warp (1024 worlds per scenario, ``discrete`` 2 ms, Gate 3
 ``gate3limits``): largest range excursion 0.44 -> 0.18 rad (passive drop),
 0.56 -> 0.16 (random excitation), 0.90 -> 0.36 (adversarial poses); worlds
 within 0.5 rad of every range 95.7% -> 100% (adversarial); env-steps/s -2%.
+The stiffer stops raise the adversarial peak speed (p99 of the per-world
+peak 46 -> 57 rad/s, on the wrist and forearm); the contact poses, passive
+drop and random excitation peaks stay within 1 rad/s.
 
 Dependent joints keep theirs: the coupling sets their motion, and the lumbar
 dependents' ranges are narrower than the flexion range maps them to.

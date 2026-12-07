@@ -28,7 +28,11 @@ class FullbodyV2SpecConfig:
     holds the shoulder and knee couplings (< 1e-4 m, < 5e-3 rad) and stays
     numerically stable from adversarial poses; use decimation 5 for a 10 ms
     control step. ``euler``/``implicitfast`` are 1.5-1.9x faster on Warp but
-    leave 0.1-0.2 rad on the shoulder couplings. :meth:`with_legacy_solver`
+    leave 0.1-0.2 rad on the shoulder couplings. Gate 3 confirmed it with the
+    passive pass on (3 x 1024 worlds, 5 s): ``discrete`` keeps 7.5e-5 m /
+    2.6e-3 rad; ``euler`` 7.5e-4 m / 3.7e-2 rad and ``implicitfast`` 3.1e-2 m /
+    3.6e-2 rad, the same at coupling time constants 0.5, 1 and 2 ms (MuJoCo's
+    ``refsafe`` floors them at 2 x ``sim_dt``). :meth:`with_legacy_solver`
     reproduces the options the MuscleMimic full-body envs run with, for A/B
     comparisons.
 
@@ -54,7 +58,7 @@ class FullbodyV2SpecConfig:
         enable_v4_wraps: P1.4, MuJoCo 4 tendon wrapping.
         enable_ligaments: P1.5, pull-only ligaments.
         segment_passive_params: P1.5, segment-scaled joint damping/armature
-            (``passive_params`` pass).
+            and joint-limit parameters (``passive_params`` pass).
         enable_elastic_muscles: P1.6, elastic-tendon muscles.
         elastic_muscle_substeps: Backward-Euler fibre-length substeps per physics
             step of the elastic muscles.
@@ -93,7 +97,7 @@ class FullbodyV2SpecConfig:
 
     enable_v4_wraps: bool = True
     enable_ligaments: bool = True
-    segment_passive_params: bool = False
+    segment_passive_params: bool = True
     enable_elastic_muscles: bool = False
     elastic_muscle_substeps: int = 8
     elastic_muscle_sources: tuple[str, ...] = ("rajagopal2016",)
