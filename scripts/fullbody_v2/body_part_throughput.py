@@ -189,13 +189,22 @@ def measure(
     return rows
 
 
+SOLVER_LIMIT_BITS = (1 << 9) | (1 << 10)
+"""mujoco-warp ``OverflowType.ITERATIONS | LS_ITERATIONS``: solver limits hit, not buffers."""
+
+
 def table(out: Path) -> str:
-    """Mean and spread (min-max) of env-steps/s and memory per variant and world count."""
+    """Mean and spread (min-max) of env-steps/s and memory per variant and world count.
+
+    "buffer overflows" counts runs with any overflow bit other than the solver
+    (line-search) iteration limits, which are counted apart.
+    """
     pts = [json.loads(x) for x in (out / "points.jsonl").read_text().splitlines()]
     lines = [
         "| variant | worlds | env-steps/s mean | min-max | n | GPU used GB mean | min-max "
-        "| mempool high GB max | contacts/world max | rows max | overflowed runs |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        "| mempool high GB max | contacts/world max | rows max | buffer overflows "
+        "| solver-limit runs |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for v in VARIANTS:
         for n in NUM_ENVS:
@@ -203,7 +212,9 @@ def table(out: Path) -> str:
             ok = [p for p in rs if "env_steps_per_s" in p]
             if not ok:
                 err = "; ".join(sorted({p.get("error", "") for p in rs}))[:80]
-                lines.append(f"| {v} | {n} | - | - | 0 | - | - | - | - | - | {err} |")
+                lines.append(
+                    f"| {v} | {n} | - | - | 0 | - | - | - | - | - | - | {err} |"
+                )
                 continue
             s = np.array([p["env_steps_per_s"] for p in ok])
             m = np.array([p["device_used_gb"] for p in ok])
@@ -216,7 +227,8 @@ def table(out: Path) -> str:
                 f"| {len(ok)} | {m.mean():.2f} | {m.min():.2f}-{m.max():.2f} "
                 f"| {pool} | {max(p['max_nacon_per_world'] for p in ok)} "
                 f"| {max(p['max_nefc'] for p in ok)} "
-                f"| {sum(p['overflow_bits'] != 0 for p in ok)} |"
+                f"| {sum(p['overflow_bits'] & ~SOLVER_LIMIT_BITS != 0 for p in ok)} "
+                f"| {sum(p['overflow_bits'] & SOLVER_LIMIT_BITS != 0 for p in ok)} |"
             )
     return "\n".join(lines)
 
