@@ -283,6 +283,78 @@ def test_synthetic_recovery_knee(model: mujoco.MjModel) -> None:
     assert d["muscles"]["vaslat_r"]["k_force"] == pytest.approx(math.exp(res.theta[0]))
 
 
+def test_regional_parameterisation_pools_groups(model: mujoco.MjModel) -> None:
+    """``log k = R:<region> + F:<group>``; a group no sample loads stays at its
+    region's fitted scale (prior-centred deviation)."""
+    proto = cc.Protocol(
+        tuple(
+            cc.TorqueSample(
+                "knee_angle_r", float(a), -1, None, posture={"hip_flexion_r": 1.2}
+            )
+            for a in np.linspace(0.3, 1.5, 5)
+        ),
+        active_only=True,
+    )
+    g = cc.probe_protocol(model, proto)
+    names = list(g.names) + ["tibant_r"]
+
+    def group_of(n: str) -> tuple[str, str]:
+        return "leg", (
+            "ext" if cc.base_name(n).startswith(("vas", "recfem")) else "other"
+        )
+
+    p = cc.regional_parameterisation(names, group_of)
+    assert p.names == ("R:leg", "F:ext", "F:other")
+    assert np.all(p.length_map == 0)
+    theta = np.array([math.log(0.5), math.log(0.8), 0.0])
+    kf, _ = p.multipliers(theta)
+    assert kf[names.index("vaslat_r")] == pytest.approx(0.4)
+    assert kf[names.index("tibant_r")] == pytest.approx(0.5)
+    gp = cc.regional_parameterisation(list(g.names), group_of)
+    target = cc.TorqueEvaluator(g, gp).torque(
+        torch.as_tensor([[math.log(0.5), 0.0, 0.0]])
+    )[0]
+    res = cc.calibrate(
+        model,
+        proto.with_torques(target.numpy().tolist()),
+        gp,
+        cc.CalibrationConfig(
+            cmaes=CMAESConfig(sigma0=0.2, max_evals=4000, seed=0), torque_noise=0.01
+        ),
+    )
+    k = np.exp(res.theta)
+    assert k[0] * k[1] == pytest.approx(0.5, rel=0.01)
+    # the prior splits the scale 4:1 (variances 1 and 0.25) between region and group
+    assert math.log(k[0]) / math.log(k[1]) == pytest.approx(4.0, rel=0.1)
+
+
+def test_normative_actions_follow_prime_movers(model: mujoco.MjModel) -> None:
+    """Each action's effort direction is that of a prime mover's moment arm."""
+    prime = {
+        "hip_flexion": "iliacus_r",
+        "hip_abduction": "glmed2_r",
+        "hip_internal_rotation": "glmin1_r",
+        "ankle_inversion": "tibpost_r",
+        "trunk_flexion": "rect_abd_r",
+        "trunk_lateral_bending": "rect_abd_r",
+        "trunk_axial_rotation": "IO1_r",
+        "shoulder_flexion": "DELT1",
+        "shoulder_abduction": "DELT2",
+        "shoulder_internal_rotation": "SUBSC",
+        "elbow_flexion": "BIClong",
+        "forearm_pronation": "PT",
+        "wrist_flexion": "FCR",
+        "wrist_radial_deviation": "ECRL",
+    }
+    for action, muscle in prime.items():
+        angle = {"elbow_flexion": 90.0, "hip_flexion": 30.0}.get(action, 0.0)
+        angle = 30.0 if "shoulder" in action else angle
+        t = refs.StrengthTarget(action, angle, 1.0)
+        g = cc.probe_protocol(model, cc.Protocol((refs.target_sample(t),)))
+        i = g.names.index(muscle)
+        assert g.directions[0] * g.arm[0, i] > 0, action
+
+
 # ------------------------------------------------------------------ elastic mapping
 
 
