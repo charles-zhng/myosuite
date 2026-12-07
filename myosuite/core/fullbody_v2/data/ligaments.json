@@ -1,0 +1,2806 @@
+{
+ "meta": {
+  "frames": "Positions are in the body frames of myo_sim's compiled myofullbody (myo-sim 0.3.0); left strands are mirrored in code (z -> -z, _r -> _l).",
+  "engagement_fraction": 0.5,
+  "omitted": [
+   "T12-L1 ligaments: the torso body is rigid to lumbar1 in myo_sim (no joint), so they would carry no load",
+   "L5-S1 supraspinous ligament: usually ends at L4/L5 (absent at L5-S1)",
+   "lumbar facet capsules: per-level stiffness at L5-S1 not confirmed",
+   "knee posterior capsule, PFL, patellar ligaments, ITB: present in lenhart2015 but outside the P1.5 list",
+   "deltoid components other than tibiocalcaneal: no traceable stiffness"
+  ],
+  "knee_source": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim"
+ },
+ "strands": [
+  {
+   "name": "MCL_d",
+   "ligament": "MCL",
+   "group": "knee",
+   "side": "r",
+   "origin": {
+    "body": "femur_r",
+    "pos": [
+     0.00098,
+     -0.40266,
+     -0.03955
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+     "status": "transferred",
+     "note": "centroid of MCLd1, MCLd2, MCLd3, MCLd4, MCLd5 (femur_distal_r); Lenhart femur_distal_r == tibia_proximal_r at zero pose; femur_r = (0, -0.4044, -0.0013) + p (myo_sim tibia_r origin in femur_r at knee 0, couplings ~0), tibia_r = p - (0.006, 0, 0) (Lenhart weld); axes identical (x ant, y up, z right), scale 1 (median 6.3 mm to the nearest r_femur/r_tibia/r_fibula mesh vertex vs 7.0 mm with the femur-length scale 1.081); nearest mesh vertex 4.3 mm"
+    }
+   },
+   "insertion": {
+    "body": "tibia_r",
+    "pos": [
+     -0.00347,
+     -0.03231,
+     -0.03142
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+     "status": "transferred",
+     "note": "centroid of the strands (tibia_proximal_r); Lenhart femur_distal_r == tibia_proximal_r at zero pose; femur_r = (0, -0.4044, -0.0013) + p (myo_sim tibia_r origin in femur_r at knee 0, couplings ~0), tibia_r = p - (0.006, 0, 0) (Lenhart weld); axes identical (x ant, y up, z right), scale 1 (median 6.3 mm to the nearest r_femur/r_tibia/r_fibula mesh vertex vs 7.0 mm with the femur-length scale 1.081); nearest mesh vertex 5.3 mm"
+    }
+   },
+   "via": [],
+   "reference_strain": {
+    "value": 0.016,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "transferred",
+    "note": "mean over strands of L(zero pose)/slack_length - 1 in Lenhart's geometry (straight lines); strand range -0.040..+0.040. Blankevoort 1991 aCM+pCM reference strain at extension: -0.18"
+   },
+   "reference_pose": {
+    "knee_angle_r": 0.0
+   },
+   "slack_length": {
+    "value": 0.034491,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "transferred",
+    "note": "L(knee 0)/(1 + reference_strain) on the myo_sim geometry"
+   },
+   "stiffness_per_strain": {
+    "value": 2500.0,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "verified",
+    "note": "sum of linear_stiffness over 5 strands (N per unit strain); Blankevoort 1991 aCM+pCM: 2000 N; Lenhart: area x 125 MPa (Chandrashekar 2006)"
+   },
+   "stiffness": {
+    "value": 72482.7,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "transferred",
+    "note": "stiffness_per_strain / slack_length"
+   },
+   "toe": {
+    "value": 0.06,
+    "citation": "Blankevoort L, Huiskes R (1991) J Biomech Eng 113:263, Table 1; Blankevoort1991Ligament.cpp (opensim-jam @ fb777056)",
+    "status": "verified",
+    "note": "transition strain e_t = 2*eps_l = 0.06: F = 0.5 k eps^2 / e_t below e_t, k (eps - e_t/2) above; not modelled by a linear spring"
+   },
+   "sweeps": [
+    {
+     "joint": "knee_angle_r",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "MCL_s",
+   "ligament": "MCL",
+   "group": "knee",
+   "side": "r",
+   "origin": {
+    "body": "femur_r",
+    "pos": [
+     0.00214,
+     -0.3922,
+     -0.04138
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+     "status": "transferred",
+     "note": "centroid of MCLs1, MCLs2, MCLs3, MCLs4, MCLs5, MCLs6 (femur_distal_r); Lenhart femur_distal_r == tibia_proximal_r at zero pose; femur_r = (0, -0.4044, -0.0013) + p (myo_sim tibia_r origin in femur_r at knee 0, couplings ~0), tibia_r = p - (0.006, 0, 0) (Lenhart weld); axes identical (x ant, y up, z right), scale 1 (median 6.3 mm to the nearest r_femur/r_tibia/r_fibula mesh vertex vs 7.0 mm with the femur-length scale 1.081); nearest mesh vertex 5.0 mm"
+    }
+   },
+   "insertion": {
+    "body": "tibia_r",
+    "pos": [
+     0.00406,
+     -0.0649,
+     -0.01687
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+     "status": "transferred",
+     "note": "centroid of the strands (tibia_proximal_r); Lenhart femur_distal_r == tibia_proximal_r at zero pose; femur_r = (0, -0.4044, -0.0013) + p (myo_sim tibia_r origin in femur_r at knee 0, couplings ~0), tibia_r = p - (0.006, 0, 0) (Lenhart weld); axes identical (x ant, y up, z right), scale 1 (median 6.3 mm to the nearest r_femur/r_tibia/r_fibula mesh vertex vs 7.0 mm with the femur-length scale 1.081); nearest mesh vertex 7.6 mm"
+    }
+   },
+   "via": [
+    {
+     "body": "tibia_r",
+     "pos": [
+      -0.00458,
+      -0.03586,
+      -0.03063
+     ],
+     "provenance": {
+      "value": 0.0,
+      "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+      "status": "estimated",
+      "note": "medial pole of Lenhart's Med_Lig_r wrap ellipsoid (tibia_proximal_r, 3x1.8x1.2 cm), a via point in place of the wrap"
+     }
+    }
+   ],
+   "reference_strain": {
+    "value": 0.0609,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "transferred",
+    "note": "mean over strands of L(zero pose)/slack_length - 1 in Lenhart's geometry (straight lines; MCLs with the via point); strand range +0.047..+0.076. Blankevoort 1991 aMC+iMC+pMC reference strain at extension: +0.04"
+   },
+   "reference_pose": {
+    "knee_angle_r": 0.0
+   },
+   "slack_length": {
+    "value": 0.077996,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "transferred",
+    "note": "L(knee 0)/(1 + reference_strain) on the myo_sim geometry"
+   },
+   "stiffness_per_strain": {
+    "value": 3000.0,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "verified",
+    "note": "sum of linear_stiffness over 6 strands (N per unit strain); Blankevoort 1991 aMC+iMC+pMC: 8250 N; Lenhart: area x 125 MPa (Chandrashekar 2006)"
+   },
+   "stiffness": {
+    "value": 38463.5,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "transferred",
+    "note": "stiffness_per_strain / slack_length"
+   },
+   "toe": {
+    "value": 0.06,
+    "citation": "Blankevoort L, Huiskes R (1991) J Biomech Eng 113:263, Table 1; Blankevoort1991Ligament.cpp (opensim-jam @ fb777056)",
+    "status": "verified",
+    "note": "transition strain e_t = 2*eps_l = 0.06: F = 0.5 k eps^2 / e_t below e_t, k (eps - e_t/2) above; not modelled by a linear spring"
+   },
+   "sweeps": [
+    {
+     "joint": "knee_angle_r",
+     "tightens": "-"
+    }
+   ]
+  },
+  {
+   "name": "ACL_pl",
+   "ligament": "ACL",
+   "group": "knee",
+   "side": "r",
+   "origin": {
+    "body": "femur_r",
+    "pos": [
+     -0.00229,
+     -0.40672,
+     0.00526
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+     "status": "transferred",
+     "note": "centroid of ACLpl1, ACLpl2, ACLpl3, ACLpl4, ACLpl5, ACLpl6 (femur_distal_r); Lenhart femur_distal_r == tibia_proximal_r at zero pose; femur_r = (0, -0.4044, -0.0013) + p (myo_sim tibia_r origin in femur_r at knee 0, couplings ~0), tibia_r = p - (0.006, 0, 0) (Lenhart weld); axes identical (x ant, y up, z right), scale 1 (median 6.3 mm to the nearest r_femur/r_tibia/r_fibula mesh vertex vs 7.0 mm with the femur-length scale 1.081); nearest mesh vertex 3.8 mm"
+    }
+   },
+   "insertion": {
+    "body": "tibia_r",
+    "pos": [
+     0.00623,
+     -0.02139,
+     0.00264
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+     "status": "transferred",
+     "note": "centroid of the strands (tibia_proximal_r); Lenhart femur_distal_r == tibia_proximal_r at zero pose; femur_r = (0, -0.4044, -0.0013) + p (myo_sim tibia_r origin in femur_r at knee 0, couplings ~0), tibia_r = p - (0.006, 0, 0) (Lenhart weld); axes identical (x ant, y up, z right), scale 1 (median 6.3 mm to the nearest r_femur/r_tibia/r_fibula mesh vertex vs 7.0 mm with the femur-length scale 1.081); nearest mesh vertex 7.3 mm"
+    }
+   },
+   "via": [],
+   "reference_strain": {
+    "value": -0.03,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "transferred",
+    "note": "mean over strands of L(zero pose)/slack_length - 1 in Lenhart's geometry (straight lines); strand range -0.120..+0.030. Blankevoort 1991 pAC reference strain at extension: +0.10"
+   },
+   "reference_pose": {
+    "knee_angle_r": 0.0
+   },
+   "slack_length": {
+    "value": 0.021925,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "transferred",
+    "note": "L(knee 0)/(1 + reference_strain) on the myo_sim geometry"
+   },
+   "stiffness_per_strain": {
+    "value": 4920.0,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "verified",
+    "note": "sum of linear_stiffness over 6 strands (N per unit strain); Blankevoort 1991 pAC: 5000 N; Lenhart: area x 125 MPa (Chandrashekar 2006)"
+   },
+   "stiffness": {
+    "value": 224401.4,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "transferred",
+    "note": "stiffness_per_strain / slack_length"
+   },
+   "toe": {
+    "value": 0.06,
+    "citation": "Blankevoort L, Huiskes R (1991) J Biomech Eng 113:263, Table 1; Blankevoort1991Ligament.cpp (opensim-jam @ fb777056)",
+    "status": "verified",
+    "note": "transition strain e_t = 2*eps_l = 0.06: F = 0.5 k eps^2 / e_t below e_t, k (eps - e_t/2) above; not modelled by a linear spring"
+   },
+   "sweeps": [
+    {
+     "joint": "knee_angle_r",
+     "tightens": "-"
+    }
+   ]
+  },
+  {
+   "name": "ACL_am",
+   "ligament": "ACL",
+   "group": "knee",
+   "side": "r",
+   "origin": {
+    "body": "femur_r",
+    "pos": [
+     -2e-05,
+     -0.40219,
+     0.00274
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+     "status": "transferred",
+     "note": "centroid of ACLam1, ACLam2, ACLam3, ACLam4, ACLam5, ACLam6 (femur_distal_r); Lenhart femur_distal_r == tibia_proximal_r at zero pose; femur_r = (0, -0.4044, -0.0013) + p (myo_sim tibia_r origin in femur_r at knee 0, couplings ~0), tibia_r = p - (0.006, 0, 0) (Lenhart weld); axes identical (x ant, y up, z right), scale 1 (median 6.3 mm to the nearest r_femur/r_tibia/r_fibula mesh vertex vs 7.0 mm with the femur-length scale 1.081); nearest mesh vertex 6.3 mm"
+    }
+   },
+   "insertion": {
+    "body": "tibia_r",
+    "pos": [
+     0.00973,
+     -0.02113,
+     -0.00275
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+     "status": "transferred",
+     "note": "centroid of the strands (tibia_proximal_r); Lenhart femur_distal_r == tibia_proximal_r at zero pose; femur_r = (0, -0.4044, -0.0013) + p (myo_sim tibia_r origin in femur_r at knee 0, couplings ~0), tibia_r = p - (0.006, 0, 0) (Lenhart weld); axes identical (x ant, y up, z right), scale 1 (median 6.3 mm to the nearest r_femur/r_tibia/r_fibula mesh vertex vs 7.0 mm with the femur-length scale 1.081); nearest mesh vertex 1.8 mm"
+    }
+   },
+   "via": [],
+   "reference_strain": {
+    "value": -0.1117,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "transferred",
+    "note": "mean over strands of L(zero pose)/slack_length - 1 in Lenhart's geometry (straight lines); strand range -0.140..-0.050. Blankevoort 1991 aAC reference strain at extension: +0.06"
+   },
+   "reference_pose": {
+    "knee_angle_r": 0.0
+   },
+   "slack_length": {
+    "value": 0.029498,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "transferred",
+    "note": "L(knee 0)/(1 + reference_strain) on the myo_sim geometry"
+   },
+   "stiffness_per_strain": {
+    "value": 4920.0,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "verified",
+    "note": "sum of linear_stiffness over 6 strands (N per unit strain); Blankevoort 1991 aAC: 5000 N; Lenhart: area x 125 MPa (Chandrashekar 2006)"
+   },
+   "stiffness": {
+    "value": 166791.0,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "transferred",
+    "note": "stiffness_per_strain / slack_length"
+   },
+   "toe": {
+    "value": 0.06,
+    "citation": "Blankevoort L, Huiskes R (1991) J Biomech Eng 113:263, Table 1; Blankevoort1991Ligament.cpp (opensim-jam @ fb777056)",
+    "status": "verified",
+    "note": "transition strain e_t = 2*eps_l = 0.06: F = 0.5 k eps^2 / e_t below e_t, k (eps - e_t/2) above; not modelled by a linear spring"
+   },
+   "sweeps": [
+    {
+     "joint": "knee_angle_r",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "PCL_al",
+   "ligament": "PCL",
+   "group": "knee",
+   "side": "r",
+   "origin": {
+    "body": "femur_r",
+    "pos": [
+     0.00453,
+     -0.40764,
+     -0.00892
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+     "status": "transferred",
+     "note": "centroid of PCLal1, PCLal2, PCLal3, PCLal4, PCLal5 (femur_distal_r); Lenhart femur_distal_r == tibia_proximal_r at zero pose; femur_r = (0, -0.4044, -0.0013) + p (myo_sim tibia_r origin in femur_r at knee 0, couplings ~0), tibia_r = p - (0.006, 0, 0) (Lenhart weld); axes identical (x ant, y up, z right), scale 1 (median 6.3 mm to the nearest r_femur/r_tibia/r_fibula mesh vertex vs 7.0 mm with the femur-length scale 1.081); nearest mesh vertex 8.0 mm"
+    }
+   },
+   "insertion": {
+    "body": "tibia_r",
+    "pos": [
+     -0.01826,
+     -0.02916,
+     0.0015
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+     "status": "transferred",
+     "note": "centroid of the strands (tibia_proximal_r); Lenhart femur_distal_r == tibia_proximal_r at zero pose; femur_r = (0, -0.4044, -0.0013) + p (myo_sim tibia_r origin in femur_r at knee 0, couplings ~0), tibia_r = p - (0.006, 0, 0) (Lenhart weld); axes identical (x ant, y up, z right), scale 1 (median 6.3 mm to the nearest r_femur/r_tibia/r_fibula mesh vertex vs 7.0 mm with the femur-length scale 1.081); nearest mesh vertex 4.4 mm"
+    }
+   },
+   "via": [],
+   "reference_strain": {
+    "value": -0.02,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "transferred",
+    "note": "mean over strands of L(zero pose)/slack_length - 1 in Lenhart's geometry (straight lines); strand range -0.100..+0.030. Blankevoort 1991 aPC reference strain at extension: -0.24"
+   },
+   "reference_pose": {
+    "knee_angle_r": 0.0
+   },
+   "slack_length": {
+    "value": 0.036455,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "transferred",
+    "note": "L(knee 0)/(1 + reference_strain) on the myo_sim geometry"
+   },
+   "stiffness_per_strain": {
+    "value": 4500.0,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "verified",
+    "note": "sum of linear_stiffness over 5 strands (N per unit strain); Blankevoort 1991 aPC: 9000 N; Lenhart: area x 125 MPa (Chandrashekar 2006)"
+   },
+   "stiffness": {
+    "value": 123439.9,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "transferred",
+    "note": "stiffness_per_strain / slack_length"
+   },
+   "toe": {
+    "value": 0.06,
+    "citation": "Blankevoort L, Huiskes R (1991) J Biomech Eng 113:263, Table 1; Blankevoort1991Ligament.cpp (opensim-jam @ fb777056)",
+    "status": "verified",
+    "note": "transition strain e_t = 2*eps_l = 0.06: F = 0.5 k eps^2 / e_t below e_t, k (eps - e_t/2) above; not modelled by a linear spring"
+   },
+   "sweeps": [
+    {
+     "joint": "knee_angle_r",
+     "tightens": "+"
+    }
+   ]
+  },
+  {
+   "name": "PCL_pm",
+   "ligament": "PCL",
+   "group": "knee",
+   "side": "r",
+   "origin": {
+    "body": "femur_r",
+    "pos": [
+     0.00399,
+     -0.41152,
+     -0.01094
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+     "status": "transferred",
+     "note": "centroid of PCLpm1, PCLpm2, PCLpm3, PCLpm4, PCLpm5 (femur_distal_r); Lenhart femur_distal_r == tibia_proximal_r at zero pose; femur_r = (0, -0.4044, -0.0013) + p (myo_sim tibia_r origin in femur_r at knee 0, couplings ~0), tibia_r = p - (0.006, 0, 0) (Lenhart weld); axes identical (x ant, y up, z right), scale 1 (median 6.3 mm to the nearest r_femur/r_tibia/r_fibula mesh vertex vs 7.0 mm with the femur-length scale 1.081); nearest mesh vertex 8.1 mm"
+    }
+   },
+   "insertion": {
+    "body": "tibia_r",
+    "pos": [
+     -0.02105,
+     -0.03193,
+     -0.00457
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+     "status": "transferred",
+     "note": "centroid of the strands (tibia_proximal_r); Lenhart femur_distal_r == tibia_proximal_r at zero pose; femur_r = (0, -0.4044, -0.0013) + p (myo_sim tibia_r origin in femur_r at knee 0, couplings ~0), tibia_r = p - (0.006, 0, 0) (Lenhart weld); axes identical (x ant, y up, z right), scale 1 (median 6.3 mm to the nearest r_femur/r_tibia/r_fibula mesh vertex vs 7.0 mm with the femur-length scale 1.081); nearest mesh vertex 6.4 mm"
+    }
+   },
+   "via": [],
+   "reference_strain": {
+    "value": -0.094,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "transferred",
+    "note": "mean over strands of L(zero pose)/slack_length - 1 in Lenhart's geometry (straight lines); strand range -0.120..-0.050. Blankevoort 1991 pPC reference strain at extension: -0.03"
+   },
+   "reference_pose": {
+    "knee_angle_r": 0.0
+   },
+   "slack_length": {
+    "value": 0.039332,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "transferred",
+    "note": "L(knee 0)/(1 + reference_strain) on the myo_sim geometry"
+   },
+   "stiffness_per_strain": {
+    "value": 1500.0,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "verified",
+    "note": "sum of linear_stiffness over 5 strands (N per unit strain); Blankevoort 1991 pPC: 9000 N; Lenhart: area x 125 MPa (Chandrashekar 2006)"
+   },
+   "stiffness": {
+    "value": 38136.9,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "transferred",
+    "note": "stiffness_per_strain / slack_length"
+   },
+   "toe": {
+    "value": 0.06,
+    "citation": "Blankevoort L, Huiskes R (1991) J Biomech Eng 113:263, Table 1; Blankevoort1991Ligament.cpp (opensim-jam @ fb777056)",
+    "status": "verified",
+    "note": "transition strain e_t = 2*eps_l = 0.06: F = 0.5 k eps^2 / e_t below e_t, k (eps - e_t/2) above; not modelled by a linear spring"
+   },
+   "sweeps": [
+    {
+     "joint": "knee_angle_r",
+     "tightens": "-"
+    }
+   ]
+  },
+  {
+   "name": "LCL",
+   "ligament": "LCL",
+   "group": "knee",
+   "side": "r",
+   "origin": {
+    "body": "femur_r",
+    "pos": [
+     -0.00119,
+     -0.39973,
+     0.03473
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+     "status": "transferred",
+     "note": "centroid of LCL1, LCL2, LCL3, LCL4 (femur_distal_r); Lenhart femur_distal_r == tibia_proximal_r at zero pose; femur_r = (0, -0.4044, -0.0013) + p (myo_sim tibia_r origin in femur_r at knee 0, couplings ~0), tibia_r = p - (0.006, 0, 0) (Lenhart weld); axes identical (x ant, y up, z right), scale 1 (median 6.3 mm to the nearest r_femur/r_tibia/r_fibula mesh vertex vs 7.0 mm with the femur-length scale 1.081); nearest mesh vertex 2.5 mm"
+    }
+   },
+   "insertion": {
+    "body": "tibia_r",
+    "pos": [
+     -0.01891,
+     -0.05071,
+     0.04511
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+     "status": "transferred",
+     "note": "centroid of the strands (tibia_proximal_r); Lenhart femur_distal_r == tibia_proximal_r at zero pose; femur_r = (0, -0.4044, -0.0013) + p (myo_sim tibia_r origin in femur_r at knee 0, couplings ~0), tibia_r = p - (0.006, 0, 0) (Lenhart weld); axes identical (x ant, y up, z right), scale 1 (median 6.3 mm to the nearest r_femur/r_tibia/r_fibula mesh vertex vs 7.0 mm with the femur-length scale 1.081); nearest mesh vertex 10.2 mm"
+    }
+   },
+   "via": [],
+   "reference_strain": {
+    "value": 0.06,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "transferred",
+    "note": "mean over strands of L(zero pose)/slack_length - 1 in Lenhart's geometry (straight lines); strand range +0.060..+0.060. Blankevoort 1991 aLC+sLC+pLC reference strain at extension: -0.25"
+   },
+   "reference_pose": {
+    "knee_angle_r": 0.0
+   },
+   "slack_length": {
+    "value": 0.055547,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "transferred",
+    "note": "L(knee 0)/(1 + reference_strain) on the myo_sim geometry"
+   },
+   "stiffness_per_strain": {
+    "value": 2400.0,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "verified",
+    "note": "sum of linear_stiffness over 4 strands (N per unit strain); Blankevoort 1991 aLC+sLC+pLC: 6000 N; Lenhart: area x 125 MPa (Chandrashekar 2006)"
+   },
+   "stiffness": {
+    "value": 43206.7,
+    "citation": "Lenhart RL, Kaiser J, Smith CR, Thelen DG (2015) Ann Biomed Eng 43:2675; model opensim-jam @ fb777056 models/lenhart2015/lenhart2015.osim",
+    "status": "transferred",
+    "note": "stiffness_per_strain / slack_length"
+   },
+   "toe": {
+    "value": 0.06,
+    "citation": "Blankevoort L, Huiskes R (1991) J Biomech Eng 113:263, Table 1; Blankevoort1991Ligament.cpp (opensim-jam @ fb777056)",
+    "status": "verified",
+    "note": "transition strain e_t = 2*eps_l = 0.06: F = 0.5 k eps^2 / e_t below e_t, k (eps - e_t/2) above; not modelled by a linear spring"
+   },
+   "sweeps": [
+    {
+     "joint": "knee_angle_r",
+     "tightens": "-"
+    }
+   ]
+  },
+  {
+   "name": "IFL_sup",
+   "ligament": "IFL",
+   "group": "hip",
+   "side": "r",
+   "origin": {
+    "body": "pelvis",
+    "pos": [
+     -0.0314,
+     -0.0518,
+     0.0878
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim model sites + r_pelvis mesh",
+     "status": "estimated",
+     "note": "AIIS (recfem-P1, rectus femoris straight-head origin) 12 mm inferior, 5 mm medial, onto acetabular rim; guess [-0.024, -0.0508, 0.0883] snapped to the nearest r_pelvis vertex (7.5 mm)"
+    }
+   },
+   "insertion": {
+    "body": "femur_r",
+    "pos": [
+     -0.0017,
+     -0.0166,
+     0.0509
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim model sites + r_femur mesh",
+     "status": "estimated",
+     "note": "superior intertrochanteric line: 12 mm anterior and inferior of glmin1-P2 (anterior greater trochanter); guess [0.0048, -0.0224, 0.052] snapped to the nearest r_femur vertex (8.8 mm)"
+    }
+   },
+   "slack_length": {
+    "value": 0.066079,
+    "citation": "van Arkel et al. 2015 (qualitative)",
+    "status": "estimated",
+    "note": "length at 50% of the range from neutral to the limit in the primary tightening direction (chosen; van Arkel RJ et al. 2015 Bone Joint J 97-B:484, PMC4655836: capsular ligaments are slack in mid-range and restrain only towards end range)"
+   },
+   "stiffness": {
+    "value": 43000.0,
+    "citation": "Karunaseelan K et al. (2021) Bone Joint Res 10(9):594 (PMC8479567), Results/Fig. 2",
+    "status": "verified",
+    "note": "lateral (superior) iliofemoral arm: 43 N/mm (28-66) functional stiffness at 5 N m, intact capsule, 9 hips, ligament-cut method. Hewitt 2001/2002 tensile data not accessed (secondary via Duquesne 2022: IFL failure 320-351 N, E 113-243 MPa)"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "hip_flexion_r",
+     "tightens": "-"
+    },
+    {
+     "joint": "hip_rotation_r",
+     "tightens": "-"
+    },
+    {
+     "joint": "hip_adduction_r",
+     "tightens": "+"
+    }
+   ]
+  },
+  {
+   "name": "IFL_inf",
+   "ligament": "IFL",
+   "group": "hip",
+   "side": "r",
+   "origin": {
+    "body": "pelvis",
+    "pos": [
+     -0.0314,
+     -0.0518,
+     0.0878
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim model sites + r_pelvis mesh",
+     "status": "estimated",
+     "note": "same AIIS origin as IFL_sup; guess [-0.024, -0.0508, 0.0883] snapped to the nearest r_pelvis vertex (7.5 mm)"
+    }
+   },
+   "insertion": {
+    "body": "femur_r",
+    "pos": [
+     0.0016,
+     -0.0566,
+     0.0259
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim model sites + r_femur mesh",
+     "status": "estimated",
+     "note": "inferior intertrochanteric line, anterior to the lesser trochanter (iliacus-P3 at y=-0.057): guess (12, -55, 25) mm; guess [0.012, -0.055, 0.025] snapped to the nearest r_femur vertex (10.6 mm)"
+    }
+   },
+   "slack_length": {
+    "value": 0.091464,
+    "citation": "van Arkel et al. 2015 (qualitative)",
+    "status": "estimated",
+    "note": "length at 50% of the range from neutral to the limit in the primary tightening direction (chosen; van Arkel RJ et al. 2015 Bone Joint J 97-B:484, PMC4655836: capsular ligaments are slack in mid-range and restrain only towards end range)"
+   },
+   "stiffness": {
+    "value": 39000.0,
+    "citation": "Karunaseelan K et al. (2021) Bone Joint Res 10(9):594 (PMC8479567), Results/Fig. 2",
+    "status": "verified",
+    "note": "medial (inferior) iliofemoral arm: 39 N/mm (29-53), intact capsule, 9 hips, ligament-cut method. Hewitt 2001/2002 tensile data not accessed (secondary via Duquesne 2022: IFL failure 320-351 N, E 113-243 MPa)"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "hip_flexion_r",
+     "tightens": "-"
+    },
+    {
+     "joint": "hip_rotation_r",
+     "tightens": "-"
+    },
+    {
+     "joint": "hip_adduction_r",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "ISFL",
+   "ligament": "ISFL",
+   "group": "hip",
+   "side": "r",
+   "origin": {
+    "body": "pelvis",
+    "pos": [
+     -0.0781,
+     -0.0915,
+     0.0746
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim model sites + r_pelvis mesh",
+     "status": "estimated",
+     "note": "posteroinferior acetabular rim: 45% from the hip centre to the ischial tuberosity (semimem-P1); guess [-0.0754, -0.0945, 0.0701] snapped to the nearest r_pelvis vertex (6.0 mm)"
+    }
+   },
+   "insertion": {
+    "body": "femur_r",
+    "pos": [
+     -0.0084,
+     -0.0025,
+     0.0405
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim model sites + r_femur mesh",
+     "status": "estimated",
+     "note": "greater trochanter medial-superior, beside piriformis insertion (piri-P3); guess [-0.0108, -0.0076, 0.0397] snapped to the nearest r_femur vertex (5.7 mm)"
+    }
+   },
+   "slack_length": {
+    "value": 0.052749,
+    "citation": "van Arkel et al. 2015 (qualitative)",
+    "status": "estimated",
+    "note": "length at 50% of the range from neutral to the limit in the primary tightening direction (chosen; van Arkel RJ et al. 2015 Bone Joint J 97-B:484, PMC4655836: capsular ligaments are slack in mid-range and restrain only towards end range)"
+   },
+   "stiffness": {
+    "value": 35000.0,
+    "citation": "Karunaseelan K et al. (2021) Bone Joint Res 10(9):594 (PMC8479567), Results/Fig. 2",
+    "status": "verified",
+    "note": "ischiofemoral: 35 N/mm (20-58), intact capsule, 9 hips, ligament-cut method. Hewitt 2001/2002 tensile data not accessed (secondary via Duquesne 2022: IFL failure 320-351 N, E 113-243 MPa)"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "hip_rotation_r",
+     "tightens": "+"
+    },
+    {
+     "joint": "hip_flexion_r",
+     "tightens": ""
+    },
+    {
+     "joint": "hip_adduction_r",
+     "tightens": "+"
+    }
+   ]
+  },
+  {
+   "name": "PFL",
+   "ligament": "PFL",
+   "group": "hip",
+   "side": "r",
+   "origin": {
+    "body": "pelvis",
+    "pos": [
+     -0.0357,
+     -0.0824,
+     0.0505
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim model sites + r_pelvis mesh",
+     "status": "estimated",
+     "note": "superior pubic ramus: midway from the hip centre to the adductor brevis origin (addbrev-P1); guess [-0.0377, -0.0862, 0.0463] snapped to the nearest r_pelvis vertex (6.0 mm)"
+    }
+   },
+   "insertion": {
+    "body": "femur_r",
+    "pos": [
+     0.0005,
+     -0.0454,
+     0.0231
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim model sites + r_femur mesh",
+     "status": "estimated",
+     "note": "inferior femoral neck above the lesser trochanter (10 mm superior of iliacus-P3); guess [0.0037, -0.0465, 0.0199] snapped to the nearest r_femur vertex (4.7 mm)"
+    }
+   },
+   "slack_length": {
+    "value": 0.075041,
+    "citation": "van Arkel et al. 2015 (qualitative)",
+    "status": "estimated",
+    "note": "length at 50% of the range from neutral to the limit in the primary tightening direction (chosen; van Arkel RJ et al. 2015 Bone Joint J 97-B:484, PMC4655836: capsular ligaments are slack in mid-range and restrain only towards end range)"
+   },
+   "stiffness": {
+    "value": 25000.0,
+    "citation": "Karunaseelan K et al. (2021) Bone Joint Res 10(9):594 (PMC8479567), Results/Fig. 2",
+    "status": "verified",
+    "note": "pubofemoral: 25 N/mm (13-37), intact capsule, 9 hips, ligament-cut method. Hewitt 2001/2002 tensile data not accessed (secondary via Duquesne 2022: IFL failure 320-351 N, E 113-243 MPa)"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "hip_adduction_r",
+     "tightens": "-"
+    },
+    {
+     "joint": "hip_flexion_r",
+     "tightens": "-"
+    },
+    {
+     "joint": "hip_rotation_r",
+     "tightens": "-"
+    }
+   ]
+  },
+  {
+   "name": "ATFL",
+   "ligament": "ATFL",
+   "group": "ankle",
+   "side": "r",
+   "origin": {
+    "body": "tibia_r",
+    "pos": [
+     -0.0095,
+     -0.3808,
+     0.0342
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim LMAL/MMAL markers + r_fibula/r_tibia mesh",
+     "status": "estimated",
+     "note": "anterior border of the lateral malleolus ~6 mm above its tip (LMAL marker +10 mm anterior); guess [0.005, -0.3828, 0.049] snapped to the nearest r_fibula vertex (20.8 mm)"
+    }
+   },
+   "insertion": {
+    "body": "talus_r",
+    "pos": [
+     0.018,
+     -0.0045,
+     0.0132
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim sites + r_talus mesh",
+     "status": "estimated",
+     "note": "talar neck/body, lateral, anterior to the lateral malleolar facet; guess [0.018, -0.002, 0.016] snapped to the nearest r_talus vertex (3.8 mm)"
+    }
+   },
+   "slack_length": {
+    "value": 0.04057,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at 50% of the range from neutral to the limit in the primary tightening direction (chosen; no sourced slack length)"
+   },
+   "stiffness": {
+    "value": 44700.0,
+    "citation": "Rochelle D et al. (Leeds; manuscript/thesis, etheses.whiterose.ac.uk/id/eprint/28751) Table 3, BLB at 100 %/s, n=6",
+    "status": "verified",
+    "note": "ATFL 44.7 N/mm; Attarian 1985 40.0 +- 8.5 N/mm (secondary, Rochelle thesis Table 2)"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "ankle_angle_r",
+     "tightens": "-"
+    }
+   ]
+  },
+  {
+   "name": "CFL",
+   "ligament": "CFL",
+   "group": "ankle",
+   "side": "r",
+   "origin": {
+    "body": "tibia_r",
+    "pos": [
+     -0.0097,
+     -0.388,
+     0.0335
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim LMAL/MMAL markers + r_fibula/r_tibia mesh",
+     "status": "estimated",
+     "note": "tip of the lateral malleolus (LMAL marker 4 mm distal); guess [-0.005, -0.3928, 0.05] snapped to the nearest r_fibula vertex (17.8 mm)"
+    }
+   },
+   "insertion": {
+    "body": "calcn_r",
+    "pos": [
+     0.0277,
+     0.0237,
+     0.0142
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim sites + r_foot mesh",
+     "status": "estimated",
+     "note": "lateral calcaneus, posterosuperior of the peroneal trochlea (perlong-P4 - 18 mm x); guess [0.0258, 0.023, 0.0221] snapped to the nearest r_foot vertex (8.2 mm)"
+    }
+   },
+   "slack_length": {
+    "value": 0.040271,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at 50% of the range from neutral to the limit in the primary tightening direction (chosen; no sourced slack length)"
+   },
+   "stiffness": {
+    "value": 45800.0,
+    "citation": "Rochelle D et al. (Leeds; manuscript/thesis, etheses.whiterose.ac.uk/id/eprint/28751) Table 3, BLB at 100 %/s, n=6",
+    "status": "verified",
+    "note": "CFL 45.8 N/mm; Attarian 1985 70.5 +- 6.9 N/mm (secondary)"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "ankle_angle_r",
+     "tightens": "+"
+    },
+    {
+     "joint": "subtalar_angle_r",
+     "tightens": "+"
+    }
+   ]
+  },
+  {
+   "name": "PTFL",
+   "ligament": "PTFL",
+   "group": "ankle",
+   "side": "r",
+   "origin": {
+    "body": "tibia_r",
+    "pos": [
+     -0.0186,
+     -0.381,
+     0.0358
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim LMAL/MMAL markers + r_fibula/r_tibia mesh",
+     "status": "estimated",
+     "note": "malleolar fossa, posteromedial lateral malleolus; guess [-0.013, -0.3828, 0.047] snapped to the nearest r_fibula vertex (12.6 mm)"
+    }
+   },
+   "insertion": {
+    "body": "talus_r",
+    "pos": [
+     -0.0172,
+     -0.0043,
+     0.0056
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim sites + r_talus mesh",
+     "status": "estimated",
+     "note": "lateral tubercle of the talar posterior process; guess [-0.016, -0.006, 0.008] snapped to the nearest r_talus vertex (3.2 mm)"
+    }
+   },
+   "slack_length": {
+    "value": 0.041839,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at 50% of the range from neutral to the limit in the primary tightening direction (chosen; no sourced slack length)"
+   },
+   "stiffness": {
+    "value": 59000.0,
+    "citation": "Rochelle D et al. (Leeds; manuscript/thesis, etheses.whiterose.ac.uk/id/eprint/28751) Table 3, BLB at 100 %/s, n=6",
+    "status": "verified",
+    "note": "PTFL 59.0 N/mm; Attarian 1985 39.8 +- 13.8 N/mm (secondary)"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "ankle_angle_r",
+     "tightens": "+"
+    }
+   ]
+  },
+  {
+   "name": "TCL",
+   "ligament": "TCL",
+   "group": "ankle",
+   "side": "r",
+   "origin": {
+    "body": "tibia_r",
+    "pos": [
+     0.0042,
+     -0.3806,
+     -0.0263
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim LMAL/MMAL markers + r_fibula/r_tibia mesh",
+     "status": "estimated",
+     "note": "anterior colliculus of the medial malleolus (MMAL marker); guess [0.008, -0.3848, -0.034] snapped to the nearest r_tibia vertex (9.5 mm)"
+    }
+   },
+   "insertion": {
+    "body": "calcn_r",
+    "pos": [
+     0.0406,
+     0.0346,
+     -0.0236
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim sites + r_foot mesh",
+     "status": "estimated",
+     "note": "sustentaculum tali (above FHL path point fhl-P3); guess [0.0374, 0.0306, -0.0281] snapped to the nearest r_foot vertex (6.8 mm)"
+    }
+   },
+   "slack_length": {
+    "value": 0.037154,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at 50% of the range from neutral to the limit in the primary tightening direction (chosen; no sourced slack length)"
+   },
+   "stiffness": {
+    "value": 80000.0,
+    "citation": "Hoefnagels 2007 as tabulated in PMC12583215 Table 2 (FE model input)",
+    "status": "unverified",
+    "note": "deltoid tibiocalcaneal 80 N/mm; Siegler 1988 gives modulus only (secondary); not traced to a primary stiffness"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "subtalar_angle_r",
+     "tightens": "-"
+    },
+    {
+     "joint": "ankle_angle_r",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "PF",
+   "ligament": "plantar_fascia",
+   "group": "foot",
+   "side": "r",
+   "origin": {
+    "body": "calcn_r",
+    "pos": [
+     0.0025,
+     -0.0054,
+     -0.0057
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "r_foot mesh",
+     "status": "estimated",
+     "note": "medial process of the calcaneal tuberosity, plantar; snapped (3.5 mm)"
+    }
+   },
+   "via": [
+    {
+     "body": "calcn_r",
+     "pos": [
+      0.17,
+      -0.012,
+      0.005
+     ],
+     "provenance": {
+      "value": 0.0,
+      "citation": "r_foot mesh",
+      "status": "estimated",
+      "note": "plantar to the 2nd-3rd metatarsal heads, 2 mm below the r_foot mesh bottom (y_min -9.8 mm; not snapped: the coarse mesh has no vertex there); routes the fascia under the MTP for the windlass"
+     }
+    }
+   ],
+   "insertion": {
+    "body": "toes_r",
+    "pos": [
+     0.02,
+     -0.012,
+     0.005
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "r_bofoot mesh",
+     "status": "estimated",
+     "note": "plantar base of the proximal phalanges, 2 mm below the r_bofoot mesh bottom (y_min -10.1 mm)"
+    }
+   },
+   "slack_length": {
+    "value": 0.196861,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at neutral (MTP 0): engages with any MTP dorsiflexion (windlass, Hicks 1954), which is negative mtp_angle here (axis (0.581, 0, -0.814), as in Rajagopal2016.osim mtp_r); in vivo stance pre-tension not modelled"
+   },
+   "stiffness": {
+    "value": 203700.0,
+    "citation": "Kitaoka HB et al. (1994) Foot Ankle Int 15:557, abstract (PubMed)",
+    "status": "verified",
+    "note": "whole aponeurosis 203.7 +- 50.5 N/mm at 11.12 N/s; failure 1189 +- 244 N; one strand for the whole fascia"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "mtp_angle_r",
+     "tightens": "-"
+    },
+    {
+     "joint": "ankle_angle_r",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "ALL_L1L2",
+   "ligament": "ALL",
+   "group": "lumbar",
+   "side": "mid",
+   "origin": {
+    "body": "lumbar1",
+    "pos": [
+     0.0148,
+     0.0108,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar1 mesh",
+     "status": "estimated",
+     "note": "anterior-inferior corner of the upper body; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "insertion": {
+    "body": "lumbar2",
+    "pos": [
+     0.01089,
+     0.03324,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar2 mesh",
+     "status": "estimated",
+     "note": "anterior-superior corner of the lower body; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "slack_length": {
+    "value": 0.009826,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at neutral (qpos0): taut from the first motion in its direction; in vivo pre-strain (e.g. ligamentum flavum) not modelled"
+   },
+   "stiffness": {
+    "value": 32400.0,
+    "citation": "Pintar FA et al. (1992) J Biomech 25:1351, Table, as tabulated by Putzer M et al. 2016 (PMC4763426) Table 1",
+    "status": "unverified",
+    "note": "ALL L1L2: 32.4 N/mm; original not accessed; Lourenco & Claro Table 1 gives the same means"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "flex_extension",
+     "tightens": "+"
+    },
+    {
+     "joint": "lat_bending",
+     "tightens": ""
+    },
+    {
+     "joint": "axial_rotation",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "PLL_L1L2",
+   "ligament": "PLL",
+   "group": "lumbar",
+   "side": "mid",
+   "origin": {
+    "body": "lumbar1",
+    "pos": [
+     0.00127,
+     0.00628,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar1 mesh",
+     "status": "estimated",
+     "note": "posterior-inferior wall of the upper body; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "insertion": {
+    "body": "lumbar2",
+    "pos": [
+     -0.00299,
+     0.02985,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar2 mesh",
+     "status": "estimated",
+     "note": "posterior-superior wall of the lower body; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "slack_length": {
+    "value": 0.008851,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at neutral (qpos0): taut from the first motion in its direction; in vivo pre-strain (e.g. ligamentum flavum) not modelled"
+   },
+   "stiffness": {
+    "value": 17100.0,
+    "citation": "Pintar FA et al. (1992) J Biomech 25:1351, Table, as tabulated by Putzer M et al. 2016 (PMC4763426) Table 1",
+    "status": "unverified",
+    "note": "PLL L1L2: 17.1 N/mm; original not accessed; Lourenco & Claro Table 1 gives the same means"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "flex_extension",
+     "tightens": "-"
+    },
+    {
+     "joint": "lat_bending",
+     "tightens": ""
+    },
+    {
+     "joint": "axial_rotation",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "LF_L1L2",
+   "ligament": "LF",
+   "group": "lumbar",
+   "side": "mid",
+   "origin": {
+    "body": "lumbar1",
+    "pos": [
+     -0.01334,
+     0.00182,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar1 mesh",
+     "status": "estimated",
+     "note": "inferior edge of the upper lamina (canal side); midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "insertion": {
+    "body": "lumbar2",
+    "pos": [
+     -0.01686,
+     0.02646,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar2 mesh",
+     "status": "estimated",
+     "note": "superior edge of the lower lamina; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "slack_length": {
+    "value": 0.008911,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at neutral (qpos0): taut from the first motion in its direction; in vivo pre-strain (e.g. ligamentum flavum) not modelled"
+   },
+   "stiffness": {
+    "value": 23000.0,
+    "citation": "Pintar FA et al. (1992) J Biomech 25:1351, Table, as tabulated by Putzer M et al. 2016 (PMC4763426) Table 1",
+    "status": "unverified",
+    "note": "LF L1L2: 23.0 N/mm; original not accessed; Lourenco & Claro Table 1 gives the same means"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "flex_extension",
+     "tightens": "-"
+    },
+    {
+     "joint": "lat_bending",
+     "tightens": ""
+    },
+    {
+     "joint": "axial_rotation",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "ISL_L1L2",
+   "ligament": "ISL",
+   "group": "lumbar",
+   "side": "mid",
+   "origin": {
+    "body": "lumbar1",
+    "pos": [
+     -0.03257,
+     -0.00768,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar1 mesh",
+     "status": "estimated",
+     "note": "inferior border of the upper spinous process, mid-length; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "insertion": {
+    "body": "lumbar2",
+    "pos": [
+     -0.03165,
+     0.01461,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar2 mesh",
+     "status": "estimated",
+     "note": "superior border of the lower spinous process; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "slack_length": {
+    "value": 0.013934,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at neutral (qpos0): taut from the first motion in its direction; in vivo pre-strain (e.g. ligamentum flavum) not modelled"
+   },
+   "stiffness": {
+    "value": 10000.0,
+    "citation": "Pintar FA et al. (1992) J Biomech 25:1351, Table, as tabulated by Putzer M et al. 2016 (PMC4763426) Table 1",
+    "status": "unverified",
+    "note": "ISL L1L2: 10.0 N/mm; original not accessed; Lourenco & Claro Table 1 gives the same means"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "flex_extension",
+     "tightens": "-"
+    },
+    {
+     "joint": "lat_bending",
+     "tightens": ""
+    },
+    {
+     "joint": "axial_rotation",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "SSL_L1L2",
+   "ligament": "SSL",
+   "group": "lumbar",
+   "side": "mid",
+   "origin": {
+    "body": "lumbar1",
+    "pos": [
+     -0.04875,
+     -0.00228,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar1 mesh",
+     "status": "estimated",
+     "note": "tip of the upper spinous process; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "insertion": {
+    "body": "lumbar2",
+    "pos": [
+     -0.047,
+     0.0018,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar2 mesh",
+     "status": "estimated",
+     "note": "tip of the lower spinous process; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "slack_length": {
+    "value": 0.028,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at neutral (qpos0): taut from the first motion in its direction; in vivo pre-strain (e.g. ligamentum flavum) not modelled"
+   },
+   "stiffness": {
+    "value": 23000.0,
+    "citation": "Pintar FA et al. (1992) J Biomech 25:1351, Table, as tabulated by Putzer M et al. 2016 (PMC4763426) Table 1",
+    "status": "unverified",
+    "note": "SSL L1L2: 23.0 N/mm; original not accessed; Lourenco & Claro Table 1 gives the same means"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "flex_extension",
+     "tightens": "-"
+    },
+    {
+     "joint": "lat_bending",
+     "tightens": ""
+    },
+    {
+     "joint": "axial_rotation",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "ALL_L2L3",
+   "ligament": "ALL",
+   "group": "lumbar",
+   "side": "mid",
+   "origin": {
+    "body": "lumbar2",
+    "pos": [
+     0.01324,
+     0.00557,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar2 mesh",
+     "status": "estimated",
+     "note": "anterior-inferior corner of the upper body; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "insertion": {
+    "body": "lumbar3",
+    "pos": [
+     0.01453,
+     0.03135,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar3 mesh",
+     "status": "estimated",
+     "note": "anterior-superior corner of the lower body; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "slack_length": {
+    "value": 0.012276,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at neutral (qpos0): taut from the first motion in its direction; in vivo pre-strain (e.g. ligamentum flavum) not modelled"
+   },
+   "stiffness": {
+    "value": 20800.0,
+    "citation": "Pintar FA et al. (1992) J Biomech 25:1351, Table, as tabulated by Putzer M et al. 2016 (PMC4763426) Table 1",
+    "status": "unverified",
+    "note": "ALL L2L3: 20.8 N/mm; original not accessed; Lourenco & Claro Table 1 gives the same means"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "flex_extension",
+     "tightens": "+"
+    },
+    {
+     "joint": "lat_bending",
+     "tightens": ""
+    },
+    {
+     "joint": "axial_rotation",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "PLL_L2L3",
+   "ligament": "PLL",
+   "group": "lumbar",
+   "side": "mid",
+   "origin": {
+    "body": "lumbar2",
+    "pos": [
+     0.00249,
+     0.00516,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar2 mesh",
+     "status": "estimated",
+     "note": "posterior-inferior wall of the upper body; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "insertion": {
+    "body": "lumbar3",
+    "pos": [
+     -0.00013,
+     0.03147,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar3 mesh",
+     "status": "estimated",
+     "note": "posterior-superior wall of the lower body; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "slack_length": {
+    "value": 0.009691,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at neutral (qpos0): taut from the first motion in its direction; in vivo pre-strain (e.g. ligamentum flavum) not modelled"
+   },
+   "stiffness": {
+    "value": 36600.0,
+    "citation": "Pintar FA et al. (1992) J Biomech 25:1351, Table, as tabulated by Putzer M et al. 2016 (PMC4763426) Table 1",
+    "status": "unverified",
+    "note": "PLL L2L3: 36.6 N/mm; original not accessed; Lourenco & Claro Table 1 gives the same means"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "flex_extension",
+     "tightens": "-"
+    },
+    {
+     "joint": "lat_bending",
+     "tightens": ""
+    },
+    {
+     "joint": "axial_rotation",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "LF_L2L3",
+   "ligament": "LF",
+   "group": "lumbar",
+   "side": "mid",
+   "origin": {
+    "body": "lumbar2",
+    "pos": [
+     -0.01265,
+     0.00373,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar2 mesh",
+     "status": "estimated",
+     "note": "inferior edge of the upper lamina (canal side); midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "insertion": {
+    "body": "lumbar3",
+    "pos": [
+     -0.0148,
+     0.03159,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar3 mesh",
+     "status": "estimated",
+     "note": "superior edge of the lower lamina; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "slack_length": {
+    "value": 0.008551,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at neutral (qpos0): taut from the first motion in its direction; in vivo pre-strain (e.g. ligamentum flavum) not modelled"
+   },
+   "stiffness": {
+    "value": 25100.0,
+    "citation": "Pintar FA et al. (1992) J Biomech 25:1351, Table, as tabulated by Putzer M et al. 2016 (PMC4763426) Table 1",
+    "status": "unverified",
+    "note": "LF L2L3: 25.1 N/mm; original not accessed; Lourenco & Claro Table 1 gives the same means"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "flex_extension",
+     "tightens": "-"
+    },
+    {
+     "joint": "lat_bending",
+     "tightens": ""
+    },
+    {
+     "joint": "axial_rotation",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "ISL_L2L3",
+   "ligament": "ISL",
+   "group": "lumbar",
+   "side": "mid",
+   "origin": {
+    "body": "lumbar2",
+    "pos": [
+     -0.03218,
+     -0.00868,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar2 mesh",
+     "status": "estimated",
+     "note": "inferior border of the upper spinous process, mid-length; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "insertion": {
+    "body": "lumbar3",
+    "pos": [
+     -0.03239,
+     0.02345,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar3 mesh",
+     "status": "estimated",
+     "note": "superior border of the lower spinous process; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "slack_length": {
+    "value": 0.007137,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at neutral (qpos0): taut from the first motion in its direction; in vivo pre-strain (e.g. ligamentum flavum) not modelled"
+   },
+   "stiffness": {
+    "value": 9600.0,
+    "citation": "Pintar FA et al. (1992) J Biomech 25:1351, Table, as tabulated by Putzer M et al. 2016 (PMC4763426) Table 1",
+    "status": "unverified",
+    "note": "ISL L2L3: 9.6 N/mm; original not accessed; Lourenco & Claro Table 1 gives the same means"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "flex_extension",
+     "tightens": "-"
+    },
+    {
+     "joint": "lat_bending",
+     "tightens": ""
+    },
+    {
+     "joint": "axial_rotation",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "SSL_L2L3",
+   "ligament": "SSL",
+   "group": "lumbar",
+   "side": "mid",
+   "origin": {
+    "body": "lumbar2",
+    "pos": [
+     -0.04827,
+     -0.00304,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar2 mesh",
+     "status": "estimated",
+     "note": "tip of the upper spinous process; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "insertion": {
+    "body": "lumbar3",
+    "pos": [
+     -0.05078,
+     0.01443,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar3 mesh",
+     "status": "estimated",
+     "note": "tip of the lower spinous process; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "slack_length": {
+    "value": 0.018121,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at neutral (qpos0): taut from the first motion in its direction; in vivo pre-strain (e.g. ligamentum flavum) not modelled"
+   },
+   "stiffness": {
+    "value": 24800.0,
+    "citation": "Pintar FA et al. (1992) J Biomech 25:1351, Table, as tabulated by Putzer M et al. 2016 (PMC4763426) Table 1",
+    "status": "unverified",
+    "note": "SSL L2L3: 24.8 N/mm; original not accessed; Lourenco & Claro Table 1 gives the same means"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "flex_extension",
+     "tightens": "-"
+    },
+    {
+     "joint": "lat_bending",
+     "tightens": ""
+    },
+    {
+     "joint": "axial_rotation",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "ALL_L3L4",
+   "ligament": "ALL",
+   "group": "lumbar",
+   "side": "mid",
+   "origin": {
+    "body": "lumbar3",
+    "pos": [
+     0.01028,
+     0.00298,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar3 mesh",
+     "status": "estimated",
+     "note": "anterior-inferior corner of the upper body; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "insertion": {
+    "body": "lumbar4",
+    "pos": [
+     0.01328,
+     0.02594,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar4 mesh",
+     "status": "estimated",
+     "note": "anterior-superior corner of the lower body; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "slack_length": {
+    "value": 0.010517,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at neutral (qpos0): taut from the first motion in its direction; in vivo pre-strain (e.g. ligamentum flavum) not modelled"
+   },
+   "stiffness": {
+    "value": 39500.0,
+    "citation": "Pintar FA et al. (1992) J Biomech 25:1351, Table, as tabulated by Putzer M et al. 2016 (PMC4763426) Table 1",
+    "status": "unverified",
+    "note": "ALL L3L4: 39.5 N/mm; original not accessed; Lourenco & Claro Table 1 gives the same means"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "flex_extension",
+     "tightens": "+"
+    },
+    {
+     "joint": "lat_bending",
+     "tightens": ""
+    },
+    {
+     "joint": "axial_rotation",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "PLL_L3L4",
+   "ligament": "PLL",
+   "group": "lumbar",
+   "side": "mid",
+   "origin": {
+    "body": "lumbar3",
+    "pos": [
+     -0.00055,
+     0.00529,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar3 mesh",
+     "status": "estimated",
+     "note": "posterior-inferior wall of the upper body; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "insertion": {
+    "body": "lumbar4",
+    "pos": [
+     -4e-05,
+     0.02775,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar4 mesh",
+     "status": "estimated",
+     "note": "posterior-superior wall of the lower body; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "slack_length": {
+    "value": 0.01074,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at neutral (qpos0): taut from the first motion in its direction; in vivo pre-strain (e.g. ligamentum flavum) not modelled"
+   },
+   "stiffness": {
+    "value": 10600.0,
+    "citation": "Pintar FA et al. (1992) J Biomech 25:1351, Table, as tabulated by Putzer M et al. 2016 (PMC4763426) Table 1",
+    "status": "unverified",
+    "note": "PLL L3L4: 10.6 N/mm; original not accessed; Lourenco & Claro Table 1 gives the same means"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "flex_extension",
+     "tightens": "-"
+    },
+    {
+     "joint": "lat_bending",
+     "tightens": ""
+    },
+    {
+     "joint": "axial_rotation",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "LF_L3L4",
+   "ligament": "LF",
+   "group": "lumbar",
+   "side": "mid",
+   "origin": {
+    "body": "lumbar3",
+    "pos": [
+     -0.01601,
+     0.0077,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar3 mesh",
+     "status": "estimated",
+     "note": "inferior edge of the upper lamina (canal side); midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "insertion": {
+    "body": "lumbar4",
+    "pos": [
+     -0.01466,
+     0.02969,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar4 mesh",
+     "status": "estimated",
+     "note": "superior edge of the lower lamina; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "slack_length": {
+    "value": 0.011235,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at neutral (qpos0): taut from the first motion in its direction; in vivo pre-strain (e.g. ligamentum flavum) not modelled"
+   },
+   "stiffness": {
+    "value": 34500.0,
+    "citation": "Pintar FA et al. (1992) J Biomech 25:1351, Table, as tabulated by Putzer M et al. 2016 (PMC4763426) Table 1",
+    "status": "unverified",
+    "note": "LF L3L4: 34.5 N/mm; original not accessed; Lourenco & Claro Table 1 gives the same means"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "flex_extension",
+     "tightens": "-"
+    },
+    {
+     "joint": "lat_bending",
+     "tightens": ""
+    },
+    {
+     "joint": "axial_rotation",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "ISL_L3L4",
+   "ligament": "ISL",
+   "group": "lumbar",
+   "side": "mid",
+   "origin": {
+    "body": "lumbar3",
+    "pos": [
+     -0.03847,
+     0.00019,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar3 mesh",
+     "status": "estimated",
+     "note": "inferior border of the upper spinous process, mid-length; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "insertion": {
+    "body": "lumbar4",
+    "pos": [
+     -0.03304,
+     0.02374,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar4 mesh",
+     "status": "estimated",
+     "note": "superior border of the lower spinous process; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "slack_length": {
+    "value": 0.010791,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at neutral (qpos0): taut from the first motion in its direction; in vivo pre-strain (e.g. ligamentum flavum) not modelled"
+   },
+   "stiffness": {
+    "value": 18100.0,
+    "citation": "Pintar FA et al. (1992) J Biomech 25:1351, Table, as tabulated by Putzer M et al. 2016 (PMC4763426) Table 1",
+    "status": "unverified",
+    "note": "ISL L3L4: 18.1 N/mm; original not accessed; Lourenco & Claro Table 1 gives the same means"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "flex_extension",
+     "tightens": "-"
+    },
+    {
+     "joint": "lat_bending",
+     "tightens": ""
+    },
+    {
+     "joint": "axial_rotation",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "SSL_L3L4",
+   "ligament": "SSL",
+   "group": "lumbar",
+   "side": "mid",
+   "origin": {
+    "body": "lumbar3",
+    "pos": [
+     -0.05289,
+     0.00379,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar3 mesh",
+     "status": "estimated",
+     "note": "tip of the upper spinous process; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "insertion": {
+    "body": "lumbar4",
+    "pos": [
+     -0.05515,
+     0.01283,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar4 mesh",
+     "status": "estimated",
+     "note": "tip of the lower spinous process; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "slack_length": {
+    "value": 0.024329,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at neutral (qpos0): taut from the first motion in its direction; in vivo pre-strain (e.g. ligamentum flavum) not modelled"
+   },
+   "stiffness": {
+    "value": 34800.0,
+    "citation": "Pintar FA et al. (1992) J Biomech 25:1351, Table, as tabulated by Putzer M et al. 2016 (PMC4763426) Table 1",
+    "status": "unverified",
+    "note": "SSL L3L4: 34.8 N/mm; original not accessed; Lourenco & Claro Table 1 gives the same means"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "flex_extension",
+     "tightens": "-"
+    },
+    {
+     "joint": "lat_bending",
+     "tightens": ""
+    },
+    {
+     "joint": "axial_rotation",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "ALL_L4L5",
+   "ligament": "ALL",
+   "group": "lumbar",
+   "side": "mid",
+   "origin": {
+    "body": "lumbar4",
+    "pos": [
+     0.01162,
+     0.00246,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar4 mesh",
+     "status": "estimated",
+     "note": "anterior-inferior corner of the upper body; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "insertion": {
+    "body": "lumbar5",
+    "pos": [
+     0.01668,
+     0.01861,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar5 mesh",
+     "status": "estimated",
+     "note": "anterior-superior corner of the lower body; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "slack_length": {
+    "value": 0.016429,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at neutral (qpos0): taut from the first motion in its direction; in vivo pre-strain (e.g. ligamentum flavum) not modelled"
+   },
+   "stiffness": {
+    "value": 40500.0,
+    "citation": "Pintar FA et al. (1992) J Biomech 25:1351, Table, as tabulated by Putzer M et al. 2016 (PMC4763426) Table 1",
+    "status": "unverified",
+    "note": "ALL L4L5: 40.5 N/mm; original not accessed; Lourenco & Claro Table 1 gives the same means"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "flex_extension",
+     "tightens": "+"
+    },
+    {
+     "joint": "lat_bending",
+     "tightens": ""
+    },
+    {
+     "joint": "axial_rotation",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "PLL_L4L5",
+   "ligament": "PLL",
+   "group": "lumbar",
+   "side": "mid",
+   "origin": {
+    "body": "lumbar4",
+    "pos": [
+     -0.00308,
+     0.00166,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar4 mesh",
+     "status": "estimated",
+     "note": "posterior-inferior wall of the upper body; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "insertion": {
+    "body": "lumbar5",
+    "pos": [
+     0.00332,
+     0.02038,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar5 mesh",
+     "status": "estimated",
+     "note": "posterior-superior wall of the lower body; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "slack_length": {
+    "value": 0.01363,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at neutral (qpos0): taut from the first motion in its direction; in vivo pre-strain (e.g. ligamentum flavum) not modelled"
+   },
+   "stiffness": {
+    "value": 25800.0,
+    "citation": "Pintar FA et al. (1992) J Biomech 25:1351, Table, as tabulated by Putzer M et al. 2016 (PMC4763426) Table 1",
+    "status": "unverified",
+    "note": "PLL L4L5: 25.8 N/mm; original not accessed; Lourenco & Claro Table 1 gives the same means"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "flex_extension",
+     "tightens": "-"
+    },
+    {
+     "joint": "lat_bending",
+     "tightens": ""
+    },
+    {
+     "joint": "axial_rotation",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "LF_L4L5",
+   "ligament": "LF",
+   "group": "lumbar",
+   "side": "mid",
+   "origin": {
+    "body": "lumbar4",
+    "pos": [
+     -0.01826,
+     0.00598,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar4 mesh",
+     "status": "estimated",
+     "note": "inferior edge of the upper lamina (canal side); midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "insertion": {
+    "body": "lumbar5",
+    "pos": [
+     -0.01135,
+     0.02227,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar5 mesh",
+     "status": "estimated",
+     "note": "superior edge of the lower lamina; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "slack_length": {
+    "value": 0.015948,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at neutral (qpos0): taut from the first motion in its direction; in vivo pre-strain (e.g. ligamentum flavum) not modelled"
+   },
+   "stiffness": {
+    "value": 27200.0,
+    "citation": "Pintar FA et al. (1992) J Biomech 25:1351, Table, as tabulated by Putzer M et al. 2016 (PMC4763426) Table 1",
+    "status": "unverified",
+    "note": "LF L4L5: 27.2 N/mm; original not accessed; Lourenco & Claro Table 1 gives the same means"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "flex_extension",
+     "tightens": "-"
+    },
+    {
+     "joint": "lat_bending",
+     "tightens": ""
+    },
+    {
+     "joint": "axial_rotation",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "ISL_L4L5",
+   "ligament": "ISL",
+   "group": "lumbar",
+   "side": "mid",
+   "origin": {
+    "body": "lumbar4",
+    "pos": [
+     -0.04144,
+     0.00128,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar4 mesh",
+     "status": "estimated",
+     "note": "inferior border of the upper spinous process, mid-length; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "insertion": {
+    "body": "lumbar5",
+    "pos": [
+     -0.02978,
+     0.01795,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar5 mesh",
+     "status": "estimated",
+     "note": "superior border of the lower spinous process; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "slack_length": {
+    "value": 0.015658,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at neutral (qpos0): taut from the first motion in its direction; in vivo pre-strain (e.g. ligamentum flavum) not modelled"
+   },
+   "stiffness": {
+    "value": 8700.0,
+    "citation": "Pintar FA et al. (1992) J Biomech 25:1351, Table, as tabulated by Putzer M et al. 2016 (PMC4763426) Table 1",
+    "status": "unverified",
+    "note": "ISL L4L5: 8.7 N/mm; original not accessed; Lourenco & Claro Table 1 gives the same means"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "flex_extension",
+     "tightens": "-"
+    },
+    {
+     "joint": "lat_bending",
+     "tightens": ""
+    },
+    {
+     "joint": "axial_rotation",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "SSL_L4L5",
+   "ligament": "SSL",
+   "group": "lumbar",
+   "side": "mid",
+   "origin": {
+    "body": "lumbar4",
+    "pos": [
+     -0.05289,
+     0.00218,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar4 mesh",
+     "status": "estimated",
+     "note": "tip of the upper spinous process; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "insertion": {
+    "body": "lumbar5",
+    "pos": [
+     -0.04658,
+     0.00655,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar5 mesh",
+     "status": "estimated",
+     "note": "tip of the lower spinous process; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "slack_length": {
+    "value": 0.02786,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at neutral (qpos0): taut from the first motion in its direction; in vivo pre-strain (e.g. ligamentum flavum) not modelled"
+   },
+   "stiffness": {
+    "value": 18000.0,
+    "citation": "Pintar FA et al. (1992) J Biomech 25:1351, Table, as tabulated by Putzer M et al. 2016 (PMC4763426) Table 1",
+    "status": "unverified",
+    "note": "SSL L4L5: 18.0 N/mm; original not accessed; Lourenco & Claro Table 1 gives the same means"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "flex_extension",
+     "tightens": "-"
+    },
+    {
+     "joint": "lat_bending",
+     "tightens": ""
+    },
+    {
+     "joint": "axial_rotation",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "ALL_L5S1",
+   "ligament": "ALL",
+   "group": "lumbar",
+   "side": "mid",
+   "origin": {
+    "body": "lumbar5",
+    "pos": [
+     0.01149,
+     -0.00373,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar5 mesh",
+     "status": "estimated",
+     "note": "anterior-inferior corner of the upper body; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "insertion": {
+    "body": "sacrum",
+    "pos": [
+     -0.09088,
+     0.05245,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim sacrum mesh",
+     "status": "estimated",
+     "note": "anterior-superior corner of the lower body; S1 vertex picked by hand from the sacrum midline"
+    }
+   },
+   "slack_length": {
+    "value": 0.015451,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at neutral (qpos0): taut from the first motion in its direction; in vivo pre-strain (e.g. ligamentum flavum) not modelled"
+   },
+   "stiffness": {
+    "value": 13200.0,
+    "citation": "Pintar FA et al. (1992) J Biomech 25:1351, Table, as tabulated by Putzer M et al. 2016 (PMC4763426) Table 1",
+    "status": "unverified",
+    "note": "ALL L5S1: 13.2 N/mm; original not accessed; Lourenco & Claro Table 1 gives the same means"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "flex_extension",
+     "tightens": "+"
+    },
+    {
+     "joint": "lat_bending",
+     "tightens": ""
+    },
+    {
+     "joint": "axial_rotation",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "PLL_L5S1",
+   "ligament": "PLL",
+   "group": "lumbar",
+   "side": "mid",
+   "origin": {
+    "body": "lumbar5",
+    "pos": [
+     -0.0013,
+     -0.00436,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar5 mesh",
+     "status": "estimated",
+     "note": "posterior-inferior wall of the upper body; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "insertion": {
+    "body": "sacrum",
+    "pos": [
+     -0.11067,
+     0.05963,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim sacrum mesh",
+     "status": "estimated",
+     "note": "posterior-superior wall of the lower body; S1 vertex picked by hand from the sacrum midline"
+    }
+   },
+   "slack_length": {
+    "value": 0.013357,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at neutral (qpos0): taut from the first motion in its direction; in vivo pre-strain (e.g. ligamentum flavum) not modelled"
+   },
+   "stiffness": {
+    "value": 21800.0,
+    "citation": "Pintar FA et al. (1992) J Biomech 25:1351, Table, as tabulated by Putzer M et al. 2016 (PMC4763426) Table 1",
+    "status": "unverified",
+    "note": "PLL L5S1: 21.8 N/mm; original not accessed; Lourenco & Claro Table 1 gives the same means"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "flex_extension",
+     "tightens": "-"
+    },
+    {
+     "joint": "lat_bending",
+     "tightens": ""
+    },
+    {
+     "joint": "axial_rotation",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "LF_L5S1",
+   "ligament": "LF",
+   "group": "lumbar",
+   "side": "mid",
+   "origin": {
+    "body": "lumbar5",
+    "pos": [
+     -0.01357,
+     0.00026,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar5 mesh",
+     "status": "estimated",
+     "note": "inferior edge of the upper lamina (canal side); midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "insertion": {
+    "body": "sacrum",
+    "pos": [
+     -0.11514,
+     0.05218,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim sacrum mesh",
+     "status": "estimated",
+     "note": "superior edge of the lower lamina; S1 vertex picked by hand from the sacrum midline"
+    }
+   },
+   "slack_length": {
+    "value": 0.019411,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at neutral (qpos0): taut from the first motion in its direction; in vivo pre-strain (e.g. ligamentum flavum) not modelled"
+   },
+   "stiffness": {
+    "value": 20200.0,
+    "citation": "Pintar FA et al. (1992) J Biomech 25:1351, Table, as tabulated by Putzer M et al. 2016 (PMC4763426) Table 1",
+    "status": "unverified",
+    "note": "LF L5S1: 20.2 N/mm; original not accessed; Lourenco & Claro Table 1 gives the same means"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "flex_extension",
+     "tightens": "-"
+    },
+    {
+     "joint": "lat_bending",
+     "tightens": ""
+    },
+    {
+     "joint": "axial_rotation",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "ISL_L5S1",
+   "ligament": "ISL",
+   "group": "lumbar",
+   "side": "mid",
+   "origin": {
+    "body": "lumbar5",
+    "pos": [
+     -0.02974,
+     0.00172,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim lumbar5 mesh",
+     "status": "estimated",
+     "note": "inferior border of the upper spinous process, mid-length; midline (|z|<4.5 mm) mesh vertex of the vertebra; landmarks read off lumbar3 and mapped to this vertebra by its midline bounding box, then snapped to the nearest midline vertex"
+    }
+   },
+   "insertion": {
+    "body": "sacrum",
+    "pos": [
+     -0.12678,
+     0.03844,
+     0.0
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim sacrum mesh",
+     "status": "estimated",
+     "note": "superior border of the lower spinous process; S1 vertex picked by hand from the sacrum midline"
+    }
+   },
+   "slack_length": {
+    "value": 0.034293,
+    "citation": "this work (estimate)",
+    "status": "estimated",
+    "note": "length at neutral (qpos0): taut from the first motion in its direction; in vivo pre-strain (e.g. ligamentum flavum) not modelled"
+   },
+   "stiffness": {
+    "value": 16300.0,
+    "citation": "Pintar FA et al. (1992) J Biomech 25:1351, Table, as tabulated by Putzer M et al. 2016 (PMC4763426) Table 1",
+    "status": "unverified",
+    "note": "ISL L5S1: 16.3 N/mm; original not accessed; Lourenco & Claro Table 1 gives the same means"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "flex_extension",
+     "tightens": "-"
+    },
+    {
+     "joint": "lat_bending",
+     "tightens": ""
+    },
+    {
+     "joint": "axial_rotation",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "SGHL",
+   "ligament": "SGHL",
+   "group": "shoulder",
+   "side": "r",
+   "tendon": "s_glenohum_ligament",
+   "origin": {
+    "body": "humerus_r",
+    "pos": [
+     0.018,
+     0.011,
+     -0.009
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim myoarm_r_tendon.xml / myoarm_r_chain.xml (MoBL-ARMS lineage; ligament source undocumented)",
+     "status": "verified",
+     "note": "existing site (first path point)"
+    },
+    "site": "s_glenohum_s_glenohum-P1_r"
+   },
+   "insertion": {
+    "body": "scapula_r",
+    "pos": [
+     -0.016,
+     -0.023,
+     -0.017
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim myoarm_r_tendon.xml / myoarm_r_chain.xml (MoBL-ARMS lineage; ligament source undocumented)",
+     "status": "verified",
+     "note": "existing site (last path point); path wraps the humeral-head ellipsoid"
+    },
+    "site": "s_glenohum_s_glenohum-P2_r"
+   },
+   "slack_length": {
+    "value": 0.0448,
+    "citation": "myo_sim myoarm_r_tendon.xml / myoarm_r_chain.xml (MoBL-ARMS lineage; ligament source undocumented)",
+    "status": "unverified",
+    "note": "myo_sim springlength; origin of the value undocumented"
+   },
+   "stiffness": {
+    "value": 17400.0,
+    "citation": "Boardman ND et al. (1996) J Shoulder Elbow Surg 5:249, abstract (PubMed)",
+    "status": "verified",
+    "note": "SGHL 17.4 +- 1.5 N/mm, BLB, n=10"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "shoulder_elv_r",
+     "tightens": "-"
+    },
+    {
+     "joint": "elv_angle_r",
+     "tightens": ""
+    },
+    {
+     "joint": "shoulder_rot_r",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "MGHL",
+   "ligament": "MGHL",
+   "group": "shoulder",
+   "side": "r",
+   "tendon": "m_glenohum_ligament",
+   "origin": {
+    "body": "humerus_r",
+    "pos": [
+     0.016,
+     0.003,
+     -0.012
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim myoarm_r_tendon.xml / myoarm_r_chain.xml (MoBL-ARMS lineage; ligament source undocumented)",
+     "status": "verified",
+     "note": "existing site (first path point)"
+    },
+    "site": "m_glenohum_m_glenohum-P1_r"
+   },
+   "insertion": {
+    "body": "scapula_r",
+    "pos": [
+     -0.014,
+     -0.03,
+     -0.019
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim myoarm_r_tendon.xml / myoarm_r_chain.xml (MoBL-ARMS lineage; ligament source undocumented)",
+     "status": "verified",
+     "note": "existing site (last path point); path wraps the humeral-head ellipsoid"
+    },
+    "site": "m_glenohum_m_glenohum-P2_r"
+   },
+   "slack_length": {
+    "value": 0.0452,
+    "citation": "myo_sim myoarm_r_tendon.xml / myoarm_r_chain.xml (MoBL-ARMS lineage; ligament source undocumented)",
+    "status": "unverified",
+    "note": "myo_sim springlength; origin of the value undocumented"
+   },
+   "stiffness": {
+    "value": 8296.5,
+    "citation": "Menze J et al. 2025 (PMC11983330) Table 1, model input pooled from Bigliani/Boardman",
+    "status": "unverified",
+    "note": "375 N per unit strain / slack length; no primary MGHL tensile stiffness found"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "shoulder_elv_r",
+     "tightens": ""
+    },
+    {
+     "joint": "elv_angle_r",
+     "tightens": ""
+    },
+    {
+     "joint": "shoulder_rot_r",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "IGHL",
+   "ligament": "IGHL",
+   "group": "shoulder",
+   "side": "r",
+   "tendon": "i_glenohum_ligament",
+   "origin": {
+    "body": "humerus_r",
+    "pos": [
+     0.009,
+     -0.003,
+     -0.018
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim myoarm_r_tendon.xml / myoarm_r_chain.xml (MoBL-ARMS lineage; ligament source undocumented)",
+     "status": "verified",
+     "note": "existing site (first path point)"
+    },
+    "site": "i_glenohum_i_glenohum-P1_r"
+   },
+   "insertion": {
+    "body": "scapula_r",
+    "pos": [
+     -0.02,
+     -0.036,
+     -0.02
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim myoarm_r_tendon.xml / myoarm_r_chain.xml (MoBL-ARMS lineage; ligament source undocumented)",
+     "status": "verified",
+     "note": "existing site (last path point); path wraps the humeral-head ellipsoid"
+    },
+    "site": "i_glenohum_i_glenohum-P2_r"
+   },
+   "slack_length": {
+    "value": 0.0421,
+    "citation": "myo_sim myoarm_r_tendon.xml / myoarm_r_chain.xml (MoBL-ARMS lineage; ligament source undocumented)",
+    "status": "unverified",
+    "note": "myo_sim springlength; origin of the value undocumented"
+   },
+   "stiffness": {
+    "value": 13824.2,
+    "citation": "Menze J et al. 2025 (PMC11983330) Table 1",
+    "status": "unverified",
+    "note": "anterior IGHL band 582 N per unit strain / slack length (inferior 388, posterior 320); Bigliani 1992 / Ticker 1996 give moduli only"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "shoulder_elv_r",
+     "tightens": "+"
+    },
+    {
+     "joint": "elv_angle_r",
+     "tightens": ""
+    },
+    {
+     "joint": "shoulder_rot_r",
+     "tightens": ""
+    }
+   ]
+  },
+  {
+   "name": "CHL",
+   "ligament": "CHL",
+   "group": "shoulder",
+   "side": "r",
+   "tendon": "coracohum_ligament",
+   "origin": {
+    "body": "humerus_r",
+    "pos": [
+     0.02,
+     0.011,
+     -0.003
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim myoarm_r_tendon.xml / myoarm_r_chain.xml (MoBL-ARMS lineage; ligament source undocumented)",
+     "status": "verified",
+     "note": "existing site (first path point)"
+    },
+    "site": "coracohum_coracohum-P1_r"
+   },
+   "insertion": {
+    "body": "scapula_r",
+    "pos": [
+     -0.006,
+     -0.026,
+     -0.025
+    ],
+    "provenance": {
+     "value": 0.0,
+     "citation": "myo_sim myoarm_r_tendon.xml / myoarm_r_chain.xml (MoBL-ARMS lineage; ligament source undocumented)",
+     "status": "verified",
+     "note": "existing site (last path point); path wraps the humeral-head ellipsoid"
+    },
+    "site": "coracohum_coracohum-P2_r"
+   },
+   "slack_length": {
+    "value": 0.0501,
+    "citation": "myo_sim myoarm_r_tendon.xml / myoarm_r_chain.xml (MoBL-ARMS lineage; ligament source undocumented)",
+    "status": "unverified",
+    "note": "myo_sim springlength; origin of the value undocumented"
+   },
+   "stiffness": {
+    "value": 36700.0,
+    "citation": "Boardman ND et al. (1996) J Shoulder Elbow Surg 5:249, abstract (PubMed)",
+    "status": "verified",
+    "note": "CHL 36.7 +- 5.9 N/mm, BLB, n=10"
+   },
+   "toe": null,
+   "sweeps": [
+    {
+     "joint": "shoulder_elv_r",
+     "tightens": "-"
+    },
+    {
+     "joint": "elv_angle_r",
+     "tightens": ""
+    },
+    {
+     "joint": "shoulder_rot_r",
+     "tightens": ""
+    }
+   ]
+  }
+ ]
+}
