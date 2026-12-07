@@ -35,7 +35,8 @@ tendon curve parameters are not stored: they take OpenSim's computed defaults
 
 The CPU path evaluates the curves from cubic Hermite tables of the exact Bezier curves
 (:class:`CurveTables`, built once per parameter set; worst error below ``1e-9``); the Warp
-kernels evaluate the Bezier curves directly.
+kernels evaluate the Bezier curves directly. :meth:`CurveTables.curve_torch` evaluates
+the same tables on torch tensors (strength calibration).
 
 MuJoCo 4.1 user-actuator conventions this module relies on (measured, see tests):
 
@@ -62,9 +63,13 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, fields
 from functools import cached_property
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import mujoco
 import numpy as np
+
+if TYPE_CHECKING:
+    import torch
 
 # Optional passive-fiber / tendon curve parameters as OpenSim computes them when the
 # .osim leaves them empty (FiberForceLengthCurve.cpp and TendonForceLengthCurve.cpp,
@@ -736,6 +741,7 @@ class CurveTables:
         self.inv_h = 1.0 / h[row]
         self.base = row * (k + 1)
         self.cells = k
+        self._tensors: dict[tuple[object, object], tuple[object, ...]] = {}
 
     def evaluate_rows(
         self, x: np.ndarray, rows: np.ndarray | slice = slice(None)
@@ -757,6 +763,37 @@ class CurveTables:
         """Value and slope of one curve at ``x`` (shape ``(..., n)``)."""
         i = CURVES.index(name)
         return self.evaluate_rows(x, slice(i * self.n, (i + 1) * self.n))
+
+    def curve_torch(
+        self, name: str, x: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Torch counterpart of :meth:`curve`, on ``x``'s device and dtype.
+
+        Same tables and arithmetic as :meth:`evaluate_rows`; the value is differentiable
+        in ``x`` (autograd gives the cubic's slope). ``x`` has shape ``(..., n)``.
+        """
+        import torch  # noqa: PLC0415
+
+        key = (x.device, x.dtype)
+        if key not in self._tensors:
+            self._tensors[key] = (
+                torch.as_tensor(self.coef, dtype=x.dtype, device=x.device),
+                torch.as_tensor(self.x_lo, dtype=x.dtype, device=x.device),
+                torch.as_tensor(self.inv_h, dtype=x.dtype, device=x.device),
+                torch.as_tensor(self.base, dtype=torch.long, device=x.device),
+            )
+        coef, x_lo, inv_h, base = self._tensors[key]
+        i = CURVES.index(name)
+        rows = slice(i * self.n, (i + 1) * self.n)
+        inv_h = inv_h[rows]
+        t = (x - x_lo[rows]) * inv_h
+        f = torch.floor(t)
+        j = base[rows] + (f + 1.0).clamp(0.0, float(self.cells)).long()
+        s = t - f.clamp(0.0, self.cells - 1.0)
+        a0, a1, a2, a3, a3x3, a2x2 = coef[:, j]
+        y = ((a3 * s + a2) * s + a1) * s + a0
+        dy = ((a3x3 * s + a2x2) * s + a1) * inv_h
+        return y, dy
 
     def all(
         self, lm: np.ndarray, v: np.ndarray, lt: np.ndarray

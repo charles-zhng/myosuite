@@ -54,8 +54,52 @@ def p2_slices(m: mujoco.MjModel) -> dict[str, slice]:
     }
 
 
+FLOAT32_TERMS_REL = 5e-5
+"""CPU vs Warp tolerance of the joint-load sensors without contacts, relative to the
+summed magnitude of the wrenches the sensor adds up (:func:`term_scales`). A joint load
+is a float32 sum of per-body wrenches about the tree's centre of mass, shifted to the
+site; its round-off scales with those terms, not with the result (e.g. L5-S1 torque,
+a small difference of large lumbar-chain moments). About 800 float32 ulps; measured
+worst 7e-6 over 12 poses, while 1% more activation gives at least 6e-3."""
+
+
 def rel_diff(warp: np.ndarray, ref: np.ndarray) -> float:
     return float(np.abs(warp - ref).max() / max(1.0, np.abs(ref).max()))
+
+
+def term_scales(m: mujoco.MjModel, d: mujoco.MjData) -> dict[str, float]:
+    """Per joint-load sensor, the summed magnitude of the terms it adds up (float64).
+
+    ``cfrc_int[b]`` is the sum over the subtree of ``b`` of each body's own wrench
+    ``w = cfrc_int[b] - sum(cfrc_int[children])`` (moment about the tree's
+    ``subtree_com``, then force). A force sensor sums ``|f|``; a torque sensor sums
+    ``|moment| + |site - com| |f|`` (the shift to the site is one more product).
+    """
+    local = d.cfrc_int.copy()
+    for b in range(1, m.nbody):
+        local[m.body_parentid[b]] -= d.cfrc_int[b]
+    out = {}
+    for i in range(m.nsensor):
+        name = m.sensor(i).name
+        if not name.startswith(sensors.PREFIX):
+            continue
+        site = m.sensor_objid[i]
+        body = int(m.site_bodyid[site])
+        sub = np.zeros(m.nbody, dtype=bool)
+        for b in range(1, m.nbody):
+            a = b
+            while a > 0 and a != body:
+                a = m.body_parentid[a]
+            sub[b] = a == body
+        lever = np.linalg.norm(d.site_xpos[site] - d.subtree_com[m.body_rootid[body]])
+        f = float(np.linalg.norm(local[sub, 3:], axis=1).sum())
+        torque = m.sensor_type[i] == int(mujoco.mjtSensor.mjSENS_TORQUE)
+        out[name] = (
+            float(np.linalg.norm(local[sub, :3], axis=1).sum()) + lever * f
+            if torque
+            else f
+        )
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -75,7 +119,11 @@ def test_toy_sensors_match_cpu(case: str) -> None:
 
 
 def test_joint_sensors_match_cpu_without_contacts() -> None:
-    """Static full body with active muscles and taut ligaments (no constraint solve)."""
+    """Static full body with active muscles and taut ligaments (no constraint solve).
+
+    Errors are relative to the sensor's summed terms (:data:`FLOAT32_TERMS_REL`); a
+    reference with 1% more activation must fail the same gate.
+    """
     m = build_fullbody_v2_spec(ON).compile()
     m.opt.disableflags |= int(mujoco.mjtDisableBit.mjDSBL_CONTACT)
     d = mujoco.MjData(m)
@@ -85,14 +133,28 @@ def test_joint_sensors_match_cpu_without_contacts() -> None:
     wm, wd = to_warp(m, d)
     mjwarp.forward(wm, wd)
     warp = wd.sensordata.numpy()[0]
-    worst = {
-        n: rel_diff(warp[s], d.sensordata[s])
-        for n, s in p2_slices(m).items()
-        if n.startswith(sensors.PREFIX)
-    }
-    name = max(worst, key=worst.get)
-    print(f"worst joint sensor {name}: rel {worst[name]:.2e}")
-    assert worst[name] < FLOAT32_REL
+    scales = term_scales(m, d)
+    mutant = mujoco.MjData(m)
+    mutant.qpos[:], mutant.act[:] = d.qpos, 1.01 * d.act
+    mujoco.mj_forward(m, mutant)
+
+    def worst(ref: mujoco.MjData) -> tuple[str, float]:
+        rel = {
+            n: float(np.abs(warp[s] - ref.sensordata[s]).max()) / max(1.0, scales[n])
+            for n, s in p2_slices(m).items()
+            if n.startswith(sensors.PREFIX)
+        }
+        name = max(rel, key=rel.get)
+        return name, rel[name]
+
+    name, err = worst(d)
+    mname, merr = worst(mutant)
+    print(
+        f"worst joint sensor {name}: {err:.2e} of its terms; "
+        f"1% activation mutant {mname}: {merr:.2e}"
+    )
+    assert err < FLOAT32_TERMS_REL
+    assert merr > FLOAT32_TERMS_REL
 
 
 @functools.cache
@@ -193,7 +255,13 @@ def test_warp_trajectories_are_unchanged(cfg: FullbodyV2SpecConfig) -> None:
 def test_worst_case_poses_fit_the_buffers_with_sensors() -> None:
     """The contacts tests' named and random poses (1024 worlds, 1 s, excitation):
     no contact, constraint or contact-sensor match overflow, and every sensor's match
-    count within ``contact_sensor_maxmatch``."""
+    count within ``contact_sensor_maxmatch``.
+
+    The constraint rows are gated on the per-world peak ``nefc`` read after every step,
+    with 2x headroom (``<= njmax // 2``), not only on the sticky overflow bit: the
+    default mode's atomics are not deterministic, so a bit alone would make the verdict
+    hinge on one world near the limit. Measured on this setup: peak 236 in each of 14
+    runs; 300 over 19 pose seeds (32 runs, 32768 world-episodes)."""
     m = cpu.model(ON)
     rng = np.random.default_rng(0)
     rows = [contact_cpu.pose_qpos(m, p) for p in contact_cpu.POSES]
@@ -208,10 +276,12 @@ def test_worst_case_poses_fit_the_buffers_with_sensors() -> None:
         s for n, s in p2_slices(m).items() if n.startswith(sensors.PLANTAR_PREFIX)
     ]
     peak_found, bits = 0, 0
+    peak_nefc = np.zeros(len(qpos), dtype=int)
     for step in range(500):
         if step % 10 == 0:
             wd.ctrl.assign(rng.uniform(0.0, 1.0, (len(qpos), m.nu)).astype(np.float32))
         mjwarp.step(wm, wd)
+        peak_nefc = np.maximum(peak_nefc, wd.nefc.numpy())
         if step % 25 == 0:
             data = wd.sensordata.numpy()
             peak_found = max(
@@ -220,7 +290,11 @@ def test_worst_case_poses_fit_the_buffers_with_sensors() -> None:
             bits |= int(np.bitwise_or.reduce(wd.overflow.numpy()))
     bits |= int(np.bitwise_or.reduce(wd.overflow.numpy()))
     usage = contacts.warp_buffer_usage(wd)
-    print(f"{usage}; peak matched contacts per plantar sensor {peak_found}")
+    print(
+        f"{usage}; peak matched contacts per plantar sensor {peak_found}; "
+        f"peak nefc {peak_nefc.max()} (world {peak_nefc.argmax()}) of njmax {ON.njmax}"
+    )
+    assert peak_nefc.max() <= ON.njmax // 2
     assert usage.ok, usage
     assert not bits & int(mjwarp.OverflowType.CONTACT_MATCH)
     assert peak_found <= sensors.CONTACT_SENSOR_MAXMATCH // 2
