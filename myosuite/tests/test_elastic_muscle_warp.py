@@ -1,0 +1,203 @@
+"""MuJoCo Warp tests of the elastic-tendon muscle: CPU parity, batching, graph capture."""
+
+from __future__ import annotations
+
+import mujoco
+import numpy as np
+import pytest
+
+wp = pytest.importorskip("warp")
+mjwarp = pytest.importorskip("mujoco_warp")
+
+from myosuite.envs.myo.backends.mjlab import elastic_muscle_warp as emw  # noqa: E402
+from myosuite.physics import elastic_muscle as em  # noqa: E402
+from myosuite.tests.test_elastic_muscle_cpu import (  # noqa: E402
+    PAIR,
+    make_model,
+    rajagopal_params,
+    reset_equilibrium,
+)
+
+pytestmark = pytest.mark.tier2
+
+NSTEP = 200
+
+
+def _require_gpu() -> None:
+    wp.init()
+    if not wp.is_cuda_available():
+        pytest.skip("CUDA device required")
+
+
+def _warp_model(
+    model: mujoco.MjModel, data: mujoco.MjData, nworld: int
+) -> tuple[object, object, emw.ElasticMuscleCallbacks]:
+    wm = mjwarp.put_model(model)
+    wd = mjwarp.put_data(model, data, nworld=nworld)
+    cbs = emw.make_callbacks(wm, emw.elastic_actuator_ids(model))
+    wm.callback.act_dyn = cbs.act_dyn
+    wm.callback.act_gain = cbs.act_gain
+    wm.callback.act_bias = cbs.act_bias
+    return wm, wd, cbs
+
+
+def _controls(nworld: int, nu: int, seed: int = 0) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    held = rng.uniform(0.0, 1.0, (NSTEP // 20 + 1, nworld, nu))
+    return np.repeat(held, 20, axis=0)[:NSTEP]
+
+
+def _run_cpu(integrator: str, ctrl: np.ndarray, wrap: bool) -> dict[str, np.ndarray]:
+    params = rajagopal_params(PAIR)
+    handle = em.install_cpu_callbacks()
+    try:
+        model, data = make_model(params, integrator=integrator, wrap=wrap)
+        reset_equilibrium(model, data, 0.05, qpos=0.05)
+        ids = em.elastic_actuator_ids(model)
+        adr = model.actuator_actadr[ids]
+        out = {"qfrc": [], "lm": [], "force": [], "qpos": []}
+        for k in range(ctrl.shape[0]):
+            data.ctrl[:] = ctrl[k]
+            mujoco.mj_step(model, data)
+            out["qfrc"].append(data.qfrc_actuator.copy())
+            out["force"].append(data.actuator_force.copy())
+            out["lm"].append(data.act[adr].copy())
+            out["qpos"].append(data.qpos.copy())
+    finally:
+        handle.restore()
+    return {k: np.array(v) for k, v in out.items()}
+
+
+def _run_warp(
+    integrator: str, ctrl: np.ndarray, wrap: bool, capture: bool = False
+) -> dict[str, np.ndarray]:
+    params = rajagopal_params(PAIR)
+    model, data = make_model(params, integrator=integrator, wrap=wrap)
+    handle = em.install_cpu_callbacks()
+    try:
+        reset_equilibrium(model, data, 0.05, qpos=0.05)
+    finally:
+        handle.restore()
+    nworld = ctrl.shape[1]
+    wm, wd, _ = _warp_model(model, data, nworld)
+    ids = em.elastic_actuator_ids(model)
+    adr = model.actuator_actadr[ids]
+    ctrl_wp = wp.array(ctrl[0].astype(np.float32), dtype=float)
+    out = {"qfrc": [], "lm": [], "force": [], "qpos": []}
+    graph = None
+    for k in range(ctrl.shape[0]):
+        ctrl_wp.assign(ctrl[k].astype(np.float32))
+        wp.copy(wd.ctrl, ctrl_wp)
+        if capture and k == 0:
+            mjwarp.step(wm, wd)  # warm-up compiles the kernels outside the capture
+            reset = mjwarp.put_data(model, data, nworld=nworld)
+            for name in ("qpos", "qvel", "act", "time"):
+                wp.copy(getattr(wd, name), getattr(reset, name))
+            with wp.ScopedCapture() as cap:
+                mjwarp.step(wm, wd)
+            graph = cap.graph
+            # The capture only recorded the launches: replay the first step for real.
+            for name in ("qpos", "qvel", "act", "time"):
+                wp.copy(getattr(wd, name), getattr(reset, name))
+        if graph is not None:
+            wp.capture_launch(graph)
+        else:
+            mjwarp.step(wm, wd)
+        out["qfrc"].append(wd.qfrc_actuator.numpy())
+        out["force"].append(wd.actuator_force.numpy())
+        out["lm"].append(wd.act.numpy()[:, adr])
+        out["qpos"].append(wd.qpos.numpy())
+    return {k: np.array(v) for k, v in out.items()}
+
+
+@pytest.mark.parametrize("integrator", ["Euler", "implicitfast"])
+@pytest.mark.parametrize("wrap", [False, True])
+def test_cpu_vs_warp_parity(integrator: str, wrap: bool) -> None:
+    _require_gpu()
+    ctrl = _controls(1, 3)
+    cpu = _run_cpu(integrator, ctrl[:, 0], wrap)
+    gpu = _run_warp(integrator, ctrl, wrap)
+    dq = np.abs(gpu["qfrc"][:, 0] - cpu["qfrc"])
+    dlm = np.abs(gpu["lm"][:, 0] - cpu["lm"])
+    dq0 = np.abs(gpu["qfrc"][0, 0] - cpu["qfrc"][0])
+    scale = np.max(np.abs(cpu["qfrc"]))
+    print(
+        f"\n[{integrator} wrap={wrap}] {NSTEP} steps: max|dtorque| {dq.max():.3e} N m "
+        f"(step 1: {dq0.max():.3e}; max torque {scale:.1f}), max|dlm| {dlm.max():.3e}, "
+        f"max|dqpos| {np.abs(gpu['qpos'][:, 0] - cpu['qpos']).max():.3e} rad"
+    )
+    assert np.all(np.isfinite(gpu["qfrc"]))
+    assert dq.max() < 1e-3 * scale
+    assert dlm.max() < 1e-3
+
+
+def test_batched_worlds_match_cpu() -> None:
+    """1024 worlds, per-world excitation; spot-check worlds against CPU float64 runs."""
+    _require_gpu()
+    nworld = 1024
+    ctrl = _controls(nworld, 3, seed=1)
+    gpu = _run_warp("Euler", ctrl, wrap=False)
+    assert np.all(np.isfinite(gpu["qfrc"])) and np.all(np.isfinite(gpu["lm"]))
+    assert np.std(gpu["qpos"][-1, :, 0]) > 1e-3
+    for w in (0, 511, 1023):
+        cpu = _run_cpu("Euler", ctrl[:, w], wrap=False)
+        dq = np.abs(gpu["qfrc"][:, w] - cpu["qfrc"]).max()
+        print(f"\nworld {w}: max|dtorque| {dq:.3e} N m")
+        assert dq < 1e-3 * np.max(np.abs(cpu["qfrc"]))
+
+
+def test_graph_capture_replays_callbacks() -> None:
+    _require_gpu()
+    ctrl = _controls(64, 3, seed=2)
+    eager = _run_warp("Euler", ctrl, wrap=False)
+    graph = _run_warp("Euler", ctrl, wrap=False, capture=True)
+    diff = np.abs(eager["qfrc"] - graph["qfrc"]).max()
+    print(f"\ngraph vs eager max|dtorque| {diff:.3e}")
+    assert np.all(np.abs(graph["lm"][-1] - graph["lm"][0]) > 0)
+    assert diff < 1e-4 * np.max(np.abs(eager["qfrc"]))
+
+
+def test_warp_equilibrium_matches_cpu() -> None:
+    _require_gpu()
+    params = rajagopal_params(PAIR)
+    model, data = make_model(params)
+    handle = em.install_cpu_callbacks()
+    try:
+        reset_equilibrium(model, data, 0.3, qpos=0.1)
+    finally:
+        handle.restore()
+    ids = em.elastic_actuator_ids(model)
+    adr = model.actuator_actadr[ids]
+    expected = data.act[adr].copy()
+    data.act[adr] = 1.0
+    wm, wd, _ = _warp_model(model, data, 4)
+    mjwarp.forward(wm, wd)
+    emw.initialize_fiber_lengths(wm, wd, ids)
+    got = wd.act.numpy()[:, adr]
+    print(f"\nequilibrium fiber length max|d| {np.abs(got - expected).max():.3e}")
+    np.testing.assert_allclose(got, np.broadcast_to(expected, got.shape), atol=1e-5)
+
+
+def test_warp_needs_retag_to_integrate_user_activation() -> None:
+    """mujoco-warp 4.1 leaves user activation states unchanged; the INTEGRATOR re-tag fixes it."""
+    _require_gpu()
+    params = rajagopal_params(PAIR)
+    model, data = make_model(params)
+    handle = em.install_cpu_callbacks()
+    try:
+        reset_equilibrium(model, data, 0.05)
+    finally:
+        handle.restore()
+    data.ctrl[:] = 1.0
+    ids = em.elastic_actuator_ids(model)
+    act_idx = model.actuator_actadr[ids] + 1
+    raw_m = mjwarp.put_model(model)
+    raw_d = mjwarp.put_data(model, data, nworld=1)
+    raw_m.callback.act_dyn = emw.make_callbacks(mjwarp.put_model(model), ids).act_dyn
+    mjwarp.step(raw_m, raw_d)
+    assert np.array_equal(
+        raw_d.act.numpy()[0, act_idx], data.act[act_idx].astype(np.float32)
+    )
+    wm, wd, _ = _warp_model(model, data, 1)
+    mjwarp.step(wm, wd)
+    assert np.all(wd.act.numpy()[0, act_idx] > data.act[act_idx])
