@@ -119,6 +119,40 @@ class RewardCfg:
 
 
 @dataclass(frozen=True)
+class EffortCfg:
+    """Muscle-effort and co-contraction penalties, added to the proposed reward.
+
+    Like :class:`RewardCfg`'s weights they are per ``RewardCfg.ref_dt`` of motion: a
+    step costs ``(ctrl_dt / ref_dt) * (activation * mean_m a_m^2 + wasted_torque * W)``
+    with ``W`` the wasted muscle torque per body mass (N·m/kg,
+    :mod:`myosuite.terms.cocontraction`). Zero weights leave the reward unchanged.
+
+    Attributes:
+        activation: Weight of the mean squared muscle activation.
+        wasted_torque: Weight of the wasted (co-contracted) torque.
+        joints: Independent joints whose DOFs the wasted torque scores (``()``: the
+            hips, knees and ankles, ``cocontraction.FULLBODY_LEG_JOINTS``).
+        body_mass: Normaliser in kg (``None``: the model's total mass).
+    """
+
+    activation: float = 0.0
+    wasted_torque: float = 0.0
+    joints: tuple[str, ...] = ()
+    body_mass: float | None = None
+
+    def __post_init__(self) -> None:
+        for name in ("activation", "wasted_torque"):
+            w = getattr(self, name)
+            if not (w >= 0 and w < float("inf")):
+                raise ValueError(f"effort.{name} must be finite and nonnegative")
+
+    def step_weights(self, ctrl_dt: float, ref_dt: float) -> dict[str, float]:
+        """Per-step penalty weight of each nonzero term at *ctrl_dt*."""
+        weights = {"activation": self.activation, "wasted_torque": self.wasted_torque}
+        return {n: w * ctrl_dt / ref_dt for n, w in weights.items() if w > 0}
+
+
+@dataclass(frozen=True)
 class FailureCfg:
     """The failure rule (a terminal state): any deviation above its threshold.
 
@@ -171,6 +205,7 @@ class MimicTaskCfg:
         motion: Reference clips.
         obs: Observation groups.
         reward: Dense reward.
+        effort: Muscle-effort and co-contraction penalties (part of the proposed reward).
         failure: Failure rule.
         reset: Episode starts.
         episode_length_s: Time limit (a truncation); ``None``: clips run to their end.
@@ -188,6 +223,7 @@ class MimicTaskCfg:
     motion: MotionCfg = field(default_factory=MotionCfg)
     obs: ObsCfg = field(default_factory=ObsCfg)
     reward: RewardCfg = field(default_factory=RewardCfg)
+    effort: EffortCfg = field(default_factory=EffortCfg)
     failure: FailureCfg = field(default_factory=FailureCfg)
     reset: ResetCfg = field(default_factory=ResetCfg)
     episode_length_s: float | None = 300.0
@@ -199,6 +235,8 @@ class MimicTaskCfg:
         data = dataclasses.asdict(self)
         for name in ("workers", "cache_dir"):
             data["motion"].pop(name)
+        if self.effort == EffortCfg():  # keeps the fingerprints of earlier configs
+            data.pop("effort")
         blob = json.dumps(data, sort_keys=True, default=str)
         return hashlib.sha256(blob.encode()).hexdigest()[:16]
 
@@ -209,7 +247,19 @@ SUPERMIMIC = MimicTaskCfg(
 """SuperMimic's MDP (the default): no muscle length/velocity/force observations,
 return-based resets with the bin fix and 30 % of the resets before recent failures."""
 
-PRESETS: dict[str, MimicTaskCfg] = {"supermimic": SUPERMIMIC}
+FULLBODY_V2 = dataclasses.replace(
+    SUPERMIMIC, effort=EffortCfg(activation=0.1, wasted_torque=0.005)
+)
+"""SuperMimic's MDP with the muscle-effort and co-contraction penalties, one setting for
+every ``myofullbody_v2`` arm so that co-contraction does not confound joint loads or
+metabolic cost between them. The weights are not tuned: at ``ctrl_dt = 0.01`` a typical
+mean squared activation of 0.05 and 1 N·m/kg of wasted torque cost about 4 % and 4 % of
+the largest tracking reward per step."""
+
+PRESETS: dict[str, MimicTaskCfg] = {
+    "supermimic": SUPERMIMIC,
+    "fullbody_v2": FULLBODY_V2,
+}
 DEFAULT_PRESET = "supermimic"
 
 

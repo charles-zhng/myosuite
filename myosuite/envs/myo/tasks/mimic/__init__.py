@@ -12,6 +12,9 @@ This suite owns canonical Mimic IDs and their legacy aliases:
 - ``myoMuscleMimicFullbody-v0`` (legacy alias)
 - ``myoFullBodyWaypoint-v0`` (random ordered waypoints on flat ground)
 - ``myoMimic-v0`` (multi-clip motion tracking, :mod:`.tracking`)
+- ``myoMimicFullbodyV2-v0`` (the same task on ``myofullbody_v2``; ``task_kwargs``
+  ``{"body": FullbodyV2SpecConfig(...)}`` picks the variant, ``model=
+  "myofullbody_v2_native"`` the unmodified body)
 """
 
 from __future__ import annotations
@@ -19,7 +22,7 @@ from __future__ import annotations
 import math
 
 import myosuite.core.registry as _registry
-from myosuite.envs.myo.tasks.mimic.tracking import MIMIC_ENV_ID
+from myosuite.envs.myo.tasks.mimic.tracking import MIMIC_ENV_ID, MIMIC_V2_ENV_ID
 from myosuite.envs.waypoint import WaypointTaskCfg
 from myosuite.terms.waypoint import WaypointRouteCfg
 
@@ -99,4 +102,15 @@ _registry.register_env(
     mjlab_task_kwargs=True,
     models=("myofullbody",),
     kwargs={"frame_skip": 10, "preset": "supermimic", "model": "myofullbody"},
+)
+
+# 10 ms control (decimation 5 of v2's 2 ms ``discrete`` step); effort and co-contraction
+# penalties identical for every body variant (preset ``fullbody_v2``).
+_registry.register_env(
+    env_id=MIMIC_V2_ENV_ID,
+    entry_point="myosuite.envs.myo.tasks.mimic.tracking.env:MimicEnv",
+    max_episode_steps=150_000,
+    mjlab_task_kwargs=True,
+    models=("myofullbody_v2", "myofullbody_v2_native"),
+    kwargs={"frame_skip": 5, "preset": "fullbody_v2", "model": "myofullbody_v2"},
 )

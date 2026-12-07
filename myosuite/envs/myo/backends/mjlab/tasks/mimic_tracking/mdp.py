@@ -59,6 +59,12 @@ def track_reward(
     return mt.reward(torch, s, f, r, name, kernel)
 
 
+def muscle_effort(env: ManagerBasedRlEnv, command_name: str) -> torch.Tensor:
+    """Mean squared muscle activation of the post-step state (the effort penalty)."""
+    act = _cmd(env, command_name).transition()[0].act
+    return (act * act).mean(-1)
+
+
 def custom_reward(
     env: ManagerBasedRlEnv,
     command_name: str,

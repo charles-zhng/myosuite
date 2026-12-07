@@ -21,7 +21,14 @@ from myosuite.physics.elastic_muscle import elastic_actuator_mask
 from myosuite.terms import mimic_track as mt
 
 from .config import DEFAULT_PRESET, MimicTaskCfg, resolve_task
-from .models import DEFAULT_MODEL, TOUCH_SENSOR, ModelInfo, compiled_scene, model_cfg
+from .models import (
+    DEFAULT_MODEL,
+    TOUCH_SENSOR,
+    ModelInfo,
+    compiled_scene,
+    model_cfg,
+    resolve_model,
+)
 from .motion import MotionLib, load_motion_lib
 from .sampling import ResetSampler
 
@@ -50,6 +57,8 @@ class MimicEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
         preset: Task preset (:data:`~.config.PRESETS`).
         overrides: Dotted-key overrides of the preset (``{"motion.clips": ...}``).
         model: Body model (:data:`~.models.MODELS`, ``EnvConfig.model``).
+        body: ``FullbodyV2SpecConfig`` of a ``myofullbody_v2`` body
+            (:func:`~.models.resolve_model`; ``None``: the model's own).
         render_mode: Standard render mode.
         seed: Seed of ``np_random``.
 
@@ -67,12 +76,13 @@ class MimicEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
         preset: str = DEFAULT_PRESET,
         overrides: Mapping[str, Any] | None = None,
         model: str = DEFAULT_MODEL,
+        body: Any = None,
         render_mode: str | None = None,
         seed: int | None = None,
     ) -> None:
         self.task = resolve_task(preset, overrides)
-        self.model_name = model
-        self._model_cfg = model_cfg(model)
+        self.model_name = resolve_model(model, body)
+        self._model_cfg = model_cfg(self.model_name)
         super().__init__(frame_skip=int(frame_skip), render_mode=render_mode)
         EzPickle.__init__(
             self,
@@ -80,11 +90,14 @@ class MimicEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
             preset=preset,
             overrides=overrides,
             model=model,
+            body=body,
             render_mode=render_mode,
             seed=seed,
         )
         self.seed(seed)
-        self.model = copy.deepcopy(compiled_scene(model, self.task.self_collisions))
+        self.model = copy.deepcopy(
+            compiled_scene(self.model_name, self.task.self_collisions)
+        )
         self.data = mujoco.MjData(self.model)
         self._ctrl_dt = float(self.model.opt.timestep) * self.frame_skip
         self.metadata = {
@@ -106,6 +119,22 @@ class MimicEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
         self._step_weights = self.task.reward.step_weights(self._ctrl_dt)
         self.max_step_reward = sum(w for w in self._step_weights.values() if w > 0)
         self._kernels = {t.name: t.kernel for t in self.task.reward.terms}
+        self._effort_weights = self.task.effort.step_weights(
+            self._ctrl_dt, self.task.reward.ref_dt
+        )
+        self._moment_index = None
+        if "wasted_torque" in self._effort_weights:
+            from myosuite.terms.cocontraction import (  # noqa: PLC0415
+                FULLBODY_LEG_JOINTS,
+                MomentArmIndex,
+            )
+
+            effort = self.task.effort
+            self._moment_index = MomentArmIndex.from_model(
+                self.model,
+                effort.joints or FULLBODY_LEG_JOINTS,
+                body_mass=effort.body_mass,
+            )
         self._goal_stride = max(1, round(self.task.obs.goal_spacing_s / self._ctrl_dt))
         self.obs_dims = observation_dims(self.task, self.info, len(self._tracked))
         self.obs_groups = {"policy": tuple(self.task.obs.policy), "goal": ("goal",)}
@@ -213,14 +242,35 @@ class MimicEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
         custom = None if fn is None else float(fn(s, ref, self._ctrl_dt))
         return rewards, devs, custom
 
+    def effort_terms(self) -> dict[str, float]:
+        """The current state's effort metrics that the task penalises (``task.effort``):
+        ``activation`` (mean squared activation) and ``wasted_torque`` (N·m/kg)."""
+        out = {}
+        if "activation" in self._effort_weights:
+            act = self.data.act[self.info.act_adr]
+            out["activation"] = float(np.mean(act * act))
+        if self._moment_index is not None:
+            from myosuite.terms.cocontraction import (  # noqa: PLC0415
+                wasted_torque_reward,
+            )
+
+            acc = CpuEnvAccessor(self.model, self.data, self._ctrl_dt)
+            terms = wasted_torque_reward(acc, {}, moment_index=self._moment_index)
+            out["wasted_torque"] = float(terms["wasted_torque"])
+        return out
+
     def get_reward_dict(self, obs_dict: dict[str, np.ndarray]) -> dict[str, Any]:
         """Reward of the last transition (state vs frame f + 1) and the failure rule.
 
-        ``task_reward`` is the proposed reward, also when ``reward_fn`` replaces it.
+        ``task_reward`` is the proposed reward (tracking minus the effort penalties),
+        also when ``reward_fn`` replaces it.
         """
         del obs_dict
         rewards, devs, custom = self.transition_terms()
-        task_reward = sum(self._step_weights[n] * r for n, r in rewards.items())
+        effort = self.effort_terms()
+        task_reward = sum(self._step_weights[n] * r for n, r in rewards.items()) - sum(
+            self._effort_weights[n] * v for n, v in effort.items()
+        )
         failed = any(devs[n] > thr for n, thr in self.task.failure.thresholds().items())
         return {
             "dense": task_reward if custom is None else custom,
@@ -229,6 +279,7 @@ class MimicEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
             "done": failed,
             "failed": failed,
             **{f"r_{n}": r for n, r in rewards.items()},
+            **{f"effort_{n}": v for n, v in effort.items()},
             **{f"dev_{n}": v for n, v in devs.items()},
         }
 

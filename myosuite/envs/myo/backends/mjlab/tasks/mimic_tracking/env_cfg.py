@@ -2,13 +2,16 @@
 #
 # This source code is licensed under the Apache 2 license found in the
 # LICENSE file in the root directory of this source tree.
-"""mjlab twin of ``myoMimic-v0`` (``myosuite.envs.myo.tasks.mimic.tracking.env.MimicEnv``).
+"""mjlab twin of the motion-tracking tasks (``myoMimic-v0``, ``myoMimicFullbodyV2-v0``;
+``myosuite.envs.myo.tasks.mimic.tracking.env.MimicEnv``).
 
-Preset, overrides, model, control step and muscle-command features are read from the
-CPU registration (``EnvConfig.task_kwargs``), so both halves are one MDP: the body on a
-plane with the foot contact sensors, the CPU physics options, excitations clipped to
-[0, 1], the ``policy`` and ``goal`` observation groups, MimicReward, the failure rule
-and the clip end as a time-out.
+Preset, overrides, model (and its ``body`` config), control step and muscle-command
+features are read from the CPU registration (``EnvConfig.task_kwargs``), so both halves
+are one MDP: the body on a plane with the foot contact sensors, the CPU physics options,
+excitations clipped to [0, 1], the ``policy`` and ``goal`` observation groups,
+MimicReward with the effort penalties, the failure rule and the clip end as a time-out.
+A body with its own MuJoCo Warp buffer sizes (``myofullbody_v2``) uses them, and elastic
+muscles get their Warp callbacks and equilibrium reset.
 """
 
 from __future__ import annotations
@@ -42,7 +45,10 @@ from myosuite.envs.myo.tasks.mimic.tracking.models import (
     compiled_body,
     compiled_scene,
     model_cfg,
+    resolve_model,
 )
+from myosuite.physics.elastic_muscle import has_elastic_muscles
+from myosuite.terms.cocontraction import FULLBODY_LEG_JOINTS, WastedTorqueCfg
 
 from . import mdp
 from .commands import MotionCommandCfg
@@ -92,6 +98,26 @@ def _entity_cfg(
     )
 
 
+def _effort_rewards(task: MimicTaskCfg) -> dict[str, RewardTermCfg]:
+    """The effort penalties of ``task.effort`` (mjlab multiplies the weights by dt)."""
+    effort, ref_dt = task.effort, task.reward.ref_dt
+    rewards = {}
+    if effort.activation > 0:
+        rewards["effort_activation"] = RewardTermCfg(
+            func=mdp.muscle_effort, weight=-effort.activation / ref_dt, params=dict(CMD)
+        )
+    if effort.wasted_torque > 0:
+        cost = WastedTorqueCfg(
+            joints=effort.joints or FULLBODY_LEG_JOINTS, body_mass=effort.body_mass
+        )
+        rewards["effort_wasted_torque"] = RewardTermCfg(
+            func=base_mdp.wasted_torque,
+            weight=-effort.wasted_torque / ref_dt,
+            params={"entity_name": ENTITY, "cfg": cost},
+        )
+    return rewards
+
+
 def make_mimic_env_cfg(env_id: str, play: bool = False) -> ManagerBasedRlEnvCfg:
     """mjlab twin of the CPU registration of *env_id*.
 
@@ -105,7 +131,7 @@ def make_mimic_env_cfg(env_id: str, play: bool = False) -> ManagerBasedRlEnvCfg:
     cpu = ref.cpu_task_spec(env_id)
     kw = cpu.kwargs
     task = resolve_task(kw.get("preset", "supermimic"), kw.get("overrides"))
-    model = model_cfg(kw.get("model", DEFAULT_MODEL))
+    model = model_cfg(resolve_model(kw.get("model", DEFAULT_MODEL), kw.get("body")))
     if play:
         task = dataclasses.replace(
             task,
@@ -140,7 +166,13 @@ def make_mimic_env_cfg(env_id: str, play: bool = False) -> ManagerBasedRlEnvCfg:
             )
             for t in rc.terms
         }
+        rewards.update(_effort_rewards(task))
     else:  # a method's reward per step; the proposed one is still computed (task_reward)
+        if task.effort.step_weights(1.0, 1.0):
+            raise NotImplementedError(
+                "effort penalties with a reward_fn: the twin's task_reward would "
+                "leave them out; add them to the reward_fn instead"
+            )
         step_dt = timestep * cpu.frame_skip
         rewards = {
             "custom": RewardTermCfg(
@@ -168,6 +200,17 @@ def make_mimic_env_cfg(env_id: str, play: bool = False) -> ManagerBasedRlEnvCfg:
     }
     if task.episode_length_s is None:
         terminations.pop("time_out")
+    events = (
+        {"elastic_muscles": base_mdp.elastic_muscle_event_cfg()}
+        if has_elastic_muscles(cpu_model)
+        else {}
+    )
+    buffers = {
+        "njmax": model.njmax if model.njmax > 0 else _NJMAX,
+        "nconmax": model.nconmax if model.nconmax > 0 else _NCONMAX,
+    }
+    if model.contact_sensor_maxmatch is not None:
+        buffers["contact_sensor_maxmatch"] = model.contact_sensor_maxmatch
     # excitations clipped to [0, 1], as MimicEnv.step
     action = ref.action_cfg(cpu, ENTITY, action_range=(0.0, 1.0), muscle_sigmoid=False)
     return ManagerBasedRlEnvCfg(
@@ -192,7 +235,7 @@ def make_mimic_env_cfg(env_id: str, play: bool = False) -> ManagerBasedRlEnvCfg:
         commands={
             "motion": MotionCommandCfg(task=task, model=model.name, entity_name=ENTITY)
         },
-        events={},
+        events=events,
         rewards=rewards,
         terminations=terminations,
         viewer=ViewerConfig(
@@ -205,8 +248,7 @@ def make_mimic_env_cfg(env_id: str, play: bool = False) -> ManagerBasedRlEnvCfg:
             azimuth=120.0,
         ),
         sim=SimulationCfg(
-            nconmax=_NCONMAX,
-            njmax=_NJMAX,
+            **buffers,
             mujoco=ref.mujoco_cfg_from_model(cpu_model, timestep=timestep),
         ),
         decimation=cpu.frame_skip,

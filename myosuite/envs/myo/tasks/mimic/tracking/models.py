@@ -7,8 +7,10 @@
 A model adapter (:class:`MimicModelCfg`) names the bodies the task needs (17 tracked
 bodies, pelvis first, and the 4 foot bodies of the touch observation) and builds the
 body spec. The scene adds a ground plane and the foot contact sensors, as the mjlab
-twin's terrain and contact sensor do. ``myofullbody`` (myo_sim, fingers disabled) is
-the only model so far; register others in :data:`MODELS`.
+twin's terrain and contact sensor do. ``myofullbody`` (myo_sim, fingers disabled) and
+the ``myofullbody_v2`` family (:mod:`myosuite.core.fullbody_v2`, one model per
+``FullbodyV2SpecConfig``, :func:`fullbody_v2_model`) are registered; register others
+in :data:`MODELS`.
 
 :class:`ModelInfo` is ported from muscle-supermimic (commit 8a6244b,
 ``src/muscle_supermimic/assets/robots/model_info.py``).
@@ -16,13 +18,18 @@ the only model so far; register others in :data:`MODELS`.
 
 from __future__ import annotations
 
+import dataclasses
 import functools
+import hashlib
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 import mujoco
 import numpy as np
 
+from myosuite.physics.elastic_muscle import compile_spec
 from myosuite.physics.joint_coupling import JointCouplings
 
 GROUND_BODY = "terrain"
@@ -43,6 +50,14 @@ class MimicModelCfg:
         tracked_bodies: The 17 tracked bodies, the one welded to the root first.
         foot_bodies: Heel and toe bodies of the touch observation.
         muscle_tendon_expr: Regexes of the muscle tendons (mjlab's actuator targets).
+        clip_model: Model name the clips are fitted under (``""``: *name*). Bodies
+            of one family share it; the kinematic fingerprint tells them apart.
+        smplh_map: Key of the body's SMPL+H retargeting map (``""``: the clip model).
+        njmax: Constraint rows per MuJoCo Warp world (``-1``: the task default).
+        nconmax: Contacts per MuJoCo Warp world (``-1``: the task default).
+        contact_sensor_maxmatch: MuJoCo Warp contact-sensor match buffer
+            (``None``: mjlab's default); the plantar sensors need 32.
+        body_cfg: The builder config of the body, if it has one.
     """
 
     name: str
@@ -50,6 +65,22 @@ class MimicModelCfg:
     tracked_bodies: tuple[str, ...]
     foot_bodies: tuple[str, ...]
     muscle_tendon_expr: tuple[str, ...]
+    clip_model: str = ""
+    smplh_map: str = ""
+    njmax: int = -1
+    nconmax: int = -1
+    contact_sensor_maxmatch: int | None = None
+    body_cfg: Any = None
+
+    @property
+    def clip_family(self) -> str:
+        """Model name recorded in (and required of) the clips' refit metadata."""
+        return self.clip_model or self.name
+
+    @property
+    def retarget_map(self) -> str:
+        """Key of the body's map in ``retarget_smplh.SMPLH_MAPS``."""
+        return self.smplh_map or self.clip_family
 
 
 ROOT_BODY = "Full Body"
@@ -91,11 +122,7 @@ def _myofullbody_spec(self_collisions: bool = True) -> mujoco.MjSpec:
     return spec
 
 
-MODELS: dict[str, MimicModelCfg] = {
-    "myofullbody": MimicModelCfg(
-        name="myofullbody",
-        build_spec=_myofullbody_spec,
-        tracked_bodies=(
+_TRACKED_BODIES = (
             "pelvis",
             "lumbar1",
             "head",
@@ -113,12 +140,141 @@ MODELS: dict[str, MimicModelCfg] = {
             "tibia_r",
             "talus_r",
             "toes_r",
-        ),  # fmt: skip
-        foot_bodies=("calcn_r", "toes_r", "calcn_l", "toes_l"),
-        muscle_tendon_expr=(r".*_tendon(_l|_left)?",),
+)  # fmt: skip
+_FOOT_BODIES = ("calcn_r", "toes_r", "calcn_l", "toes_l")
+_MUSCLE_TENDONS = (r".*_tendon(_l|_left)?",)
+
+MODELS: dict[str, MimicModelCfg] = {
+    "myofullbody": MimicModelCfg(
+        name="myofullbody",
+        build_spec=_myofullbody_spec,
+        tracked_bodies=_TRACKED_BODIES,
+        foot_bodies=_FOOT_BODIES,
+        muscle_tendon_expr=_MUSCLE_TENDONS,
     ),
 }
 DEFAULT_MODEL = "myofullbody"
+
+V2_MODEL = "myofullbody_v2"
+"""The ``myofullbody_v2`` family: its default config's model and its clips' model name."""
+V2_NATIVE_MODEL = "myofullbody_v2_native"
+"""The v2 family with every pass off (:func:`native_v2_config`): the matched baseline."""
+_V2_SENSOR_PREFIXES = ("jrf_", "plantar_")
+
+
+def native_v2_config(**changes: Any) -> Any:
+    """The ``FullbodyV2SpecConfig`` of the unmodified body: no fix or upgrade pass.
+
+    Only the fingers are removed and the solver options set (``discrete``, 2 ms, the
+    v2 buffers), so the native arm differs from ``v2 core`` in the passes alone.
+
+    Args:
+        **changes: Other fields to set (e.g. ``strength_factors``).
+    """
+    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
+
+    off = dict(
+        fix_phantom_inertia=False, fix_symmetry=False, fix_couplings=False,
+        enable_v4_wraps=False, enable_ligaments=False, segment_passive_params=False,
+        enable_elliptic_contacts=False,
+    )  # fmt: skip
+    return FullbodyV2SpecConfig(**{**off, **changes})
+
+
+def _fullbody_v2_spec(body: Any, self_collisions: bool = True) -> mujoco.MjSpec:
+    from myosuite.core.fullbody_v2 import build_fullbody_v2_spec  # noqa: PLC0415
+
+    spec = build_fullbody_v2_spec(body)
+    for key in list(spec.keys):
+        spec.delete(key)
+    for geom in list(spec.worldbody.geoms):
+        spec.delete(geom)
+    for light in list(spec.worldbody.lights):
+        spec.delete(light)
+    root = spec.body(ROOT_BODY)
+    root.pos, root.quat = INIT_POS, INIT_ROT
+    for sensor in list(spec.sensors):
+        if not sensor.name.startswith(_V2_SENSOR_PREFIXES):
+            spec.delete(sensor)
+    if not self_collisions:
+        for pair in list(spec.pairs):
+            spec.delete(pair)
+    return spec
+
+
+def _config_hash(body: Any) -> str:
+    blob = json.dumps(dataclasses.asdict(body), sort_keys=True, default=str)
+    return hashlib.sha256(blob.encode()).hexdigest()[:12]
+
+
+def fullbody_v2_model(body: Any = None) -> str:
+    """Register the ``myofullbody_v2`` body of config *body* in :data:`MODELS`.
+
+    The default config is :data:`V2_MODEL` (``v2 core``), :func:`native_v2_config`
+    is :data:`V2_NATIVE_MODEL`, any other config ``myofullbody_v2@<hash>``. All
+    record :data:`V2_MODEL` in their clips; the kinematic fingerprint decides which
+    clips fit (elastic muscles, sensors or strength factors keep the ``v2 core`` clips).
+
+    Args:
+        body: A :class:`~myosuite.core.fullbody_v2.FullbodyV2SpecConfig`
+            (``None``: the defaults).
+
+    Returns:
+        The model name.
+
+    Raises:
+        TypeError: If *body* is not a ``FullbodyV2SpecConfig``.
+    """
+    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
+
+    body = FullbodyV2SpecConfig() if body is None else body
+    if not isinstance(body, FullbodyV2SpecConfig):
+        raise TypeError(
+            f"body must be a FullbodyV2SpecConfig, not {type(body).__name__}"
+        )
+    if body == FullbodyV2SpecConfig():
+        name = V2_MODEL
+    elif body == native_v2_config():
+        name = V2_NATIVE_MODEL
+    else:
+        name = f"{V2_MODEL}@{_config_hash(body)}"
+    if name not in MODELS:
+        plantar = body.enable_jrf_sensors and "plantar" in body.jrf_sensor_groups
+        MODELS[name] = MimicModelCfg(
+            name=name,
+            build_spec=functools.partial(_fullbody_v2_spec, body),
+            tracked_bodies=_TRACKED_BODIES,
+            foot_bodies=_FOOT_BODIES,
+            muscle_tendon_expr=_MUSCLE_TENDONS,
+            clip_model=V2_MODEL,
+            smplh_map=DEFAULT_MODEL,
+            njmax=body.njmax,
+            nconmax=body.nconmax,
+            contact_sensor_maxmatch=32 if plantar else None,
+            body_cfg=body,
+        )
+    return name
+
+
+def resolve_model(model: str = DEFAULT_MODEL, body: Any = None) -> str:
+    """The :data:`MODELS` name of a task's ``model`` and optional body config.
+
+    Args:
+        model: Model name.
+        body: A ``FullbodyV2SpecConfig`` (only with ``model=V2_MODEL``).
+
+    Raises:
+        ValueError: For a body config with a model outside the v2 family.
+    """
+    if body is None:
+        if model == V2_MODEL:
+            return fullbody_v2_model()
+        if model == V2_NATIVE_MODEL:
+            return fullbody_v2_model(native_v2_config())
+        return model
+    if model != V2_MODEL:
+        raise ValueError(f"a body config needs model={V2_MODEL!r}, not {model!r}")
+    return fullbody_v2_model(body)
 
 
 def model_cfg(name: str) -> MimicModelCfg:
@@ -127,6 +283,8 @@ def model_cfg(name: str) -> MimicModelCfg:
     Raises:
         KeyError: For a model the task does not support.
     """
+    if name in (V2_MODEL, V2_NATIVE_MODEL):
+        resolve_model(name)
     if name not in MODELS:
         raise KeyError(f"myoMimic has no model {name!r}; choose from {sorted(MODELS)}")
     return MODELS[name]
@@ -163,7 +321,7 @@ def model_version(name: str) -> str:
     return str(myo_sim.__version__)
 
 
-@functools.lru_cache(maxsize=4)
+@functools.lru_cache(maxsize=8)
 def kinematic_fingerprint(name: str) -> str:
     """Kinematic fingerprint of model *name*'s body: what its clips are valid for.
 
@@ -180,20 +338,20 @@ def kinematic_fingerprint(name: str) -> str:
         landmark_bodies,
     )
 
-    smap = SMPLH_MAPS[model_cfg(name).name]
+    smap = SMPLH_MAPS[model_cfg(name).retarget_map]
     return fingerprint(compiled_body(name), landmark_bodies(smap), smap.feet)
 
 
-@functools.lru_cache(maxsize=4)
+@functools.lru_cache(maxsize=8)
 def compiled_scene(name: str, self_collisions: bool = True) -> mujoco.MjModel:
     """Compiled :func:`scene_spec` (cached; copy before editing)."""
-    return scene_spec(model_cfg(name), self_collisions).compile()
+    return compile_spec(scene_spec(model_cfg(name), self_collisions))
 
 
-@functools.lru_cache(maxsize=4)
+@functools.lru_cache(maxsize=8)
 def compiled_body(name: str) -> mujoco.MjModel:
     """The body compiled on its own (no scene), for bookkeeping."""
-    return model_cfg(name).build_spec(True).compile()
+    return compile_spec(model_cfg(name).build_spec(True))
 
 
 class ModelInfo:

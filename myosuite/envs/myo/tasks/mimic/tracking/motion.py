@@ -600,7 +600,7 @@ def write_synthetic_clip(
     kinematic fingerprint)."""
     from myosuite.biomechanics.retarget import REFIT_META_KEY  # noqa: PLC0415
 
-    from .models import kinematic_fingerprint, model_version  # noqa: PLC0415
+    from .models import kinematic_fingerprint, model_cfg, model_version  # noqa: PLC0415
 
     fps = 100.0
     t = np.arange(int(seconds * fps) + 1) / fps
@@ -613,7 +613,7 @@ def write_synthetic_clip(
         wave = amp * 0.5 * (hi - lo) * np.sin(2 * np.pi * t + rng.uniform(0, 2 * np.pi))
         qpos[:, adr] = np.clip(m.qpos0[adr] + wave, lo, hi)
     names = np.array([m.joint(j).name for j in range(m.njnt)])
-    meta = {"source": "synthetic", "model": model_name,
+    meta = {"source": "synthetic", "model": model_cfg(model_name).clip_family,
             "model_version": model_version(model_name),
             "model_fingerprint": kinematic_fingerprint(model_name)}  # fmt: skip
     np.savez(
@@ -694,8 +694,9 @@ def _checked_motion_key(
 
     files = tuple(stamp[0] for stamp in stamps)
     version, fingerprint = model_version(model), kinematic_fingerprint(model)
+    family = model_cfg(model).clip_family
     for f in files:
-        check_refit_meta(f, model, version, fingerprint)
+        check_refit_meta(f, family, version, fingerprint)
     scene = compiled_scene(model, self_collisions)
     return _motion_key(files, scene, model_cfg(model).tracked_bodies, dt, bin_s)
 
