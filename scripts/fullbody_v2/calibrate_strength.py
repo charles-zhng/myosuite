@@ -16,7 +16,7 @@ and reports recovered against true multipliers. ``--benchmark`` times the evalua
 Example::
 
     python scripts/fullbody_v2/calibrate_strength.py --target opensim --device cuda \
-        --out /n/SCRATCH/.../calibration/opensim_fmg.json
+        --out $SCRATCH/myofullbody_v2/calibration/opensim_fmg.json
 """
 
 from __future__ import annotations

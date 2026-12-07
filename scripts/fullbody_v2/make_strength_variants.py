@@ -24,7 +24,7 @@ Design (see the variants file's ``design`` block):
 Example::
 
     python scripts/fullbody_v2/make_strength_variants.py --device cuda \
-        --out-dir /n/SCRATCH/.../calibration/g6_variants
+        --out-dir $SCRATCH/myofullbody_v2/calibration/g6_variants
 """
 
 from __future__ import annotations

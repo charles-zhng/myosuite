@@ -13,7 +13,7 @@ touch the shipped variants file. Needs CUDA.
 Example::
 
     python scripts/fullbody_v2/bench_calibration_evaluators.py \
-        --out-dir /n/SCRATCH/.../myofullbody_v2/g8_cmaes_elastic_warp
+        --out-dir $SCRATCH/myofullbody_v2/g8_cmaes_elastic_warp
 """
 
 from __future__ import annotations

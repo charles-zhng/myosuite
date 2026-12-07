@@ -40,11 +40,9 @@ import numpy as np
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
 from myosuite.core.fullbody_v2 import anatomy_spine as asp
 from myosuite.core.fullbody_v2.data.spine_params import AXES, LEVELS, load_spine_params
+from myosuite.core.fullbody_v2.reference_data import biomech_refs_path
 
-BRUNO = Path(
-    "$MYOSUITE_BIOMECH_REFS/opensim_models/"
-    "derived/bruno2015_thoracolumbar/moment_arms.csv"
-)
+BRUNO = Path("opensim_models/derived/bruno2015_thoracolumbar/moment_arms.csv")
 SPINE = FullbodyV2SpecConfig(enable_flexible_spine=True)
 THORACIC = dataclasses.replace(SPINE, spine_thoracic=True)
 CONFIGS = {
@@ -83,7 +81,7 @@ def moment_arms(m: mujoco.MjModel, h: float = 1e-5) -> dict[str, np.ndarray]:
 def bruno_moment_arms() -> dict[tuple[str, str], float]:
     """``{(muscle, axis): r}`` of Bruno's ``T7_T8_*`` at 0 (OpenSim moment arm)."""
     out = {}
-    with BRUNO.open() as f:
+    with biomech_refs_path(BRUNO).open() as f:
         for r in csv.DictReader(f):
             c = r["coordinate"]
             if c.startswith("T7_T8_") and abs(float(r["angle_rad"])) < 1e-9:
