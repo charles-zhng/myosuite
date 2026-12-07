@@ -597,7 +597,7 @@ def _apply_neck(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> None:
             coord = next(
                 c for c, (a, lv) in COORDINATES.items() if a == axis and level in lv
             )
-            master = MASTER_LEVEL[coord] == level
+            is_master = MASTER_LEVEL[coord] == level
             share = data.share(level, axis)
             lo, hi = data.coordinates[coord]
             jnt = new.add_joint(
@@ -608,7 +608,7 @@ def _apply_neck(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> None:
             )
             jnt.stiffness = [float(j["stiffness"][axis]), 0.0, 0.0]
             jnt.springref = 0.0
-            if master:
+            if is_master:
                 jnt.range = [share * lo, share * hi]
                 jnt.limited = mujoco.mjtLimited.mjLIMITED_TRUE
                 lumped = sum(
@@ -705,8 +705,8 @@ def forefoot_geom(stem: str, side: str) -> str:
 
 def _right(v: Sequence[float], side: str) -> np.ndarray:
     """A right-foot calcn-frame point expressed on *side*."""
-    v = np.asarray(v, dtype=float)
-    return v if side == "r" else v * _MIRROR
+    p = np.asarray(v, dtype=float)
+    return p if side == "r" else p * _MIRROR
 
 
 def on_forefoot(points: np.ndarray, side: str, p: MidfootParams) -> np.ndarray:

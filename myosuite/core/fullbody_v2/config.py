@@ -231,9 +231,9 @@ class FullbodyV2SpecConfig:
             **changes: Other fields to set (e.g. ``enable_fingers``); they
                 override the toggles.
         """
-        return dataclasses.replace(
-            cls(), **{**dict.fromkeys(pass_toggles(), False), **changes}
-        )
+        fields: dict[str, Any] = dict.fromkeys(pass_toggles(), False)
+        fields.update(changes)
+        return dataclasses.replace(cls(), **fields)
 
     def with_legacy_solver(self) -> FullbodyV2SpecConfig:
         """This config with the MuscleMimic full-body solver options.

@@ -454,12 +454,12 @@ def reference_lengths(
                 q[a] += coef * v
         probe.set(q, project=False)
         for r in rows:
-            a = act_id.get(name_map.get(r.muscle, r.muscle))
-            if a is None:
+            aid = act_id.get(name_map.get(r.muscle, r.muscle))
+            if aid is None:
                 continue
-            rec = out.setdefault(model.actuator(a).name, ([], []))
+            rec = out.setdefault(model.actuator(aid).name, ([], []))
             rec[0].append(r.mtu_length_m)
-            rec[1].append(float(probe.data.actuator_length[a]))
+            rec[1].append(float(probe.data.actuator_length[aid]))
     return {k: (np.array(v[0]), np.array(v[1])) for k, v in out.items()}
 
 
@@ -527,7 +527,10 @@ def curve_samples(
     Returns:
         The samples.
     """
-    al, af, pl, pf = [], [], [], []
+    al: list[float] = []
+    af: list[float] = []
+    pl: list[float] = []
+    pf: list[float] = []
     tendon = None
     with (Path(derived_dir) / "isometric_muscle_force.csv").open(newline="") as fh:
         for k, r in enumerate(csv.DictReader(fh)):
@@ -832,10 +835,11 @@ def regenerate_tables(
         fv = {
             r.get("ForceVelocityCurve.max_eccentric_velocity_force_multiplier")
             or r.get("Flen")
+            or ""
             for r in p
         }
         vmax = {r["max_contraction_velocity_lopt_s"] for r in p}
-        if len(fv) != 1 or len(vmax) != 1:
+        if len(fv) != 1 or "" in fv or len(vmax) != 1:
             raise ValueError(f"{fam}: muscles differ in fvmax {fv} or vmax {vmax}")
         curves[fam] = {**fit, "fvmax": float(fv.pop()), "vmax": float(vmax.pop())}
 

@@ -160,9 +160,10 @@ def _cited(d: Mapping | None) -> Cited | None:
 
 
 def _attachment(d: Mapping) -> Attachment:
+    x, y, z = (float(v) for v in d["pos"])
     return Attachment(
         body=d["body"],
-        pos=tuple(float(x) for x in d["pos"]),
+        pos=(x, y, z),
         provenance=Cited(**d["provenance"]),
         site=d.get("site", ""),
     )
