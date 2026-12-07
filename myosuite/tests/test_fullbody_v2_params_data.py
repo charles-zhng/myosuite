@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import os
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -15,19 +14,18 @@ import pytest
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
 from myosuite.core.fullbody_v2.data import ligament_params as lp
 from myosuite.core.fullbody_v2.data import opensim_params as op
+from myosuite.core.fullbody_v2.reference_data import biomech_refs_root, data_file
 
 pytest.importorskip("myo_sim")
 
 pytestmark = pytest.mark.tier2
 
-REFS = Path(
-    os.environ.get(
-        "MYOSUITE_BIOMECH_REFS",
-        "$MYOSUITE_BIOMECH_REFS",
-    )
-)
-OSIM = REFS / "opensim_models/rajagopal2016/Rajagopal2016.osim"
-needs_refs = pytest.mark.skipif(not OSIM.exists(), reason="biomech_refs not staged")
+REFS = biomech_refs_root()
+OSIM_REL = "opensim_models/rajagopal2016/Rajagopal2016.osim"
+OSIM = REFS / OSIM_REL
+needs_refs = pytest.mark.biomech_refs(OSIM_REL)
+needs_tables = pytest.mark.biomech_refs()
+"""``load_muscle_params`` reads the arm, hand and torso tables of the external folder."""
 
 # Class defaults (OpenSim 4.5 API docs) for properties the .osim leaves unset.
 # Millard's fiber_damping defaults to 0.1 since OpenSim 4.0 (MoBL-ARMS 4.1
@@ -123,6 +121,7 @@ def _osim_muscles(
 
 
 @needs_refs
+@needs_tables
 def test_leg_params_equal_osim_xml(models: dict[bool, mujoco.MjModel]) -> None:
     osim = _osim_muscles(OSIM)
     assert len(osim) == 80
@@ -146,6 +145,7 @@ def test_leg_params_equal_osim_xml(models: dict[bool, mujoco.MjModel]) -> None:
 
 
 @needs_refs
+@needs_tables
 @pytest.mark.parametrize("sid", ["rajagopal2016", *ARM_TORSO])
 def test_table_records_staged_sha256(sid: str) -> None:
     meta, _ = op.load_source_table(sid)
@@ -162,10 +162,11 @@ def test_table_records_staged_sha256(sid: str) -> None:
 
 
 @needs_refs
+@needs_tables
 @pytest.mark.parametrize("sid", ["rajagopal2016", *ARM_TORSO])
 def test_regenerate_reproduces_shipped_table(tmp_path: Path, sid: str) -> None:
     out = op.regenerate_tables(REFS, tmp_path, source=sid)
-    assert out.read_text() == (op.DATA_DIR / out.name).read_text()
+    assert out.read_text() == data_file(out.name).read_text()
     assert (tmp_path / op.SOURCES_FILE.name).read_text() == op.SOURCES_FILE.read_text()
 
 
@@ -177,6 +178,7 @@ def _digit_rule(name: str) -> str:
 
 
 @needs_refs
+@needs_tables
 @pytest.mark.parametrize("sid", list(ARM_TORSO))
 def test_arm_torso_params_equal_osim_xml(
     models: dict[bool, mujoco.MjModel], sid: str
@@ -212,6 +214,7 @@ def test_arm_torso_params_equal_osim_xml(
             assert np.isnan(p.slow_twitch_fraction[i])
 
 
+@needs_tables
 def test_left_arm_mirrors_right(models: dict[bool, mujoco.MjModel]) -> None:
     p = op.load_muscle_params(models[True])
     rows = {n: i for i, n in enumerate(p.names)}
@@ -222,6 +225,7 @@ def test_left_arm_mirrors_right(models: dict[bool, mujoco.MjModel]) -> None:
             assert p.f_max[r] == p.f_max[lft] and p.l_ts[r] == p.l_ts[lft]
 
 
+@needs_tables
 def test_unsourced_muscles_listed_with_reason(
     models: dict[bool, mujoco.MjModel],
 ) -> None:
@@ -241,6 +245,7 @@ def test_unsourced_muscles_listed_with_reason(
     assert all(e["status"] == "available" for e in op.load_sources().values())
 
 
+@needs_tables
 def test_alignment_with_and_without_fingers(models: dict[bool, mujoco.MjModel]) -> None:
     a, b = (op.load_muscle_params(models[f]) for f in (False, True))
     assert len(a.names) == models[False].nu and len(b.names) == models[True].nu
@@ -254,6 +259,7 @@ def test_alignment_with_and_without_fingers(models: dict[bool, mujoco.MjModel]) 
         assert models[True].actuator(i).name == n
 
 
+@needs_tables
 def test_slow_twitch_has_no_silent_default(model: mujoco.MjModel) -> None:
     p = op.load_muscle_params(model)
     rows = op.load_slow_twitch()
@@ -325,6 +331,7 @@ def test_mujoco_equivalent_matches_mj_forward(model: mujoco.MjModel) -> None:
     )
 
 
+@needs_tables
 def test_compare_with_mujoco_covers_all_sourced(
     models: dict[bool, mujoco.MjModel],
 ) -> None:

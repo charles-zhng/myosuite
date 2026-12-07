@@ -5,7 +5,6 @@ from __future__ import annotations
 import csv
 import dataclasses
 import json
-from pathlib import Path
 
 import mujoco
 import numpy as np
@@ -20,6 +19,7 @@ from myosuite.core.fullbody_v2.data.spine_params import (
     LEVELS,
     load_spine_params,
 )
+from myosuite.core.fullbody_v2.reference_data import biomech_refs_root
 from myosuite.core.fullbody_v2.symmetry import check_symmetry
 
 pytest.importorskip("myo_sim")
@@ -43,10 +43,8 @@ YAMAMOTO_10NM = {
 """Yamamoto et al. 1989 (Spine 14:1256) ROM [deg] at 10 N m: flexion, extension,
 axial rotation (one side), lateral bending (one side)."""
 
-REF = Path(
-    "$MYOSUITE_BIOMECH_REFS/opensim_models/"
-    "derived/christophy2012_lumbar_c210"
-)
+REF_REL = "opensim_models/derived/christophy2012_lumbar_c210"
+REF = biomech_refs_root() / REF_REL
 
 P = load_spine_params()
 
@@ -139,10 +137,9 @@ def test_rhythm_matches_myo_sim_slopes() -> None:
     )
 
 
+@pytest.mark.biomech_refs(f"{REF_REL}/coordinate_map_myo_sim.json")
 def test_rhythm_matches_christophy_coordinate_map() -> None:
     path = REF / "coordinate_map_myo_sim.json"
-    if not path.exists():
-        pytest.skip("OpenSim reference tables not available")
     recipe = json.loads(path.read_text())["pose_recipe"]
     names = {"FE": "flex_extension", "LB": "lat_bending", "AR": "axial_rotation"}
     for axis, coord in names.items():
@@ -402,8 +399,6 @@ def test_passive_drop_is_stable(cfg: FullbodyV2SpecConfig) -> None:
 
 def _christophy_rows(coordinate: str) -> list[dict]:
     path = REF / "moment_arms.csv"
-    if not path.exists():
-        pytest.skip("OpenSim reference tables not available")
     with path.open() as f:
         return [
             r
@@ -417,6 +412,7 @@ KNOWN_GEOMETRY = ("EO1_", "EO2_", "EO3_", "EO4_", "IO1_", "IO2_", "IO3_", "LTpT_
 (EO1-4/IO1-3 paths; LTpT_T12_l is on the right side in the .osim and mirrored by P0.2)."""
 
 
+@pytest.mark.biomech_refs(f"{REF_REL}/moment_arms.csv")
 @pytest.mark.parametrize(
     ("coordinate", "axis"),
     [("flex_extension", "FE"), ("lat_bending", "LB"), ("axial_rotation", "AR")],

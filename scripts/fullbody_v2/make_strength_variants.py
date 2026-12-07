@@ -55,9 +55,11 @@ from myosuite.biomechanics.cmaes import CMAESConfig
 from myosuite.biomechanics.parity_contracts import jsonable
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
 from myosuite.core.fullbody_v2 import strength_variants as sv
+from myosuite.core.fullbody_v2.reference_data import biomech_refs_root
 from myosuite.physics import elastic_muscle as em
 
-STRENGTH = refs.BIOMECH_REFS / "joint_strength"
+REFS = biomech_refs_root()
+STRENGTH = REFS / "joint_strength"
 RAJAGOPAL_SPECIFIC_TENSION = 60.0
 """N/cm², Rajagopal et al. 2016 Sec. II.B (read in PMC5507211)."""
 SPECIFIC_TENSION_RANGE = (15.0, 100.0)
@@ -533,11 +535,11 @@ def compile_cfg(cfg: FullbodyV2SpecConfig) -> mujoco.MjModel:
 
 def manifest_entries(paths: Sequence[Path]) -> list[dict[str, Any]]:
     """Manifest id, path and sha256 of each staged file used."""
-    man = json.loads((refs.BIOMECH_REFS / "manifest.json").read_text())
+    man = json.loads((REFS / "manifest.json").read_text())
     by_path = {e["path"]: e for e in man["entries"]}
     out = []
     for p in sorted(set(paths)):
-        rel = str(p.relative_to(refs.BIOMECH_REFS))
+        rel = str(p.relative_to(REFS))
         e = by_path.get(rel, {})
         out.append(
             {

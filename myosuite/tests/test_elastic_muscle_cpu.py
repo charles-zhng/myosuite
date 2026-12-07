@@ -4,27 +4,28 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Iterator
-from pathlib import Path
 
 import mujoco
 import numpy as np
 import pandas as pd
 import pytest
 
+from myosuite.core.fullbody_v2.data.opensim_params import load_source_table
+from myosuite.core.fullbody_v2.reference_data import biomech_refs_root
 from myosuite.physics import elastic_muscle as em
 
 pytestmark = pytest.mark.tier1
 
-OSIM = Path(
-    "$MYOSUITE_BIOMECH_REFS/opensim_models/rajagopal2016/Rajagopal2016.osim"
-)
+OSIM_REL = "opensim_models/rajagopal2016/Rajagopal2016.osim"
+DERIVED_REL = "opensim_models/derived/rajagopal2016"
+OSIM = biomech_refs_root() / OSIM_REL
 # Agonist (heel side), antagonist (toe side), and a short-tendon rigid muscle on the heel side.
 PAIR = ("soleus_r", "tibant_r", "glmax1_r")
 VALIDATION = ("soleus_r", "gasmed_r", "tibant_r", "vaslat_r", "glmax1_r")
 SUBSTEPS = 8
 DT = 0.002
 
-REFS = OSIM.parents[1] / "derived" / "rajagopal2016"
+REFS = biomech_refs_root() / DERIVED_REL
 # Curve parameters every Rajagopal 2016 muscle sets (Rajagopal2016.osim), used with the
 # fallback values below when the OpenSim file is not available.
 RAJAGOPAL_CURVES = {
@@ -35,25 +36,23 @@ RAJAGOPAL_CURVES = {
     "afl_min_value": 0.0,
     "passive_fiber_strain": 0.7,
 }
-# Rajagopal 2016 values (Rajagopal2016.osim), used when the OpenSim file is not available.
-_RAJAGOPAL = {
-    #           F_max,   l_opt,  l_ts,   alpha_0
-    "soleus_r": (6194.84, 0.0440, 0.27676, 0.38143),
-    "gasmed_r": (3116.0, 0.0510, 0.39870, 0.16600),
-    "tibant_r": (1227.0, 0.0683, 0.24050, 0.19500),
-    "vaslat_r": (5149.0, 0.0994, 0.22060, 0.25300),
-    "glmax1_r": (984.0, 0.1470, 0.04880, 0.35400),
-}
 
 
 def rajagopal_params(
     names: tuple[str, ...], **overrides: float
 ) -> em.ElasticMuscleParams:
-    """Rajagopal 2016 parameters, curves included, as in the .osim."""
+    """Rajagopal 2016 parameters, curves included, as in the .osim (else the
+    package's Rajagopal table with the curve values above)."""
     kw = {"substeps": SUBSTEPS, **overrides}
     if OSIM.exists():
         return em.params_from_opensim(OSIM, names, **kw)
-    rows = np.array([_RAJAGOPAL[n] for n in names])
+    table = load_source_table("rajagopal2016")[1]
+    rows = np.array(
+        [
+            [getattr(table[n], f) for f in ("f_max", "l_opt", "l_ts", "alpha_0")]
+            for n in names
+        ]
+    )
     return em.ElasticMuscleParams.create(
         rows[:, 0], rows[:, 1], rows[:, 2], rows[:, 3], **{**RAJAGOPAL_CURVES, **kw}
     )
@@ -242,12 +241,15 @@ def test_curves_pass_through_design_points() -> None:
 
 
 def _reference(name: str) -> pd.DataFrame:
-    path = REFS / name
-    if not path.exists():
-        pytest.skip(f"{path} not staged")
-    return pd.read_csv(path)
+    return pd.read_csv(REFS / name)
 
 
+def needs_reference(*names: str) -> pytest.MarkDecorator:
+    """Needs the staged Rajagopal tables *names* (``derived/rajagopal2016``)."""
+    return pytest.mark.biomech_refs(*(f"{DERIVED_REL}/{n}" for n in names))
+
+
+@needs_reference("millard_curves.csv")
 def test_curves_match_opensim() -> None:
     """Exact Bezier curves and CPU tables vs OpenSim's own SmoothSegmentedFunction samples."""
     ref = _reference("millard_curves.csv")
@@ -266,11 +268,11 @@ def test_curves_match_opensim() -> None:
         np.testing.assert_allclose(td[:, 0], g.dydx, rtol=0, atol=1e-5)
 
 
+@needs_reference("millard_curve_params.csv")
+@pytest.mark.biomech_refs(OSIM_REL)
 def test_curve_parameters_are_opensims() -> None:
     """Every curve parameter OpenSim uses for each Rajagopal muscle, optional ones included."""
     ref = _reference("millard_curve_params.csv")
-    if not OSIM.exists():
-        pytest.skip("Rajagopal2016.osim not staged")
     p = em.params_from_opensim(OSIM, list(ref.muscle))
     cols = {
         "afl_min_length": "afl_min_norm_active_fiber_length",
@@ -329,6 +331,8 @@ def _isometric_reference() -> pd.DataFrame:
     return iso.merge(ma[[*keys, "mtu_length_m"]], on=keys, how="left")
 
 
+@needs_reference("isometric_muscle_force.csv", "moment_arms.csv")
+@pytest.mark.biomech_refs(OSIM_REL)
 def test_isometric_equilibrium_matches_opensim() -> None:
     """At OpenSim's MTU lengths the static equilibrium is OpenSim's, for every muscle and pose.
 
@@ -336,8 +340,6 @@ def test_isometric_equilibrium_matches_opensim() -> None:
     (0.01 for the passive rows, 1 for the active ones). This also covers the fiber
     stretched past the old 1.8 cap (semimem: 1.91 at 120 deg hip flexion, knee straight).
     """
-    if not OSIM.exists():
-        pytest.skip("Rajagopal2016.osim not staged")
     ref = _isometric_reference()
     muscles = sorted(ref.muscle.unique())
     p_all = em.params_from_opensim(OSIM, muscles)
@@ -522,6 +524,7 @@ def test_substepped_update_matches_stiff_reference(name: str, scenario: str) -> 
     assert err < 0.01, f"{name} {scenario}: max force error {100 * err:.3f} % F_max"
 
 
+@needs_reference("millard_dynamics.csv")
 @pytest.mark.parametrize(
     ("scenario", "dt"),
     [("sine_a1", DT), ("sine_a0", DT), ("release_a1", DT), ("stretch_a1", DT / 4)],

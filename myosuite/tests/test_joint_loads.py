@@ -12,7 +12,6 @@ from __future__ import annotations
 import csv
 import functools
 import json
-from pathlib import Path
 
 import mujoco
 import numpy as np
@@ -20,6 +19,7 @@ import pytest
 
 from myosuite.biomechanics import joint_loads as jl
 from myosuite.biomechanics import plantar
+from myosuite.core.fullbody_v2.reference_data import biomech_refs_root
 
 pytestmark = pytest.mark.tier2
 
@@ -389,10 +389,9 @@ def test_slip_speed_of_a_spinning_foot() -> None:
 # Full body against OpenSim JointReaction (Rajagopal legs, static poses)
 # --------------------------------------------------------------------------
 
-OPENSIM_DIR = Path(
-    "$MYOSUITE_BIOMECH_REFS/opensim_models/"
-    "derived/rajagopal2016/joint_reaction"
-)
+OPENSIM_REL = "opensim_models/derived/rajagopal2016/joint_reaction"
+OPENSIM_DIR = biomech_refs_root() / OPENSIM_REL
+needs_opensim = pytest.mark.biomech_refs(OPENSIM_REL)
 LEG_COORDS = (
     "hip_flexion",
     "hip_adduction",
@@ -418,8 +417,6 @@ def _read_rows(name: str) -> list[dict[str, str]]:
 
 @functools.cache
 def _opensim_tables() -> tuple[dict, dict, dict, dict]:
-    if not OPENSIM_DIR.is_dir():
-        pytest.skip(f"OpenSim tables not staged at {OPENSIM_DIR}")
     cols = ("fx", "fy", "fz", "mx", "my", "mz")
     reaction = {
         (r["pose_id"], r["load_case"], r["joint"]): np.array(
@@ -532,6 +529,7 @@ def compare_to_opensim(opensim_inertia: bool) -> list[tuple]:
     return rows
 
 
+@needs_opensim
 def test_gravity_loads_match_opensim_with_its_inertias() -> None:
     """With Rajagopal's masses the construction and kinematics agree exactly."""
     rows = [r for r in compare_to_opensim(True) if r[1] == "gravity"]
@@ -542,6 +540,7 @@ def test_gravity_loads_match_opensim_with_its_inertias() -> None:
     assert max(r[4] for r in rows) < 0.01
 
 
+@needs_opensim
 def test_muscle_loads_match_opensim() -> None:
     """Prescribed tendon tensions: errors come from muscle paths (wrapping), per joint."""
     bw = float(comparison_model(False).body_subtreemass[1]) * jl.STANDARD_GRAVITY
@@ -562,6 +561,7 @@ def test_muscle_loads_match_opensim() -> None:
                 assert worst[3] / bw < gate
 
 
+@needs_opensim
 def test_mutation_net_load_is_not_the_contact_load() -> None:
     """Adding the muscle forces back (net intersegmental load) breaks the agreement."""
     reaction, _, poses, cases = _opensim_tables()

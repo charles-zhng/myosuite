@@ -235,6 +235,7 @@ markers = [
     "legacy: Tests that exercise deprecated BaseV0/env_base paths or legacy-style APIs.",
     "mujoco3_reference: Frozen MuJoCo 3 reference results; skipped on MuJoCo 4 (docs/baseline_checkpoints.md, 'Baselines on MuJoCo 4').",
     "mjlab: Tests in modules that use mjlab / MuJoCo Warp (set by conftest.py; CI runs them in their own job).",
+    "biomech_refs(*paths): Needs the external reference data under $MYOSUITE_BIOMECH_REFS (myosuite/core/fullbody_v2/README.md); skipped when absent.",
 ]
 # A test module with no explicit `pytestmark = pytest.mark.tierN` is defaulted to
 # tier2 by myosuite/tests/conftest.py (with a warning), so `-m tierN` never

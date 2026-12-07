@@ -30,10 +30,9 @@ import mujoco
 
 from myosuite.biomechanics import fullbody_parity as fp
 from myosuite.biomechanics.parity_contracts import CheckResult, ParityScorecard
+from myosuite.core.fullbody_v2.reference_data import biomech_refs_root
 
-DEFAULT_OPENSIM_ROOT = Path(
-    "$MYOSUITE_BIOMECH_REFS/opensim_models/derived"
-)
+DEFAULT_OPENSIM_ROOT = biomech_refs_root() / "opensim_models" / "derived"
 PACKAGES = (
     "mujoco",
     "mujoco-warp",

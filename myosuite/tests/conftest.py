@@ -107,12 +107,31 @@ def _skip_mujoco3_reference_on_mujoco4(items: list[Any]) -> None:
             item.add_marker(skip)
 
 
+def _skip_without_biomech_refs(items: list[Any]) -> None:
+    """Skip ``biomech_refs`` tests whose external reference data is absent.
+
+    ``@pytest.mark.biomech_refs("rel/path", ...)`` names paths under the reference-data
+    root; with no argument, the ``myosuite_fullbody_v2`` tables folder.
+    """
+    marked = [(i, i.get_closest_marker("biomech_refs")) for i in items]
+    marked = [(i, m) for i, m in marked if m is not None]
+    if not marked:
+        return
+    from myosuite.core.fullbody_v2 import reference_data as rd  # noqa: PLC0415
+
+    for item, mark in marked:
+        missing = rd.missing_biomech_refs(*(mark.args or (rd.TABLES_DIR,)))
+        if missing:
+            item.add_marker(pytest.mark.skip(reason=rd.missing_message(missing[0])))
+
+
 def pytest_collection_modifyitems(config: pytest.Config, items: list[Any]) -> None:
-    """Assign default tiers and the mjlab marker, skip MuJoCo 3 references on MuJoCo 4, and mjlab biped leg-walk on macOS."""
+    """Assign default tiers and the mjlab marker, skip MuJoCo 3 references on MuJoCo 4, tests without the external reference data, and mjlab biped leg-walk on macOS."""
     _ = config  # hook name is part of the pytest API contract
     _assign_default_tiers(items)
     _assign_mjlab_marker(items)
     _skip_mujoco3_reference_on_mujoco4(items)
+    _skip_without_biomech_refs(items)
     if sys.platform != "darwin":
         return
     skip = pytest.mark.skip(reason=_DARWIN_MJLAB_LEG_WALK_SKIP_REASON)

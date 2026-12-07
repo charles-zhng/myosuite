@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import csv
 import math
-import os
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -32,14 +31,11 @@ import numpy as np
 
 from myosuite.biomechanics.cmaes_calibration import Protocol, TorqueSample
 from myosuite.biomechanics.parity_contracts import OpenSimRefBundle
+from myosuite.core.fullbody_v2.reference_data import biomech_refs_path
 
-BIOMECH_REFS = Path(
-    os.environ.get(
-        "MYOSUITE_BIOMECH_REFS",
-        "$MYOSUITE_BIOMECH_REFS",
-    )
-)
-"""Staged reference data (``$MYOSUITE_BIOMECH_REFS`` or the lab default)."""
+RAJAGOPAL_DERIVED = Path("opensim_models/derived/rajagopal2016")
+"""Rajagopal 2016 derived tables, under the reference-data root
+(:mod:`~myosuite.core.fullbody_v2.reference_data`)."""
 
 LEG_COORDINATES = tuple(
     f"{c}_{s}"
@@ -58,7 +54,7 @@ LEG_COORDINATES = tuple(
 
 
 def opensim_isometric_protocol(
-    root: str | Path = BIOMECH_REFS / "opensim_models/derived/rajagopal2016",
+    root: str | Path | None = None,
     *,
     coordinates: Iterable[str] = LEG_COORDINATES,
     tendon_model: str = "rigid",
@@ -75,7 +71,8 @@ def opensim_isometric_protocol(
     other coordinates become the sample posture (those of the map only).
 
     Args:
-        root: Folder of the derived tables.
+        root: Folder of the derived tables; default :data:`RAJAGOPAL_DERIVED`
+            under the reference-data root.
         coordinates: OpenSim coordinates to keep.
         tendon_model: ``"rigid"`` or ``"model"``.
         coordinate_map: OpenSim coordinate -> MuJoCo joint (default identity).
@@ -84,7 +81,8 @@ def opensim_isometric_protocol(
     Returns:
         The protocol, restricted to the reference's muscles.
     """
-    bundle = OpenSimRefBundle(Path(root))
+    root = biomech_refs_path(RAJAGOPAL_DERIVED) if root is None else Path(root)
+    bundle = OpenSimRefBundle(root)
     keep = set(coordinates)
     cmap = dict(coordinate_map or {c: c for c in keep})
     poses = bundle.poses()
@@ -131,11 +129,10 @@ def opensim_isometric_protocol(
     )
 
 
-BIODEX_DIR = (
-    BIOMECH_REFS
-    / "joint_loads/grand_challenge_6th/Synchronized Biodex Strength Data/Biodex Data"
+BIODEX_DIR = Path(
+    "joint_loads/grand_challenge_6th/Synchronized Biodex Strength Data/Biodex Data"
 )
-"""Sixth Grand Challenge (subject DM) Biodex trials."""
+"""Sixth Grand Challenge (subject DM) Biodex trials, under the reference-data root."""
 
 
 def _read_biodex(path: Path) -> dict[str, np.ndarray]:
@@ -151,7 +148,7 @@ def _read_biodex(path: Path) -> dict[str, np.ndarray]:
 
 
 def biodex_isometric_peaks(
-    folder: str | Path = BIODEX_DIR,
+    folder: str | Path | None = None,
     *,
     trials: Sequence[str] = ("DM_isomet90_biodex.csv", "DM_isomet90_2_biodex.csv"),
     window_s: float = 0.25,
@@ -161,15 +158,16 @@ def biodex_isometric_peaks(
     The Biodex torque is positive for extension effort (it is positive with the
     vastus lateralis active and, in the passive trial, negative where the shank's
     weight flexes the knee). Peaks are maxima of a ``window_s`` moving average, over
-    all *trials*.
+    all *trials*. *folder* defaults to :data:`BIODEX_DIR` under the reference-data root.
 
     Returns:
         ``{"extension"|"flexion": {"torque_nm", "knee_flexion_deg", "trial", "raw_peak_nm"}}``
         with torques as positive magnitudes.
     """
+    folder = biomech_refs_path(BIODEX_DIR) if folder is None else Path(folder)
     out: dict[str, dict[str, float]] = {}
     for name in trials:
-        d = _read_biodex(Path(folder) / name)
+        d = _read_biodex(folder / name)
         dt = float(np.median(np.diff(d["time"])))
         k = max(1, int(round(window_s / dt)))
         avg = np.convolve(d["torque_nm"], np.ones(k) / k, mode="same")
@@ -186,7 +184,7 @@ def biodex_isometric_peaks(
 
 
 def biodex_isometric_protocol(
-    folder: str | Path = BIODEX_DIR,
+    folder: str | Path | None = None,
     *,
     side: str = "r",
     hip_flexion_deg: float = 80.0,
@@ -222,10 +220,8 @@ def biodex_isometric_protocol(
     )
 
 
-ANDERSON_CSV = (
-    BIOMECH_REFS / "joint_strength/anderson2007/anderson2007_coefficients.csv"
-)
-"""Transcribed Table 3 of Anderson et al. (2007)."""
+ANDERSON_CSV = Path("joint_strength/anderson2007/anderson2007_coefficients.csv")
+"""Transcribed Table 3 of Anderson et al. (2007), under the reference-data root."""
 
 # Exertion -> (MuJoCo joint stem, direction along the joint axis). Anderson's angles are
 # positive in flexion and dorsiflexion, 0 in the anatomical position, as myo_sim's.
@@ -249,11 +245,15 @@ _ANDERSON_ROM = {"hip": (-0.5, 1.3), "knee": (0.0, 1.8), "ankle": (-0.6, 0.5)}
 
 
 def anderson2007_rows(
-    path: str | Path = ANDERSON_CSV, *, age_group: str = "18-25", sex: str = "M"
+    path: str | Path | None = None, *, age_group: str = "18-25", sex: str = "M"
 ) -> dict[tuple[str, str], dict[str, float]]:
-    """Coefficient rows of one subject group, keyed by ``(joint, direction)``."""
+    """Coefficient rows of one subject group, keyed by ``(joint, direction)``.
+
+    *path* defaults to :data:`ANDERSON_CSV` under the reference-data root.
+    """
+    path = biomech_refs_path(ANDERSON_CSV) if path is None else Path(path)
     out = {}
-    with Path(path).open(newline="") as fh:
+    with path.open(newline="") as fh:
         for r in csv.DictReader(fh):
             if r["age_group"] == age_group and r["sex"] == sex:
                 out[(r["joint"], r["direction"])] = {
@@ -317,7 +317,7 @@ def anderson2007_torque(
 
 
 def anderson2007_protocol(
-    path: str | Path = ANDERSON_CSV,
+    path: str | Path | None = None,
     *,
     age_group: str = "18-25",
     sex: str = "M",
@@ -341,7 +341,8 @@ def anderson2007_protocol(
     and the hip terms reach ~1000 N m at the end of the range.
 
     Args:
-        path: The coefficient table.
+        path: The coefficient table; default :data:`ANDERSON_CSV` under the
+            reference-data root.
         age_group: ``"18-25"``, ``"55-65"`` or ``">65"``.
         sex: ``"M"`` or ``"F"``.
         side: Model side the targets are applied to (the paper tested the right leg).
@@ -573,8 +574,8 @@ __all__ = [
     "segment_transmission",
     "target_sample",
     "BIODEX_DIR",
-    "BIOMECH_REFS",
     "LEG_COORDINATES",
+    "RAJAGOPAL_DERIVED",
     "anderson2007_protocol",
     "anderson2007_rows",
     "anderson2007_torque",
