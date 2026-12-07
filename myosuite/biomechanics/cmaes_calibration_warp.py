@@ -12,20 +12,33 @@ dimension (``put_model(..., batch_sizes=...)``; kernels index ``worldid % shape[
 and the torque is its projection on the sample's coupled joint direction. Contacts and
 constraints are disabled: they do not enter the actuator force at a fixed state.
 
-This recomputes kinematics, tendon wrapping and transmission in every world, so it is
-the physics check of :class:`~myosuite.biomechanics.cmaes_calibration.TorqueEvaluator`
-(which precomputes the pose-only quantities once), not the fast path. Native muscles
-only; elastic muscles need their fiber state and are evaluated by the tensor path.
+Multipliers act as in the tensor path. Native muscles: ``k_F`` on ``gainprm[2]`` and
+``biasprm[2]``, ``k_L`` through
+:func:`~myosuite.core.muscle_strength.scaled_lengthrange`. Elastic muscles
+(:mod:`myosuite.physics.elastic_muscle`): ``f_max = k_F gainprm[0]``,
+``l_opt = k_L gainprm[1]``, ``l_ts = gainprm[2] + (1 - k_L) l_opt cos(alpha_0)``.
+After the MTU lengths are known, every elastic fiber is put at static equilibrium with
+its tendon, per world and with that world's parameters
+(:func:`~myosuite.envs.myo.backends.mjlab.elastic_muscle_warp.initialize_fiber_lengths`,
+float32 bisection), and the elastic force kernel (installed as the ``act_gain``
+callback) returns the tendon force. The curves are normalised by ``f_max``, so ``k_F``
+alone scales the force at an unchanged normalised equilibrium; ``k_L`` moves it.
+Elastic models are evaluated isometrically only, as by the tensor path.
+
+Each launch holds whole candidates (world ``w`` evaluates sample ``w % S``), so
+postures and activations are uploaded once; per-candidate parameter rows are written
+in place through torch views of the batched model arrays.
 """
 
 from __future__ import annotations
 
 import copy
-import dataclasses
 import time
+from typing import Any
 
 import mujoco
 import numpy as np
+import torch
 
 from myosuite.biomechanics.cmaes_calibration import ProtocolGeometry
 from myosuite.core.muscle_strength import scaled_lengthrange
@@ -35,13 +48,16 @@ _BATCHED = ("actuator_gainprm", "actuator_biasprm", "actuator_lengthrange")
 
 
 class WarpTorqueEvaluator:
-    """Batched maximal joint torque on MuJoCo Warp.
+    """Batched maximal joint torque on MuJoCo Warp (native and elastic muscles).
 
     Args:
-        model: Compiled model the geometry was probed on (native muscles only).
+        model: Compiled model the geometry was probed on.
         geometry: :func:`~myosuite.biomechanics.cmaes_calibration.probe_protocol` output.
-        nworld: Worlds per launch (candidates × samples are processed in chunks).
+        nworld: Worlds per launch, rounded down to whole candidates (at least one).
         device: Warp device (``None``: Warp's default).
+
+    Raises:
+        ValueError: For a model with elastic muscles and a sample with nonzero velocity.
     """
 
     def __init__(
@@ -55,97 +71,160 @@ class WarpTorqueEvaluator:
         import mujoco_warp as mjw  # noqa: PLC0415
         import warp as wp  # noqa: PLC0415
 
-        if em.elastic_actuator_mask(model).any():
-            raise ValueError("the Warp evaluator supports native muscles only")
+        g = geometry
+        elastic_ids = em.elastic_actuator_ids(model)
+        if elastic_ids.size and np.any(g.velocities != 0):
+            raise ValueError("elastic muscles are evaluated isometrically only")
         self._mjw, self._wp = mjw, wp
         mjm = copy.deepcopy(model)
         mjm.opt.disableflags |= int(mujoco.mjtDisableBit.mjDSBL_CONTACT) | int(
             mujoco.mjtDisableBit.mjDSBL_CONSTRAINT
         )
         mjm.actuator_actearly[:] = 0
-        self.model, self.geometry, self.nworld, self.device = (
-            mjm,
-            geometry,
-            nworld,
-            device,
-        )
-        self.include_passive = bool(np.any(geometry.fixed != 0))
+        S = g.n_samples
+        self.candidates_per_launch = max(1, nworld // S)
+        self.nworld = self.candidates_per_launch * S
+        self.model, self.geometry, self.device = mjm, g, device
+        self.include_passive = bool(np.any(g.fixed != 0))
+        self._sample = np.tile(np.arange(S), self.candidates_per_launch)
+        s = self._sample
+        ids = g.muscles
+        act_adr = mjm.actuator_actadr[ids] + mjm.actuator_actnum[ids] - 1
+        self._emw: Any = None
         with wp.ScopedDevice(device):
-            self.wm = mjw.put_model(mjm, batch_sizes=dict.fromkeys(_BATCHED, nworld))
+            self.wm = mjw.put_model(
+                mjm, batch_sizes=dict.fromkeys(_BATCHED, self.nworld)
+            )
             self.wm.opt.warn_overflow = 0
-            self.wd = mjw.make_data(mjm, nworld=nworld, nconmax=1, njmax=1)
-        ids = geometry.muscles
-        self._act_adr = mjm.actuator_actadr[ids] + mjm.actuator_actnum[ids] - 1
+            self.wd = mjw.make_data(mjm, nworld=self.nworld, nconmax=1, njmax=1)
+            if elastic_ids.size:
+                from myosuite.envs.myo.backends.mjlab import (  # noqa: PLC0415
+                    elastic_muscle_warp as emw,
+                )
+
+                self._emw = emw
+                cbs = emw.make_callbacks(self.wm, elastic_ids)
+                self.wm.callback.act_gain = cbs.act_gain
+                self._elastic_ids = wp.array(elastic_ids.astype(np.int32), dtype=int)
+                self._worlds = wp.array(
+                    np.arange(self.nworld, dtype=np.int32), dtype=int
+                )
+            self.wd.qpos.assign(g.qpos[s].astype(np.float32))
+            self.wd.qvel.assign((g.velocities[s, None] * g.qdir[s]).astype(np.float32))
+            self._inputs = {}
+            for key, pattern in (
+                ("full", g.activation),
+                ("zero", np.zeros_like(g.activation)),
+            ):
+                act = np.zeros((self.nworld, mjm.na))
+                act[:, act_adr] = pattern[s]
+                ctrl = np.zeros((self.nworld, mjm.nu))
+                ctrl[:, ids] = pattern[s]
+                self._inputs[key] = (
+                    wp.array(act.astype(np.float32), dtype=float),
+                    wp.array(ctrl.astype(np.float32), dtype=float),
+                )
+            dev = wp.get_device()
+            wp.synchronize()
+        self._tdev = torch.device(wp.device_to_torch(dev))
+        self._gain = wp.to_torch(self.wm.actuator_gainprm)
+        self._bias = wp.to_torch(self.wm.actuator_biasprm)
+        self._lr = wp.to_torch(self.wm.actuator_lengthrange)
+        nat, ela = np.flatnonzero(~g.elastic), np.flatnonzero(g.elastic)
+
+        def t(x: np.ndarray) -> torch.Tensor:
+            return torch.as_tensor(x, dtype=torch.long, device=self._tdev)
+
+        self._nat, self._nat_uid = t(nat), t(ids[nat])
+        self._ela, self._ela_uid = t(ela), t(ids[ela])
         self.last_kernel_s = 0.0
 
     def torque_from_multipliers(
         self, k_force: np.ndarray, k_length: np.ndarray
     ) -> np.ndarray:
         """Joint torque ``(B, S)`` [N m] for per-muscle multipliers ``(B, M)``."""
-        g = self.geometry
         self.last_kernel_s = 0.0
-        if not g.active_only:
-            return self._torque(g, k_force, k_length)
-        full = dataclasses.replace(g, active_only=False)
-        zero = dataclasses.replace(full, activation=np.zeros_like(g.activation))
-        return self._torque(full, k_force, k_length) - self._torque(
-            zero, k_force, k_length
-        )
+        rows = self.parameter_rows(k_force, k_length)
+        if not self.geometry.active_only:
+            return self._torque("full", rows)
+        return self._torque("full", rows) - self._torque("zero", rows)
 
-    def _torque(
-        self, g: ProtocolGeometry, k_force: np.ndarray, k_length: np.ndarray
-    ) -> np.ndarray:
-        m, wp, mjw = self.model, self._wp, self._mjw
+    def parameter_rows(self, k_force: np.ndarray, k_length: np.ndarray) -> np.ndarray:
+        """Scaled parameters ``(B, M, 4)`` of the geometry's muscles (float64).
+
+        Native: ``gainprm[2]``, ``biasprm[2]``, ``lengthrange``; elastic: ``f_max``,
+        ``l_opt``, ``l_ts`` and an unused zero.
+        """
+        g = self.geometry
         kf = np.atleast_2d(np.asarray(k_force, dtype=float))
         kl = np.atleast_2d(np.asarray(k_length, dtype=float))
-        B, S = kf.shape[0], g.n_samples
-        ids = g.muscles
-        out = np.zeros(B * S)
-        for start in range(0, B * S, self.nworld):
-            w = np.arange(start, min(start + self.nworld, B * S))
-            n = w.size
-            b, s = w // S, w % S
-            pad = self.nworld - n
+        B = kf.shape[0]
+        out = np.zeros((B, g.n_muscles, 4))
+        nat, ela = ~g.elastic, g.elastic
+        n_nat = int(nat.sum())
+        out[:, nat, 0] = g.gainprm[nat, 2] * kf[:, nat]
+        out[:, nat, 1] = g.biasprm[nat, 2] * kf[:, nat]
+        out[:, nat, 2:] = scaled_lengthrange(
+            np.repeat(g.lengthrange[nat][None], B, axis=0).reshape(-1, 2),
+            np.repeat(g.gainprm[nat, :2][None], B, axis=0).reshape(-1, 2),
+            kl[:, nat].reshape(-1),
+        ).reshape(B, n_nat, 2)
+        gp = g.gainprm[ela]
+        out[:, ela, 0] = gp[:, 0] * kf[:, ela]
+        out[:, ela, 1] = gp[:, 1] * kl[:, ela]
+        out[:, ela, 2] = gp[:, 2] + (1.0 - kl[:, ela]) * gp[:, 1] * np.cos(gp[:, 3])
+        return out
 
-            def full(x: np.ndarray) -> np.ndarray:
-                return np.concatenate([x, np.repeat(x[-1:], pad, axis=0)]) if pad else x
+    def _write_rows(self, rows: np.ndarray) -> None:
+        v = torch.as_tensor(rows, device=self._tdev).repeat_interleave(
+            self.geometry.n_samples, dim=0
+        )
+        self._gain[:, self._nat_uid, 2] = v[:, self._nat, 0]
+        self._bias[:, self._nat_uid, 2] = v[:, self._nat, 1]
+        self._lr[:, self._nat_uid] = v[:, self._nat, 2:]
+        self._gain[:, self._ela_uid, 0:3] = v[:, self._ela, 0:3]
+        if self._tdev.type == "cuda":
+            torch.cuda.synchronize(self._tdev)
 
-            qpos = full(g.qpos[s])
-            qvel = full(g.velocities[s, None] * g.qdir[s])
-            act = np.zeros((n, m.na))
-            act[:, self._act_adr] = g.activation[s]
-            ctrl = np.zeros((n, m.nu))
-            ctrl[:, ids] = g.activation[s]
-            gain = np.repeat(m.actuator_gainprm[None], n, axis=0)
-            bias = np.repeat(m.actuator_biasprm[None], n, axis=0)
-            lr = np.repeat(m.actuator_lengthrange[None], n, axis=0)
-            gain[:, ids, 2] *= kf[b]
-            bias[:, ids, 2] *= kf[b]
-            lr[:, ids] = scaled_lengthrange(
-                np.repeat(g.lengthrange[None], n, axis=0).reshape(-1, 2),
-                np.repeat(g.gainprm[None, :, :2], n, axis=0).reshape(-1, 2),
-                kl[b].reshape(-1),
-            ).reshape(n, -1, 2)
+    def _solve_fibers(self) -> None:
+        """Static fiber equilibrium of every elastic muscle in every world."""
+        if self._emw is not None:
+            self._emw.initialize_fiber_lengths(
+                self.wm, self.wd, self._elastic_ids, self._worlds
+            )
+
+    def _torque(self, pattern: str, rows: np.ndarray) -> np.ndarray:
+        g, wp, mjw = self.geometry, self._wp, self._mjw
+        S, C = g.n_samples, self.candidates_per_launch
+        rows = rows.astype(np.float32)
+        B = rows.shape[0]
+        out = np.zeros((B, S))
+        act, ctrl = self._inputs[pattern]
+        for b0 in range(0, B, C):
+            nb = min(C, B - b0)
+            chunk = rows[b0 : b0 + nb]
+            if nb < C:
+                chunk = np.concatenate([chunk, np.repeat(chunk[-1:], C - nb, axis=0)])
+            self._write_rows(chunk)
             with wp.ScopedDevice(self.device):
-                self.wd.qpos.assign(qpos.astype(np.float32))
-                self.wd.qvel.assign(qvel.astype(np.float32))
-                self.wd.act.assign(full(act).astype(np.float32))
-                self.wd.ctrl.assign(full(ctrl).astype(np.float32))
-                self.wm.actuator_gainprm.assign(full(gain).astype(np.float32))
-                self.wm.actuator_biasprm.assign(full(bias).astype(np.float32))
-                self.wm.actuator_lengthrange.assign(full(lr).astype(np.float32))
+                wp.copy(self.wd.act, act)
+                wp.copy(self.wd.ctrl, ctrl)
                 wp.synchronize()
                 t0 = time.perf_counter()
                 mjw.fwd_position(self.wm, self.wd)
                 mjw.fwd_velocity(self.wm, self.wd)
+                self._solve_fibers()
                 mjw.fwd_actuation(self.wm, self.wd)
                 wp.synchronize()
                 self.last_kernel_s += time.perf_counter() - t0
+                n = nb * S
                 qfrc = self.wd.qfrc_actuator.numpy()[:n].astype(float)
                 if self.include_passive:
                     qfrc = qfrc + self.wd.qfrc_passive.numpy()[:n].astype(float)
-            out[w] = np.einsum("wv,wv->w", qfrc, g.qdir[s])
-        return out.reshape(B, S)
+            out[b0 : b0 + nb] = np.einsum(
+                "wv,wv->w", qfrc, g.qdir[self._sample[:n]]
+            ).reshape(nb, S)
+        return out
 
 
 __all__ = ["WarpTorqueEvaluator"]

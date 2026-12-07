@@ -735,6 +735,7 @@ def fit_variant(
     max_evals: int,
     popsize: int,
     seed: int,
+    evaluator: str = "tensor",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Fit one variant; returns ``(record for the variants file, full report)``."""
     t0 = time.perf_counter()
@@ -757,6 +758,7 @@ def fit_variant(
         torque_noise=0.05,
         device=device,
         dtype=torch.float64,
+        evaluator=evaluator,
     )
     res = cc.calibrate(model, protocol, param, config, geometry=geom)
     theta, floored = floor_leg_groups(param, res.theta)
@@ -869,10 +871,7 @@ def check_variant(name: str, record: dict[str, Any], path: Path) -> dict[str, An
     geom = cc.probe_protocol(model, protocol)
     ones = np.ones(geom.n_muscles)
     torque = cc.torque_numpy(geom, ones, ones)
-    if not geom.elastic.any():
-        mjf = cc.torque_mj_forward(model, geom)
-    else:
-        mjf = torque
+    mjf = cc.torque_mj_forward(model, geom)
     peak: dict[str, float] = defaultdict(float)
     for it in fit:
         peak[it.target.label] = max(peak[it.target.label], it.target.torque_nm)
@@ -1166,6 +1165,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-evals", type=int, default=60_000)
     ap.add_argument("--popsize", type=int, default=64)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument(
+        "--evaluator",
+        default="tensor",
+        choices=("tensor", "warp"),
+        help="torques inside the CMA-ES loop (warp: MuJoCo Warp, needs CUDA)",
+    )
     ap.add_argument("--out", type=Path, default=sv.VARIANTS_JSON)
     ap.add_argument("--out-dir", type=Path, required=True, help="full reports")
     ap.add_argument("--check", action="store_true", help="rebuild through the loader")
@@ -1192,6 +1197,7 @@ def main(argv: list[str] | None = None) -> int:
                 max_evals=args.max_evals,
                 popsize=args.popsize,
                 seed=args.seed,
+                evaluator=args.evaluator,
             )
             if args.check:
                 report["loader_check"] = check_variant(name, record, args.out)

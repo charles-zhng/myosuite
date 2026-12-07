@@ -484,6 +484,21 @@ def test_elastic_multipliers_match_model_physics(callbacks) -> None:  # noqa: F8
     assert np.abs(out - want).max() <= 1e-6 * np.abs(want).max()
 
 
+def test_torque_mj_forward_puts_elastic_fibers_at_equilibrium() -> None:
+    """``torque_mj_forward`` on an elastic model (callbacks installed for the call) ==
+    the tensor evaluator; nonzero velocities are rejected."""
+    model, g = _elastic_setup()
+    p = cc.group_parameterisation(list(g.names), grouping="muscle")
+    th = np.random.default_rng(7).normal(0.0, 0.2, p.size)
+    kf, kl = p.multipliers(th)
+    got = cc.torque_mj_forward(cc.apply_multipliers(model, g.names, kf, kl), g)
+    want = cc.TorqueEvaluator(g, p).torque(torch.as_tensor(th[None]))[0].numpy()
+    assert np.abs(got - want).max() <= 1e-6 * np.abs(want).max()
+    moving = dataclasses.replace(g, velocities=np.ones(g.n_samples))
+    with pytest.raises(ValueError, match="isometric"):
+        cc.torque_mj_forward(model, moving)
+
+
 # ------------------------------------------------------------------ protocol and refs
 
 
