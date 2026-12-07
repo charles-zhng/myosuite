@@ -72,7 +72,8 @@ class FullbodyV2SpecConfig:
         enable_muscle_params: Native arm, hand and torso muscle force
             parameters re-derived from their OpenSim sources on the ``v2`` paths
             (:mod:`~myosuite.core.fullbody_v2.muscle_params`); needs
-            ``enable_v4_wraps``.
+            ``enable_v4_wraps``. Off until the tests that pin myo_sim's own
+            muscle parameters (symmetry, wrapping, parameter-data) pin it too.
         enable_elliptic_contacts: P1.8, elliptic foot/hand contacts.
         enable_fingers: Keep the base model's articulated fingers; ``False``
             removes the finger joints, muscles and tendons as the mimic task does.
