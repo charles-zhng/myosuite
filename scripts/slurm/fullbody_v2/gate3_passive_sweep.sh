@@ -1,9 +1,5 @@
 #!/bin/bash
 #SBATCH --job-name=fbv2_gate3
-#SBATCH --output=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.out
-#SBATCH --error=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.err
-#SBATCH --account=GPU_ACCOUNT
-#SBATCH --partition=GPU_PARTITION
 #SBATCH --gres=gpu:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
@@ -15,11 +11,11 @@
 # Only non-finite or |qvel| >= 1e3 worlds fail; limit excursions are reported.
 # Resumes from its .jsonl, so a resubmission continues where a run stopped.
 # Submit from the checkout:
-#   sbatch --export=ALL,STAGE=gate3 scripts/slurm/fullbody_v2/gate3_passive_sweep.sh
+#   STAGE=gate3 scripts/slurm/fullbody_v2/submit.sh scripts/slurm/fullbody_v2/gate3_passive_sweep.sh
 set -uo pipefail
+BASE=${MYOSUITE_FULLBODY_V2_OUT:?see scripts/slurm/fullbody_v2/README.md}
 REPO=${SLURM_SUBMIT_DIR:-$PWD}
-VENV=$MYOSUITE_ROOT/.venv
-BASE=$MYOSUITE_FULLBODY_V2_OUT
+VENV=${MYOSUITE_VENV:-${MYOSUITE_ROOT:?set MYOSUITE_VENV or MYOSUITE_ROOT}/.venv}
 SWEEP=$BASE/sweeps/gate3_passive
 STAGE=${STAGE:-gate3}
 BUDGET_MIN=${BUDGET_MIN:-50}

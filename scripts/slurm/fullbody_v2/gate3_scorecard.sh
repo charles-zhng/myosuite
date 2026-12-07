@@ -1,9 +1,5 @@
 #!/bin/bash
 #SBATCH --job-name=fbv2_gate3_scorecard
-#SBATCH --output=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.out
-#SBATCH --error=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.err
-#SBATCH --account=GPU_ACCOUNT
-#SBATCH --partition=GPU_PARTITION
 #SBATCH --gres=gpu:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
@@ -12,17 +8,18 @@
 #SBATCH --time=00:45:00
 # Full scorecard of native and the default v2: every CPU check (in the background)
 # and the Warp parity/throughput checks, merged per model.
-# Submit from the repo (or worktree) root: sbatch scripts/slurm/fullbody_v2/gate3_scorecard.sh
+# Submit from the repo (or worktree) root: scripts/slurm/fullbody_v2/submit.sh scripts/slurm/fullbody_v2/gate3_scorecard.sh
 set -uo pipefail
+BASE=${MYOSUITE_FULLBODY_V2_OUT:?see scripts/slurm/fullbody_v2/README.md}
 REPO=${SLURM_SUBMIT_DIR:-$PWD}
-VENV=${VENV:-$MYOSUITE_ROOT/.venv}
-OUT=${OUT:-$MYOSUITE_FULLBODY_V2_OUT/scorecards/gate3_${SLURM_JOB_ID:-local}}
+VENV=${MYOSUITE_VENV:-${MYOSUITE_ROOT:?set MYOSUITE_VENV or MYOSUITE_ROOT}/.venv}
+OUT=${OUT:-$BASE/scorecards/gate3_${SLURM_JOB_ID:-local}}
 MODELS=${MODELS:-native v2}
 cd "$REPO"
 source "$VENV/bin/activate"
 export PYTHONPATH=$REPO
 export MUJOCO_GL=egl
-export WARP_CACHE_PATH=$MYOSUITE_FULLBODY_V2_OUT/warp_cache
+export WARP_CACHE_PATH=$BASE/warp_cache
 mkdir -p "$OUT"
 nvidia-smi --query-gpu=name,driver_version --format=csv
 git log -1 --format='myosuite %H %s'

@@ -1,9 +1,5 @@
 #!/bin/bash
 #SBATCH --job-name=fbv2_g8_hands_cpu
-#SBATCH --output=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.out
-#SBATCH --error=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.err
-#SBATCH --account=CPU_ACCOUNT
-#SBATCH --partition=CPU_PARTITION
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=16
@@ -12,14 +8,15 @@
 # P2.9 hands on CPU: the hand scenarios and grip/pinch strength
 # (scripts/fullbody_v2/hand_scenarios.py), the muscle-parameter table regenerated
 # on the new finger ranges (into $OUT/regen, for review before it is committed), and
-# the CPU tests of the hand pass and of the modules it touches. Submit from the
+# the CPU tests of the hand pass and of the modules it touches. Submit with submit.sh from the
 # repo (or worktree) root; STAGES selects "scenarios regen tests".
 set -uo pipefail
+BASE=${MYOSUITE_FULLBODY_V2_OUT:?see scripts/slurm/fullbody_v2/README.md}
 REPO=${SLURM_SUBMIT_DIR:-$PWD}
-VENV=${VENV:-$MYOSUITE_ROOT/.venv}
-OUT=${OUT:-$MYOSUITE_FULLBODY_V2_OUT/g8_hands/cpu_${SLURM_JOB_ID:-local}}
-TMP=$MYOSUITE_FULLBODY_V2_OUT/pytest_tmp/g8_hands_cpu_${SLURM_JOB_ID:-local}
-REFS=${MYOSUITE_BIOMECH_REFS:-$MYOSUITE_BIOMECH_REFS}
+VENV=${MYOSUITE_VENV:-${MYOSUITE_ROOT:?set MYOSUITE_VENV or MYOSUITE_ROOT}/.venv}
+OUT=${OUT:-$BASE/g8_hands/cpu_${SLURM_JOB_ID:-local}}
+TMP=$BASE/pytest_tmp/g8_hands_cpu_${SLURM_JOB_ID:-local}
+REFS=${MYOSUITE_BIOMECH_REFS:?see scripts/slurm/fullbody_v2/README.md}
 STAGES=${STAGES:-"scenarios regen tests"}
 TESTS=${TESTS:-"myosuite/tests/test_fullbody_v2_p2_fingers.py myosuite/tests/test_fullbody_v2_builder.py myosuite/tests/test_fullbody_v2_p0_symmetry.py"}
 cd "$REPO"

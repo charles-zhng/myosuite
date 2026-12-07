@@ -1,20 +1,16 @@
 #!/bin/bash
 #SBATCH --job-name=fbv2_cpu_verify
-#SBATCH --output=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.out
-#SBATCH --error=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.err
-#SBATCH --account=CPU_ACCOUNT
-#SBATCH --partition=CPU_PARTITION
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=32G
 #SBATCH --time=01:00:00
 # AGENTS.md verification block (CPU) on the MuJoCo 4.1 venv.
-# Submit from the repo root: sbatch scripts/slurm/fullbody_v2/cpu_verification.sh
+# Submit from the repo root: scripts/slurm/fullbody_v2/submit.sh scripts/slurm/fullbody_v2/cpu_verification.sh
 set -uo pipefail
-REPO=$MYOSUITE_ROOT
+REPO=${MYOSUITE_ROOT:?see scripts/slurm/fullbody_v2/README.md}
 cd "$REPO"
-source .venv/bin/activate
+source "${MYOSUITE_VENV:-$REPO/.venv}/bin/activate"
 export MUJOCO_GL=egl
 git log -1 --format='myosuite %H %s'
 python -c "import mujoco; print('mujoco', mujoco.__version__)"

@@ -1,9 +1,5 @@
 #!/bin/bash
 #SBATCH --job-name=fbv2_job1
-#SBATCH --output=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.out
-#SBATCH --error=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.err
-#SBATCH --account=GPU_ACCOUNT
-#SBATCH --partition=GPU_PARTITION
 #SBATCH --gres=gpu:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
@@ -18,11 +14,11 @@
 # sweep stage STAGE. SWEEP_ARGS is passed to the sweep (e.g. "--blocks A"). Sweeps resume
 # from their .jsonl, so a resubmission continues where a previous run stopped.
 # Submit from the checkout:
-#   SWEEP_ARGS="--blocks P --no-limit-fail" sbatch --export=ALL,MODE=main scripts/slurm/fullbody_v2/job1_p0_gate_sweep.sh
+#   SWEEP_ARGS="--blocks P --no-limit-fail" MODE=main scripts/slurm/fullbody_v2/submit.sh scripts/slurm/fullbody_v2/job1_p0_gate_sweep.sh
 set -uo pipefail
+BASE=${MYOSUITE_FULLBODY_V2_OUT:?see scripts/slurm/fullbody_v2/README.md}
 REPO=${SLURM_SUBMIT_DIR:-$PWD}
-VENV=$MYOSUITE_ROOT/.venv
-BASE=$MYOSUITE_FULLBODY_V2_OUT
+VENV=${MYOSUITE_VENV:-${MYOSUITE_ROOT:?set MYOSUITE_VENV or MYOSUITE_ROOT}/.venv}
 SWEEP=$BASE/sweeps/job1
 CARDS=$BASE/scorecards/job1_${SLURM_JOB_ID:-local}
 MODE=${MODE:-main}
