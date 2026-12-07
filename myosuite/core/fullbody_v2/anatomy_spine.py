@@ -496,9 +496,9 @@ def _set_inertia(body: mujoco.MjsBody, part: BodyInertia) -> None:
 
 
 def _body_inertia(model: mujoco.MjModel, body: int) -> BodyInertia:
-    rot = np.zeros(9)
-    mujoco.mju_quat2Mat(rot, model.body_iquat[body])
-    rot = rot.reshape(3, 3)
+    flat = np.zeros(9)
+    mujoco.mju_quat2Mat(flat, model.body_iquat[body])
+    rot = flat.reshape(3, 3)
     return (
         float(model.body_mass[body]),
         model.body_ipos[body].copy(),

@@ -74,7 +74,7 @@ class ThoracicParams:
 
 def _thoracic(raw: Mapping) -> ThoracicParams:
     return ThoracicParams(
-        joint_center=tuple(Cited(**c) for c in raw["joint_center"]),
+        joint_center=_triple(raw["joint_center"]),
         lower_mass_fraction=Cited(**raw["lower_mass_fraction"]),
         upper_patterns={k: Cited(**v) for k, v in raw["upper_patterns"].items()},
         stiffness={a: Cited(**raw["stiffness"][a]) for a in AXES},
