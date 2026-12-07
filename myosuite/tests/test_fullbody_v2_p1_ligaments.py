@@ -1,4 +1,4 @@
-"""P1.5 ligament pass: pull-only strands, dispositions, passive parameters, stability."""
+"""P1.5 ligament and passive-parameter passes: pull-only strands, damping, stability."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ import pytest
 
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
 from myosuite.core.fullbody_v2 import ligaments as lg
+from myosuite.core.fullbody_v2 import passive_params as pp
 from myosuite.core.fullbody_v2.data import ligament_params as lp
 from myosuite.core.fullbody_v2.symmetry import check_symmetry
 
@@ -21,9 +22,15 @@ scaling = pytest.importorskip("myo_sim.scaling")
 
 pytestmark = pytest.mark.tier2
 
-BASE = FullbodyV2SpecConfig()
+BOTH = FullbodyV2SpecConfig(enable_ligaments=True, segment_passive_params=True)
+BASE = dataclasses.replace(BOTH, enable_ligaments=False, segment_passive_params=False)
 LIGS = dataclasses.replace(BASE, enable_ligaments=True)
-LIGS_ONLY = dataclasses.replace(LIGS, segment_passive_params=False)
+PASSIVE = dataclasses.replace(BASE, segment_passive_params=True)
+
+EXPLICIT_RESCALED = {"mtp_angle", "shoulder_rot"}
+"""Joints whose myo_sim damping alone limits explicit Euler below 4 ms once their
+armature follows the segment rule (see ``passive_params``): the toes (2.8e-5 kg m^2)
+and ``shoulder_rot``, co-axial with ``elv_angle`` while the arm hangs."""
 
 ENABLED = {
     "knee": {"MCL_d", "MCL_s", "LCL", "PCL_al"},
@@ -61,7 +68,7 @@ def models() -> dict[str, mujoco.MjModel]:
     return {
         "base": build_fullbody_v2_spec(BASE).compile(),
         "ligs": build_fullbody_v2_spec(LIGS).compile(),
-        "ligs_only": build_fullbody_v2_spec(LIGS_ONLY).compile(),
+        "default": build_fullbody_v2_spec(BOTH).compile(),
     }
 
 
@@ -113,7 +120,7 @@ def test_pass_raises_on_missing_targets() -> None:
 
 
 def test_symmetry_guard_passes(models) -> None:
-    check_symmetry(models["ligs"])
+    check_symmetry(models["default"])
 
 
 # --------------------------------------------------------------------- toe region
@@ -253,31 +260,62 @@ def test_enabled_strands_engage_in_an_anatomical_direction(models, sanity) -> No
 # ----------------------------------------------------------- passive parameters
 
 
-def test_segment_passive_parameters(models) -> None:
-    m, ref = models["ligs"], models["ligs_only"]
-    dep = lg.dependent_joints(m)
-    inertia = lg.segment_inertia(ref)
-    for j in range(m.njnt):
-        if int(m.jnt_type[j]) == int(mujoco.mjtJoint.mjJNT_FREE):
-            continue
-        name, dof = m.joint(j).name, m.jnt_dofadr[j]
-        expect_b = 0.0 if j in dep else inertia[name] / lg.DAMPING_TIME_CONSTANT
-        assert m.dof_damping[dof] == pytest.approx(expect_b, rel=1e-6, abs=1e-12)
-        assert m.dof_armature[dof] == pytest.approx(
-            max(lg.ARMATURE_FRACTION * inertia[name], lg.ARMATURE_FLOOR), rel=1e-6
+def _zero_armature(cfg: FullbodyV2SpecConfig) -> mujoco.MjModel:
+    spec = build_fullbody_v2_spec(cfg)
+    for joint in spec.joints:
+        joint.armature = 0.0
+    return spec.compile()
+
+
+def test_passive_parameter_rules(models) -> None:
+    m, base = models["default"], models["base"]
+    params = pp.passive_parameters(_zero_armature(BASE))
+    inertia = pp.segment_inertia(base)
+    dep = {m.joint(j).name for j in pp.dependent_joints(m)}
+    rules: dict[str, set[str]] = {}
+    for name, (b, a, rule) in params.items():
+        rules.setdefault(rule, set()).add(name)
+        dof = m.joint(name).dofadr[0]
+        assert m.dof_damping[dof] == pytest.approx(b, rel=1e-9, abs=1e-15), name
+        assert m.dof_armature[dof] == pytest.approx(a, rel=1e-9), name
+        assert a == pytest.approx(
+            max(pp.ARMATURE_FRACTION * inertia[name], pp.ARMATURE_FLOOR), rel=1e-6
         )
-    # Switched off, the myo_sim values are kept.
-    base = models["base"]
-    np.testing.assert_array_equal(ref.dof_damping, base.dof_damping)
-    np.testing.assert_array_equal(ref.dof_armature, base.dof_armature)
+        if rule == "dependent":
+            assert b == 0.0
+        elif rule == "cited":
+            assert b == pp.CITED_DAMPING[_base(name)].value
+        elif rule == "base":
+            assert b == base.dof_damping[base.joint(name).dofadr[0]]
+    assert rules["dependent"] == dep
+    assert {_base(n) for n in rules["explicit"]} == EXPLICIT_RESCALED
+    assert {_base(n) for n in rules["cited"]} == set(pp.CITED_DAMPING)
+    for c in pp.CITED_DAMPING.values():
+        assert c.citation and c.status in lp.STATUSES and c.note
+
+
+def test_passive_pass_is_independent_of_ligaments(models) -> None:
+    alone = build_fullbody_v2_spec(PASSIVE).compile()
+    np.testing.assert_array_equal(alone.dof_damping, models["default"].dof_damping)
+    np.testing.assert_array_equal(alone.dof_armature, models["default"].dof_armature)
+    np.testing.assert_array_equal(
+        models["ligs"].dof_damping, models["base"].dof_damping
+    )
+
+
+def test_passive_pass_is_idempotent() -> None:
+    once = build_fullbody_v2_spec(PASSIVE)
+    twice = pp.apply(build_fullbody_v2_spec(PASSIVE), PASSIVE)
+    assert scaling.model_digest(once.compile()) == scaling.model_digest(twice.compile())
 
 
 def test_explicit_damping_step_limit(models) -> None:
     """The shoulder anti-phase mode no longer limits explicit damping to < 2 ms."""
-    before, mode = lg.explicit_damping_step_limit(models["base"])
-    after, _ = lg.explicit_damping_step_limit(models["ligs"])
+    before, mode = pp.explicit_damping_step_limit(models["base"])
+    after, _ = pp.explicit_damping_step_limit(models["default"])
     assert before < 1e-3 and "elv_angle" in mode
-    assert after > 5 * BASE.sim_dt
+    # Each DoF alone clears EXPLICIT_MARGIN steps; coupled modes leave 3.9 ms.
+    assert after > 1.5 * BASE.sim_dt
 
 
 # ------------------------------------------------------------- passive moments
@@ -337,7 +375,7 @@ def test_passive_moment_against_silder(models) -> None:
 def test_stable_at_2ms(integrator: str, no_eulerdamp: bool, excitation: str) -> None:
     from myosuite.biomechanics import fullbody_parity as fp  # noqa: PLC0415
 
-    spec = build_fullbody_v2_spec(LIGS)
+    spec = build_fullbody_v2_spec(BOTH)
     model = fp._solver_model(spec, integrator, 0.002, 8, 12, no_eulerdamp)
     stats = fp.rollout_stats(model, duration=5.0, excitation=excitation)
     assert stats["stable"], stats

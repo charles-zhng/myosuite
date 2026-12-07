@@ -362,7 +362,7 @@ def test_slack_lengths_follow_stated_rules(model: mujoco.MjModel) -> None:
 
 
 def test_ligament_tendons_match_mujoco() -> None:
-    spec = build_fullbody_v2_spec(FullbodyV2SpecConfig())
+    spec = build_fullbody_v2_spec(FullbodyV2SpecConfig(enable_ligaments=False))
     lp.add_ligament_tendons(spec)
     m = spec.compile()
     d = mujoco.MjData(m)

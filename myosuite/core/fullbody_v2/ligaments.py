@@ -2,7 +2,7 @@
 #
 # This source code is licensed under the Apache 2 license found in the
 # LICENSE file in the root directory of this source tree.
-"""P1.5: pull-only ligaments and segment-scaled passive joint parameters.
+"""P1.5: pull-only ligaments.
 
 Ligaments. Every strand of :mod:`~myosuite.core.fullbody_v2.data.ligament_params`
 whose ``enabled`` flag is set becomes a pull-only spatial tendon with
@@ -17,25 +17,8 @@ linear above slack length. Joint ranges and limit ``solref``/``solimp`` are left
 as myo_sim has them: every enabled strand engages inside the range, so the bony
 limit still acts only beyond it.
 
-Passive joint parameters (``cfg.segment_passive_params``). myo_sim gives most
-joints the same ``damping``/``armature`` (legs and torso 0.5 / 0.01, shoulder
-1.05 / 1e-4) whatever inertia they drive, so passive time constants ``I / B``
-range from 1e-4 s (``elv_angle``) to 25 s (lumbar flexion), and every
-coordinate of a coupled joint is damped separately. Here each independent DoF
-``j`` (a hinge or slide that is not the dependent joint of a joint equality)
-gets
-
-- damping ``I_j / DAMPING_TIME_CONSTANT``, and
-- armature ``max(ARMATURE_FRACTION * I_j, ARMATURE_FLOOR)``,
-
-where ``I_j = J_j^T M J_j`` (``M`` without armature, at :data:`INERTIA_POSE`)
-is the inertia the DoF drives with its coupled joints moving along (``J_j`` the
-coupling Jacobian).
-The dependent joints of the couplings get no damping (the independent DoF
-carries the joint's viscosity; damping each coordinate of a coupled joint
-counts it several times and is what destabilised the ``elv_angle`` /
-``shoulder1_r2`` anti-phase mode) and the same armature rule on their own body
-inertia. The free root joint is left alone.
+The passive joint damping/armature scheme is the separate pass
+:mod:`~myosuite.core.fullbody_v2.passive_params`.
 """
 
 from __future__ import annotations
@@ -53,58 +36,13 @@ from myosuite.core.fullbody_v2.data.ligament_params import (
     add_ligament_tendons,
     coupled_qpos,
 )
+from myosuite.core.fullbody_v2.passive_params import coupling_jacobian
 
 PREFIX = "lig_"
 """Name prefix of the tendons and sites this pass adds."""
 
-DAMPING_TIME_CONSTANT = 1.5
-"""Passive viscous time constant ``I / B`` [s] of every independent DoF.
-
-Geometric mean of ``I / B`` over the relaxed swing/pendulum measurements, with
-``I`` this model's segment inertia: knee B = 0.18 N m s/rad (Casabona et al.
-2012, J Appl Physiol 113:1747; tau = 2.4 s), whole leg about the hip B ~ 2.2 and
-whole arm about the shoulder B ~ 0.4 (Minetti et al. 2020, Proc R Soc B
-287:20201410, Fig. 5, read from the figure; tau = 1.2 and 1.1 s). Small-amplitude
-perturbation studies give much shorter time constants at distal joints (ankle
-B = 0.69 with I = 0.010, de Vlugt et al. 2010, J Neuroeng Rehabil 7:35; tau =
-0.015 s), so distal damping here is a lower bound.
-"""
-
-ARMATURE_FRACTION = 0.05
-"""Armature of each DoF as a fraction of the inertia it drives.
-
-A numerical regulariser with no anatomical counterpart; 5% changes a DoF's
-natural frequency by at most 2.5%.
-"""
-
-ARMATURE_FLOOR = 1e-4
-"""Smallest armature [kg m^2, or kg on slides]: myo_sim's arm armature and myoarm's
-``boundinertia``.
-
-Without a floor the patella (``knee_angle_beta_rotation1``, 2.7e-5 kg m^2) and toes
-(``mtp_angle``, 2.8e-5 kg m^2), which myo_sim regularises with armature 0.01,
-break their couplings under random muscle excitation with ``implicitfast`` at
-2 ms (patella equality residual 4-7 rad); with this floor the largest residual
-(0.08 rad over 5 s) is below the unmodified model's (0.24 rad).
-"""
-
-INERTIA_POSE: dict[str, float] = {
-    "shoulder_elv_r": np.pi / 2,
-    "shoulder_elv_l": np.pi / 2,
-}
-"""Pose (on top of ``qpos0``) at which segment inertia is evaluated.
-
-At ``qpos0`` the arm hangs (``shoulder_elv = 0``), where ``elv_angle`` is a
-gimbal-degenerate coordinate that moves only the 1e-4 kg m^2 ``humphant1``;
-with the arm abducted it drives the whole arm.
-"""
-
 TOE_FIT_POINTS = 200
 """Strain samples of the toe-region polynomial fit."""
-
-_FREE = int(mujoco.mjtJoint.mjJNT_FREE)
-_BALL = int(mujoco.mjtJoint.mjJNT_BALL)
-_EQ_JOINT = int(mujoco.mjtEq.mjEQ_JOINT)
 
 
 def enabled_strands(
@@ -182,130 +120,6 @@ def _add_ligaments(spec: mujoco.MjSpec) -> None:
         t.springlength = [0.0, s.slack_length.value]
 
 
-# ------------------------------------------------------------ passive parameters
-
-
-def dependent_joints(model: mujoco.MjModel) -> frozenset[int]:
-    """Joints driven by an active joint equality (``eq_obj1id`` of ``mjEQ_JOINT``)."""
-    return frozenset(
-        int(model.eq_obj1id[e])
-        for e in range(model.neq)
-        if int(model.eq_type[e]) == _EQ_JOINT and model.eq_active0[e]
-    )
-
-
-def coupling_jacobian(
-    model: mujoco.MjModel,
-    joint: int,
-    pose: Mapping[str, float] | None = None,
-    h: float = 1e-6,
-) -> np.ndarray:
-    """``dq/dq_joint`` [``nv``] with every joint equality satisfied.
-
-    Central difference of :func:`coupled_qpos` about *pose* (``qpos0`` if None);
-    only hinge and slide joints are coupled in myo_sim, so qpos and dof
-    coordinates coincide for every nonzero entry.
-    """
-    pose = dict(pose or {})
-    name = model.joint(joint).name
-    q0 = coupled_qpos(model, pose)[model.jnt_qposadr[joint]]
-    hi = coupled_qpos(model, {**pose, name: q0 + h})
-    lo = coupled_qpos(model, {**pose, name: q0 - h})
-    dq = (hi - lo) / (2 * h)
-    out = np.zeros(model.nv)
-    for j in range(model.njnt):
-        if int(model.jnt_type[j]) in (_FREE, _BALL):
-            continue
-        out[model.jnt_dofadr[j]] = dq[model.jnt_qposadr[j]]
-    return out
-
-
-def body_mass_matrix(model: mujoco.MjModel) -> np.ndarray:
-    """Joint-space inertia at :data:`INERTIA_POSE` without armature [``nv x nv``]."""
-    data = mujoco.MjData(model)
-    data.qpos[:] = coupled_qpos(model, _inertia_pose(model))
-    mujoco.mj_forward(model, data)
-    mass = np.zeros((model.nv, model.nv))
-    mujoco.mj_fullM(model, data, mass)
-    return mass - np.diag(model.dof_armature)
-
-
-def segment_inertia(model: mujoco.MjModel) -> dict[str, float]:
-    """Inertia [kg m^2 or kg] each hinge/slide DoF drives, couplings included.
-
-    Independent joints: ``J^T M J`` with ``J`` from :func:`coupling_jacobian`.
-    Dependent joints: their own diagonal entry of ``M``. Both at
-    :data:`INERTIA_POSE`. ``M`` excludes armature.
-    """
-    mass = body_mass_matrix(model)
-    out = {}
-    dep = dependent_joints(model)
-    for j in range(model.njnt):
-        if int(model.jnt_type[j]) in (_FREE, _BALL):
-            continue
-        if j in dep:
-            d = model.jnt_dofadr[j]
-            out[model.joint(j).name] = float(mass[d, d])
-        else:
-            jac = coupling_jacobian(model, j, _inertia_pose(model))
-            out[model.joint(j).name] = float(jac @ mass @ jac)
-    return out
-
-
-def passive_parameters(model: mujoco.MjModel) -> dict[str, tuple[float, float]]:
-    """``{joint: (damping, armature)}`` of the segment-scaled scheme for *model*."""
-    inertia = segment_inertia(model)
-    dep = {model.joint(j).name for j in dependent_joints(model)}
-    return {
-        name: (
-            0.0 if name in dep else inertia_j / DAMPING_TIME_CONSTANT,
-            max(ARMATURE_FRACTION * inertia_j, ARMATURE_FLOOR),
-        )
-        for name, inertia_j in inertia.items()
-    }
-
-
-def _inertia_pose(model: mujoco.MjModel) -> dict[str, float]:
-    names = {model.joint(j).name for j in range(model.njnt)}
-    return {k: v for k, v in INERTIA_POSE.items() if k in names}
-
-
-def _set_passive_parameters(spec: mujoco.MjSpec) -> None:
-    probe = spec.copy()
-    for joint in probe.joints:
-        joint.armature = 0.0
-    params = passive_parameters(probe.compile())
-    for name, (damping, armature) in params.items():
-        joint = spec.joint(name)
-        joint.damping = np.r_[damping, np.zeros(len(joint.damping) - 1)]
-        joint.armature = armature
-
-
-def explicit_damping_step_limit(model: mujoco.MjModel) -> tuple[float, str]:
-    """Largest stable explicit-Euler timestep [s] for the joint damping, and its mode.
-
-    Explicit damping is stable while ``dt * lambda_max < 2``, with
-    ``lambda_max`` the largest generalized eigenvalue of ``(B, M)`` (``B`` the
-    diagonal dof damping, ``M`` the inertia at ``qpos0`` with armature). The
-    mode string names the two DoFs with the largest share of that eigenvector.
-    """
-    from scipy.linalg import eigh  # noqa: PLC0415
-
-    data = mujoco.MjData(model)
-    data.qpos[:] = coupled_qpos(model, {})
-    mujoco.mj_forward(model, data)
-    mass = np.zeros((model.nv, model.nv))
-    mujoco.mj_fullM(model, data, mass)
-    vals, vecs = eigh(np.diag(model.dof_damping), mass)
-    k = int(np.argmax(vals))
-    top = np.argsort(-np.abs(vecs[:, k]))[:2]
-    names = []
-    for d in top:
-        j = int(model.dof_jntid[d])
-        names.append(f"{model.joint(j).name}{'+' if vecs[d, k] > 0 else '-'}")
-    return float(2.0 / vals[k]) if vals[k] > 0 else float("inf"), " ".join(names)
-
-
 # -------------------------------------------------------------------- analysis
 
 
@@ -374,16 +188,14 @@ def _ligament_tendon_ids(model: mujoco.MjModel) -> list[int]:
 
 
 def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
-    """Add the enabled ligaments and, if configured, set passive joint parameters.
+    """Add the enabled ligaments to *spec* in place.
 
-    Idempotent: existing ``lig_*`` tendons are reused, stiffness and slack
-    lengths are rewritten from the data, and the passive parameters are
-    computed from the armature-free inertia.
+    Idempotent: existing ``lig_*`` tendons are reused, and stiffness and slack
+    lengths are rewritten from the data.
 
     Args:
         spec: Uncompiled full-body spec (before subject scaling).
-        cfg: Builder config; ``segment_passive_params`` switches the joint
-            damping/armature scheme.
+        cfg: Builder config (unused; the pass reads the ligament data).
 
     Returns:
         *spec*.
@@ -391,7 +203,6 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
     Raises:
         ValueError: If a strand's bodies or myo_sim tendon are missing.
     """
+    del cfg
     _add_ligaments(spec)
-    if cfg.segment_passive_params:
-        _set_passive_parameters(spec)
     return spec

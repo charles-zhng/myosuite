@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 
 import mujoco
 import numpy as np
@@ -18,7 +17,7 @@ mjwarp = pytest.importorskip("mujoco_warp")
 
 pytestmark = pytest.mark.tier2
 
-LIGS = dataclasses.replace(FullbodyV2SpecConfig(), enable_ligaments=True)
+LIGS = FullbodyV2SpecConfig(enable_ligaments=True, segment_passive_params=True)
 
 POSES = [
     {},
