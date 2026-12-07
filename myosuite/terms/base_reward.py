@@ -351,6 +351,21 @@ def movement_efficiency_reward(
     }
 
 
+def root_uprightness(xp: Any, root_quat: Any) -> Any:
+    """Upright score of a root that stands with its ``z`` axis up: ``cos`` of its tilt.
+
+    Args:
+        xp: Array module (``numpy`` or ``torch``).
+        root_quat: Root orientations ``(..., 4)``, ``wxyz``.
+
+    Returns:
+        The world ``z`` component of the root's ``z`` axis, clipped to ``[0, 1]``
+        (the ``upright_posture`` of :func:`upright_posture_reward`).
+    """
+    x, y = root_quat[..., 1], root_quat[..., 2]
+    return xp.clip(1.0 - 2.0 * (x * x + y * y), 0.0, 1.0)
+
+
 def upright_posture_reward(
     accessor: EnvAccessor,
     task_state: dict[str, Any],

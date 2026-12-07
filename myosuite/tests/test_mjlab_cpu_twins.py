@@ -688,6 +688,7 @@ COUPLED_TWIN_IDS = (
     "myoChallengeTableTennisP0-v0",
     "myoChallengeTableTennisP1-v0",
     "myoChallengeTableTennisP2-v0",
+    "myoFullBodyDirectionalV2-v0",
     "myoFullBodyWaypoint-v0",
     "myoLegDirectionalBackward-v0",
     "myoLegDirectionalForward-v0",

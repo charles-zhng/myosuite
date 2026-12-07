@@ -82,3 +82,18 @@ def quat_yaw(xp: Any, quat: Any) -> Any:
     """
     w, x, y, z = quat[..., 0], quat[..., 1], quat[..., 2], quat[..., 3]
     return xp.arctan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
+
+
+def yaw_quat(xp: Any, yaw: Any) -> Any:
+    """``wxyz`` quaternions of rotations by *yaw* about world ``z``.
+
+    Args:
+        xp: Array module (numpy, jax.numpy or torch).
+        yaw: Angles ``(...)`` in radians.
+
+    Returns:
+        Quaternions ``(..., 4)``.
+    """
+    half = 0.5 * yaw
+    zero = xp.zeros_like(half)
+    return xp.stack((xp.cos(half), zero, zero, xp.sin(half)), -1)
