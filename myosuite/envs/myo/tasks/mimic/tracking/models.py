@@ -176,7 +176,7 @@ def native_v2_config(**changes: Any) -> Any:
     off = dict(
         fix_phantom_inertia=False, fix_symmetry=False, fix_couplings=False,
         enable_v4_wraps=False, enable_ligaments=False, segment_passive_params=False,
-        enable_elliptic_contacts=False,
+        enable_elliptic_contacts=False, enable_muscle_params=False,
     )  # fmt: skip
     return FullbodyV2SpecConfig(**{**off, **changes})
 
