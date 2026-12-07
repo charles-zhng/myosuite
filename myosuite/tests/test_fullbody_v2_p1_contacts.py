@@ -761,8 +761,9 @@ def test_single_contact_friction_cone_shape() -> None:
 def test_foot_friction_is_isotropic_with_the_elliptic_cone() -> None:
     """The whole foot (several contacts at different frames) at 7 headings.
 
-    Measured: elliptic 0.800 at every heading; pyramidal 0.693-0.765 (min at
-    30 deg), i.e. a 9% spread and 4-13% below the set friction.
+    Measured: elliptic 0.800 at every heading; the unmodified model's pyramid
+    (friction 1.0) 0.831-0.947 (min at 45 deg), i.e. a 12% spread and 5-17%
+    below its friction.
     """
     elliptic, mu = capacities(ON, _ELLIPTIC, single_point=False)
     pyramidal, mu_ref = pyramidal_reference(single_point=False)
