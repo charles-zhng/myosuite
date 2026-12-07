@@ -642,7 +642,11 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
                 spec, digit, body, pulp, params.fingertip, cfg.flex_fingertip_counts
             )
             right.append(
-                (geometry, params.fingertip, [f"{pulp}_r", f"{FINGERTIP_SHAFT_GEOMS[digit]}_r"])
+                (
+                    geometry,
+                    params.fingertip,
+                    [f"{pulp}_r", f"{FINGERTIP_SHAFT_GEOMS[digit]}_r"],
+                )
             )
     if not right:
         return spec
