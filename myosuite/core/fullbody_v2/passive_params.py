@@ -2,7 +2,7 @@
 #
 # This source code is licensed under the Apache 2 license found in the
 # LICENSE file in the root directory of this source tree.
-"""P1.5: passive joint damping and armature by segment.
+"""P1.5: passive joint damping, armature and joint limits by segment.
 
 myo_sim gives most joints the same ``damping``/``armature`` (legs and torso
 0.5 / 0.01, shoulder 1.05 / 1e-4) whatever inertia they drive, and damps every
@@ -19,11 +19,18 @@ and in this order of precedence:
 3. joints in :data:`CITED_DAMPING`: the cited value;
 4. everything else: myo_sim's value.
 
-Armature, on every hinge/slide DoF: ``max(ARMATURE_FRACTION * I_j,
-ARMATURE_FLOOR)``. ``I_j = J_j^T M J_j`` is the inertia the DoF drives with its
-coupled joints moving along (``J_j`` the coupling Jacobian; ``M`` without
-armature, at :data:`INERTIA_POSE`); dependent joints use their own diagonal.
-The pass runs after subject scaling, so ``I_j`` is the scaled body's.
+Armature, on every hinge/slide DoF: ``max(ARMATURE_FRACTION * I_j, a_j)``
+with ``a_j`` myo_sim's armature of the DoF. ``I_j = J_j^T M J_j`` is the
+inertia the DoF drives with its coupled joints moving along (``J_j`` the
+coupling Jacobian; ``M`` without armature, at :data:`INERTIA_POSE`); dependent
+joints use their own diagonal. The pass runs after subject scaling, so ``I_j``
+is the scaled body's. The proportional term raises the armature of the heavy
+proximal DoFs (hips, lumbar, shoulder); myo_sim's value stays as the floor on
+the light distal ones, where it is a numerical regulariser (see
+:data:`ARMATURE_FRACTION`).
+
+Joint limits of the limited hinge DoFs that no joint equality drives:
+:data:`LIMIT_SOLREF` and :data:`LIMIT_SOLIMP` instead of MuJoCo's defaults.
 """
 
 from __future__ import annotations
@@ -39,22 +46,58 @@ from myosuite.core.fullbody_v2.data.ligament_params import Cited, coupled_qpos
 ARMATURE_FRACTION = 0.05
 """Armature of each DoF as a fraction of the inertia it drives.
 
-A numerical regulariser with no anatomical counterpart; 5% changes a DoF's
-natural frequency by at most 2.5%.
-"""
+A numerical regulariser; 5% changes a DoF's natural frequency by at most 2.5%.
 
-ARMATURE_FLOOR = 1e-4
-"""Smallest armature [kg m^2, or kg on slides]: myo_sim's arm armature and myoarm's
-``boundinertia``.
+It is not a floor: on the light distal DoFs it would replace myo_sim's armature
+by a much smaller one, which two MuJoCo mechanisms need there:
 
-Without a floor the patella (``knee_angle_beta_rotation1``, 2.7e-5 kg m^2) and toes
-(``mtp_angle``, 2.8e-5 kg m^2), which myo_sim regularises with armature 0.01,
-break their couplings under random muscle excitation with ``implicitfast`` at
-2 ms (patella equality residual 4-7 rad).
+* joint limits and contacts are mass-normalised (``solref``/``solimp`` set an
+  acceleration), so the moment a limit resists per radian of overshoot is
+  ``I_eff k d / (1 - d)``, about ``5e4 * I_eff`` N m/rad with MuJoCo's default
+  limit parameters (``I_eff = 1 / (M^-1)_jj``). At 5% the toes (``mtp_angle``,
+  ``I_eff`` 1.0e-2 -> 1.3e-4) overshoot their range by 0.15 rad per N m;
+  kneeling on them pushed them 0.2 rad past it, and the plantar fascia then
+  snapped them back at 40 rad/s;
+* Euler integrates muscle force-velocity explicitly (only joint damping is
+  implicit). The force-velocity slope damps a DoF with ``sum r^2 dF/dv``, 70
+  N m s/rad on the ankle at full activation, so the explicit limit
+  ``2 I_eff / B`` falls from 0.42 ms (myo_sim) to 0.13 ms and the ankle
+  chatters at 55-60 rad/s under random excitation (12-24 rad/s with myo_sim's).
+  Peaks returned to the pass-off level only near myo_sim's 0.01; at 1e-3, 2e-3
+  and 5e-3 they were 56, 39-45 and 20-30 rad/s.
+
+Muscle-tendon mass (``sum m r^2 / 3`` over the crossing muscles, about 7e-4
+kg m^2 on the ankle) is too small to serve either purpose, so myo_sim's
+armature is kept where it exceeds the proportional term.
 """
 
 EXPLICIT_MARGIN = 2.0
 """A DoF's own explicit-Euler damping limit must exceed this many timesteps."""
+
+LIMIT_SOLREF = (0.01, 1.0)
+"""Joint-limit ``solref`` (time constant [s], damping ratio) of independent hinges.
+
+MuJoCo limits are mass-normalised: at ``d = dmax`` a limit resists
+``I_eff k dmax / (1 - dmax)`` per radian of overshoot, ``k = 1 / (dmax tc)^2``
+(``I_eff = 1 / (M^-1)_jj``). myo_sim's defaults (0.02 s, ``dmax`` 0.95) give
+``5.3e4 I_eff``: 130 N m/rad on the wrist (``flexion``, ``I_eff`` 2.5e-3 kg
+m^2), which lying on the hand loads with ~50 N m through the fingertip
+contacts (0.36 rad past the range on a passive drop). With these values and
+:data:`LIMIT_SOLIMP` it is ``1.0e6 I_eff`` (19x). 0.01 s is twice the largest
+timestep swept (5 ms), so MuJoCo's ``refsafe`` clamp never changes it.
+
+Measured on MuJoCo Warp (1024 worlds per scenario, ``discrete`` 2 ms, Gate 3
+``gate3limits``): largest range excursion 0.44 -> 0.18 rad (passive drop),
+0.56 -> 0.16 (random excitation), 0.90 -> 0.36 (adversarial poses); worlds
+within 0.5 rad of every range 95.7% -> 100% (adversarial); env-steps/s -2%.
+
+Dependent joints keep theirs: the coupling sets their motion, and the lumbar
+dependents' ranges are narrower than the flexion range maps them to.
+"""
+
+LIMIT_SOLIMP = (0.95, 0.99, 0.001, 0.5, 2.0)
+"""Joint-limit ``solimp`` of independent hinges: MuJoCo's default with ``d0`` and
+``dmax`` raised from 0.9 / 0.95 (see :data:`LIMIT_SOLREF`)."""
 
 INERTIA_POSE: dict[str, float] = {
     "shoulder_elv_r": np.pi / 2,
@@ -120,6 +163,7 @@ CITED_DAMPING: dict[str, Cited] = {
 """Passive viscous damping [N m s/rad] per joint (``_r``/``_l`` stripped)."""
 
 _FREE = int(mujoco.mjtJoint.mjJNT_FREE)
+_HINGE = int(mujoco.mjtJoint.mjJNT_HINGE)
 _BALL = int(mujoco.mjtJoint.mjJNT_BALL)
 _EQ_JOINT = int(mujoco.mjtEq.mjEQ_JOINT)
 
@@ -222,20 +266,25 @@ def explicit_damping_step_limit(model: mujoco.MjModel) -> tuple[float, str]:
 
 
 def passive_parameters(
-    model: mujoco.MjModel,
+    model: mujoco.MjModel, base_armature: Mapping[str, float]
 ) -> dict[str, tuple[float, float, str]]:
     """``{joint: (damping, armature, rule)}`` for *model*.
 
-    *model* must have zero armature (as :func:`apply` compiles it); its damping
-    is myo_sim's. ``rule`` is ``"dependent"``, ``"explicit"``, ``"cited"`` or
-    ``"base"`` (see the module docstring).
+    Args:
+        model: Model with zero armature (as :func:`apply` compiles it) and
+            myo_sim's damping.
+        base_armature: myo_sim's armature of every hinge/slide joint, by name.
+
+    Returns:
+        ``rule`` is ``"dependent"``, ``"explicit"``, ``"cited"`` or ``"base"``
+        (see the module docstring).
     """
     if np.any(model.dof_armature):
         raise ValueError("passive_parameters needs a model with zero armature")
     inertia = segment_inertia(model)
     dep = {model.joint(j).name for j in dependent_joints(model)}
     armature = {
-        n: max(ARMATURE_FRACTION * i, ARMATURE_FLOOR) for n, i in inertia.items()
+        n: max(ARMATURE_FRACTION * i, base_armature[n]) for n, i in inertia.items()
     }
     # Each DoF's own explicit limit, with the new armature and dependents undamped.
     for name, a in armature.items():
@@ -259,8 +308,18 @@ def passive_parameters(
     return out
 
 
+def limit_joints(model: mujoco.MjModel) -> list[str]:
+    """Limited hinge joints that no joint equality drives (they take :data:`LIMIT_SOLREF`)."""
+    dep = dependent_joints(model)
+    return [
+        model.joint(j).name
+        for j in range(model.njnt)
+        if model.jnt_limited[j] and int(model.jnt_type[j]) == _HINGE and j not in dep
+    ]
+
+
 def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
-    """Set every hinge/slide joint's damping and armature in place.
+    """Set every hinge/slide joint's damping and armature and the limits in place.
 
     Idempotent only relative to myo_sim's damping: the rules read the
     damping the spec has, so run it once per build (the builder does).
@@ -272,12 +331,18 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
     Returns:
         *spec*.
     """
+    base = {j.name: float(j.armature) for j in spec.joints}
     probe = spec.copy()
     for joint in probe.joints:
         joint.armature = 0.0
     probe.option.timestep = float(cfg.sim_dt)
-    for name, (damping, armature, _) in passive_parameters(probe.compile()).items():
+    model = probe.compile()
+    for name, (damping, armature, _) in passive_parameters(model, base).items():
         joint = spec.joint(name)
         joint.damping = np.r_[damping, np.zeros(len(joint.damping) - 1)]
         joint.armature = armature
+    for name in limit_joints(model):
+        joint = spec.joint(name)
+        joint.solref_limit = LIMIT_SOLREF
+        joint.solimp_limit = LIMIT_SOLIMP
     return spec

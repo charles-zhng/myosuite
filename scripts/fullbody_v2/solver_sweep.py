@@ -84,6 +84,12 @@ class SweepPoint:
         cone: ``elliptic`` (the contacts pass as built) or ``pyramidal`` (the
             same contact parameters with the cone switched back).
         block: Sweep block the point belongs to.
+        passive: Build with the ``passive_params`` pass
+            (``segment_passive_params``).
+        limit_solref: ``solref`` written onto the limits of the limited hinge
+            joints that no joint equality drives (exploration; ``None`` keeps
+            the built model's).
+        limit_solimp: Same for ``solimp`` (first three entries).
     """
 
     integrator: str
@@ -96,6 +102,9 @@ class SweepPoint:
     explicit_damping: bool = False
     cone: str = "elliptic"
     block: str = ""
+    passive: bool = True
+    limit_solref: tuple[float, float] | None = None
+    limit_solimp: tuple[float, float, float] | None = None
 
     @property
     def key(self) -> str:
@@ -109,6 +118,9 @@ class SweepPoint:
         return (
             f"{integ}/dt{self.dt * 1e3:g}ms/{self.solver}/it{self.iterations}-"
             f"{self.ls_iterations}/tc{tc}/sd{self.shoulder_damping_scale:g}/{self.cone}"
+            f"{'' if self.passive else '/pp0'}"
+            f"{'' if self.limit_solref is None else f'/lr{self.limit_solref}'}"
+            f"{'' if self.limit_solimp is None else f'/li{self.limit_solimp}'}"
         )
 
 
@@ -126,6 +138,7 @@ def spec_config(p: SweepPoint) -> FullbodyV2SpecConfig:
         ls_iterations=p.ls_iterations,
         disable_eulerdamp=p.explicit_damping,
         fix_couplings=p.coupling_timeconst is not None,
+        segment_passive_params=p.passive,
         **tc,
     )
 
@@ -138,6 +151,15 @@ def build_model(p: SweepPoint, *, energy: bool = False) -> mujoco.MjModel:
     if p.shoulder_damping_scale != 1.0:
         for name in SHOULDER_JOINTS:
             model.dof_damping[model.joint(name).dofadr[0]] *= p.shoulder_damping_scale
+    if p.limit_solref is not None or p.limit_solimp is not None:
+        dep = {int(model.eq_obj1id[e]) for e in range(model.neq)}
+        for j in range(model.njnt):
+            if not model.jnt_limited[j] or int(model.jnt_type[j]) != _HINGE or j in dep:
+                continue
+            if p.limit_solref is not None:
+                model.jnt_solref[j] = p.limit_solref
+            if p.limit_solimp is not None:
+                model.jnt_solimp[j, :3] = p.limit_solimp
     if energy:
         model.opt.enableflags |= int(mujoco.mjtEnableBit.mjENBL_ENERGY)
     return model
@@ -375,6 +397,9 @@ def gpu_stability(
             lim_margin if limit_fail else torch.full_like(lim_margin, float("inf"))
         )
         lim_exceed = torch.zeros(N, dtype=torch.bool, device=tdev)
+        lim_over01 = torch.zeros(N, len(lim), dtype=torch.bool, device=tdev)
+        lim_joint_max = torch.zeros(N, len(lim), device=tdev)
+        pen_geom = torch.zeros(len(SCENARIOS), model.ngeom, device=tdev)
         exceed_joint = torch.full((N,), -1, dtype=torch.int64, device=tdev)
         floor = int(np.flatnonzero(model.geom_type == _PLANE)[0])
         excited = torch.as_tensor(scen != 0, device=tdev)
@@ -462,6 +487,8 @@ def gpu_stability(
             ok = alive
             okf = ok.float()
             lim_viol = torch.maximum(lim_viol, viol.amax(1) * okf)
+            lim_over01 |= (viol > 0.1) & ok[:, None]
+            lim_joint_max = torch.maximum(lim_joint_max, viol * okf[:, None])
             qvel_peak = torch.maximum(qvel_peak, qv.abs().amax(1) * okf)
             x = qp[:, c.master_qpos] - c.master_ref
             val, _ = _poly(c.coef, x)
@@ -478,6 +505,13 @@ def gpu_stability(
             wid = cworld.long().clamp(0, N - 1)
             pen_all.scatter_reduce_(0, wid, pen * ok[wid].float(), reduce="amax")
             on_floor = (cgeom == floor).any(1)
+            other = torch.where(cgeom[:, 0] == floor, cgeom[:, 1], cgeom[:, 0]).long()
+            pen_geom.view(-1).scatter_reduce_(
+                0,
+                scen_t[wid] * model.ngeom + other.clamp(0, model.ngeom - 1),
+                torch.where(on_floor, pen, 0.0) * ok[wid].float(),
+                reduce="amax",
+            )
             pen_floor.scatter_reduce_(
                 0, wid, torch.where(on_floor, pen, 0.0) * ok[wid].float(), reduce="amax"
             )
@@ -530,8 +564,11 @@ def gpu_stability(
             "nefc_max": nefc_max,
             "ncon_max": ncon_max,
             "overflow": overflow,
+            "lim_over01": lim_over01,
+            "lim_joint_max": lim_joint_max,
         }.items()
     }
+    pg = pen_geom.cpu().numpy()
     hm, hr = hist_m.cpu().numpy(), hist_rad.cpu().numpy()
     for i, s in enumerate(SCENARIOS):
         sel = scen == i
@@ -581,6 +618,22 @@ def gpu_stability(
             "overflow": fp._overflow_names(
                 int(np.bitwise_or.reduce(A["overflow"][sel]))
             ),
+            "limit_over_0.1rad_frac": _top(
+                model, lim, A["lim_over01"][ok].mean(0) if ok.any() else None
+            ),
+            "limit_viol_joint_max": _top(
+                model, lim, A["lim_joint_max"][ok].max(0) if ok.any() else None
+            ),
+            "limit_viol_joint_p99": _top(
+                model,
+                lim,
+                np.quantile(A["lim_joint_max"][ok], 0.99, axis=0) if ok.any() else None,
+            ),
+            "pen_floor_geom_max": {
+                model.geom(int(g)).name or f"geom{int(g)}": float(pg[i, g])
+                for g in np.argsort(-pg[i])[:5]
+                if pg[i, g] > 0
+            },
         }
         for name, key in (
             ("eq_resid_m", "res_m"),
@@ -596,6 +649,19 @@ def gpu_stability(
         out[s] = r
     out["survival_min"] = min(out[s]["survival"] for s in SCENARIOS)
     return out
+
+
+def _top(
+    model: mujoco.MjModel, lim: Sequence[int], x: np.ndarray | None, k: int = 6
+) -> dict[str, float]:
+    """The *k* limited joints with the largest *x* (``{name: value}``, nonzero only)."""
+    if x is None:
+        return {}
+    return {
+        model.joint(lim[int(i)]).name: float(x[i])
+        for i in np.argsort(-x)[:k]
+        if x[i] > 0
+    }
 
 
 def _joint_of_qpos(model: mujoco.MjModel, qadr: Iterable[int]) -> list[int]:
@@ -843,6 +909,55 @@ def plan(stage: str) -> list[SweepPoint]:
                             )
                         )
         return pts
+    if stage == "gate3pilot":
+        return [
+            P("discrete", 0.002, coupling_timeconst=0.0005, block="G3P"),
+            P("discrete", 0.002, coupling_timeconst=0.0005, passive=False, block="G3P"),
+        ]
+    if stage == "gate3limits":
+        pts = []
+        for ref, imp in (
+            (None, None),
+            ((0.02, 1.0), (0.95, 0.99, 0.001)),
+            ((0.01, 1.0), (0.95, 0.99, 0.001)),
+            ((0.02, 1.0), (0.99, 0.995, 0.001)),
+        ):
+            pts.append(
+                P(
+                    "discrete",
+                    0.002,
+                    coupling_timeconst=0.0005,
+                    limit_solref=ref,
+                    limit_solimp=imp,
+                    block="G3L",
+                )
+            )
+        for integ in ("euler", "implicitfast"):
+            pts.append(
+                P(
+                    integ,
+                    0.002,
+                    coupling_timeconst=0.0005,
+                    limit_solref=(0.01, 1.0),
+                    limit_solimp=(0.95, 0.99, 0.001),
+                    block="G3L",
+                )
+            )
+        return pts
+    if stage == "gate3":
+        # The passive_params pass on: integrator x dt x coupling time constant,
+        # then the pass-off references at 2 ms.
+        pts = [
+            P(integ, dt, coupling_timeconst=tc, block="G3")
+            for integ in ("discrete", "implicitfast", "euler")
+            for dt in (0.002, 0.004, 0.005)
+            for tc in (0.0005, 0.001, 0.002)
+        ]
+        pts += [
+            P(integ, 0.002, coupling_timeconst=0.0005, passive=False, block="G3off")
+            for integ in ("discrete", "implicitfast", "euler")
+        ]
+        return pts
     raise ValueError(f"unknown GPU stage {stage!r}")
 
 
@@ -1063,7 +1178,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--stage",
         required=True,
-        choices=("pilot", "main", "v2c", "final", "shoulder", "cpu", "table"),
+        choices=(
+            "pilot",
+            "main",
+            "v2c",
+            "final",
+            "shoulder",
+            "gate3pilot",
+            "gate3limits",
+            "gate3",
+            "cpu",
+            "table",
+        ),
     )
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--worlds", type=int, default=1024, help="worlds per scenario")
