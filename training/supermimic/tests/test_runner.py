@@ -22,6 +22,7 @@ import pytest
 from tests.conftest import TRAINABLE_V2_BODIES
 
 torch = pytest.importorskip("torch")
+np = pytest.importorskip("numpy")
 pytest.importorskip("mjlab")
 
 pytestmark = pytest.mark.tier2
@@ -373,8 +374,20 @@ def test_elastic_legs_are_refused(body_clips: Any) -> None:
 
 def _short_episodes(u: Any) -> None:
     u.cfg.episode_length_s = 0.1  # time-outs after 5 steps
-    # the rising clip's envs fail by then (it rises 10 cm), the others do not (at 1.5 cm every calibrated-body episode failed)
-    u.termination_manager.get_term_cfg("root_pos_dev").params["threshold"] = 0.03
+    # 0.5 m: no body drifts that far from a smooth clip in 0.1 s (free fall is 5 cm), every body from the jumping one
+    u.termination_manager.get_term_cfg("root_pos_dev").params["threshold"] = 0.5
+
+
+def _fail_and_time_out_clips(src: Path, out: Path) -> Path:
+    """The standing clip and a copy whose reference root jumps 2 m forward 40 ms in: with ``_short_episodes`` every
+    episode of the jumping clip fails and every other one times out, on any body."""
+    clip = dict(np.load(src / "clip0.npz"))
+    np.savez(out / "stand.npz", **clip)
+    clip["qpos"] = clip["qpos"].copy()
+    clip["qpos"][4:, 0] += 2.0
+    np.savez(out / "jump.npz", **clip)
+    (out / "clips.txt").write_text("stand.npz\njump.npz\n")
+    return out / "clips.txt"
 
 
 # Gap of the policy observation means between the eager env step and the collector, about 3x the measured one.
@@ -385,15 +398,15 @@ _OBS_NORM_ATOL = {
 
 
 @pytest.mark.parametrize("body", ["myofullbody", *TRAINABLE_V2_BODIES])
-def test_collector_matches_the_eager_env_step(body_clips: Any, body: str) -> None:
+def test_collector_matches_the_eager_env_step(body_clips: Any, body: str, tmp_path: Path) -> None:
     """The graphed collection's wrapper (eager on a CPU) writes the transitions, episode ends, resets, bin and
     normalizer statistics and simulator state of mjlab's ``env.step`` + ``env.reset(ids)``."""
     from supermimic.collector import STATS
 
-    clips = body_clips(body)
+    clips = _fail_and_time_out_clips(body_clips(body), tmp_path)
     pair = []
     for graph in (False, True):
-        _, r = _make(str(clips / "clips.txt"), num_envs=6, env_edit=_short_episodes, buffer_steps=64, action_noise=0.0, action_noise_dist="gaussian",
+        _, r = _make(str(clips), num_envs=6, env_edit=_short_episodes, buffer_steps=64, action_noise=0.0, action_noise_dist="gaussian",
                      collect_graph=graph, body=body)  # fmt: skip
         pair.append(r)
     eager, graphed = pair
