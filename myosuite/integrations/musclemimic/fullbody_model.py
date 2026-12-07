@@ -312,21 +312,7 @@ def _apply_mimic_fullbody_spec_changes(
         The same spec, edited in place.
     """
     if disable_fingers:
-        joints_to_remove = [j for j in spec.joints if j.name in finger_joint_tokens]
-        for joint in joints_to_remove:
-            spec.delete(joint)
-
-        actuators_to_remove = [
-            a for a in spec.actuators if a.name in finger_muscle_tokens
-        ]
-        for actuator in actuators_to_remove:
-            spec.delete(actuator)
-
-        tendons_to_remove = [
-            t for t in spec.tendons if any(m in t.name for m in finger_muscle_tokens)
-        ]
-        for tendon in tendons_to_remove:
-            spec.delete(tendon)
+        _delete_fingers(spec, finger_joint_tokens, finger_muscle_tokens)
 
     for body_name, site_name in FULLBODY_BODY2SITES_FOR_MIMIC.items():
         body = spec.body(body_name)
@@ -461,23 +447,51 @@ def _build_native_mimic_fullbody_spec(
 
     spec = myo_sim.load_spec(str(config.get("model_name", NATIVE_FULLBODY_MODEL)))
     if config.disable_fingers:
-        # From the spec: compiling here would leave its sizes stale after the deletions,
-        # and MjSpec.attach checks keyframes against those.
-        joint_pool = frozenset(joint.name for joint in spec.joints)
-        actuator_pool = frozenset(actuator.name for actuator in spec.actuators)
-        joint_tokens = tuple(
-            _translate_finger_token(t, joint_pool) for t in FINGER_JOINT_TOKENS
-        )
-        muscle_tokens = tuple(
-            _translate_finger_token(t, actuator_pool) for t in FINGER_MUSCLE_TOKENS
-        )
-    else:
-        joint_tokens = FINGER_JOINT_TOKENS
-        muscle_tokens = FINGER_MUSCLE_TOKENS
+        remove_fingers(spec)
+    return _apply_mimic_fullbody_spec_changes(spec, False, (), ())
 
-    return _apply_mimic_fullbody_spec_changes(
-        spec, bool(config.disable_fingers), joint_tokens, muscle_tokens
+
+def remove_fingers(spec: mujoco.MjSpec) -> mujoco.MjSpec:
+    """Delete the finger joints, muscles and tendons of a myo_sim full-body spec.
+
+    The MuscleMimic finger lists, translated to the spec's names (myo_sim's), so the
+    result has the joints, actuators and tendons of
+    ``build_native_mimic_fullbody_spec(disable_fingers=True)``.
+
+    Args:
+        spec: Uncompiled myo_sim full-body spec, edited in place.
+
+    Returns:
+        *spec*.
+    """
+    # From the spec: compiling here would leave its sizes stale after the deletions,
+    # and MjSpec.attach checks keyframes against those.
+    joint_pool = frozenset(joint.name for joint in spec.joints)
+    actuator_pool = frozenset(actuator.name for actuator in spec.actuators)
+    joint_tokens = tuple(
+        _translate_finger_token(t, joint_pool) for t in FINGER_JOINT_TOKENS
     )
+    muscle_tokens = tuple(
+        _translate_finger_token(t, actuator_pool) for t in FINGER_MUSCLE_TOKENS
+    )
+    return _delete_fingers(spec, joint_tokens, muscle_tokens)
+
+
+def _delete_fingers(
+    spec: mujoco.MjSpec,
+    finger_joint_tokens: tuple[str, ...],
+    finger_muscle_tokens: tuple[str, ...],
+) -> mujoco.MjSpec:
+    """Delete the named finger joints, and the muscles and tendons matching the tokens."""
+    for joint in [j for j in spec.joints if j.name in finger_joint_tokens]:
+        spec.delete(joint)
+    for actuator in [a for a in spec.actuators if a.name in finger_muscle_tokens]:
+        spec.delete(actuator)
+    for tendon in [
+        t for t in spec.tendons if any(m in t.name for m in finger_muscle_tokens)
+    ]:
+        spec.delete(tendon)
+    return spec
 
 
 def compile_mimic_fullbody_mjmodel(

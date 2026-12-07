@@ -136,25 +136,11 @@ def remove_fingers(spec: mujoco.MjSpec) -> mujoco.MjSpec:
     Returns:
         *spec*.
     """
-    from myosuite.integrations.musclemimic.bimanual_model import (  # noqa: PLC0415
-        FINGER_JOINT_TOKENS,
-        FINGER_MUSCLE_TOKENS,
-        _translate_finger_token,
+    from myosuite.integrations.musclemimic.fullbody_model import (  # noqa: PLC0415
+        remove_fingers as remove_mimic_fingers,
     )
 
-    joint_pool = frozenset(j.name for j in spec.joints)
-    actuator_pool = frozenset(a.name for a in spec.actuators)
-    joints = {_translate_finger_token(t, joint_pool) for t in FINGER_JOINT_TOKENS}
-    muscles = tuple(
-        _translate_finger_token(t, actuator_pool) for t in FINGER_MUSCLE_TOKENS
-    )
-    for joint in [j for j in spec.joints if j.name in joints]:
-        spec.delete(joint)
-    for actuator in [a for a in spec.actuators if a.name in muscles]:
-        spec.delete(actuator)
-    for tendon in [t for t in spec.tendons if any(m in t.name for m in muscles)]:
-        spec.delete(tendon)
-    return spec
+    return remove_mimic_fingers(spec)
 
 
 def _scale(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:

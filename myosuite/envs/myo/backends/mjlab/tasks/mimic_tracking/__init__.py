@@ -8,7 +8,7 @@ from mjlab.rl import RslRlOnPolicyRunnerCfg
 
 from myosuite.envs.myo.backends.mjlab.tasks.registration import register_cpu_twins
 from myosuite.envs.myo.backends.mjlab.tasks.rl import myo_ppo_runner_cfg
-from myosuite.envs.myo.tasks.mimic.tracking import MIMIC_ENV_ID
+from myosuite.envs.myo.tasks.mimic.tracking import MIMIC_ENV_ID, MIMIC_V2_ENV_ID
 
 from .env_cfg import make_mimic_env_cfg
 
@@ -29,4 +29,6 @@ def mimic_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
     return cfg
 
 
-register_cpu_twins((MIMIC_ENV_ID,), make_mimic_env_cfg, mimic_ppo_runner_cfg)
+register_cpu_twins(
+    (MIMIC_ENV_ID, MIMIC_V2_ENV_ID), make_mimic_env_cfg, mimic_ppo_runner_cfg
+)

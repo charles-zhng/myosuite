@@ -82,13 +82,17 @@ def _init(model_name: str, version: str, body_models: str, trim: int) -> None:
     from myosuite.envs.myo.tasks.mimic.tracking.models import (  # noqa: PLC0415
         compiled_body,
         kinematic_fingerprint,
+        model_cfg,
+        resolve_model,
     )
 
-    model = compiled_body(model_name)
-    src, lmap = rs.smplh_source(model, body_models, rs.SMPLH_MAPS[model_name],
+    body = resolve_model(model_name)
+    mc = model_cfg(body)
+    model = compiled_body(body)
+    src, lmap = rs.smplh_source(model, body_models, rs.SMPLH_MAPS[mc.retarget_map],
                                 trim=(trim, trim))  # fmt: skip
-    _STATE.update(rt=rt, model=model, lmap=lmap, name=model_name, version=version,
-                  fingerprint=kinematic_fingerprint(model_name),
+    _STATE.update(rt=rt, model=model, lmap=lmap, name=mc.clip_family, version=version,
+                  fingerprint=kinematic_fingerprint(body),
                   ik=rt.LandmarkIK(model, lmap), source=src)  # fmt: skip
 
 
@@ -164,10 +168,16 @@ def stamp(root: Path, model_name: str) -> int:
     from myosuite.biomechanics import retarget as rt  # noqa: PLC0415
     from myosuite.envs.myo.tasks.mimic.tracking.models import (  # noqa: PLC0415
         kinematic_fingerprint,
+        model_cfg,
+        resolve_model,
     )
 
+    body = resolve_model(model_name)
     return rt.stamp_tree(
-        root, model_name, str(myo_sim.__version__), kinematic_fingerprint(model_name)
+        root,
+        model_cfg(body).clip_family,
+        str(myo_sim.__version__),
+        kinematic_fingerprint(body),
     )
 
 
@@ -263,8 +273,12 @@ def main(argv: list[str] | None = None) -> int:
     ]
     summary = rt.summarize(metas) if metas else rt.empty_summary()
     from myosuite.biomechanics import retarget_smplh as rs  # noqa: PLC0415
+    from myosuite.envs.myo.tasks.mimic.tracking.models import (  # noqa: PLC0415
+        model_cfg,
+        resolve_model,
+    )
 
-    lmap = rs.SMPLH_MAPS[args.model]
+    lmap = rs.SMPLH_MAPS[model_cfg(resolve_model(args.model)).retarget_map]
     summary.update(model=args.model, model_version=version, landmark_map=lmap.name,
                    landmark_map_version=lmap.version, trim=args.trim, out_root=str(out_root / dataset),
                    wall_s=time.time() - t0, workers=workers, errors=errors,

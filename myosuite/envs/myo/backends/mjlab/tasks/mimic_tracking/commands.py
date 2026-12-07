@@ -28,6 +28,7 @@ from myosuite.envs.myo.backends.mjlab.mjlab_env_base import normalize_mjlab_env_
 from myosuite.envs.myo.tasks.mimic.tracking.config import MimicTaskCfg
 from myosuite.envs.myo.tasks.mimic.tracking.models import ModelInfo, model_cfg
 from myosuite.envs.myo.tasks.mimic.tracking.motion import MotionLib, load_motion_lib
+from myosuite.physics.elastic_muscle import compile_spec
 from myosuite.terms import mimic_track as mt
 
 if TYPE_CHECKING:
@@ -59,7 +60,7 @@ class MotionCommand(CommandTerm):
         task = cfg.task
         self.robot: Entity = env.scene[cfg.entity_name]
         mc = model_cfg(cfg.model)
-        m = self.robot.cfg.spec_fn().compile()
+        m = compile_spec(self.robot.cfg.spec_fn())
         self.info = ModelInfo(m)
         dev = self.device
         lib = load_motion_lib(

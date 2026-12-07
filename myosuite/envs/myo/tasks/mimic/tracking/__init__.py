@@ -35,6 +35,8 @@ from pathlib import Path
 
 MIMIC_ENV_ID = "myoMimic-v0"
 """Id of the task (rename here only)."""
+MIMIC_V2_ENV_ID = "myoMimicFullbodyV2-v0"
+"""Id of the task on ``myofullbody_v2`` (default body: ``v2 core``)."""
 DATASET_ENV = "MYOSUITE_MIMIC_DATASET"
 """Environment variable naming a Hugging Face dataset of retargeted clips, laid out as
 ``<model>/<version>/KIT/...`` (optional)."""

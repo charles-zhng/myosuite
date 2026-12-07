@@ -1,0 +1,1253 @@
+# Copyright (c) MyoSuite Authors. All rights reserved.
+#
+# This source code is licensed under the Apache 2 license found in the
+# LICENSE file in the root directory of this source tree.
+"""Closed-loop biomechanics evaluation of ``myoMimicFullbodyV2-v0`` policies.
+
+Rolls a policy out on a body config and clips, on the CPU and/or the mjlab twin, and
+writes a JSON report (plus a short Markdown summary)::
+
+    python scripts/eval_fullbody_v2_biomech.py --policy model_1000.pt \
+        --model myofullbody_v2 --body-json '{"enable_jrf_sensors": true}' \
+        --clip .../camargo2021/myofullbody_v2/AB06_treadmill_speed125.npz \
+        --backend both --out report.json
+
+``--baseline zero`` (no excitation) or ``--baseline reference-pd`` (a crude joint PD
+mapped to excitations through the moment arms; CPU only) replace the policy for smoke
+tests; reports from them are labelled as not a trained policy.
+
+Every backend's rollout is recorded as states ``(qpos, qvel, act, ctrl)`` and replayed
+through ``mj_forward`` on the CPU model, so both backends are scored by the same code:
+
+* tracking: the task's metrics (``tracking/metrics.py``): MPJPE (mm), joint RMSE (deg),
+  root orientation (rad), tracked to the end;
+* effort: mean squared activation, wasted (co-contracted) leg torque (N m/kg);
+* EMG: Camargo et al. 2021 EMG (right leg) rectified, low-passed at 6 Hz, averaged
+  per gait cycle and divided by the peak of that mean (per subject and channel); the
+  model side is the mean activation of the mapped muscles (:data:`EMG_MAP`), averaged
+  per gait cycle and divided by its own peak: correlation r and RMSE of the shapes;
+* GRF (right foot): vertical, anterior-posterior and medio-lateral in body weights,
+  gait-cycle normalised, R^2 and RMSE against Camargo's right treadmill belt;
+* CoP progression along the stance foot (cm, treadmill belt motion added back), free
+  moment (N m), stance foot slip (cm/s): need the plantar sensors;
+* joint contact forces (BW) at the hip and knee: peaks against the published OrthoLoad
+  peaks, knee curve shape against Davico 2024 and the stance curve against the Grand
+  Challenge 6th eTibia: need the joint-load sensors (``enable_jrf_sensors``);
+* metabolics (Umberger 2010 and Bhargava 2004): gross and net power (W/kg) and CoT
+  (J/(kg m)) with the basal and standing rates given on the command line;
+* both backends: a CPU-vs-mjlab playback agreement check.
+
+What cannot be computed is listed with the reason in ``not_computable``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import json
+import math
+import re
+import subprocess
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import mujoco
+import numpy as np
+
+REFS = Path("$MYOSUITE_BIOMECH_REFS")
+CAMARGO = REFS / "gait" / "camargo2021"
+JOINT_LOADS = REFS / "joint_loads"
+ENV_ID = "myoMimicFullbodyV2-v0"
+G = 9.81
+
+EMG_MAP: dict[str, tuple[str, ...]] = {
+    "gastrocmed": ("gasmed_r",),
+    "tibialisanterior": ("tibant_r",),
+    "soleus": ("soleus_r",),
+    "vastusmedialis": ("vasmed_r",),
+    "vastuslateralis": ("vaslat_r",),
+    "rectusfemoris": ("recfem_r", "rectfem_r"),
+    "bicepsfemoris": ("bflh_r",),
+    "semitendinosus": ("semiten_r",),
+    "gracilis": ("grac_r",),
+    "gluteusmedius": ("glmed1_r", "glmed2_r", "glmed3_r"),
+    "rightexternaloblique": ("EO1_r", "EO2_r", "EO3_r", "EO4_r", "EO5_r", "EO6_r"),
+}
+"""Camargo EMG channel -> model actuators averaged for it (missing names are skipped)."""
+
+LITERATURE = {
+    "gross_power_w_per_kg": 4.1,
+    "gross_cot_j_per_kg_m": 3.3,
+    "net_power_w_per_kg": (2.6, 0.4),
+    "speed_m_per_s": 1.25,
+    "source": "Ralston 1958, Das Gupta 2019, Ortega 2008, Umberger 2010, Donelan 2001 "
+    "(project experiment notes)",
+}
+
+UNITS = {
+    "mpjpe_mm": "mm",
+    "joint_rmse_deg": "deg",
+    "root_ori_rad": "rad",
+    "grf": "body weights (BW = mass * 9.81 N)",
+    "cop": "cm",
+    "free_moment": "N m",
+    "slip": "cm/s",
+    "jrf": "BW",
+    "power": "W/kg",
+    "cot": "J/(kg m)",
+    "activation": "dimensionless [0, 1]",
+    "wasted_torque": "N m/kg",
+    "emg": "normalised to the peak of the cycle-mean envelope (dimensionless)",
+}
+
+LIMITATIONS = [
+    "The model's muscles are 1.5-3x stronger than normative human joint torque and "
+    "have not been strength-calibrated (no strength_factors in this config unless "
+    "listed). A stronger muscle needs less activation for the same torque, so "
+    "activation amplitudes (and therefore EMG-like amplitudes) are biased low; only "
+    "the timing/shape of the EMG comparison (r after peak normalisation) is meaningful.",
+    "Umberger/Bhargava heat rates scale with muscle mass (F_max * l_opt) and with "
+    "activation; with inflated F_max the muscle mass is inflated while activation "
+    "falls, and the two do not cancel (activation enters with exponents 0.6-2), so "
+    "absolute metabolic power and CoT are not comparable with human values.",
+    "Co-contraction (wasted torque) and joint contact forces depend on how much "
+    "antagonist force the policy uses; with stronger muscles the same co-activation "
+    "produces larger forces, so JRF amplitudes are not interpretable in BW; their "
+    "timing and curve shape are.",
+    "Hence only relative differences between body variants trained and evaluated "
+    "identically (v2 - native, same reward and effort penalties, several seeds) and "
+    "timing/shape comparisons can be concluded. Calibrated variants go through "
+    "--body-json (e.g. strength_factors, optimal_length_factors) without code changes.",
+    "In-vivo joint loads come from elderly arthroplasty patients walking ~1.0-1.1 m/s "
+    "(OrthoLoad, Grand Challenge); Camargo subjects are young adults on a treadmill.",
+]
+
+
+# --------------------------------------------------------------------------- setup
+
+
+def body_config(model: str, fields: dict[str, Any] | None) -> tuple[str, Any]:
+    """``(model kwarg, body kwarg)`` of the env for *model* plus FullbodyV2SpecConfig fields."""
+    from myosuite.envs.myo.tasks.mimic.tracking.models import (  # noqa: PLC0415
+        V2_MODEL,
+        V2_NATIVE_MODEL,
+        native_v2_config,
+    )
+
+    if not fields:
+        return model, None
+    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
+
+    fields = {k: tuple(v) if isinstance(v, list) else v for k, v in fields.items()}
+    if model == V2_NATIVE_MODEL:
+        return V2_MODEL, native_v2_config(**fields)
+    if model != V2_MODEL:
+        raise ValueError(f"--body-json needs a v2 model, not {model!r}")
+    return V2_MODEL, FullbodyV2SpecConfig(**fields)
+
+
+def task_kwargs(clip: str, model: str, body: Any, terminate: bool) -> dict[str, Any]:
+    """CPU/mjlab task kwargs: one clip from its start, no time limit, no auto reset."""
+    overrides: dict[str, Any] = {
+        "motion.clips": clip,
+        "reset.mode": "start",
+        "reset.auto_reset": False,
+        "episode_length_s": None,
+    }
+    if not terminate:
+        overrides.update(
+            {"failure.rel_site": 1e9, "failure.root_pos": 1e9, "failure.root_ori": 1e9}
+        )
+    kw: dict[str, Any] = {"overrides": overrides, "model": model}
+    if body is not None:
+        kw["body"] = body
+    return kw
+
+
+def make_cpu_env(kw: dict[str, Any]) -> Any:
+    """The CPU env of *kw* (``make_env``)."""
+    from myosuite import make_env  # noqa: PLC0415
+    from myosuite.core.config import EnvConfig  # noqa: PLC0415
+
+    return make_env(EnvConfig(ENV_ID, task_kwargs=kw))
+
+
+def make_mjlab_env(kw: dict[str, Any], device: str) -> Any:
+    """The one-env mjlab twin of *kw*, overflow warnings off (flags are counted)."""
+    from myosuite import make_env  # noqa: PLC0415
+    from myosuite.core.config import EnvConfig  # noqa: PLC0415
+
+    env = make_env(
+        EnvConfig(ENV_ID, backend="mjlab", num_envs=1, task_kwargs=kw), device=device
+    )
+    sim = env.unwrapped.sim
+    sim.wp_model.opt.warn_overflow = 0
+    sim.create_graph()
+    return env
+
+
+# --------------------------------------------------------------------------- policies
+
+Policy = Callable[[np.ndarray, Any], np.ndarray]
+"""``policy(obs, cpu_env_unwrapped_or_None) -> excitations (nu,)``."""
+
+
+def zero_policy(nu: int) -> Policy:
+    """No excitation (passive body): NOT a trained policy."""
+    return lambda obs, env: np.zeros(nu)
+
+
+def reference_pd_policy(
+    kp: float = 300.0, kd: float = 20.0, gain: float = 2.0, tone: float = 0.02
+) -> Policy:
+    """Crude reference tracking (NOT a trained policy; CPU only).
+
+    Joint PD torques ``tau = kp (q_ref - q) - kd qdot`` on the independent joints,
+    mapped to excitations through the moment arms: ``u = clip(tone + gain *
+    max(0, -R tau) / F_max, 0, 1)`` (MuJoCo muscle force is negative in tension, so a
+    muscle helps where ``-R tau > 0``). The root is not actuated.
+    """
+    cache: dict[str, Any] = {}
+
+    def policy(obs: np.ndarray, env: Any) -> np.ndarray:
+        if env is None:
+            raise ValueError("reference-pd runs on the CPU env only")
+        m, d, info = env.model, env.data, env.info
+        if not cache:
+            gp = m.actuator_gainprm
+            with np.errstate(divide="ignore"):
+                fmax = np.where(gp[:, 2] > 0, gp[:, 2], gp[:, 3] / m.actuator_acc0)
+            cache["fmax"] = np.maximum(fmax, 1.0)
+            cache["dense"] = np.zeros((m.nu, m.nv))
+        frames = env.motion.frames["reset_qpos"]
+        f1 = min(env.frame + 1, int(env.motion.clip_end[env.motion.clip_id[env.frame]]))
+        q_ref = frames[f1]
+        tau = np.zeros(m.nv)
+        qa, da = info.indep_qadr, info.indep_dadr
+        tau[da] = kp * (q_ref[qa] - d.qpos[qa]) - kd * d.qvel[da]
+        R = cache["dense"]
+        mujoco.mju_sparse2dense(
+            R, d.actuator_moment, d.moment_rownnz, d.moment_rowadr, d.moment_colind
+        )
+        drive = np.maximum(0.0, -(R @ tau)) / cache["fmax"]
+        return np.clip(tone + gain * drive, 0.0, 1.0)
+
+    return policy
+
+
+def checkpoint_policy(path: str, kw: dict[str, Any], device: str) -> Policy:
+    """Deterministic RSL-RL policy of a checkpoint trained on the mjlab twin.
+
+    The runner is built on a one-env twin of the same task (its PPO config, or the
+    run's ``params/agent.yaml`` next to the checkpoint when present).
+    """
+    import torch  # noqa: PLC0415
+    from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper  # noqa: PLC0415
+    from mjlab.tasks.registry import load_rl_cfg  # noqa: PLC0415
+    from tensordict import TensorDict  # noqa: PLC0415
+
+    env = make_mjlab_env(kw, device)
+    agent = dataclasses.asdict(load_rl_cfg(ENV_ID))
+    yaml_path = Path(path).parent / "params" / "agent.yaml"
+    if yaml_path.is_file():
+        import yaml  # noqa: PLC0415
+
+        agent = yaml.safe_load(yaml_path.read_text())
+    wrapped = RslRlVecEnvWrapper(env.unwrapped)
+    runner = MjlabOnPolicyRunner(wrapped, agent, None, device)
+    runner.load(path, map_location=device)
+    pol = runner.get_inference_policy(device)
+    split = int(env.unwrapped.observation_manager.group_obs_dim["policy"][0])
+
+    def policy(obs: np.ndarray, _env: Any) -> np.ndarray:
+        o = torch.as_tensor(np.asarray(obs, np.float32), device=device)[None]
+        td = TensorDict({"policy": o[:, :split], "goal": o[:, split:]}, batch_size=[1])
+        with torch.no_grad():
+            return pol(td)[0].cpu().numpy().astype(float)
+
+    return policy
+
+
+# --------------------------------------------------------------------------- rollouts
+
+
+@dataclass
+class Rollout:
+    """States after every control step of one rollout from the clip start.
+
+    Attributes:
+        backend: ``"cpu"`` or ``"mjlab"``.
+        dt: Control step [s].
+        qpos, qvel, act, ctrl: ``(T, n)`` states and the excitations applied.
+        frame: ``(T,)`` reference frame each state is compared with.
+        reward: ``(T,)`` step reward of the backend.
+        obs: ``(T + 1, D)`` observations (the reset one first).
+        terminated: Whether the failure rule ended the rollout.
+        overflow: MuJoCo Warp buffer use (mjlab only).
+    """
+
+    backend: str
+    dt: float
+    qpos: np.ndarray
+    qvel: np.ndarray
+    act: np.ndarray
+    ctrl: np.ndarray
+    frame: np.ndarray
+    reward: np.ndarray
+    obs: np.ndarray
+    terminated: bool
+    overflow: dict[str, Any] | None = None
+
+
+def rollout_cpu(env: Any, policy: Policy, max_steps: int) -> Rollout:
+    """Roll *policy* out on the CPU env from the start of clip 0."""
+    u = env.unwrapped
+    obs, _ = env.reset(seed=0, options={"clip": 0})
+    rec: dict[str, list] = {
+        k: [] for k in ("qpos", "qvel", "act", "ctrl", "frame", "r")
+    }
+    obs_l, terminated = [obs], False
+    for _ in range(max_steps):
+        a = policy(obs, u)
+        obs, r, terminated, truncated, _ = env.step(a)
+        for k, v in (("qpos", u.data.qpos), ("qvel", u.data.qvel), ("act", u.data.act),
+                     ("ctrl", u.data.ctrl)):  # fmt: skip
+            rec[k].append(np.array(v))
+        rec["frame"].append(u.frame)
+        rec["r"].append(r)
+        obs_l.append(obs)
+        if terminated or truncated:
+            break
+    return Rollout("cpu", u._ctrl_dt, *(np.array(rec[k]) for k in
+                   ("qpos", "qvel", "act", "ctrl", "frame", "r")),
+                   np.array(obs_l), bool(terminated))  # fmt: skip
+
+
+def rollout_mjlab(env: Any, policy: Policy, max_steps: int) -> Rollout:
+    """Roll *policy* out on the one-env mjlab twin from the start of clip 0."""
+    import torch  # noqa: PLC0415
+
+    from myosuite.core.fullbody_v2.contacts import warp_buffer_usage  # noqa: PLC0415
+
+    u = env.unwrapped
+    cmd = u.command_manager.get_term("motion")
+    o, _ = env.reset()
+
+    def flat(o: dict) -> np.ndarray:
+        return torch.cat((o["policy"][0], o["goal"][0])).cpu().numpy()
+
+    obs = flat(o)
+    rec: dict[str, list] = {
+        k: [] for k in ("qpos", "qvel", "act", "ctrl", "frame", "r")
+    }
+    obs_l, terminated, peak_con, peak_efc, flags = [obs], False, 0, 0, set()
+    sd = u.sim.data
+    for _ in range(max_steps):
+        a = torch.as_tensor(policy(obs, None), dtype=torch.float32, device=u.device)
+        o, r, term, trunc, _ = env.step(a[None])
+        obs = flat(o)
+        for k, v in (("qpos", sd.qpos), ("qvel", sd.qvel), ("act", sd.act),
+                     ("ctrl", sd.ctrl)):  # fmt: skip
+            rec[k].append(v[0].double().cpu().numpy())
+        rec["frame"].append(int(cmd.f[0]))
+        rec["r"].append(float(r[0]))
+        obs_l.append(obs)
+        use = warp_buffer_usage(u.sim.wp_data)
+        peak_con = max(peak_con, use.max_contacts)
+        peak_efc = max(peak_efc, use.max_constraints)
+        flags |= set(use.overflow)
+        terminated = bool(term[0])
+        if terminated or bool(trunc[0]):
+            break
+    overflow = {
+        "flags": sorted(flags),
+        "peak_contacts_per_world": int(peak_con),
+        "peak_constraint_rows": int(peak_efc),
+        "njmax": int(u.cfg.sim.njmax),
+        "nconmax": int(u.cfg.sim.nconmax),
+    }
+    return Rollout("mjlab", float(u.step_dt), *(np.array(rec[k]) for k in
+                   ("qpos", "qvel", "act", "ctrl", "frame", "r")),
+                   np.array(obs_l), terminated, overflow)  # fmt: skip
+
+
+# --------------------------------------------------------------------------- replay
+
+
+@dataclass
+class Replay:
+    """Per-step quantities of a rollout derived on the CPU model (``mj_forward``)."""
+
+    t: np.ndarray
+    errs: dict[str, np.ndarray]
+    activation: np.ndarray
+    names: list[str]
+    effort_act: np.ndarray
+    wasted_torque: np.ndarray
+    grf: dict[str, np.ndarray]
+    plantar: dict[str, np.ndarray] | None
+    foot: dict[str, np.ndarray]
+    jrf: dict[str, np.ndarray] | None
+    metabolic_state: list[Any]
+    root: np.ndarray
+    body_mass: float
+
+
+def _sensor(m: mujoco.MjModel, d: mujoco.MjData, name: str) -> np.ndarray | None:
+    i = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SENSOR, name)
+    if i < 0:
+        return None
+    adr, dim = int(m.sensor_adr[i]), int(m.sensor_dim[i])
+    return d.sensordata[adr : adr + dim].copy()
+
+
+def replay(env: Any, ro: Rollout) -> Replay:
+    """Write every recorded state into the CPU env, ``mj_forward`` and collect."""
+    from myosuite.biomechanics.metabolics import mujoco_muscle_inputs  # noqa: PLC0415
+    from myosuite.envs.myo.tasks.mimic.tracking.metrics import (  # noqa: PLC0415
+        tracking_errors,
+    )
+    from myosuite.terms import mimic_track as mt  # noqa: PLC0415
+    from myosuite.terms.cocontraction import (  # noqa: PLC0415
+        MomentArmIndex,
+        wasted_torque_reward,
+    )
+    from myosuite.envs.gymnasium_env import CpuEnvAccessor  # noqa: PLC0415
+
+    u = env.unwrapped
+    m, d, info = u.model, u.data, u.info
+    fr = u.motion.frames
+    cols = np.asarray(info.indep_cols)
+    index = MomentArmIndex.from_model(m)
+    has_plantar = _sensor(m, d, "plantar_foot_r") is not None
+    has_jrf = _sensor(m, d, "jrf_knee_r_force") is not None
+    feet = {"r": ("calcn_r", "toes_r"), "l": ("calcn_l", "toes_l")}
+    out: dict[str, list] = {}
+
+    def add(k: str, v: Any) -> None:
+        out.setdefault(k, []).append(np.array(v, dtype=float))
+
+    states = []
+    for k in range(len(ro.frame)):
+        d.qpos[:], d.qvel[:], d.act[:], d.ctrl[:] = (
+            ro.qpos[k], ro.qvel[k], ro.act[k], ro.ctrl[k],
+        )  # fmt: skip
+        mujoco.mj_forward(m, d)
+        f = int(ro.frame[k])
+        u._f = f
+        s = u.track_state()
+        e = tracking_errors(np, s, mt.features(np, s), u.motion.ref(f),
+                            fr["body_pos"][f], fr["body_lin_vel"][f], cols)  # fmt: skip
+        for name, v in e.items():
+            add("err_" + name, v)
+        add("act", d.act[info.act_adr])
+        acc = CpuEnvAccessor(m, d, u._ctrl_dt)
+        add(
+            "wasted", wasted_torque_reward(acc, {}, moment_index=index)["wasted_torque"]
+        )
+        for side, bodies in feet.items():
+            add(
+                f"grf_{side}",
+                sum(_sensor(m, d, f"foot_touch_{b}_force") for b in bodies),
+            )
+            calcn = m.body(bodies[0]).id
+            vel = np.zeros(6)
+            mujoco.mj_objectVelocity(m, d, mujoco.mjtObj.mjOBJ_BODY, calcn, vel, 0)
+            add(f"calcn_pos_{side}", d.xpos[calcn])
+            add(f"calcn_vel_{side}", vel)
+            if has_plantar:
+                add(f"plantar_{side}", _sensor(m, d, f"plantar_foot_{side}"))
+        if has_jrf:
+            for j in ("hip", "knee"):
+                for side in "rl":
+                    add(f"jrf_{j}_{side}", _sensor(m, d, f"jrf_{j}_{side}_force"))
+        add("root", d.qpos[info.root_qadr : info.root_qadr + 3])
+        states.append(mujoco_muscle_inputs(m, d))
+    arr = {k: np.stack(v) for k, v in out.items()}
+    names = [m.actuator(int(i)).name for i in range(m.nu)]
+    return Replay(
+        t=(np.arange(len(ro.frame)) + 1) * ro.dt,
+        errs={k[4:]: v for k, v in arr.items() if k.startswith("err_")},
+        activation=arr["act"],
+        names=names,
+        effort_act=(arr["act"] ** 2).mean(-1),
+        wasted_torque=arr["wasted"],
+        grf={s: arr[f"grf_{s}"] for s in "rl"},
+        plantar={s: arr[f"plantar_{s}"] for s in "rl"} if has_plantar else None,
+        foot={k: v for k, v in arr.items() if k.startswith("calcn_")},
+        jrf={k[4:]: v for k, v in arr.items() if k.startswith("jrf_")}
+        if has_jrf
+        else None,
+        metabolic_state=states,
+        root=arr["root"],
+        body_mass=float(mujoco.mj_getTotalmass(m)),
+    )
+
+
+# --------------------------------------------------------------------------- helpers
+
+
+def _r2(model: np.ndarray, ref: np.ndarray) -> float:
+    ss = float(((ref - ref.mean()) ** 2).sum())
+    return float(1.0 - ((model - ref) ** 2).sum() / ss) if ss > 0 else float("nan")
+
+
+def _rmse(a: np.ndarray, b: np.ndarray) -> float:
+    return float(np.sqrt(np.nanmean((a - b) ** 2)))
+
+
+def _corr(a: np.ndarray, b: np.ndarray) -> float:
+    if np.std(a) < 1e-12 or np.std(b) < 1e-12:
+        return float("nan")
+    return float(np.corrcoef(a, b)[0, 1])
+
+
+def _cycle_mean(signal: np.ndarray, t: np.ndarray, cycles: np.ndarray) -> np.ndarray:
+    from myosuite.biomechanics.emg import phase_normalize  # noqa: PLC0415
+
+    return phase_normalize(signal, t, cycles).mean(0)
+
+
+def _peak_norm(x: np.ndarray) -> np.ndarray:
+    return x / np.maximum(np.nanmax(np.abs(x), axis=0, keepdims=True), 1e-12)
+
+
+def _heel_strikes(fz: np.ndarray, t: np.ndarray, threshold: float) -> np.ndarray:
+    """Times where *fz* rises through *threshold* after >= 0.1 s unloaded."""
+    on = fz > threshold
+    idx = np.flatnonzero(on[1:] & ~on[:-1]) + 1
+    dt = float(np.median(np.diff(t))) if len(t) > 1 else 1.0
+    gap = max(1, int(round(0.1 / dt)))
+    keep = [i for i in idx if i >= gap and not on[i - gap : i].any()]
+    return t[keep]
+
+
+def _cycles(hs: np.ndarray, lo: float = 0.6, hi: float = 2.0) -> np.ndarray:
+    c = np.stack([hs[:-1], hs[1:]], 1) if len(hs) > 1 else np.zeros((0, 2))
+    return c[(c[:, 1] - c[:, 0] >= lo) & (c[:, 1] - c[:, 0] <= hi)]
+
+
+def _stance(
+    t: np.ndarray, fz: np.ndarray, t0: float, t1: float, thr: float
+) -> np.ndarray:
+    """Indices of the first contiguous loaded stretch in ``[t0, t1)``."""
+    idx = np.flatnonzero((t >= t0) & (t < t1))
+    loaded = idx[fz[idx] > thr]
+    if not len(loaded):
+        return loaded
+    breaks = np.flatnonzero(np.diff(loaded) > 1)
+    return loaded[: breaks[0] + 1] if len(breaks) else loaded
+
+
+def _resample(y: np.ndarray, n: int = 51) -> np.ndarray:
+    x = np.linspace(0, 1, len(y))
+    return np.interp(np.linspace(0, 1, n), x, y)
+
+
+def _csv(path: Path, delimiter: str = ",") -> tuple[list[str], np.ndarray]:
+    with path.open(encoding="utf-8-sig") as fh:
+        header = fh.readline().strip().rstrip(delimiter).split(delimiter)
+        rows = [
+            line.strip().rstrip(delimiter).split(delimiter)
+            for line in fh
+            if line.strip()
+        ]
+    vals = np.array([[float(x) if x not in ("", "NaN", "nan") else np.nan for x in r]
+                     for r in rows])  # fmt: skip
+    return header, vals
+
+
+# --------------------------------------------------------------------------- references
+
+
+@dataclass
+class CamargoRef:
+    """Gait-cycle averages of one Camargo trial (right leg).
+
+    Attributes:
+        trial: Trial folder.
+        subject: Subject id.
+        mass: Subject mass [kg].
+        speed: Belt speed [m/s].
+        n_cycles: Cycles averaged.
+        emg: Channel -> 101-point envelope normalised to its peak.
+        grf: ``vertical``/``ap``/``ml`` -> 101-point mean GRF [BW] (ap forward, ml right).
+        cop_ap_cm: 51-point CoP progression along the foot over stance [cm].
+        stance_frac: Mean stance fraction of the cycle.
+        hs_times: Right heel-strike times (Camargo ``Header`` clock) [s].
+    """
+
+    trial: str
+    subject: str
+    mass: float
+    speed: float
+    n_cycles: int
+    emg: dict[str, np.ndarray]
+    grf: dict[str, np.ndarray]
+    cop_ap_cm: np.ndarray
+    stance_frac: float
+    hs_times: np.ndarray = field(default_factory=lambda: np.zeros(0))
+
+
+def camargo_reference(
+    trial: Path, subject: str, speed: float, skip: int = 3
+) -> CamargoRef:
+    """Cycle-averaged EMG envelopes, GRF and CoP progression of a treadmill trial."""
+    from myosuite.biomechanics.emg import EMGFilterConfig, process_emg  # noqa: PLC0415
+
+    mass = None
+    for line in (CAMARGO / "SubjectInfo.csv").read_text().splitlines()[1:]:
+        parts = line.split(",")
+        if parts[0] == subject:
+            mass = float(parts[4])
+    if mass is None:
+        raise KeyError(f"{subject} not in SubjectInfo.csv")
+    gh, gc = _csv(trial / "gcRight_data.csv")
+    tg, hsp = gc[:, 0], gc[:, gh.index("HeelStrike")]
+    hs = tg[1:][np.diff(hsp) < -50]
+    cyc = _cycles(hs, 0.8, 1.6)[skip:]
+    eh, e = _csv(trial / "emg_data.csv")
+    te = e[:, 0]
+    env = process_emg(
+        np.nan_to_num(e[:, 1:]), 1000.0,
+        EMGFilterConfig(bandpass_hz=None, lowpass_hz=6.0, order=2, normalize="none"),
+    )  # fmt: skip
+    cyc = cyc[(cyc[:, 0] >= te[0]) & (cyc[:, 1] <= te[-1])]
+    emg_mean = _peak_norm(_cycle_mean(env, te, cyc))
+    emg = {ch: emg_mean[:, i] for i, ch in enumerate(eh[1:])}
+    fh, fp = _csv(trial / "fp_data.csv")
+    tf = fp[:, 0]
+    col = {
+        n: fp[:, fh.index(f"Treadmill_R_{n}")] for n in ("vx", "vy", "vz", "px", "pz")
+    }
+    bw = mass * G
+    comps = np.stack([col["vy"], -col["vz"], col["vx"]], 1) / bw
+    gm = _cycle_mean(comps, tf, cyc)
+    grf = {"vertical": gm[:, 0], "ap": gm[:, 1], "ml": gm[:, 2]}
+    cops, fracs = [], []
+    for t0, t1 in cyc:
+        st = _stance(tf, col["vy"], t0, t1, 20.0)
+        if len(st) < 10:
+            continue
+        ap = -col["pz"][st]
+        rel = ap - ap[0] + speed * (tf[st] - tf[st[0]])
+        cops.append(_resample(rel) * 100.0)
+        fracs.append((tf[st[-1]] - tf[st[0]]) / (t1 - t0))
+    return CamargoRef(
+        trial=str(trial), subject=subject, mass=mass, speed=speed, n_cycles=len(cyc),
+        emg=emg, grf=grf, cop_ap_cm=np.mean(cops, 0) if cops else np.full(51, np.nan),
+        stance_frac=float(np.mean(fracs)) if fracs else float("nan"), hs_times=hs,
+    )  # fmt: skip
+
+
+def davico_knee_shapes() -> dict[str, np.ndarray]:
+    """Mean measured total knee force per Davico 2024 subject, 101 points, peak-normalised."""
+    out = {}
+    for f in sorted(
+        (JOINT_LOADS / "davico2024_gc_knee_jcf" / "JCFs").glob("*/*_exp.csv")
+    ):
+        _, v = _csv(f, ";")
+        out[f.parent.name] = _peak_norm(np.nanmean(v[:, 1:], 1))
+    return out
+
+
+def etibia_stance_bw(mass: float = 70.0) -> np.ndarray:
+    """Grand Challenge 6th (subject DM, 70 kg) eTibia total force over stance [BW].
+
+    Overground normal-gait trials ``DM_ngait_og*``: resultant of Fx, Fy, Fz (lbf ->
+    N) over the stretch where the force exceeds 20 % of its trial maximum (stance),
+    resampled to 51 points and averaged over trials.
+    """
+    d = (JOINT_LOADS / "grand_challenge_6th" / "Synchronized Motion Data"
+         / "Overground Gait Trials" / "eTibia Data")  # fmt: skip
+    curves = []
+    for f in sorted(d.glob("DM_ngait_og*_knee_forces.csv")):
+        h, v = _csv(f)
+        F = np.linalg.norm(v[:, [h.index("Fx"), h.index("Fy"), h.index("Fz")]], axis=1)
+        F = F * 4.4482216 / (mass * G)
+        loaded = np.flatnonzero(F > 0.2 * np.nanmax(F))
+        if len(loaded) < 10:
+            continue
+        curves.append(_resample(F[loaded[0] : loaded[-1] + 1]))
+    return np.mean(curves, 0) if curves else np.full(51, np.nan)
+
+
+def published_peaks() -> dict[str, float]:
+    """Transcribed (not abstract-only) level-walking peaks [BW] (``published_peaks.csv``)."""
+    import csv  # noqa: PLC0415
+
+    with (JOINT_LOADS / "published_peaks.csv").open() as fh:
+        return {
+            row["row_id"]: float(row["value_pctBW"]) / 100.0
+            for row in csv.DictReader(fh)
+            if row["status"] == "transcribed"
+        }
+
+
+# --------------------------------------------------------------------------- analysis
+
+
+class Report:
+    """Collects metrics and the ``not_computable`` list."""
+
+    def __init__(self) -> None:
+        self.not_computable: list[dict[str, str]] = []
+
+    def missing(self, metric: str, backend: str, reason: str) -> None:
+        self.not_computable.append(
+            {"metric": metric, "backend": backend, "reason": reason}
+        )
+
+
+def _forward_axis(rep: Replay, env: Any) -> np.ndarray:
+    q = env.unwrapped.motion.frames["reset_qpos"]
+    adr = env.unwrapped.info.root_qadr
+    v = q[-1, adr : adr + 2] - q[0, adr : adr + 2]
+    if np.linalg.norm(v) < 1e-3:
+        v = np.array([1.0, 0.0])
+    v = v / np.linalg.norm(v)
+    return np.array([v[0], v[1], 0.0])
+
+
+def tracking_summary(rep: Replay, ro: Rollout, env: Any) -> dict[str, Any]:
+    """The task's tracking metrics over the rollout."""
+    from myosuite.envs.myo.tasks.mimic.tracking.metrics import METRICS  # noqa: PLC0415
+
+    m = env.unwrapped.motion
+    clip_steps = int(m.clip_len[0]) - 1
+    out = {
+        name: fn(float(np.mean(rep.errs[key]))) for name, (key, fn) in METRICS.items()
+    }
+    out.update(
+        steps=len(ro.frame), clip_steps=clip_steps, terminated=ro.terminated,
+        tracked_to_end=bool(not ro.terminated and len(ro.frame) >= clip_steps),
+        tracked_fraction=len(ro.frame) / max(clip_steps, 1),
+        mean_step_reward=float(ro.reward.mean()) if len(ro.reward) else float("nan"),
+    )  # fmt: skip
+    return out
+
+
+def gait_cycles(
+    rep: Replay, cam: CamargoRef | None, t0: float | None
+) -> tuple[np.ndarray, str]:
+    """Right-foot gait cycles of the rollout: from its contacts, else Camargo's events."""
+    fz = rep.grf["r"][:, 2]
+    hs = _heel_strikes(np.abs(fz), rep.t, 0.05 * rep.body_mass * G)
+    cyc = _cycles(hs)
+    if len(cyc):
+        return cyc, "model right-foot contacts (heel strike = vertical GRF > 5 % BW)"
+    if cam is not None and t0 is not None:
+        hs = cam.hs_times - t0
+        hs = hs[(hs >= rep.t[0]) & (hs <= rep.t[-1])]
+        cyc = _cycles(hs, 0.8, 1.6)
+        if len(cyc):
+            return cyc, "Camargo right heel strikes mapped through the clip's t0"
+    return np.zeros((0, 2)), "none"
+
+
+def emg_summary(rep: Replay, cyc: np.ndarray, cam: CamargoRef) -> dict[str, Any]:
+    """Envelope-shape correlation per Camargo channel."""
+    out, used = {}, {}
+    for ch, muscles in EMG_MAP.items():
+        idx = [rep.names.index(n) for n in muscles if n in rep.names]
+        if not idx or ch not in cam.emg:
+            continue
+        model = _cycle_mean(rep.activation[:, idx].mean(1), rep.t, cyc)
+        shape = _peak_norm(model)
+        out[ch] = {
+            "r": _corr(shape, cam.emg[ch]),
+            "rmse": _rmse(shape, cam.emg[ch]),
+            "model_peak_activation": float(np.max(model)),
+            "model_mean_activation": float(np.mean(model)),
+        }
+        used[ch] = [rep.names[i] for i in idx]
+    rs = [v["r"] for v in out.values() if np.isfinite(v["r"])]
+    return {"per_muscle": out, "mean_r": float(np.mean(rs)) if rs else float("nan"),
+            "mapping": used,
+            "normalisation": "Camargo: demeaned, rectified, 2nd-order 6 Hz low-pass, "
+            "cycle mean / its peak (per subject, channel); model: mean activation of "
+            "the mapped muscles, cycle mean / its peak"}  # fmt: skip
+
+
+def grf_summary(
+    rep: Replay, cyc: np.ndarray, cam: CamargoRef | None, fwd: np.ndarray
+) -> dict[str, Any]:
+    """Right-foot GRF per gait cycle [BW] and its agreement with Camargo."""
+    up = np.array([0.0, 0.0, 1.0])
+    right = np.cross(fwd, up)
+    f = rep.grf["r"]
+    sign = 1.0 if np.nanmean(f[:, 2]) >= 0 else -1.0
+    f = sign * f / (rep.body_mass * G)
+    comps = np.stack([f[:, 2], f @ fwd, f @ right], 1)
+    gm = _cycle_mean(comps, rep.t, cyc)
+    out: dict[str, Any] = {"peak_vertical_bw": float(gm[:, 0].max())}
+    if cam is not None:
+        for i, k in enumerate(("vertical", "ap", "ml")):
+            out[k] = {
+                "r2": _r2(gm[:, i], cam.grf[k]),
+                "rmse_bw": _rmse(gm[:, i], cam.grf[k]),
+            }
+        out["camargo_peak_vertical_bw"] = float(cam.grf["vertical"].max())
+    return out
+
+
+def plantar_summary(
+    rep: Replay, cyc: np.ndarray, cam: CamargoRef | None, fwd: np.ndarray
+) -> dict[str, Any]:
+    """CoP progression, free moment and slip of the right foot during stance."""
+    from myosuite.biomechanics import plantar as pl  # noqa: PLC0415
+
+    found, force, torque, pos = pl.split_contact_data(rep.plantar["r"])
+    fo, mo = pl.wrench_about_origin(force[:, None], torque[:, None], pos[:, None])
+    cop = pl.center_of_pressure(fo, mo)
+    tz = pl.free_moment(fo, mo, cop)
+    vel = rep.foot["calcn_vel_r"]
+    slip = pl.slip_speed(pos, rep.foot["calcn_pos_r"], vel[:, 3:], vel[:, :3], found)
+    thr = 0.05 * rep.body_mass * G
+    cops, tzs, slips = [], [], []
+    for t0, t1 in cyc:
+        st = _stance(rep.t, fo[:, 2], t0, t1, thr)
+        if len(st) < 4:
+            continue
+        ap = cop[st] @ fwd
+        ok = np.isfinite(ap)
+        if ok.sum() >= 4:
+            cops.append(_resample((ap[ok] - ap[ok][0]) * 100.0))
+        tzs.append(np.nanmax(np.abs(tz[st])))
+        slips.append(np.nanmean(slip[st]) * 100.0)
+    out: dict[str, Any] = {
+        "free_moment_peak_nm": float(np.mean(tzs)) if tzs else float("nan"),
+        "stance_slip_mean_cm_s": float(np.mean(slips)) if slips else float("nan"),
+        "stance_slip_target_cm_s": 2.0,
+    }
+    if cops and cam is not None and np.isfinite(cam.cop_ap_cm).all():
+        model = np.mean(cops, 0)
+        out["cop_progression_rmse_cm"] = _rmse(model, cam.cop_ap_cm)
+        out["cop_progression_model_cm"] = float(model[-1])
+        out["cop_progression_camargo_cm"] = float(cam.cop_ap_cm[-1])
+    return out
+
+
+def jrf_summary(rep: Replay, cyc: np.ndarray) -> dict[str, Any]:
+    """Hip and knee contact force resultants [BW]: peaks and in-vivo comparisons."""
+    from myosuite.biomechanics.joint_loads import in_body_weights, resultant  # noqa: PLC0415
+
+    bw = {k: in_body_weights(resultant(v), rep.body_mass) for k, v in rep.jrf.items()}
+    out: dict[str, Any] = {}
+    peaks = published_peaks()
+    for joint in ("hip", "knee"):
+        cm = _cycle_mean(bw[f"{joint}_r"], rep.t, cyc)
+        p1, p2 = float(cm[:35].max()), float(cm[35:66].max())
+        out[joint] = {"peak_bw": float(cm.max()), "peak1_bw": p1, "peak2_bw": p2,
+                      "curve_bw": [round(float(x), 4) for x in cm[::5]]}  # fmt: skip
+        if joint == "hip" and "hip_bergmann2016_aver75" in peaks:
+            ref = peaks["hip_bergmann2016_aver75"]
+            out[joint]["orthoload_bergmann2016_peak_bw"] = ref
+            out[joint]["peak_ratio"] = float(cm.max()) / ref
+        if joint == "knee":
+            for k, v in (("peak1", p1), ("peak2", p2)):
+                key = f"knee_bergmann2014_aver75_{k}"
+                if key in peaks:
+                    out[joint][f"orthoload_bergmann2014_{k}_bw"] = peaks[key]
+                    out[joint][f"{k}_ratio"] = v / peaks[key]
+            shapes = davico_knee_shapes()
+            if shapes:
+                ref = np.mean(list(shapes.values()), 0)
+                sh = _peak_norm(cm)
+                out[joint]["davico2024_shape_r"] = _corr(sh, ref)
+                out[joint]["davico2024_shape_rmse"] = _rmse(sh, ref)
+            et = etibia_stance_bw()
+            st = []
+            for t0, t1 in cyc:
+                idx = _stance(
+                    rep.t, np.abs(rep.grf["r"][:, 2]), t0, t1, 0.05 * rep.body_mass * G
+                )
+                if len(idx) >= 4:
+                    st.append(_resample(bw["knee_r"][idx]))
+            if st and np.isfinite(et).all():
+                ms = np.mean(st, 0)
+                out[joint]["etibia_gc6_stance_r"] = _corr(ms, et)
+                out[joint]["etibia_gc6_stance_rmse_bw"] = _rmse(ms, et)
+                out[joint]["etibia_gc6_peak_bw"] = float(et.max())
+    return out
+
+
+def metabolics_summary(
+    rep: Replay, dt: float, basal: float, standing: float
+) -> dict[str, Any]:
+    """Umberger 2010 and Bhargava 2004 gross and net power and CoT."""
+    from myosuite.biomechanics import metabolics as mb  # noqa: PLC0415
+
+    fields = [f.name for f in dataclasses.fields(mb.MuscleState)]
+    state = mb.MuscleState(**{k: np.stack([getattr(s[0], k) for s in rep.metabolic_state])
+                              for k in fields})  # fmt: skip
+    params = rep.metabolic_state[0][1]
+    dist = float(np.linalg.norm(rep.root[-1, :2] - rep.root[0, :2]))
+    out: dict[str, Any] = {"distance_m": dist, "duration_s": len(rep.t) * dt,
+                           "basal_w_per_kg": basal, "standing_w_per_kg": standing,
+                           "literature": LITERATURE}  # fmt: skip
+    for name, fn in (
+        ("umberger2010", mb.umberger2010),
+        ("bhargava2004", mb.bhargava2004),
+    ):
+        res = mb.integrate_metabolics(fn(state, params), dt, rep.body_mass, max(dist, 1e-9),
+                                      basal_w_per_kg=basal, standing_w_per_kg=standing)  # fmt: skip
+        o = {
+            "gross_power_w_per_kg": float(res.gross.power_w_per_kg),
+            "net_power_w_per_kg": float(res.net.power_w_per_kg),
+            "muscle_power_w_per_kg": float(
+                res.muscle_energy_j / (rep.body_mass * res.duration_s)
+            ),
+        }
+        if dist > 0.5:
+            o["gross_cot_j_per_kg_m"] = float(res.gross.cot_j_per_kg_m)
+            o["net_cot_j_per_kg_m"] = float(res.net.cot_j_per_kg_m)
+        out[name] = o
+    return out
+
+
+def analyse(env: Any, ro: Rollout, report: Report, cam: CamargoRef | None,
+            t0: float | None, basal: float, standing: float) -> dict[str, Any]:  # fmt: skip
+    """Every metric of one rollout."""
+    b = ro.backend
+    rep = replay(env, ro)
+    fwd = _forward_axis(rep, env)
+    out: dict[str, Any] = {
+        "tracking": tracking_summary(rep, ro, env),
+        "effort": {"mean_sq_activation": float(rep.effort_act.mean()),
+                   "wasted_torque_n_m_per_kg": float(rep.wasted_torque.mean())},
+        "body_mass_kg": rep.body_mass,
+    }  # fmt: skip
+    if ro.overflow is not None:
+        out["warp_buffers"] = ro.overflow
+    out["metabolics"] = metabolics_summary(rep, ro.dt, basal, standing)
+    if out["metabolics"]["distance_m"] <= 0.5:
+        report.missing("cot", b, "the root travelled <= 0.5 m: CoT undefined")
+    cyc, src = gait_cycles(rep, cam, t0)
+    out["gait_cycles"] = {"n": len(cyc), "source": src}
+    if not len(cyc):
+        for k in ("emg", "grf", "cop", "free_moment", "slip", "jrf_curves"):
+            report.missing(
+                k,
+                b,
+                "no complete right gait cycle in the rollout (and no "
+                "Camargo events mapped through a clip t0)",
+            )
+        if rep.jrf is not None:
+            from myosuite.biomechanics.joint_loads import in_body_weights, resultant  # noqa: PLC0415
+
+            out["jrf_peaks_bw"] = {k: float(in_body_weights(resultant(v), rep.body_mass).max())
+                                   for k, v in rep.jrf.items()}  # fmt: skip
+        else:
+            report.missing("jrf", b, "no joint-load sensors (enable_jrf_sensors=False)")
+        return out
+    if cam is None:
+        report.missing("emg", b, "no Camargo trial for this clip")
+        report.missing("grf_vs_camargo", b, "no Camargo trial for this clip")
+    else:
+        out["emg"] = emg_summary(rep, cyc, cam)
+    out["grf"] = grf_summary(rep, cyc, cam, fwd)
+    if rep.plantar is None:
+        for k in ("cop", "free_moment", "slip"):
+            report.missing(
+                k,
+                b,
+                "no plantar sensors (enable_jrf_sensors=False or "
+                "jrf_sensor_groups without 'plantar')",
+            )
+    else:
+        out["plantar"] = plantar_summary(rep, cyc, cam, fwd)
+        report.missing(
+            "free_moment_vs_camargo",
+            b,
+            "Camargo's plate moments have an "
+            "undocumented reference point (dataset README)",
+        )
+    if rep.jrf is None:
+        report.missing("jrf", b, "no joint-load sensors (enable_jrf_sensors=False)")
+    else:
+        out["jrf"] = jrf_summary(rep, cyc)
+        report.missing(
+            "davico2024_peak_bw",
+            b,
+            "Davico 2024 forces are in N and the "
+            "subject masses are not staged; only the curve shape is compared",
+        )
+    return out
+
+
+def agreement(cpu: Rollout, mj: Rollout, env: Any) -> dict[str, Any]:
+    """CPU vs mjlab playback of the same policy and clip."""
+    n = min(len(cpu.frame), len(mj.frame))
+    info = env.unwrapped.info
+    dq = np.abs(cpu.qpos[:n, info.indep_qadr] - mj.qpos[:n, info.indep_qadr]).max(1)
+    adr = info.root_qadr
+    dr = np.linalg.norm(
+        cpu.qpos[:n, adr : adr + 3] - mj.qpos[:n, adr : adr + 3], axis=1
+    )
+    do = np.abs(cpu.obs[: n + 1] - mj.obs[: n + 1]).max(1)
+    rr = np.abs(cpu.reward[:n] - mj.reward[:n])
+    div = np.flatnonzero((dq > 0.1) | (dr > 0.05))
+    return {
+        "steps_compared": n,
+        "cpu_steps": len(cpu.frame), "mjlab_steps": len(mj.frame),
+        "max_joint_diff_rad_first10": float(dq[:10].max()) if n else float("nan"),
+        "max_joint_diff_rad": float(dq.max()) if n else float("nan"),
+        "max_root_pos_diff_m": float(dr.max()) if n else float("nan"),
+        "max_obs_diff": float(do.max()),
+        "max_obs_diff_first10": float(do[:11].max()),
+        "obs_diff_reset": float(do[0]),
+        "max_reward_abs_diff": float(rr.max()) if n else float("nan"),
+        "mean_reward_rel_diff": float(rr.sum() / max(np.abs(cpu.reward[:n]).sum(), 1e-12)),
+        "divergence_time_s": float((div[0] + 1) * cpu.dt) if len(div) else None,
+        "divergence_rule": "first step with an independent joint > 0.1 rad or the root "
+        "> 5 cm apart",
+        "same_termination": cpu.terminated == mj.terminated,
+    }  # fmt: skip
+
+
+# --------------------------------------------------------------------------- report
+
+
+def camargo_for_clip(
+    clip: str, args: argparse.Namespace
+) -> tuple[CamargoRef | None, float | None, str]:
+    """The Camargo trial behind *clip* (metadata or ``--camargo-trial``) and frame 0's time."""
+    from myosuite.biomechanics.retarget import read_refit_meta  # noqa: PLC0415
+
+    meta = read_refit_meta(clip) or {}
+    trial = args.camargo_trial
+    for k in ("camargo_trial", "trial_dir", "source_dir", "source_file", "source"):
+        if trial is None and isinstance(meta.get(k), str):
+            p = Path(meta[k])
+            p = p if p.is_dir() else p.parent
+            if (p / "emg_data.csv").is_file():
+                trial = str(p)
+    if trial is None:
+        return None, None, "clip metadata names no Camargo trial (pass --camargo-trial)"
+    trial_p = Path(trial)
+    subject = meta.get("subject") or next(
+        (s for s in trial_p.parts if re.fullmatch(r"AB\d\d", s)), None
+    )
+    speed = (
+        args.speed
+        or meta.get("speed_mps")
+        or meta.get("speed")
+        or meta.get("belt_speed_mps")
+    )
+    if speed is None:
+        m = re.search(r"speed(\d+)", trial_p.name)
+        speed = int(m.group(1)) / 100 if m else None
+    if subject is None or speed is None:
+        return None, None, f"cannot tell subject/speed of {trial}"
+    t0 = args.camargo_t0
+    for k in ("header_time_frame0_s", "header_t0", "camargo_t0", "t0"):
+        if t0 is None and isinstance(meta.get(k), (int, float)):
+            t0 = float(meta[k])
+    return camargo_reference(trial_p, str(subject), float(speed)), t0, ""
+
+
+def _jsonable(x: Any) -> Any:
+    if isinstance(x, dict):
+        return {str(k): _jsonable(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_jsonable(v) for v in x]
+    if isinstance(x, np.ndarray):
+        return _jsonable(x.tolist())
+    if isinstance(x, (np.floating, float)):
+        return None if not math.isfinite(float(x)) else round(float(x), 6)
+    if isinstance(x, (np.integer, np.bool_)):
+        return x.item()
+    return x
+
+
+def provenance() -> dict[str, Any]:
+    """Git commit and package versions."""
+    from importlib import metadata  # noqa: PLC0415
+
+    root = Path(__file__).resolve().parents[1]
+    sha = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"],
+                         capture_output=True, text=True, check=False).stdout.strip()  # fmt: skip
+    vers = {}
+    for pkg in ("mujoco", "mujoco-warp", "mjlab", "myo-sim", "torch"):
+        try:
+            vers[pkg] = metadata.version(pkg)
+        except metadata.PackageNotFoundError:
+            vers[pkg] = None
+    return {"git_commit": sha, "versions": vers}
+
+
+def _fmt(x: Any, spec: str) -> str:
+    """*x* formatted with *spec*, or ``n/a`` for a missing value."""
+    return "n/a" if x is None else format(x, spec)
+
+
+def markdown(rep: dict[str, Any]) -> str:
+    """A short human summary of the report."""
+    lines = [f"# Biomechanics evaluation ({rep['policy']['label']})", ""]
+    for b, r in rep["backends"].items():
+        tr = r["tracking"]
+        lines += [f"## {b}", "",
+                  f"- tracking: MPJPE {_fmt(tr['mpjpe_mm'], '.1f')} mm, joint RMSE "
+                  f"{_fmt(tr['joint_rmse_deg'], '.1f')} deg, {tr['steps']}/{tr['clip_steps']} steps, "
+                  f"tracked to end {tr['tracked_to_end']}",
+                  f"- effort: mean a^2 {_fmt(r['effort']['mean_sq_activation'], '.4f')}, wasted "
+                  f"torque {_fmt(r['effort']['wasted_torque_n_m_per_kg'], '.3f')} N m/kg"]  # fmt: skip
+        mb = r["metabolics"]["umberger2010"]
+        lines.append(f"- Umberger 2010: gross {_fmt(mb['gross_power_w_per_kg'], '.2f')} W/kg, net "
+                     f"{_fmt(mb['net_power_w_per_kg'], '.2f')} W/kg (lit. 4.1 / 2.6)")  # fmt: skip
+        if "emg" in r:
+            lines.append(f"- EMG mean r {_fmt(r['emg']['mean_r'], '.2f')}")
+        if "grf" in r and "vertical" in r["grf"]:
+            g = r["grf"]["vertical"]
+            lines.append(
+                f"- vertical GRF R^2 {_fmt(g['r2'], '.2f')}, RMSE {_fmt(g['rmse_bw'], '.3f')} BW"
+            )
+        if "jrf" in r:
+            lines.append(f"- hip peak {_fmt(r['jrf']['hip']['peak_bw'], '.2f')} BW, knee peak "
+                         f"{_fmt(r['jrf']['knee']['peak_bw'], '.2f')} BW")  # fmt: skip
+        lines.append("")
+    if "agreement" in rep:
+        a = rep["agreement"]
+        lines += ["## CPU vs mjlab", "",
+                  f"- max joint diff (first 10 steps) {_fmt(a['max_joint_diff_rad_first10'], '.2e')} rad, "
+                  f"obs diff (first 10 steps) {_fmt(a['max_obs_diff_first10'], '.2e')}, "
+                  f"divergence at {a['divergence_time_s']} s", ""]  # fmt: skip
+    lines += ["## Not computable", ""]
+    lines += [
+        f"- {n['backend']}: {n['metric']}: {n['reason']}" for n in rep["not_computable"]
+    ]
+    lines += ["", "## Limitations", ""] + [f"- {x}" for x in rep["limitations"]]
+    return "\n".join(lines) + "\n"
+
+
+def evaluate(args: argparse.Namespace) -> dict[str, Any]:
+    """Run the evaluation of *args* and return the report."""
+    fields = json.loads(args.body_json) if args.body_json else None
+    model, body = body_config(args.model, fields)
+    kw = task_kwargs(str(args.clip), model, body, not args.no_termination)
+    report = Report()
+    cpu_env = make_cpu_env(kw)
+    nu = cpu_env.unwrapped.model.nu
+    if args.policy:
+        policy, label = checkpoint_policy(args.policy, kw, args.device), args.policy
+    elif args.baseline == "reference-pd":
+        policy, label = (
+            reference_pd_policy(),
+            "NOT A TRAINED POLICY: reference-pd baseline",
+        )
+    else:
+        policy, label = (
+            zero_policy(nu),
+            "NOT A TRAINED POLICY: zero-excitation baseline",
+        )
+    clip_steps = int(cpu_env.unwrapped.motion.clip_len[0]) - 1
+    steps = clip_steps if args.seconds is None else min(
+        clip_steps, int(round(args.seconds / cpu_env.unwrapped._ctrl_dt)))  # fmt: skip
+    cam, t0, why = camargo_for_clip(str(args.clip), args)
+    if cam is None:
+        report.missing("camargo_reference", "all", why)
+    rollouts: dict[str, Rollout] = {}
+    if args.backend in ("cpu", "both"):
+        rollouts["cpu"] = rollout_cpu(cpu_env, policy, steps)
+    if args.backend in ("mjlab", "both"):
+        if args.baseline == "reference-pd" and not args.policy:
+            report.missing(
+                "mjlab", "mjlab", "the reference-pd baseline runs on the CPU only"
+            )
+        else:
+            rollouts["mjlab"] = rollout_mjlab(
+                make_mjlab_env(kw, args.device), policy, steps
+            )
+    backends = {b: analyse(cpu_env, ro, report, cam, t0, args.basal, args.standing)
+                for b, ro in rollouts.items()}  # fmt: skip
+    body_dict = dataclasses.asdict(body) if body is not None else None
+    out: dict[str, Any] = {
+        "policy": {"label": label, "trained": bool(args.policy)},
+        "config": {"env_id": ENV_ID, "model": args.model, "env_model": cpu_env.unwrapped.model_name,
+                   "body": body_dict, "clip": str(args.clip), "ctrl_dt_s": cpu_env.unwrapped._ctrl_dt,
+                   "steps_requested": steps, "early_termination": not args.no_termination,
+                   **provenance()},
+        "camargo": None if cam is None else {
+            "trial": cam.trial, "subject": cam.subject, "mass_kg": cam.mass,
+            "speed_m_per_s": cam.speed, "cycles": cam.n_cycles, "stance_fraction": cam.stance_frac,
+            "clip_t0_s": t0},
+        "units": UNITS,
+        "backends": backends,
+    }  # fmt: skip
+    if {"cpu", "mjlab"} <= set(rollouts):
+        out["agreement"] = agreement(rollouts["cpu"], rollouts["mjlab"], cpu_env)
+    out["not_computable"] = report.not_computable
+    out["limitations"] = LIMITATIONS
+    return _jsonable(out)
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Command-line arguments."""
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    src = p.add_mutually_exclusive_group(required=True)
+    src.add_argument(
+        "--policy", help="RSL-RL checkpoint (.pt) trained on the mjlab twin"
+    )
+    src.add_argument("--baseline", choices=("zero", "reference-pd"))
+    p.add_argument(
+        "--model",
+        default="myofullbody_v2",
+        choices=("myofullbody_v2", "myofullbody_v2_native"),
+    )
+    p.add_argument(
+        "--body-json",
+        default=None,
+        help="FullbodyV2SpecConfig fields as JSON (applied to --model's config)",
+    )
+    p.add_argument("--clip", required=True, type=Path)
+    p.add_argument("--backend", default="cpu", choices=("cpu", "mjlab", "both"))
+    p.add_argument(
+        "--seconds", type=float, default=None, help="default: the whole clip"
+    )
+    p.add_argument(
+        "--no-termination",
+        action="store_true",
+        help="disable the failure rule (roll out the whole window)",
+    )
+    p.add_argument("--camargo-trial", default=None)
+    p.add_argument(
+        "--camargo-t0",
+        type=float,
+        default=None,
+        help="Camargo Header time of the clip's frame 0 [s]",
+    )
+    p.add_argument("--speed", type=float, default=None)
+    p.add_argument(
+        "--basal",
+        type=float,
+        default=1.2,
+        help="basal rate for gross energy [W/kg] (Umberger 2003 / OpenSim: 1.2)",
+    )
+    p.add_argument(
+        "--standing",
+        type=float,
+        default=1.4,
+        help="standing rate subtracted for net [W/kg] (literature 1.3-1.5)",
+    )
+    p.add_argument("--device", default="cuda:0")
+    p.add_argument("--out", required=True, type=Path)
+    return p.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Entry point."""
+    args = parse_args(argv)
+    report = evaluate(args)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(report, indent=1))
+    args.out.with_suffix(".md").write_text(markdown(report))
+    print(markdown(report))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

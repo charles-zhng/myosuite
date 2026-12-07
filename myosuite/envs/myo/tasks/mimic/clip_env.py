@@ -28,6 +28,7 @@ from myosuite.integrations.musclemimic.fullbody_model import (
     default_mimic_fullbody_config,
 )
 from myosuite.core.trajectory_io import check_clip_rate, read_npz_names
+from myosuite.physics.elastic_muscle import activation_state_indices
 from myosuite.physics.joint_coupling import JointCouplings, project_joint_couplings
 from myosuite.physics.running_stats import RunningMeanStd, normalize, update
 from myosuite.terms.mimic_obs import (
@@ -411,10 +412,18 @@ class MuscleMimicClipEnvV0(gym.Env, EzPickle):
 
     # ------------------------------------------------------------------
 
+    def _activation_state(self) -> np.ndarray:
+        """``data.act`` without elastic-muscle fiber lengths."""
+        idx = activation_state_indices(self.model)
+        return self.data.act if idx is None else self.data.act[idx]
+
     def _obs_dim(self) -> int:
         nq = self.model.nq if hasattr(self, "model") else 89
         nv = self.model.nv if hasattr(self, "model") else 88
-        na = self.model.na if hasattr(self, "model") else 354
+        na = 354
+        if hasattr(self, "model"):
+            idx = activation_state_indices(self.model)
+            na = self.model.na if idx is None else idx.size
         lookahead = mimic_lookahead_obs_size(
             n_sites=len(_MODEL_SITE_ORDER),
             has_root_pos=self._clip_root_pos is not None,
@@ -457,7 +466,7 @@ class MuscleMimicClipEnvV0(gym.Env, EzPickle):
             [
                 self.data.qpos.astype(np.float32),
                 self.data.qvel.astype(np.float32),
-                self.data.act.astype(np.float32),
+                self._activation_state().astype(np.float32),
                 la,
             ]
         )

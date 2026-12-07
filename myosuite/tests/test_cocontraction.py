@@ -406,6 +406,35 @@ def test_directional_sar_penalty_is_a_reward_rate(ctrl_dt: float) -> None:
 
 
 @pytest.mark.tier2
+def test_directional_heading_axis_from_env_model() -> None:
+    """Without a compiled model at config time, the forward-velocity reward reads the
+    pelvis's anterior axis from the env's model (entity-prefixed names) on first use."""
+    require_mjlab()
+    torch = pytest.importorskip("torch")
+    from myosuite.envs.myo.backends.mjlab import mimic_mjlab_env as mimic
+
+    spec = mujoco.MjSpec()
+    root = spec.worldbody.add_body(name="robot/root", pos=(0, 0, 1))
+    root.add_freejoint(name="robot/free")
+    root.add_geom(size=(0.1, 0, 0), mass=1.0)
+    pelvis = root.add_body(name="robot/pelvis", quat=(np.sqrt(0.5), 0, 0, np.sqrt(0.5)))
+    pelvis.add_geom(size=(0.1, 0, 0), mass=1.0)
+    model = spec.compile()
+    assert mimic._anterior_axis_xy(model, "robot/pelvis") == pytest.approx((0.0, 1.0))
+    index = SimpleNamespace(
+        free_joint_q_adr=torch.arange(7), free_joint_v_adr=torch.arange(6)
+    )
+    qpos = torch.tensor([[0, 0, 1, 1, 0, 0, 0]], dtype=torch.float32)
+    qvel = torch.tensor([[0, 1.2, 0, 0, 0, 0]], dtype=torch.float32)
+    env = SimpleNamespace(
+        sim=SimpleNamespace(mj_model=model, data=SimpleNamespace(qpos=qpos, qvel=qvel)),
+        scene={"robot": SimpleNamespace(indexing=index)},
+    )
+    reward = mimic._dir_vel_reward("robot", target_vel=1.2)
+    torch.testing.assert_close(reward(env), torch.ones(1))
+
+
+@pytest.mark.tier2
 @pytest.mark.parametrize("weight", [0.005, float("nan"), float("inf"), -float("inf")])
 def test_mjlab_rejects_a_reward_that_pays_for_cocontraction(weight: float) -> None:
     """A CLI-overridden RewardTermCfg must fail while the manager is configured."""
