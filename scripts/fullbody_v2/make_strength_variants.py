@@ -954,6 +954,9 @@ def cpu_stability(name: str, seconds: float = 5.0) -> dict[str, Any]:
                 d = mujoco.MjData(m)
                 d.qpos[:] = q0
                 mujoco.mj_forward(m, d)
+                if em.has_elastic_muscles(m):
+                    em.initialize_fiber_lengths(m, d)
+                    mujoco.mj_forward(m, d)
                 rng = np.random.default_rng(0)
                 hold = int(round(0.05 / m.opt.timestep))
                 qvel_max, jrf = 0.0, 0.0
