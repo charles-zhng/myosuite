@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from myosuite.core.body_scaling import Scales
 
@@ -194,7 +194,7 @@ class FullbodyV2SpecConfig:
             raise ValueError("variant 'v2_flex' requires enable_flex_pads=True")
 
     @classmethod
-    def all_passes_off(cls, **changes: object) -> FullbodyV2SpecConfig:
+    def all_passes_off(cls, **changes: Any) -> FullbodyV2SpecConfig:
         """The config with every toggle of a registered pass off.
 
         Derived from :data:`~myosuite.core.fullbody_v2.builder.PASSES`, so a pass
