@@ -10,20 +10,32 @@ The muscle is a ``general`` actuator on a tendon with ``dyntype``, ``gaintype`` 
 ``[normalized fiber length, activation]``: MuJoCo multiplies the gain by the *last*
 element, so the activation sits there.
 
-Curves follow De Groote et al. (2016), with the constants of OpenSim's
-``DeGrooteFregly2016Muscle`` (opensim-core ``OpenSim/Actuators/DeGrooteFregly2016Muscle.h``),
-which correct the rounding and typos of the paper supplement. Activation dynamics are
-MuJoCo's native ``mju_muscleDynamics``, so the rigid-tendon branch keeps native
-activation behaviour.
+The muscle is OpenSim's damped ``Millard2012EquilibriumMuscle`` (Millard et al. 2013,
+J Biomech Eng 135(2):021005): fiber force ``F_max (a f_L f_V + f_P + beta v)`` along a
+constant-thickness pennated fiber in series with an elastic tendon. The four curves are
+Millard's quintic Bezier splines, built from the same shape parameters by the same
+construction as opensim-core 4.5.2 (``SmoothSegmentedFunctionFactory.cpp``,
+``SegmentedQuinticBezierToolkit::calcQuinticBezierCornerControlPoints``) and extrapolated
+linearly outside their domain as ``SmoothSegmentedFunction`` does. As in OpenSim the fiber
+is bounded below only (``max(min_norm_active_fiber_length, pennation limit)``); above, the
+passive curve keeps growing linearly. Activation dynamics are MuJoCo's native
+``mju_muscleDynamics``, so the rigid-tendon branch keeps native activation behaviour.
 
 MuJoCo integrates user activation states with explicit Euler. The fiber-length ODE behind
 a compliant tendon is stiff, so ``act_dyn`` advances it with ``substeps`` backward-Euler
 substeps (each solved by Newton) and returns the effective rate ``(l_new - l) / dt``.
 
 Parameters travel with the model: :func:`convert_spec_muscles` writes them into the
-actuator's ``dynprm`` / ``gainprm`` (layout in :data:`DYNPRM_LAYOUT` /
-:data:`GAINPRM_LAYOUT`), tagged by ``dynprm[9] == ELASTIC_MUSCLE_TAG``. The CPU callbacks
-and the Warp kernels both read them from there, so per-world parameter randomisation works.
+actuator's ``dynprm`` / ``gainprm`` / ``biasprm`` (layouts :data:`DYNPRM_LAYOUT`,
+:data:`GAINPRM_LAYOUT`, :data:`BIASPRM_LAYOUT`), tagged by
+``dynprm[9] == ELASTIC_MUSCLE_TAG``. The CPU callbacks and the Warp kernels both read them
+from there, so per-world parameter randomisation works. The optional passive-fiber and
+tendon curve parameters are not stored: they take OpenSim's computed defaults
+(:data:`FPL_STIFFNESS_AT_LOW_FORCE` etc.), which every Rajagopal 2016 muscle uses.
+
+The CPU path evaluates the curves from cubic Hermite tables of the exact Bezier curves
+(:class:`CurveTables`, built once per parameter set; worst error below ``1e-9``); the Warp
+kernels evaluate the Bezier curves directly.
 
 MuJoCo 4.1 user-actuator conventions this module relies on (measured, see tests):
 
@@ -54,26 +66,37 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
-# De Groote et al. 2016 curve constants, as in opensim-core DeGrooteFregly2016Muscle.h.
-# Active force-length: sum of three Gaussian-like curves (b11 adjusted so f_L(1) = 1).
-_B1 = np.array([0.8150671134243542, 0.433004984392647, 0.1])
-_B2 = np.array([1.055033428970575, 0.716775413397760, 1.0])
-_B3 = np.array([0.162384573599574, -0.029947116970696, 0.353553390593274])
-_B4 = np.array([0.063303448465465, 0.200356847296188, 0.0])
-# Passive fiber force-length shape factor.
-KPE = 4.0
-# Tendon force-length; c2 = c3 so the curve passes through (1, 0).
-C1, C2, C3 = 0.2, 1.0, 0.2
-# Force-velocity (d1, d4 re-solved by OpenSim so the curve passes (-1, 0) and (0, 1)).
-D1, D2, D3, D4 = -0.3211346127989808, -8.149, -0.374, 0.8825327733249912
-MIN_NORM_FIBER_LENGTH = 0.2
-MAX_NORM_FIBER_LENGTH = 1.8
-# Caps the tendon exponent so float32 kernels cannot overflow (f_T ~ 1e8 at the cap).
-MAX_TENDON_EXPONENT = 20.0
+# Optional passive-fiber / tendon curve parameters as OpenSim computes them when the
+# .osim leaves them empty (FiberForceLengthCurve.cpp and TendonForceLengthCurve.cpp,
+# ensureCurveUpToDate, opensim-core 4.5.2).
+FPL_STIFFNESS_AT_LOW_FORCE = 0.2
+FPL_STIFFNESS_NUMERATOR = 2.0
+"""``stiffness_at_one_norm_force = 2 / (strain_at_one - strain_at_zero)``."""
+FPL_CURVINESS = 0.75
+TFL_STIFFNESS_NUMERATOR = 1.375
+"""``stiffness_at_one_norm_force = 1.375 / strain_at_one_norm_force``."""
+TFL_NORM_FORCE_AT_TOE_END = 2.0 / 3.0
+TFL_CURVINESS = 0.5
+# ActiveForceLengthCurve::createSimTKFunction passes plateau x2 = 1 and curviness 1.
+AFL_CURVINESS = 1.0
+# Newton iterations per backward-Euler substep of the fiber-length ODE.
 NEWTON_ITERS = 4
+# Hermite nodes per curve of the CPU tables.
+TABLE_NODES = 4097
 
-ELASTIC_MUSCLE_TAG = 20161.0
-DYNPRM_LAYOUT = ("tau_act", "tau_deact", "tau_smooth", "substeps")
+ELASTIC_MUSCLE_TAG = 20120.0
+"""``dynprm[9]`` of an elastic muscle (Millard 2012 curves, parameter layout 2)."""
+DYNPRM_LAYOUT = (
+    "tau_act",
+    "tau_deact",
+    "tau_smooth",
+    "substeps",
+    "afl_min_length",
+    "afl_transition_length",
+    "afl_max_length",
+    "afl_shallow_slope",
+    "afl_min_value",
+)
 GAINPRM_LAYOUT = (
     "f_max",
     "l_opt",
@@ -86,6 +109,17 @@ GAINPRM_LAYOUT = (
     "tendon_strain",
     "passive_fiber_strain",
 )
+BIASPRM_LAYOUT = (
+    "passive_fiber_strain_at_zero",
+    "fv_concentric_slope_at_vmax",
+    "fv_concentric_slope_near_vmax",
+    "fv_isometric_slope",
+    "fv_eccentric_slope_at_vmax",
+    "fv_eccentric_slope_near_vmax",
+    "fv_max_eccentric_multiplier",
+    "fv_concentric_curviness",
+    "fv_eccentric_curviness",
+)
 _TAG_SLOT = 9
 
 _MJ_MINVAL = 1e-15
@@ -94,6 +128,10 @@ _MJ_MINVAL = 1e-15
 @dataclass(frozen=True)
 class ElasticMuscleParams:
     """Per-muscle parameters (each field is a float array of shape ``(n,)``).
+
+    Curve parameters carry the names of OpenSim's curve properties
+    (``ActiveForceLengthCurve``, ``FiberForceLengthCurve``, ``TendonForceLengthCurve``,
+    ``ForceVelocityCurve``).
 
     Attributes:
         f_max: Maximum isometric force [N].
@@ -107,9 +145,23 @@ class ElasticMuscleParams:
         rigid_tendon_ratio_cutoff: Muscles with ``l_ts / l_opt`` below this use a rigid tendon.
         max_pennation_rad: Pennation clamp; bounds the minimum fiber length.
         substeps: Backward-Euler substeps per MuJoCo step for the fiber-length ODE.
-        tendon_strain: Tendon strain at ``f_max`` (OpenSim default 0.049).
-        passive_fiber_strain: Fiber strain at one normalized passive force.
+        tendon_strain: Tendon ``strain_at_one_norm_force``.
+        passive_fiber_strain: Passive fiber ``strain_at_one_norm_force``.
         tau_smooth: Width of MuJoCo's smooth activation/deactivation switch (0 = hard).
+        afl_min_length: ``min_norm_active_fiber_length``; also the fiber's lower bound.
+        afl_transition_length: ``transition_norm_fiber_length``.
+        afl_max_length: ``max_norm_active_fiber_length``.
+        afl_shallow_slope: ``shallow_ascending_slope``.
+        afl_min_value: ``minimum_value`` of the active force-length curve.
+        passive_fiber_strain_at_zero: Passive fiber ``strain_at_zero_force``.
+        fv_concentric_slope_at_vmax: ``concentric_slope_at_vmax``.
+        fv_concentric_slope_near_vmax: ``concentric_slope_near_vmax``.
+        fv_isometric_slope: ``isometric_slope``.
+        fv_eccentric_slope_at_vmax: ``eccentric_slope_at_vmax``.
+        fv_eccentric_slope_near_vmax: ``eccentric_slope_near_vmax``.
+        fv_max_eccentric_multiplier: ``max_eccentric_velocity_force_multiplier``.
+        fv_concentric_curviness: ``concentric_curviness``.
+        fv_eccentric_curviness: ``eccentric_curviness``.
     """
 
     f_max: np.ndarray
@@ -126,6 +178,20 @@ class ElasticMuscleParams:
     tendon_strain: np.ndarray
     passive_fiber_strain: np.ndarray
     tau_smooth: np.ndarray
+    afl_min_length: np.ndarray
+    afl_transition_length: np.ndarray
+    afl_max_length: np.ndarray
+    afl_shallow_slope: np.ndarray
+    afl_min_value: np.ndarray
+    passive_fiber_strain_at_zero: np.ndarray
+    fv_concentric_slope_at_vmax: np.ndarray
+    fv_concentric_slope_near_vmax: np.ndarray
+    fv_isometric_slope: np.ndarray
+    fv_eccentric_slope_at_vmax: np.ndarray
+    fv_eccentric_slope_near_vmax: np.ndarray
+    fv_max_eccentric_multiplier: np.ndarray
+    fv_concentric_curviness: np.ndarray
+    fv_eccentric_curviness: np.ndarray
 
     def __post_init__(self) -> None:
         n = max(np.size(getattr(self, f.name)) for f in fields(self))
@@ -148,39 +214,49 @@ class ElasticMuscleParams:
         l_opt: Sequence[float] | np.ndarray,
         l_ts: Sequence[float] | np.ndarray,
         alpha_0: Sequence[float] | np.ndarray = 0.0,
-        *,
-        v_max: float | np.ndarray = 10.0,
-        tau_act: float | np.ndarray = 0.01,
-        tau_deact: float | np.ndarray = 0.04,
-        fiber_damping: float | np.ndarray = 0.1,
-        rigid_tendon_ratio_cutoff: float | np.ndarray = 1.0,
-        max_pennation_rad: float | np.ndarray = float(np.arccos(0.1)),
-        substeps: int | np.ndarray = 8,
-        tendon_strain: float | np.ndarray = 0.049,
-        passive_fiber_strain: float | np.ndarray = 0.6,
-        tau_smooth: float | np.ndarray = 0.0,
+        **kw: float | np.ndarray,
     ) -> ElasticMuscleParams:
         """Builds params with OpenSim/MuJoCo defaults for everything but the geometry.
 
-        ``max_pennation_rad`` defaults to ``acos(0.1)`` (84.26 deg), OpenSim's
-        ``MuscleFixedWidthPennationModel`` default.
+        Defaults are those of OpenSim 4.5.2's ``Millard2012EquilibriumMuscle`` and curve
+        classes (``max_pennation_rad = acos(0.1)``, fiber damping 0.1, the
+        ``ActiveForceLengthCurve`` / ``ForceVelocityCurve`` constructProperties values,
+        passive strain 0.7, tendon strain 0.049), with MuJoCo's activation constants and
+        8 substeps. Any field can be given as a keyword.
         """
-        return cls(
-            f_max=f_max,
-            l_opt=l_opt,
-            l_ts=l_ts,
-            alpha_0=alpha_0,
-            v_max=v_max,
-            tau_act=tau_act,
-            tau_deact=tau_deact,
-            fiber_damping=fiber_damping,
-            rigid_tendon_ratio_cutoff=rigid_tendon_ratio_cutoff,
-            max_pennation_rad=max_pennation_rad,
-            substeps=substeps,
-            tendon_strain=tendon_strain,
-            passive_fiber_strain=passive_fiber_strain,
-            tau_smooth=tau_smooth,
-        )
+        values: dict[str, float | np.ndarray] = {
+            "v_max": 10.0,
+            "tau_act": 0.01,
+            "tau_deact": 0.04,
+            "fiber_damping": 0.1,
+            "rigid_tendon_ratio_cutoff": 1.0,
+            "max_pennation_rad": float(np.arccos(0.1)),
+            "substeps": 8,
+            "tendon_strain": 0.049,
+            "passive_fiber_strain": 0.7,
+            "tau_smooth": 0.0,
+            # ActiveForceLengthCurve::constructProperties.
+            "afl_min_length": 0.47 - 0.0259,
+            "afl_transition_length": 0.73,
+            "afl_max_length": 1.8123,
+            "afl_shallow_slope": 0.8616,
+            "afl_min_value": 0.1,
+            "passive_fiber_strain_at_zero": 0.0,
+            # ForceVelocityCurve::constructProperties.
+            "fv_concentric_slope_at_vmax": 0.0,
+            "fv_concentric_slope_near_vmax": 0.25,
+            "fv_isometric_slope": 5.0,
+            "fv_eccentric_slope_at_vmax": 0.0,
+            "fv_eccentric_slope_near_vmax": 0.15,
+            "fv_max_eccentric_multiplier": 1.4,
+            "fv_concentric_curviness": 0.6,
+            "fv_eccentric_curviness": 0.9,
+        }
+        unknown = set(kw) - set(values)
+        if unknown:
+            raise TypeError(f"unknown parameters {sorted(unknown)}")
+        values.update(kw)
+        return cls(f_max=f_max, l_opt=l_opt, l_ts=l_ts, alpha_0=alpha_0, **values)
 
     def __len__(self) -> int:
         return int(self.f_max.shape[0])
@@ -209,36 +285,46 @@ class ElasticMuscleParams:
 
     @cached_property
     def min_fiber_length(self) -> np.ndarray:
-        """Lower bound of the normalized fiber length (pennation clamp or 0.2)."""
-        return np.maximum(
-            MIN_NORM_FIBER_LENGTH, self.sin_alpha_0 / np.sin(self.max_pennation_rad)
-        )
+        """Lower bound of the normalized fiber length.
 
-    @cached_property
-    def tendon_stiffness(self) -> np.ndarray:
-        """De Groote tendon exponent ``k_T`` giving ``f_T = 1`` at ``tendon_strain``."""
-        return np.log((1.0 + C3) / C1) / self.tendon_strain
+        ``max(min_norm_active_fiber_length, sin(alpha_0) / sin(max_pennation))``, as
+        ``Millard2012EquilibriumMuscle::buildMuscle`` sets ``m_minimumFiberLength``.
+        """
+        return np.maximum(
+            self.afl_min_length, self.sin_alpha_0 / np.sin(self.max_pennation_rad)
+        )
 
     @cached_property
     def compliant(self) -> ElasticMuscleParams:
         """The params of the muscles with a compliant tendon (not :attr:`rigid`)."""
         return self.select(~self.rigid)
 
-    def prm_arrays(self) -> tuple[np.ndarray, np.ndarray]:
-        """Returns ``(dynprm, gainprm)`` rows of shape ``(n, 10)`` for the actuators."""
+    @cached_property
+    def curves(self) -> CurveTables:
+        """Hermite tables of the four Millard curves of every muscle."""
+        return CurveTables(self)
+
+    def prm_arrays(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Returns ``(dynprm, gainprm, biasprm)`` rows of shape ``(n, 10)``."""
         n = len(self)
         dyn = np.zeros((n, 10))
         for k, name in enumerate(DYNPRM_LAYOUT):
             dyn[:, k] = getattr(self, name)
         dyn[:, _TAG_SLOT] = ELASTIC_MUSCLE_TAG
         gain = np.stack([getattr(self, name) for name in GAINPRM_LAYOUT], axis=1)
-        return dyn, gain
+        bias = np.zeros((n, 10))
+        for k, name in enumerate(BIASPRM_LAYOUT):
+            bias[:, k] = getattr(self, name)
+        return dyn, gain, bias
 
     @classmethod
-    def from_prm(cls, dynprm: np.ndarray, gainprm: np.ndarray) -> ElasticMuscleParams:
+    def from_prm(
+        cls, dynprm: np.ndarray, gainprm: np.ndarray, biasprm: np.ndarray
+    ) -> ElasticMuscleParams:
         """Inverse of :meth:`prm_arrays`."""
         values = {name: dynprm[:, k] for k, name in enumerate(DYNPRM_LAYOUT)}
         values.update({name: gainprm[:, k] for k, name in enumerate(GAINPRM_LAYOUT)})
+        values.update({name: biasprm[:, k] for k, name in enumerate(BIASPRM_LAYOUT)})
         return cls(**values)
 
     @classmethod
@@ -255,59 +341,444 @@ class ElasticMuscleParams:
         return cls.from_prm(
             np.asarray(model.actuator_dynprm)[ids],
             np.asarray(model.actuator_gainprm)[ids],
+            np.asarray(model.actuator_biasprm)[ids],
         )
 
 
-# ---------------------------------------------------------------- curves
+# ---------------------------------------------------------------- Millard 2012 curves
+
+CURVES = ("active_force_length", "passive_force_length", "force_velocity", "tendon")
+"""Curve order of :func:`millard_curves` and :class:`CurveTables`."""
 
 
-def active_force_length(lm: np.ndarray) -> np.ndarray:
-    """De Groote active force-length multiplier ``f_L``."""
-    x = np.asarray(lm)[..., None]
-    return np.sum(_B1 * np.exp(-0.5 * (x - _B2) ** 2 / (_B3 + _B4 * x) ** 2), axis=-1)
+def _scale_curviness(c: np.ndarray | float) -> np.ndarray:
+    """``SmoothSegmentedFunctionFactory::scaleCurviness``."""
+    return 0.1 + 0.8 * np.asarray(c, dtype=np.float64)
 
 
-def active_force_length_deriv(lm: np.ndarray) -> np.ndarray:
-    """Derivative of :func:`active_force_length`."""
-    x = np.asarray(lm)[..., None]
-    den = _B3 + _B4 * x
-    g = _B1 * np.exp(-0.5 * (x - _B2) ** 2 / den**2)
-    return np.sum(g * (_B2 - x) * (_B3 + _B2 * _B4) / den**3, axis=-1)
+def corner_control_points(
+    x0: np.ndarray,
+    y0: np.ndarray,
+    dydx0: np.ndarray,
+    x1: np.ndarray,
+    y1: np.ndarray,
+    dydx1: np.ndarray,
+    c: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """``SegmentedQuinticBezierToolkit::calcQuinticBezierCornerControlPoints``, vectorised.
 
+    The segment runs from ``(x0, y0)`` to ``(x1, y1)`` with the given end slopes; its
+    four inner control points sit a fraction ``c`` of the way to the intersection of
+    the two end tangents.
 
-def passive_force_length(lm: np.ndarray, e0: np.ndarray) -> np.ndarray:
-    """De Groote passive fiber force multiplier ``f_P`` (zero at ``l = 0.2``)."""
-    offset = np.exp(KPE * (MIN_NORM_FIBER_LENGTH - 1.0) / e0)
-    return (np.exp(KPE * (lm - 1.0) / e0) - offset) / (np.exp(KPE) - offset)
-
-
-def passive_force_length_deriv(lm: np.ndarray, e0: np.ndarray) -> np.ndarray:
-    """Derivative of :func:`passive_force_length`."""
-    offset = np.exp(KPE * (MIN_NORM_FIBER_LENGTH - 1.0) / e0)
-    return KPE / e0 * np.exp(KPE * (lm - 1.0) / e0) / (np.exp(KPE) - offset)
-
-
-def force_velocity(v: np.ndarray) -> np.ndarray:
-    """De Groote force-velocity multiplier ``f_V`` (``v`` in units of ``v_max``)."""
-    return D1 * np.arcsinh(D2 * v + D3) + D4
-
-
-def force_velocity_deriv(v: np.ndarray) -> np.ndarray:
-    """Derivative of :func:`force_velocity`."""
-    return D1 * D2 / np.sqrt((D2 * v + D3) ** 2 + 1.0)
-
-
-def tendon_force_length(lt: np.ndarray, k_t: np.ndarray) -> np.ndarray:
-    """De Groote tendon force multiplier ``f_T``, clamped at zero when slack."""
-    return np.maximum(
-        0.0, C1 * np.exp(np.minimum(k_t * (lt - C2), MAX_TENDON_EXPONENT)) - C3
+    Returns:
+        ``(xs, ys)`` of shape ``(..., 6)``.
+    """
+    x0, y0, dydx0, x1, y1, dydx1, c = np.broadcast_arrays(
+        *(np.asarray(a, dtype=np.float64) for a in (x0, y0, dydx0, x1, y1, dydx1, c))
     )
+    diff = dydx0 - dydx1
+    parallel = np.abs(diff) <= np.sqrt(np.finfo(np.float64).eps)
+    xc = np.where(
+        parallel,
+        0.5 * (x0 + x1),
+        (y1 - y0 - x1 * dydx1 + x0 * dydx0) / np.where(parallel, 1.0, diff),
+    )
+    yc = (xc - x1) * dydx1 + y1
+    x0m, y0m = x0 + c * (xc - x0), y0 + c * (yc - y0)
+    x1m, y1m = x1 + c * (xc - x1), y1 + c * (yc - y1)
+    xs = np.stack([x0, x0m, x0m, x1m, x1m, x1], axis=-1)
+    ys = np.stack([y0, y0m, y0m, y1m, y1m, y1], axis=-1)
+    return xs, ys
 
 
-def tendon_force_length_deriv(lt: np.ndarray, k_t: np.ndarray) -> np.ndarray:
-    """Derivative of :func:`tendon_force_length` (zero when slack)."""
-    e = C1 * k_t * np.exp(np.minimum(k_t * (lt - C2), MAX_TENDON_EXPONENT))
-    return np.where(lt > 1.0, e, 0.0)
+@dataclass(frozen=True)
+class BezierCurve:
+    """A Millard curve of ``n`` muscles: quintic Bezier segments plus linear extrapolation.
+
+    Attributes:
+        cx: Control-point x, ``(n, segments, 6)``.
+        cy: Control-point y, ``(n, segments, 6)``.
+        x_lo: Start of the Bezier domain, ``(n,)``.
+        x_hi: End of the Bezier domain.
+        y_lo: Value at ``x_lo``.
+        y_hi: Value at ``x_hi``.
+        dydx_lo: Slope of the extrapolation below ``x_lo``.
+        dydx_hi: Slope of the extrapolation above ``x_hi``.
+    """
+
+    cx: np.ndarray
+    cy: np.ndarray
+    x_lo: np.ndarray
+    x_hi: np.ndarray
+    y_lo: np.ndarray
+    y_hi: np.ndarray
+    dydx_lo: np.ndarray
+    dydx_hi: np.ndarray
+
+    @classmethod
+    def from_segments(
+        cls,
+        segments: Sequence[tuple[np.ndarray, ...]],
+        y_lo: np.ndarray,
+        y_hi: np.ndarray,
+        dydx_lo: np.ndarray,
+        dydx_hi: np.ndarray,
+    ) -> BezierCurve:
+        """Builds the curve from ``(x0, y0, dydx0, x1, y1, dydx1, c)`` corner segments."""
+        pts = [corner_control_points(*s) for s in segments]
+        cx = np.stack([p[0] for p in pts], axis=-2)
+        cy = np.stack([p[1] for p in pts], axis=-2)
+        n = cx.shape[0]
+
+        def vec(a: np.ndarray) -> np.ndarray:
+            return np.broadcast_to(np.asarray(a, dtype=np.float64), (n,)).copy()
+
+        return cls(
+            cx=cx,
+            cy=cy,
+            x_lo=cx[:, 0, 0].copy(),
+            x_hi=cx[:, -1, 5].copy(),
+            y_lo=vec(y_lo),
+            y_hi=vec(y_hi),
+            dydx_lo=vec(dydx_lo),
+            dydx_hi=vec(dydx_hi),
+        )
+
+    def evaluate(
+        self, x: np.ndarray, tol: float = 1e-15, max_iter: int = 100
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Exact value and slope at ``x`` (shape ``(..., n)``).
+
+        Inside the domain, solves ``x(u) = x`` on the segment that holds ``x`` by
+        safeguarded Newton (``x(u)`` is monotone for corner segments), as
+        ``SegmentedQuinticBezierToolkit::calcU`` does, then returns ``y(u)`` and
+        ``y'(u) / x'(u)``.
+        """
+        n = self.cx.shape[0]
+        x = np.asarray(x, dtype=np.float64)
+        shape = np.broadcast_shapes(x.shape, (n,))
+        x = np.broadcast_to(x, shape)
+        mi = np.broadcast_to(np.arange(n), shape)
+        starts = self.cx[:, 1:, 0]
+        seg = np.sum(x[..., None] >= starts[mi], axis=-1)
+        px, py = self.cx[mi, seg], self.cy[mi, seg]
+        lo, hi = np.zeros(shape), np.ones(shape)
+        span = px[..., 5] - px[..., 0]
+        u = np.clip((x - px[..., 0]) / np.where(span > 0, span, 1.0), 0.0, 1.0)
+        for _ in range(max_iter):
+            f = bezier(u, px) - x
+            if np.all(np.abs(f) <= tol * np.maximum(1.0, np.abs(x))):
+                break
+            df = bezier_deriv(u, px)
+            hi = np.where(f > 0, u, hi)
+            lo = np.where(f > 0, lo, u)
+            newton = u - f / np.where(df > 0, df, 1.0)
+            ok = (df > 0) & (newton > lo) & (newton < hi)
+            u = np.where(ok, newton, 0.5 * (lo + hi))
+        y = bezier(u, py)
+        dydx = bezier_deriv(u, py) / bezier_deriv(u, px)
+        x_lo, x_hi = self.x_lo[mi], self.x_hi[mi]
+        below, above = x < x_lo, x > x_hi
+        y = np.where(below, self.y_lo[mi] + self.dydx_lo[mi] * (x - x_lo), y)
+        y = np.where(above, self.y_hi[mi] + self.dydx_hi[mi] * (x - x_hi), y)
+        dydx = np.where(
+            below, self.dydx_lo[mi], np.where(above, self.dydx_hi[mi], dydx)
+        )
+        return y, dydx
+
+
+_BINOM5 = np.array([1.0, 5.0, 10.0, 10.0, 5.0, 1.0])
+_BINOM4 = np.array([1.0, 4.0, 6.0, 4.0, 1.0])
+
+
+def bezier(u: np.ndarray, p: np.ndarray) -> np.ndarray:
+    """Quintic Bezier ``sum_k C(5,k) u^k (1-u)^(5-k) p_k``; ``p`` has shape ``(..., 6)``."""
+    u = np.asarray(u)[..., None]
+    k = np.arange(6)
+    return np.sum(_BINOM5 * u**k * (1.0 - u) ** (5 - k) * p, axis=-1)
+
+
+def bezier_deriv(u: np.ndarray, p: np.ndarray) -> np.ndarray:
+    """``d/du`` of :func:`bezier`."""
+    u = np.asarray(u)[..., None]
+    k = np.arange(5)
+    dp = np.diff(p, axis=-1)
+    return 5.0 * np.sum(_BINOM4 * u**k * (1.0 - u) ** (4 - k) * dp, axis=-1)
+
+
+def active_force_length_segments(
+    p: ElasticMuscleParams,
+) -> list[tuple[np.ndarray, ...]]:
+    """``createFiberActiveForceLengthCurve(x0, x1, 1, x3, ylow, dydx, 1)``: 5 segments."""
+    x0, x1, x3 = p.afl_min_length, p.afl_transition_length, p.afl_max_length
+    ylow, dydx = p.afl_min_value, p.afl_shallow_slope
+    c = _scale_curviness(AFL_CURVINESS)
+    x2 = 1.0
+    x_delta = 0.05 * x2
+    xs = x2 - x_delta
+    y0, dydx0 = 0.0, 0.0
+    y1 = 1.0 - dydx * (xs - x1)
+    dydx01 = 1.25 * (y1 - y0) / (x1 - x0)
+    x01 = x0 + 0.5 * (x1 - x0)
+    y01 = y0 + 0.5 * (y1 - y0)
+    x1s = x1 + 0.5 * (xs - x1)
+    y1s = y1 + 0.5 * (1.0 - y1)
+    y2, dydx2, y3, dydx3 = 1.0, 0.0, 0.0, 0.0
+    x23 = (x2 + x_delta) + 0.5 * (x3 - (x2 + x_delta))
+    y23 = y2 + 0.5 * (y3 - y2)
+    dydx23 = (y3 - y2) / ((x3 - x_delta) - (x2 + x_delta))
+    return [
+        (x0, ylow, dydx0, x01, y01, dydx01, c),
+        (x01, y01, dydx01, x1s, y1s, dydx, c),
+        (x1s, y1s, dydx, x2, y2, dydx2, c),
+        (x2, y2, dydx2, x23, y23, dydx23, c),
+        (x23, y23, dydx23, x3, ylow, dydx3, c),
+    ]
+
+
+def passive_force_length_segments(
+    p: ElasticMuscleParams,
+) -> list[tuple[np.ndarray, ...]]:
+    """``createFiberForceLengthCurve`` with OpenSim's default optional parameters."""
+    e_zero, e_iso = p.passive_fiber_strain_at_zero, p.passive_fiber_strain
+    k_iso = FPL_STIFFNESS_NUMERATOR / (e_iso - e_zero)
+    k_low = FPL_STIFFNESS_AT_LOW_FORCE
+    c = _scale_curviness(FPL_CURVINESS)
+    x_zero, x_iso = 1.0 + e_zero, 1.0 + e_iso
+    delta = np.minimum(0.1 / k_iso, 0.1 * (x_iso - x_zero))
+    x_low = x_zero + delta
+    x_foot = x_zero + 0.5 * (x_low - x_zero)
+    y_low = k_low * (x_low - x_foot)
+    return [
+        (x_zero, 0.0, 0.0, x_low, y_low, k_low, c),
+        (x_low, y_low, k_low, x_iso, 1.0, k_iso, c),
+    ]
+
+
+def tendon_force_length_segments(
+    p: ElasticMuscleParams,
+) -> list[tuple[np.ndarray, ...]]:
+    """``createTendonForceLengthCurve`` with OpenSim's default optional parameters."""
+    e_iso = p.tendon_strain
+    k_iso = TFL_STIFFNESS_NUMERATOR / e_iso
+    y_toe = TFL_NORM_FORCE_AT_TOE_END
+    c = _scale_curviness(TFL_CURVINESS)
+    x_iso = 1.0 + e_iso
+    x_toe = (y_toe - 1.0) / k_iso + x_iso
+    x_foot = 1.0 + (x_toe - 1.0) / 10.0
+    y_toe_mid = 0.5 * y_toe
+    x_toe_mid = (y_toe_mid - 1.0) / k_iso + x_iso
+    dydx_toe_mid = y_toe_mid / (x_toe_mid - x_foot)
+    x_toe_ctrl = x_foot + 0.5 * (x_toe_mid - x_foot)
+    y_toe_ctrl = dydx_toe_mid * (x_toe_ctrl - x_foot)
+    return [
+        (1.0, 0.0, 0.0, x_toe_ctrl, y_toe_ctrl, dydx_toe_mid, c),
+        (x_toe_ctrl, y_toe_ctrl, dydx_toe_mid, x_toe, y_toe, k_iso, c),
+    ]
+
+
+def force_velocity_segments(p: ElasticMuscleParams) -> list[tuple[np.ndarray, ...]]:
+    """``createFiberForceVelocityCurve``: 4 segments over ``v in [-1, 1]``."""
+    fmax_e = p.fv_max_eccentric_multiplier
+    dydx_c, dydx_near_c = p.fv_concentric_slope_at_vmax, p.fv_concentric_slope_near_vmax
+    dydx_iso = p.fv_isometric_slope
+    dydx_e, dydx_near_e = p.fv_eccentric_slope_at_vmax, p.fv_eccentric_slope_near_vmax
+    c_c = _scale_curviness(p.fv_concentric_curviness)
+    c_e = _scale_curviness(p.fv_eccentric_curviness)
+    x_c, y_c, x_near_c = -1.0, 0.0, -0.9
+    y_near_c = (
+        y_c + 0.5 * dydx_near_c * (x_near_c - x_c) + 0.5 * dydx_c * (x_near_c - x_c)
+    )
+    x_e, y_e, x_near_e = 1.0, fmax_e, 0.9
+    y_near_e = (
+        y_e + 0.5 * dydx_near_e * (x_near_e - x_e) + 0.5 * dydx_e * (x_near_e - x_e)
+    )
+    return [
+        (x_c, y_c, dydx_c, x_near_c, y_near_c, dydx_near_c, c_c),
+        (x_near_c, y_near_c, dydx_near_c, 0.0, 1.0, dydx_iso, c_c),
+        (0.0, 1.0, dydx_iso, x_near_e, y_near_e, dydx_near_e, c_e),
+        (x_near_e, y_near_e, dydx_near_e, x_e, y_e, dydx_e, c_e),
+    ]
+
+
+def millard_curves(p: ElasticMuscleParams) -> dict[str, BezierCurve]:
+    """The exact Millard curves of every muscle, keyed by :data:`CURVES`.
+
+    Extrapolation follows the ``SmoothSegmentedFunction`` each factory function builds:
+    active force-length constant at ``minimum_value`` outside its domain, passive and
+    tendon curves zero below and linear (with the stiffness at one normalized force)
+    above, force-velocity linear with the slopes at ``v = -1`` and ``v = 1``.
+    """
+    n = len(p)
+    zero, one = np.zeros(n), np.ones(n)
+    k_fpl = FPL_STIFFNESS_NUMERATOR / (
+        p.passive_fiber_strain - p.passive_fiber_strain_at_zero
+    )
+    return {
+        "active_force_length": BezierCurve.from_segments(
+            active_force_length_segments(p),
+            p.afl_min_value,
+            p.afl_min_value,
+            zero,
+            zero,
+        ),
+        "passive_force_length": BezierCurve.from_segments(
+            passive_force_length_segments(p), zero, one, zero, k_fpl
+        ),
+        "force_velocity": BezierCurve.from_segments(
+            force_velocity_segments(p),
+            zero,
+            p.fv_max_eccentric_multiplier,
+            p.fv_concentric_slope_at_vmax,
+            p.fv_eccentric_slope_at_vmax,
+        ),
+        "tendon": BezierCurve.from_segments(
+            tendon_force_length_segments(p),
+            zero,
+            np.full(n, TFL_NORM_FORCE_AT_TOE_END),
+            zero,
+            TFL_STIFFNESS_NUMERATOR / p.tendon_strain,
+        ),
+    }
+
+
+CURVE_FIELDS = (
+    "afl_min_length",
+    "afl_transition_length",
+    "afl_max_length",
+    "afl_shallow_slope",
+    "afl_min_value",
+    "passive_fiber_strain_at_zero",
+    "passive_fiber_strain",
+    "tendon_strain",
+    "fv_concentric_slope_at_vmax",
+    "fv_concentric_slope_near_vmax",
+    "fv_isometric_slope",
+    "fv_eccentric_slope_at_vmax",
+    "fv_eccentric_slope_near_vmax",
+    "fv_max_eccentric_multiplier",
+    "fv_concentric_curviness",
+    "fv_eccentric_curviness",
+)
+"""The parameters that shape the four curves."""
+
+_TABLE_CACHE: dict[bytes, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+
+
+def _hermite_coefficients(
+    curves: dict[str, BezierCurve], k: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Per-cell cubic coefficients of the tables of ``curves`` (rows curve-major).
+
+    Returns:
+        ``(coef, x_lo, h)``: ``coef`` of shape ``(rows, k + 1, 4)`` with a linear cell on
+        each side for the extrapolation, and each row's first node and node spacing.
+    """
+    rows = [curves[name] for name in CURVES]
+    n = rows[0].x_lo.size
+    x_lo = np.concatenate([c.x_lo for c in rows])
+    x_hi = np.concatenate([c.x_hi for c in rows])
+    h = (x_hi - x_lo) / (k - 1)
+    grid = x_lo[:, None] + h[:, None] * np.arange(k)
+    ys, ds = [], []
+    for i, c in enumerate(rows):
+        y, d = c.evaluate(grid[i * n : (i + 1) * n].T)
+        ys.append(y.T)
+        ds.append(d.T)
+    y, d = np.concatenate(ys), np.concatenate(ds) * h[:, None]
+    coef = np.zeros((x_lo.size, k + 1, 4))
+    coef[:, 1:k, 0] = y[:, :-1]
+    coef[:, 1:k, 1] = d[:, :-1]
+    coef[:, 1:k, 2] = 3.0 * (y[:, 1:] - y[:, :-1]) - 2.0 * d[:, :-1] - d[:, 1:]
+    coef[:, 1:k, 3] = 2.0 * (y[:, :-1] - y[:, 1:]) + d[:, :-1] + d[:, 1:]
+    coef[:, 0, 0] = np.concatenate([c.y_lo for c in rows])
+    coef[:, 0, 1] = np.concatenate([c.dydx_lo for c in rows]) * h
+    coef[:, k, 0] = np.concatenate([c.y_hi for c in rows])
+    coef[:, k, 1] = np.concatenate([c.dydx_hi for c in rows]) * h
+    return coef, x_lo, h
+
+
+class CurveTables:
+    """Cubic Hermite tables of the four curves of ``n`` muscles, evaluated in one pass.
+
+    Each distinct set of curve parameters (:data:`CURVE_FIELDS`) is sampled once, at
+    :data:`TABLE_NODES` uniform nodes of each curve's Bezier domain, with the exact value
+    and slope (:meth:`BezierCurve.evaluate`); tables are cached per parameter set for the
+    process. One extra linear cell on each side reproduces the curve's extrapolation, so
+    evaluation is a single gather and a cubic for any ``x``. Rows are ordered curve-major
+    (:data:`CURVES`), ``4 n`` rows in all.
+    """
+
+    def __init__(self, p: ElasticMuscleParams, nodes: int = TABLE_NODES) -> None:
+        k = nodes
+        shape = np.stack([getattr(p, f) for f in CURVE_FIELDS], axis=1)
+        uniq, first, inverse = np.unique(
+            shape, axis=0, return_index=True, return_inverse=True
+        )
+        key = np.int64(k).tobytes() + uniq.tobytes()
+        if key not in _TABLE_CACHE:
+            if len(_TABLE_CACHE) > 64:
+                _TABLE_CACHE.clear()
+            _TABLE_CACHE[key] = _hermite_coefficients(
+                millard_curves(p.select(first)), k
+            )
+        coef, x_lo, h = _TABLE_CACHE[key]
+        nu = uniq.shape[0]
+        self.n = len(p)
+        row = (np.arange(4)[:, None] * nu + inverse.reshape(-1)[None, :]).reshape(-1)
+        self.coef = coef.reshape(-1, 4)
+        self.x_lo = x_lo[row]
+        self.inv_h = 1.0 / h[row]
+        self.base = row * (k + 1)
+        self.cells = k
+
+    def evaluate_rows(
+        self, x: np.ndarray, rows: np.ndarray | slice = slice(None)
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Value and slope of table rows ``rows`` at ``x`` (last axis indexes the rows)."""
+        inv_h = self.inv_h[rows]
+        t = (x - self.x_lo[rows]) * inv_h
+        f = np.floor(t)
+        j = self.base[rows] + np.clip(f + 1.0, 0.0, self.cells).astype(np.intp)
+        s = t - np.clip(f, 0.0, self.cells - 1.0)
+        a = self.coef[j]
+        a0, a1, a2, a3 = a[..., 0], a[..., 1], a[..., 2], a[..., 3]
+        y = ((a3 * s + a2) * s + a1) * s + a0
+        dy = ((3.0 * a3 * s + 2.0 * a2) * s + a1) * inv_h
+        return y, dy
+
+    def curve(self, name: str, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Value and slope of one curve at ``x`` (shape ``(..., n)``)."""
+        i = CURVES.index(name)
+        return self.evaluate_rows(x, slice(i * self.n, (i + 1) * self.n))
+
+    def all(
+        self, lm: np.ndarray, v: np.ndarray, lt: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """``f_L(lm), f_P(lm), f_V(v), f_T(lt)`` and slopes, stacked as ``(4, n)``."""
+        y, dy = self.evaluate_rows(np.concatenate([lm, lm, v, lt]))
+        return y.reshape(4, self.n), dy.reshape(4, self.n)
+
+
+def active_force_length(lm: np.ndarray, p: ElasticMuscleParams) -> np.ndarray:
+    """Active force-length multiplier ``f_L`` at normalized fiber length ``lm``."""
+    return p.curves.curve("active_force_length", lm)[0]
+
+
+def passive_force_length(lm: np.ndarray, p: ElasticMuscleParams) -> np.ndarray:
+    """Passive fiber force multiplier ``f_P`` at normalized fiber length ``lm``."""
+    return p.curves.curve("passive_force_length", lm)[0]
+
+
+def force_velocity(v: np.ndarray, p: ElasticMuscleParams) -> np.ndarray:
+    """Force-velocity multiplier ``f_V`` (``v`` in units of ``v_max``, lengthening > 0)."""
+    return p.curves.curve("force_velocity", v)[0]
+
+
+def tendon_force_length(lt: np.ndarray, p: ElasticMuscleParams) -> np.ndarray:
+    """Tendon force multiplier ``f_T`` at normalized tendon length ``lt``."""
+    return p.curves.curve("tendon", lt)[0]
 
 
 def activation_rate(
@@ -340,6 +811,16 @@ def cos_pennation(lm: np.ndarray, p: ElasticMuscleParams) -> np.ndarray:
     return np.sqrt(np.maximum(0.0, 1.0 - s * s))
 
 
+def max_fiber_length(lmt: np.ndarray, p: ElasticMuscleParams) -> np.ndarray:
+    """Normalized fiber length at which the tendon length reaches zero (``lm cos = lmt``).
+
+    Only a numerical guard for the fiber solver: the equilibrium fiber is never longer
+    than the slack-tendon (rigid) length, which is shorter by ``l_ts``.
+    """
+    along = np.maximum(lmt, 0.0) / p.l_opt
+    return np.sqrt(along * along + p.sin_alpha_0**2)
+
+
 def normalized_tendon_length(
     lm: np.ndarray, lmt: np.ndarray, p: ElasticMuscleParams
 ) -> np.ndarray:
@@ -349,16 +830,14 @@ def normalized_tendon_length(
 
 def tendon_force(lm: np.ndarray, lmt: np.ndarray, p: ElasticMuscleParams) -> np.ndarray:
     """Tendon force [N] (positive in tension)."""
-    return p.f_max * tendon_force_length(
-        normalized_tendon_length(lm, lmt, p), p.tendon_stiffness
-    )
+    return p.f_max * tendon_force_length(normalized_tendon_length(lm, lmt, p), p)
 
 
 def rigid_fiber_length(lmt: np.ndarray, p: ElasticMuscleParams) -> np.ndarray:
-    """Normalized fiber length of a rigid-tendon muscle, clamped to the fiber-length bounds."""
+    """Normalized fiber length of a rigid-tendon muscle, clamped at the minimum length."""
     along = (lmt - p.l_ts) / p.l_opt
     lm = np.sqrt(along * along + p.sin_alpha_0**2)
-    return np.clip(lm, p.min_fiber_length, MAX_NORM_FIBER_LENGTH)
+    return np.maximum(lm, p.min_fiber_length)
 
 
 @dataclass(frozen=True)
@@ -366,21 +845,18 @@ class _ResidualConstants:
     """Per-step constants of :func:`_fiber_residual` (hoisted out of the Newton loop)."""
 
     vscale: np.ndarray
-    offset: np.ndarray
-    passive_den: np.ndarray
-    kpe_e0: np.ndarray
     lt_scale: np.ndarray
+    s0_sq: np.ndarray
+    beta_vscale: np.ndarray
 
     @classmethod
     def of(cls, h: np.ndarray, p: ElasticMuscleParams) -> _ResidualConstants:
-        e0 = p.passive_fiber_strain
-        offset = np.exp(KPE * (MIN_NORM_FIBER_LENGTH - 1.0) / e0)
+        vscale = 1.0 / (h * p.v_max)
         return cls(
-            vscale=1.0 / (h * p.v_max),
-            offset=offset,
-            passive_den=np.exp(KPE) - offset,
-            kpe_e0=KPE / e0,
+            vscale=vscale,
             lt_scale=p.l_opt / p.l_ts,
+            s0_sq=p.sin_alpha_0**2,
+            beta_vscale=p.fiber_damping * vscale,
         )
 
 
@@ -393,40 +869,23 @@ def _fiber_residual(
     p: ElasticMuscleParams,
     c: _ResidualConstants | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Backward-Euler residual ``cos(alpha) * F_fiber - f_T`` and its derivative in ``lm_new``.
-
-    Each curve and its derivative share their exponentials; the arithmetic is the same
-    as evaluating the curve functions above one by one.
-    """
+    """Backward-Euler residual ``cos(alpha) * F_fiber - f_T`` and its derivative in ``lm_new``."""
     c = _ResidualConstants.of(h, p) if c is None else c
-    vscale = c.vscale
-    v = (lm_new - lm_old) * vscale
-    s0 = p.sin_alpha_0
-    cos = cos_pennation(lm_new, p)
+    v = (lm_new - lm_old) * c.vscale
+    cos2 = np.maximum(1.0 - c.s0_sq / (lm_new * lm_new), 0.0)
+    cos = np.sqrt(cos2)
     cos_safe = np.maximum(cos, 1e-6)
-    x = lm_new[..., None]
-    den = _B3 + _B4 * x
-    g = _B1 * np.exp(-0.5 * (x - _B2) ** 2 / den**2)
-    fl = np.sum(g, axis=-1)
-    dfl = np.sum(g * (_B2 - x) * (_B3 + _B2 * _B4) / den**3, axis=-1)
-    u = D2 * v + D3
-    fv = D1 * np.arcsinh(u) + D4
-    dfv = D1 * D2 / np.sqrt(u**2 + 1.0)
-    ep = np.exp(KPE * (lm_new - 1.0) / p.passive_fiber_strain)
-    fp = (ep - c.offset) / c.passive_den
-    dfp = c.kpe_e0 * ep / c.passive_den
-    beta = p.fiber_damping
-    fiber = act * fl * fv + fp + beta * v
     lt = (lmt - lm_new * cos * p.l_opt) / p.l_ts
-    k_t = p.tendon_stiffness
-    et = np.exp(np.minimum(k_t * (lt - C2), MAX_TENDON_EXPONENT))
-    ft = np.maximum(0.0, C1 * et - C3)
-    dft = np.where(lt > 1.0, C1 * k_t * et, 0.0)
-    d_fiber = act * dfl * fv + act * fl * dfv * vscale + dfp + beta * vscale
-    d_cos = s0 * s0 / (lm_new**3 * cos_safe)
-    d_lt = -c.lt_scale / cos_safe
+    y, dy = p.curves.all(lm_new, v, lt)
+    fl, fp, fv, ft = y
+    dfl, dfp, dfv, dft = dy
+    beta = p.fiber_damping
+    afl = act * fl
+    fiber = afl * fv + fp + beta * v
+    d_fiber = act * dfl * fv + afl * dfv * c.vscale + dfp + c.beta_vscale
+    d_cos = c.s0_sq / (lm_new**3 * cos_safe)
     r = cos * fiber - ft
-    dr = d_cos * fiber + cos * d_fiber - dft * d_lt
+    dr = d_cos * fiber + cos * d_fiber + dft * c.lt_scale / cos_safe
     return r, dr
 
 
@@ -444,7 +903,8 @@ def step_fiber_length(
     Runs ``p.substeps`` backward-Euler substeps. Over the step the MTU length moves
     linearly with the (fixed) MTU velocity ``vmt`` and the activation follows MuJoCo's
     Euler update ``act + s * act_dot``. Each substep is solved with :data:`NEWTON_ITERS`
-    Newton iterations, clamped to the fiber-length bounds.
+    Newton iterations, kept between the minimum fiber length and the zero-tendon guard
+    (:func:`max_fiber_length`).
     """
     lm = np.asarray(lm, dtype=np.float64).copy()
     lo = p.min_fiber_length
@@ -457,14 +917,11 @@ def step_fiber_length(
         s = (k + 1) * h
         lmt_k = lmt + s * vmt
         a_k = act + s * act_dot
+        hi = np.maximum(max_fiber_length(lmt_k, p), lo)
         guess = lm.copy()
         for _ in range(NEWTON_ITERS):
             r, dr = _fiber_residual(guess, lm, lmt_k, a_k, h, p, c)
-            guess = np.clip(
-                guess - r / np.where(np.abs(dr) > 1e-12, dr, 1e-12),
-                lo,
-                MAX_NORM_FIBER_LENGTH,
-            )
+            guess = np.clip(guess - r / np.where(np.abs(dr) > 1e-12, dr, 1e-12), lo, hi)
         lm = np.where(active, guess, lm)
     return lm
 
@@ -476,42 +933,41 @@ def fiber_velocity(
 
     Solves ``act * f_L * f_V(v) + f_P + beta * v = f_T / cos(alpha)`` for ``v``; the left
     side is strictly increasing in ``v`` for ``beta > 0``. ``d lm / dt = v_max * v``.
-    The fiber is held at its bounds: a velocity that would leave them is zeroed.
+    A fiber at its minimum length that would shorten further is held (``v = 0``), as
+    ``Millard2012EquilibriumMuscle::isFiberStateClamped`` does.
     """
     cos = np.maximum(cos_pennation(lm, p), 1e-6)
-    target = tendon_force(lm, lmt, p) / p.f_max / cos - passive_force_length(
-        lm, p.passive_fiber_strain
-    )
-    gain = act * active_force_length(lm)
+    target = tendon_force(lm, lmt, p) / p.f_max / cos - passive_force_length(lm, p)
+    gain = act * active_force_length(lm, p)
     beta = p.fiber_damping
 
-    def g(v: np.ndarray) -> np.ndarray:
-        return gain * force_velocity(v) + beta * v - target
+    def g(v: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        fv, dfv = p.curves.curve("force_velocity", v)
+        return gain * fv + beta * v - target, gain * dfv + beta
 
     lo = np.full_like(target, -1.0)
     hi = np.full_like(target, 1.0)
     for _ in range(200):
-        bad = g(lo) > 0
+        bad = g(lo)[0] > 0
         if not bad.any():
             break
         lo = np.where(bad, 2.0 * lo, lo)
     for _ in range(200):
-        bad = g(hi) < 0
+        bad = g(hi)[0] < 0
         if not bad.any():
             break
         hi = np.where(bad, 2.0 * hi, hi)
     v = 0.5 * (lo + hi)
     for _ in range(100):
-        gv = g(v)
+        gv, dg = g(v)
         if np.all(np.abs(gv) < 1e-14):
             break
         lo = np.where(gv < 0, v, lo)
         hi = np.where(gv >= 0, v, hi)
-        newton = v - gv / (gain * force_velocity_deriv(v) + beta)
+        newton = v - gv / dg
         v = np.where((newton >= lo) & (newton <= hi), newton, 0.5 * (lo + hi))
     at_lo = (lm <= p.min_fiber_length) & (v < 0)
-    at_hi = (lm >= MAX_NORM_FIBER_LENGTH) & (v > 0)
-    return np.where(at_lo | at_hi, 0.0, v)
+    return np.where(at_lo, 0.0, v)
 
 
 def equilibrium_fiber_length(
@@ -519,21 +975,20 @@ def equilibrium_fiber_length(
 ) -> np.ndarray:
     """Static-equilibrium normalized fiber length (zero fiber velocity) for each muscle.
 
-    Bisection on ``cos(alpha) * (act * f_L + f_P) - f_T`` over the fiber-length bounds;
-    rigid-tendon muscles return their geometric fiber length.
+    Bisection on ``cos(alpha) * (act * f_L + f_P) - f_T`` between the minimum fiber
+    length and :func:`max_fiber_length`; rigid-tendon muscles return their geometric
+    fiber length.
     """
     lmt = np.broadcast_to(np.asarray(lmt, dtype=np.float64), (len(p),))
     act = np.broadcast_to(np.asarray(act, dtype=np.float64), (len(p),))
     lo = p.min_fiber_length.copy()
-    hi = np.full_like(lo, MAX_NORM_FIBER_LENGTH)
+    hi = np.maximum(max_fiber_length(lmt, p), lo)
 
     def r(lm: np.ndarray) -> np.ndarray:
-        fiber = act * active_force_length(lm) + passive_force_length(
-            lm, p.passive_fiber_strain
-        )
+        fiber = act * active_force_length(lm, p) + passive_force_length(lm, p)
         return cos_pennation(lm, p) * fiber - tendon_force(lm, lmt, p) / p.f_max
 
-    for _ in range(60):
+    for _ in range(64):
         mid = 0.5 * (lo + hi)
         neg = r(mid) < 0
         lo = np.where(neg, mid, lo)
@@ -584,7 +1039,7 @@ def elastic_muscle_step(
     lm = np.where(
         rigid,
         rigid_fiber_length(lmt, p),
-        np.clip(fiber_length, p.min_fiber_length, MAX_NORM_FIBER_LENGTH),
+        np.maximum(fiber_length, p.min_fiber_length),
     )
     lm_next = rigid_fiber_length(lmt + dt * vmt, p)
     el = ~rigid
@@ -595,18 +1050,13 @@ def elastic_muscle_step(
             lm[el], lmt[el], vmt[el], activation[el], a_dot[el], dt, p.compliant
         )
     cos = cos_pennation(lm, p)
-    fl = active_force_length(lm)
     v_rigid = vmt * cos / (p.l_opt * p.v_max)
     v = np.where(rigid, v_rigid, (lm_next - lm) / (dt * p.v_max))
-    gain = -p.f_max * cos * fl * force_velocity(v)
-    rigid_tension = cos * (
-        activation * fl * force_velocity(v_rigid)
-        + passive_force_length(lm, p.passive_fiber_strain)
-        + p.fiber_damping * v_rigid
-    )
-    tension = np.where(
-        rigid, p.f_max * np.maximum(rigid_tension, 0.0), tendon_force(lm, lmt, p)
-    )
+    lt = normalized_tendon_length(lm, lmt, p)
+    (fl, fp, fv, ft), _ = p.curves.all(lm, v, lt)
+    gain = -p.f_max * cos * fl * fv
+    rigid_tension = cos * (activation * fl * fv + fp + p.fiber_damping * v_rigid)
+    tension = p.f_max * np.where(rigid, np.maximum(rigid_tension, 0.0), ft)
     force = -tension
     return MuscleStepResult(
         fiber_rate=(lm_next - fiber_length) / dt,
@@ -758,11 +1208,11 @@ def convert_spec_muscles(
 
     The transmission (tendon) is kept. Sets user dyn/gain/bias types, ``actdim=2``,
     ``ctrlrange=[0, 1]``, no activation limits and no ``actearly``, and writes ``params``
-    into ``dynprm`` / ``gainprm``.
+    into ``dynprm`` / ``gainprm`` / ``biasprm``.
     """
     if len(names) != len(params):
         raise ValueError(f"{len(names)} names but {len(params)} parameter rows.")
-    dyn, gain = params.prm_arrays()
+    dyn, gain, bias = params.prm_arrays()
     for k, name in enumerate(names):
         act = spec.actuator(name)
         if act is None:
@@ -773,7 +1223,7 @@ def convert_spec_muscles(
         act.actdim = 2
         act.dynprm = dyn[k]
         act.gainprm = gain[k]
-        act.biasprm = np.zeros(10)
+        act.biasprm = bias[k]
         act.actlimited = mujoco.mjtLimited.mjLIMITED_FALSE
         act.actearly = False
         act.ctrllimited = mujoco.mjtLimited.mjLIMITED_TRUE
@@ -826,9 +1276,9 @@ def isometric_state(
     act = np.broadcast_to(np.asarray(activation, dtype=np.float64), (len(p),))
     lm = equilibrium_fiber_length(lmt, act, p)
     cos = cos_pennation(lm, p)
-    fp = passive_force_length(lm, p.passive_fiber_strain)
+    fp = passive_force_length(lm, p)
     rigid_tension = p.f_max * np.maximum(
-        cos * (act * active_force_length(lm) + fp), 0.0
+        cos * (act * active_force_length(lm, p) + fp), 0.0
     )
     strain = np.where(p.rigid, 0.0, normalized_tendon_length(lm, lmt, p) - 1.0)
     return IsometricState(
@@ -881,34 +1331,75 @@ def fiber_state(
     lm = np.where(
         p.rigid,
         rigid_fiber_length(lmt, p),
-        np.clip(np.asarray(data.act)[adr], p.min_fiber_length, MAX_NORM_FIBER_LENGTH),
+        np.maximum(np.asarray(data.act)[adr], p.min_fiber_length),
     )
     cos = cos_pennation(lm, p)
     v = np.where(
         p.rigid, vmt * cos / (p.l_opt * p.v_max), fiber_velocity(lm, lmt, a, p)
     )
-    fl = active_force_length(lm)
+    fl = active_force_length(lm, p)
     return FiberState(
         fiber_length=lm * p.l_opt,
         fiber_velocity=v * p.v_max * p.l_opt,
         activation=a,
         active_force_length=fl,
-        active_fiber_force=p.f_max * a * fl * force_velocity(v),
+        active_fiber_force=p.f_max * a * fl * force_velocity(v, p),
         passive_fiber_force=p.f_max
-        * (passive_force_length(lm, p.passive_fiber_strain) + p.fiber_damping * v),
+        * (passive_force_length(lm, p) + p.fiber_damping * v),
         params=p,
     )
+
+
+OPENSIM_PROPERTIES: dict[str, str] = {
+    "f_max": "max_isometric_force",
+    "l_opt": "optimal_fiber_length",
+    "l_ts": "tendon_slack_length",
+    "alpha_0": "pennation_angle_at_optimal",
+    "v_max": "max_contraction_velocity",
+    "fiber_damping": "fiber_damping",
+    "max_pennation_rad": "maximum_pennation_angle",
+    "tau_act": "activation_time_constant",
+    "tau_deact": "deactivation_time_constant",
+    "tendon_strain": "TendonForceLengthCurve/strain_at_one_norm_force",
+    "passive_fiber_strain": "FiberForceLengthCurve/strain_at_one_norm_force",
+    "passive_fiber_strain_at_zero": "FiberForceLengthCurve/strain_at_zero_force",
+    "afl_min_length": "ActiveForceLengthCurve/min_norm_active_fiber_length",
+    "afl_transition_length": "ActiveForceLengthCurve/transition_norm_fiber_length",
+    "afl_max_length": "ActiveForceLengthCurve/max_norm_active_fiber_length",
+    "afl_shallow_slope": "ActiveForceLengthCurve/shallow_ascending_slope",
+    "afl_min_value": "ActiveForceLengthCurve/minimum_value",
+    "fv_concentric_slope_at_vmax": "ForceVelocityCurve/concentric_slope_at_vmax",
+    "fv_concentric_slope_near_vmax": "ForceVelocityCurve/concentric_slope_near_vmax",
+    "fv_isometric_slope": "ForceVelocityCurve/isometric_slope",
+    "fv_eccentric_slope_at_vmax": "ForceVelocityCurve/eccentric_slope_at_vmax",
+    "fv_eccentric_slope_near_vmax": "ForceVelocityCurve/eccentric_slope_near_vmax",
+    "fv_max_eccentric_multiplier": "ForceVelocityCurve/max_eccentric_velocity_force_multiplier",
+    "fv_concentric_curviness": "ForceVelocityCurve/concentric_curviness",
+    "fv_eccentric_curviness": "ForceVelocityCurve/eccentric_curviness",
+}
+"""``ElasticMuscleParams`` field -> ``Millard2012EquilibriumMuscle`` property path."""
+UNSUPPORTED_OPENSIM_PROPERTIES = (
+    "FiberForceLengthCurve/stiffness_at_low_force",
+    "FiberForceLengthCurve/stiffness_at_one_norm_force",
+    "FiberForceLengthCurve/curviness",
+    "TendonForceLengthCurve/stiffness_at_one_norm_force",
+    "TendonForceLengthCurve/norm_force_at_toe_end",
+    "TendonForceLengthCurve/curviness",
+)
+"""Optional curve properties the model does not store: they must be left empty."""
 
 
 def params_from_opensim(
     osim_path: str | Path, names: Sequence[str], **overrides: float
 ) -> ElasticMuscleParams:
-    """Reads muscle parameters from an OpenSim ``.osim`` file (stdlib XML).
+    """Reads ``Millard2012EquilibriumMuscle`` parameters from an ``.osim`` file (stdlib XML).
 
-    Reads ``max_isometric_force``, ``optimal_fiber_length``, ``tendon_slack_length``,
-    ``pennation_angle_at_optimal``, ``max_contraction_velocity``, ``fiber_damping``,
-    activation time constants and the tendon / passive-fiber ``strain_at_one_norm_force``
-    when present, falling back to the file's ``<defaults>`` and then to OpenSim's defaults.
+    Reads every property of :data:`OPENSIM_PROPERTIES`, falling back to the file's
+    ``<defaults>`` and then to OpenSim's defaults (:meth:`ElasticMuscleParams.create`).
+
+    Raises:
+        ValueError: If a muscle sets one of :data:`UNSUPPORTED_OPENSIM_PROPERTIES` or
+            lacks its force or lengths.
     """
     root = ET.parse(osim_path).getroot()
     muscles = {
@@ -921,39 +1412,37 @@ def params_from_opensim(
         el for d in defaults.values() for el in d if el.tag.endswith("Muscle")
     ]
 
-    def read(el: ET.Element, path: str) -> float | None:
+    def read(el: ET.Element, path: str) -> str | None:
         for src in [el, *default_muscles]:
             node = src.find(path)
             if node is not None and node.text and node.text.strip():
-                return float(node.text)
+                return node.text.strip()
         return None
 
-    keys = {
-        "f_max": ("max_isometric_force", None),
-        "l_opt": ("optimal_fiber_length", None),
-        "l_ts": ("tendon_slack_length", None),
-        "alpha_0": ("pennation_angle_at_optimal", 0.0),
-        "v_max": ("max_contraction_velocity", 10.0),
-        "fiber_damping": ("fiber_damping", 0.1),
-        "tau_act": ("activation_time_constant", 0.01),
-        "tau_deact": ("deactivation_time_constant", 0.04),
-        "tendon_strain": ("TendonForceLengthCurve/strain_at_one_norm_force", 0.049),
-        "passive_fiber_strain": ("FiberForceLengthCurve/strain_at_one_norm_force", 0.6),
-    }
-    values: dict[str, list[float]] = {k: [] for k in keys}
+    values: dict[str, list[float]] = {}
     for name in names:
         if name not in muscles:
             raise KeyError(f"muscle {name!r} not in {osim_path}")
-        for key, (path, default) in keys.items():
-            val = read(muscles[name], path)
+        el = muscles[name]
+        bad = [q for q in UNSUPPORTED_OPENSIM_PROPERTIES if read(el, q) is not None]
+        if bad:
+            raise ValueError(f"{name}: unsupported optional curve properties {bad}")
+        for key, path in OPENSIM_PROPERTIES.items():
+            val = read(el, path)
             if val is None:
-                if default is None:
+                if key in ("f_max", "l_opt", "l_ts"):
                     raise ValueError(f"{name}: missing {path}")
-                val = default
-            values[key].append(val)
-    arrays = {k: np.asarray(v) for k, v in values.items()}
+                continue
+            values.setdefault(key, []).append(float(val))
+    partial = [k for k, v in values.items() if len(v) != len(names)]
+    if partial:
+        raise ValueError(f"properties set for only some muscles: {partial}")
+    arrays: dict[str, float | np.ndarray] = {
+        k: np.asarray(v) for k, v in values.items()
+    }
     arrays.update(overrides)
-    return ElasticMuscleParams.create(**arrays)
+    geom = {k: arrays.pop(k) for k in ("f_max", "l_opt", "l_ts")}
+    return ElasticMuscleParams.create(**geom, **arrays)
 
 
 # ---------------------------------------------------------------- CPU callbacks
@@ -999,20 +1488,24 @@ class _ModelInfo:
     adr: np.ndarray
     is_elastic: list[bool]
     actadr: list[int]
-    prm: tuple[np.ndarray, np.ndarray] | None = None
+    prm: np.ndarray | None = None
     params: ElasticMuscleParams | None = None
 
     def params_of(self, m: mujoco.MjModel) -> ElasticMuscleParams:
-        """The model's params, rebuilt only when its ``dynprm`` / ``gainprm`` change."""
-        dyn = np.asarray(m.actuator_dynprm)[self.ids]
-        gain = np.asarray(m.actuator_gainprm)[self.ids]
-        if (
-            self.params is None
-            or not np.array_equal(dyn, self.prm[0])
-            or not np.array_equal(gain, self.prm[1])
-        ):
-            self.prm = (dyn, gain)
-            self.params = ElasticMuscleParams.from_prm(dyn, gain)
+        """The model's params, rebuilt only when its ``dynprm/gainprm/biasprm`` change."""
+        prm = np.concatenate(
+            [
+                np.asarray(m.actuator_dynprm)[self.ids],
+                np.asarray(m.actuator_gainprm)[self.ids],
+                np.asarray(m.actuator_biasprm)[self.ids],
+            ],
+            axis=1,
+        )
+        if self.params is None or not np.array_equal(prm, self.prm):
+            self.prm = prm
+            self.params = ElasticMuscleParams.from_prm(
+                prm[:, :10], prm[:, 10:20], prm[:, 20:]
+            )
         return self.params
 
 

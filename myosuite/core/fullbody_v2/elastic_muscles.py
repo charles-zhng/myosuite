@@ -6,7 +6,7 @@
 
 Every muscle with valid OpenSim parameters (:func:`~.data.opensim_params.load_muscle_params`)
 from a source listed in ``cfg.elastic_muscle_sources`` (default: the legs, Rajagopal 2016)
-becomes the De Groote elastic-tendon actuator of :mod:`myosuite.physics.elastic_muscle`;
+becomes the Millard elastic-tendon actuator of :mod:`myosuite.physics.elastic_muscle`;
 the others stay native MuJoCo muscles. The arm (MoBL-ARMS) and torso (Christophy 2012)
 parameters do not match myo_sim's paths and have not passed an isometric-torque check,
 and ``second_hand``'s intrinsic finger muscles carry placeholder parameters, which this
@@ -21,11 +21,11 @@ peak force, so ``l_opt`` and ``l_ts`` take the first ratio and ``F_max`` the sec
 both read against the same build without scales or strength factors (OpenSim's scale
 tool scales ``l_opt`` and ``l_ts`` the same way).
 
-Curve shapes are De Groote's. The per-muscle data choices: passive fibre strain at one
-normalised force 0.7 and tendon strain 0.049, the Millard values every Rajagopal muscle
-uses; the pennation clamp is the module default ``acos(0.1)``, which equals Rajagopal's
-``maximum_pennation_angle``. De Groote's eccentric plateau (1.8) and active force-length
-width are fixed by the curve constants and differ from Rajagopal's Millard curves (1.4).
+Curves are Millard 2012's (:mod:`myosuite.physics.elastic_muscle`), with every curve
+parameter read per muscle from the source table (``data/opensim_params.load_curve_params``;
+Rajagopal 2016 widens the active force-length curve to 0.25-1.9 and sets its minimum to
+0). The pennation clamp is the module default ``acos(0.1)``, OpenSim's
+``maximum_pennation_angle`` default, which Rajagopal does not override.
 """
 
 from __future__ import annotations
@@ -38,10 +38,6 @@ import numpy as np
 from myosuite.core.fullbody_v2.config import FullbodyV2SpecConfig
 from myosuite.physics import elastic_muscle as em
 
-MILLARD_PASSIVE_FIBER_STRAIN = 0.7
-"""``FiberForceLengthCurve.strain_at_one_norm_force`` of the Millard source models."""
-MILLARD_TENDON_STRAIN = 0.049
-"""``TendonForceLengthCurve.strain_at_one_norm_force`` of the Millard source models."""
 NEVER_CONVERT = frozenset({"second_hand"})
 """Sources whose parameters are placeholders (the hand intrinsics carry FDS2's values)."""
 ALWAYS_RIGID = 1e9
@@ -106,6 +102,7 @@ def elastic_params(
         Actuator names and their elastic-muscle parameters (``None`` if there are none).
     """
     from myosuite.core.fullbody_v2.data.opensim_params import (  # noqa: PLC0415
+        load_curve_params,
         load_muscle_params,
     )
 
@@ -121,6 +118,7 @@ def elastic_params(
     if not names:
         return names, None
     fields = ("f_max", "l_opt", "l_ts", "alpha_0", "v_max", "tau_act", "tau_deact")
+    curves = load_curve_params([osim.source[i] for i in ids])
     missing = [
         names[k]
         for k in range(len(ids))
@@ -128,10 +126,11 @@ def elastic_params(
             not np.isfinite(getattr(osim, f)[ids[k]])
             for f in (*fields, "fiber_damping")
         )
+        or any(not np.isfinite(v[k]) for v in curves.values())
     ]
     if missing:
         raise ValueError(
-            f"missing OpenSim parameters (e.g. fiber_damping) for {missing}"
+            f"missing OpenSim parameters (e.g. fiber_damping, curves) for {missing}"
         )
     length, force = scaling_ratios(model, cfg, names)
     params = em.ElasticMuscleParams.create(
@@ -145,8 +144,7 @@ def elastic_params(
         fiber_damping=osim.fiber_damping[ids],
         rigid_tendon_ratio_cutoff=np.where(osim.rigid_tendon[ids], ALWAYS_RIGID, 1.0),
         substeps=cfg.elastic_muscle_substeps,
-        tendon_strain=MILLARD_TENDON_STRAIN,
-        passive_fiber_strain=MILLARD_PASSIVE_FIBER_STRAIN,
+        **curves,
     )
     return names, params
 

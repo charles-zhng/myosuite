@@ -13,7 +13,10 @@ import pytest
 from myosuite.biomechanics import calibration, fullbody_parity, metabolics
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
 from myosuite.core.fullbody_v2 import elastic_muscles as pass_
-from myosuite.core.fullbody_v2.data.opensim_params import load_muscle_params
+from myosuite.core.fullbody_v2.data.opensim_params import (
+    load_curve_params,
+    load_muscle_params,
+)
 from myosuite.core.muscle_conditions import apply_sarcopenia_to_model
 from myosuite.envs.gymnasium_env import CpuEnvAccessor, MyoGymnasiumEnv
 from myosuite.physics import elastic_muscle as em
@@ -53,10 +56,16 @@ def test_pass_converts_the_muscles_with_opensim_parameters() -> None:
     # Rajagopal's ignore_tendon_compliance muscles (17 per leg) take the rigid branch.
     np.testing.assert_array_equal(p.rigid, osim.rigid_tendon[ids])
     assert p.rigid.sum() == 34
-    np.testing.assert_allclose(
-        p.passive_fiber_strain, pass_.MILLARD_PASSIVE_FIBER_STRAIN
-    )
-    np.testing.assert_allclose(p.tendon_strain, pass_.MILLARD_TENDON_STRAIN)
+    # Every curve parameter comes from the source table (Rajagopal: one shared set).
+    curves = load_curve_params([osim.source[i] for i in ids])
+    assert curves.keys() <= {f.name for f in dataclasses.fields(p)}
+    for name, value in curves.items():
+        np.testing.assert_array_equal(getattr(p, name), value, err_msg=name)
+    np.testing.assert_array_equal(p.afl_min_length, 0.25)
+    np.testing.assert_array_equal(p.afl_max_length, 1.9)
+    np.testing.assert_array_equal(p.passive_fiber_strain, 0.7)
+    np.testing.assert_array_equal(p.tendon_strain, 0.049)
+    np.testing.assert_array_equal(p.fv_max_eccentric_multiplier, 1.4)
     # Native muscles are untouched.
     other = ~mask
     for field in ("actuator_gainprm", "actuator_biasprm", "actuator_dynprm"):

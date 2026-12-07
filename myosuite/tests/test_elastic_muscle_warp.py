@@ -9,6 +9,8 @@ import pytest
 wp = pytest.importorskip("warp")
 mjwarp = pytest.importorskip("mujoco_warp")
 
+from mujoco_warp._src.types import vec10  # noqa: E402
+
 from myosuite.envs.myo.backends.mjlab import elastic_muscle_warp as emw  # noqa: E402
 from myosuite.physics import elastic_muscle as em  # noqa: E402
 from myosuite.tests.test_elastic_muscle_cpu import (  # noqa: E402
@@ -201,3 +203,115 @@ def test_warp_needs_retag_to_integrate_user_activation() -> None:
     wm, wd, _ = _warp_model(model, data, 1)
     mjwarp.step(wm, wd)
     assert np.all(wd.act.numpy()[0, act_idx] > data.act[act_idx])
+
+
+@wp.kernel
+def _curves_kernel(
+    lm: wp.array[float],
+    v: wp.array[float],
+    lt: wp.array[float],
+    dp: vec10,
+    gp: vec10,
+    bp: vec10,
+    out: wp.array2d[float],
+):
+    i = wp.tid()
+    a = emw._afl(lm[i], dp)
+    p = emw._fpl(lm[i], bp[0], gp[9])
+    f = emw._fv(v[i], bp)
+    t = emw._tfl(lt[i], gp[8])
+    for k in range(2):
+        out[i, k] = a[k]
+        out[i, 2 + k] = p[k]
+        out[i, 4 + k] = f[k]
+        out[i, 6 + k] = t[k]
+
+
+@pytest.mark.parametrize("curves", ["rajagopal", "opensim_default"])
+def test_warp_curves_match_exact_bezier(curves: str) -> None:
+    """float32 Bezier evaluation in the kernels vs the exact float64 curves."""
+    _require_gpu()
+    if curves == "rajagopal":
+        p = rajagopal_params(("soleus_r",))
+    else:
+        p = em.ElasticMuscleParams.create(1000.0, 0.1, 0.2)
+    dyn, gain, bias = p.prm_arrays()
+    lm = np.linspace(0.1, 2.6, 50001).astype(np.float32)
+    v = np.linspace(-1.3, 1.3, 50001).astype(np.float32)
+    lt = np.linspace(0.98, 1.12, 50001).astype(np.float32)
+    out = wp.zeros((lm.size, 8), dtype=float)
+    wp.launch(
+        _curves_kernel,
+        dim=lm.size,
+        inputs=[
+            wp.array(lm, dtype=float),
+            wp.array(v, dtype=float),
+            wp.array(lt, dtype=float),
+            vec10(*dyn[0].tolist()),
+            vec10(*gain[0].tolist()),
+            vec10(*bias[0].tolist()),
+        ],
+        outputs=[out],
+    )
+    got = out.numpy().astype(np.float64)
+    exact = em.millard_curves(p)
+    worst = {}
+    for k, (name, x) in enumerate(
+        (
+            ("active_force_length", lm),
+            ("passive_force_length", lm),
+            ("force_velocity", v),
+            ("tendon", lt),
+        )
+    ):
+        y, d = exact[name].evaluate(x.astype(np.float64)[:, None])
+        worst[name] = (
+            np.abs(got[:, 2 * k] - y[:, 0]).max(),
+            np.max(
+                np.abs(got[:, 2 * k + 1] - d[:, 0]) / np.maximum(1.0, np.abs(d[:, 0]))
+            ),
+        )
+    print(f"\n[{curves}] max |value error|, max relative slope error: {worst}")
+    for value_err, slope_err in worst.values():
+        assert value_err < 2e-5 and slope_err < 1e-3
+
+
+def test_per_world_curve_parameters() -> None:
+    """Curve parameters in ``biasprm`` / ``dynprm`` are read per world."""
+    _require_gpu()
+    params = rajagopal_params(PAIR)
+    model, data = make_model(params)
+    handle = em.install_cpu_callbacks()
+    try:
+        reset_equilibrium(model, data, 1.0)
+    finally:
+        handle.restore()
+    ids = em.elastic_actuator_ids(model)
+    wm, wd, _ = _warp_model(model, data, 2)
+    # World 1: eccentric plateau 1.8 and a narrower active force-length curve.
+    bias = np.repeat(model.actuator_biasprm[None], 2, axis=0)
+    dyn = np.repeat(model.actuator_dynprm[None], 2, axis=0)
+    k_ecc = em.BIASPRM_LAYOUT.index("fv_max_eccentric_multiplier")
+    k_max = em.DYNPRM_LAYOUT.index("afl_max_length")
+    bias[1, ids, k_ecc] = 1.8
+    dyn[1, ids, k_max] = 1.6
+    wm.actuator_biasprm = wp.array(bias, dtype=vec10)
+    wm.actuator_dynprm = wp.array(dyn, dtype=vec10)
+    wd.ctrl.assign(np.ones((2, model.nu), dtype=np.float32))
+    wd.qvel.assign(np.full((2, model.nv), 2.0, dtype=np.float32))
+    mjwarp.forward(wm, wd)
+    adr = model.actuator_actadr[ids]
+    lm_dot = wd.act_dot.numpy()[:, adr]
+    for w, (b, d) in enumerate(((bias[0], dyn[0]), (bias[1], dyn[1]))):
+        p = em.ElasticMuscleParams.from_prm(d[ids], model.actuator_gainprm[ids], b[ids])
+        res = em.elastic_muscle_step(
+            data.act[adr],
+            data.act[adr + 1],
+            np.ones(len(ids)),
+            wd.actuator_length.numpy()[w, ids],
+            wd.actuator_velocity.numpy()[w, ids],
+            float(model.opt.timestep),
+            p,
+        )
+        np.testing.assert_allclose(lm_dot[w], res.fiber_rate, rtol=1e-3, atol=1e-3)
+    assert np.abs(lm_dot[1] - lm_dot[0]).max() > 1e-2
