@@ -421,8 +421,24 @@ KNOWN_FLAGGED = {
     ): "estimated attachments; straight line ignores the head wrap",
     ("PLL_L1L2", "flex_extension"): "PLL lies near myo_sim's vertebral rotation axis",
     ("PLL_L2L3", "flex_extension"): "PLL lies near myo_sim's vertebral rotation axis",
-    ("SGHL", "shoulder_elv"): "myo_sim slack length leaves it 34% slack at rest",
-    ("CHL", "shoulder_elv"): "myo_sim slack length leaves it 30% slack at rest",
+    (
+        "IFL_sup",
+        "hip_flexion",
+    ): "slack length set at the external-rotation engagement pose (P1.5); extension "
+    "lengthens it only 2.8% over the range on these estimated attachments",
+    (
+        "SGHL",
+        "shoulder_elv",
+    ): "myo_sim's path lengthens with elevation; slack length set by end-range ER",
+    (
+        "CHL",
+        "shoulder_elv",
+    ): "myo_sim's path lengthens with elevation; slack length set by end-range ER",
+    (
+        "IGHL",
+        "shoulder_elv",
+    ): "slack length set by end-range ER at 90 deg abduction (P1.5); not taut at full "
+    "elevation in neutral rotation",
 }
 
 
@@ -449,10 +465,12 @@ def test_taut_before_joint_limit(sanity: dict, strand: str, joint: str) -> None:
     Directions: hip from van Arkel et al. 2015 and Martin et al. 2008 (JBJS Am
     90:1); ankle from Colville et al. 1990 (Am J Sports Med 18:196); windlass
     from Hicks 1954; lumbar from Adams, Hutton & Stott 1980 (Spine 5:245); IGHL
-    from O'Brien et al. 1990 (Am J Sports Med 18:449); knee from Girgis et al.
+    from O'Brien et al. 1990 (Am J Sports Med 18:449); glenohumeral ligaments in
+    external rotation at the side from O'Connell et al. 1990 (Am J Sports Med
+    18:579) and Izumi et al. 2011; knee from Girgis et al.
     1975 and Amis & Dawkins 1991. For hip and ankle strands the first (primary)
     direction also sets the slack length, so that case checks the rule's
-    implementation rather than the anatomy.
+    implementation rather than the anatomy (IFL_sup: external rotation sets it).
     """
     assert sanity[(strand, joint)].taut_in_expected_direction
 

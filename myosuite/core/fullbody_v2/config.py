@@ -43,6 +43,8 @@ class FullbodyV2SpecConfig:
         fix_symmetry: P0.2, left/right symmetry fixes.
         enable_v4_wraps: P1.4, MuJoCo 4 tendon wrapping.
         enable_ligaments: P1.5, pull-only ligaments.
+        segment_passive_params: With ``enable_ligaments``, also replace the
+            uniform joint damping/armature with segment-scaled values.
         enable_elastic_muscles: P1.6, elastic-tendon muscles.
         enable_elliptic_contacts: P1.8, elliptic foot/hand contacts.
         enable_fingers: Keep the base model's articulated fingers; ``False``
@@ -74,6 +76,7 @@ class FullbodyV2SpecConfig:
 
     enable_v4_wraps: bool = False
     enable_ligaments: bool = False
+    segment_passive_params: bool = True
     enable_elastic_muscles: bool = False
     enable_elliptic_contacts: bool = False
 
