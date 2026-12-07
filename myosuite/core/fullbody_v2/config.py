@@ -73,6 +73,9 @@ class FullbodyV2SpecConfig:
         scales: Subject body scales (``myo_sim.scaling.scale_spec``).
         strength_factors: ``(nu,)`` per-actuator muscle strength factors of the
             built model.
+        optimal_length_factors: ``(nu,)`` per-actuator optimal fiber length
+            factors of the built model, applied after every other pass
+            (:func:`~myosuite.core.muscle_strength.scale_optimal_fiber_length_spec`).
     """
 
     variant: Literal["v2", "v2_flex"] = "v2"
@@ -110,6 +113,7 @@ class FullbodyV2SpecConfig:
 
     scales: Scales | None = None
     strength_factors: tuple[float, ...] | None = None
+    optimal_length_factors: tuple[float, ...] | None = None
 
     def __post_init__(self) -> None:
         if self.integrator not in ("discrete", "implicitfast", "euler"):

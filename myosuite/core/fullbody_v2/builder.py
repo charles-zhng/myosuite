@@ -21,7 +21,9 @@ Build order:
 4. subject scaling (``scales``) and muscle strength (``strength_factors``),
    each applied once;
 5. :data:`PASSES` after scaling (muscle models that read scaled parameters);
-6. the solver options (:mod:`~myosuite.core.fullbody_v2.solver`).
+6. optimal fiber length factors (``optimal_length_factors``), on the final
+   native or elastic muscles;
+7. the solver options (:mod:`~myosuite.core.fullbody_v2.solver`).
 """
 
 from __future__ import annotations
@@ -174,6 +176,22 @@ def _scale(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
     return spec
 
 
+def _optimal_lengths(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
+    if cfg.optimal_length_factors is None:
+        return spec
+    from myosuite.core.muscle_strength import (  # noqa: PLC0415
+        scale_optimal_fiber_length_spec,
+    )
+
+    factors = np.asarray(cfg.optimal_length_factors, dtype=float)
+    if factors.shape != (len(spec.actuators),):
+        raise ValueError(
+            f"optimal_length_factors has {factors.size} entries; the built model "
+            f"has {len(spec.actuators)} actuators"
+        )
+    return scale_optimal_fiber_length_spec(spec, factors)
+
+
 @cached_spec(min_uses=1)
 def build_fullbody_v2_spec(
     cfg: FullbodyV2SpecConfig | None = None,
@@ -192,7 +210,8 @@ def build_fullbody_v2_spec(
 
     Raises:
         PassNotImplementedError: If *cfg* enables a pass that does not exist yet.
-        ValueError: If ``strength_factors`` does not match the actuator count.
+        ValueError: If ``strength_factors`` or ``optimal_length_factors`` does
+            not match the actuator count.
     """
     import myo_sim  # noqa: PLC0415
 
@@ -208,4 +227,5 @@ def build_fullbody_v2_spec(
     for entry, fn in passes:
         if entry.after_scaling:
             spec = fn(spec, cfg)
+    spec = _optimal_lengths(spec, cfg)
     return solver.apply(spec, cfg)
