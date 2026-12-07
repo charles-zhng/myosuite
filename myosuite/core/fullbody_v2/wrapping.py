@@ -23,13 +23,26 @@ is mirrored exactly to the left side (body-frame ``z`` negated).
    femoral insertion enters them in combined hip poses and the length jumps,
    so they are left to :func:`apply_opensim_hip_wraps`.
 4. **Side sites under the MuJoCo 4.0 rule.** ``SUP`` snaps off its cylinder
-   on 4.x but not on MuJoCo 3; ``LAT1``/``LAT3`` snapped off theirs in
-   combined shoulder motions. Each side site is turned about its
+   on 4.x but not on MuJoCo 3; ``LAT1`` snapped off its own in combined
+   shoulder motions (``LAT3``: item 6). Each side site is turned about its
    geom axis to the middle of the angles that fix it (:data:`SIDE_SITES`).
 5. **Continuity.** ``rect_abd`` and (with fingers) ``RI2`` lose a wrap whose
    endpoint enters the geom, the only place it acts, which made their length
    jump (``rect_abd`` then matches Christophy 2012 to 0.7 mm in moment arm);
    ``FDS5`` (with fingers) gets back its metacarpal-head wrap.
+6. **Side sites that flip the wrap.** Under the MuJoCo 4 rule a side site
+   sets the wrap orientation by the winding of ``end0 -> side -> end1``; that
+   winding jumps by 2 pi where the side site, projected into the wrap plane,
+   passes opposite an endpoint, and the path then switches to the long way
+   round. The four shoulder ligaments, ``BIClong``, ``DELT1``, ``TMAJ``,
+   ``SUPSP`` and ``LAT3`` jumped there (up to 20 mm; the energy check's
+   ``s_glenohum_ligament``). Without the side site the wrap takes the shorter
+   way, which is continuous; the path is unchanged elsewhere
+   (:data:`SIDE_SITE_DROPS`).
+7. **DELT1 sphere radius.** Its scapular point entered the humeral-head
+   sphere in 3 % of shoulder poses, where the wrap drops and the length jumps
+   (:data:`WRAP_RADII`).
+8. **SUPSP via point.** Back at MoBL-ARMS' ``SUPSP-P2`` (:data:`PATH_POINTS`).
 """
 
 from __future__ import annotations
@@ -140,15 +153,6 @@ SIDE_SITES: tuple[SideSiteMove, ...] = (
         "mujoco3",
     ),
     SideSiteMove(
-        "LAT_TMAJ2hh_sphere_LAT3_2_sidesite_r",
-        "delt2hum_cylinder",
-        (-0.014069, -0.0219399, -0.00787017),
-        (-0.01025885, -0.02212791, -0.01352355),
-        -139.0,
-        (-145.0, -132.5),
-        "continuity",
-    ),
-    SideSiteMove(
         "LAT_TMAJ2hh_sphere_LAT1_2_sidesite_r",
         "delt2hum_cylinder",
         (-0.01849985, -0.0389514, -0.024259),
@@ -164,9 +168,136 @@ SUP snapped off its cylinder at ``pro_sup`` 1.18 rad (28.5 mm); the MuJoCo 3
 path is continuous and follows MoBL-ARMS below ``pro_sup`` 0, where MoBL's own
 path jumps (+41 mm) while its ``computeMomentArm`` stays at -9 to -11 mm.
 TMAJ and LAT2 also changed on 4.0 (14.8 / 12.8 mm shorter, constant), but
-MoBL-ARMS agrees with the 4.0 path, so they are left alone. LAT3 and LAT1 snapped off ``delt2hum_cylinder``
-in combined shoulder motions (their insertion crossed the ray opposite the side
-site), in 14 and 2 of 150 random segments.
+MoBL-ARMS agrees with the 4.0 path, so they are left alone. LAT1 snapped off
+``delt2hum_cylinder`` in combined shoulder motions (its insertion crossed the
+ray opposite the side site) in 2 of 150 random segments. LAT3 did too; turning
+its side site left a 0.2 mm jump, so it lost the side site instead
+(:data:`SIDE_SITE_DROPS`).
+"""
+
+
+PATH_POINTS: dict[
+    str, tuple[tuple[float, float, float], tuple[float, float, float]]
+] = {
+    "SUPSP_SUPSP-P2_r": (
+        (-0.0071293297535122493, 0.0061517049319610526, 0.011581990794449191),
+        (-0.01918, 0.00127, -0.01271),
+    ),
+}
+"""Path points (right side; left ``_r`` -> ``_l``, mirrored): myo_sim's, then MoBL-ARMS' [m].
+
+myo_sim moved SUPSP's scapular via point 27.6 mm from MoBL-ARMS' ``SUPSP-P2``. Back at
+MoBL's point, SUPSP's moment arms match MoBL-ARMS (median error, mm: ``elv_angle``
+0.62 -> 0.17, ``shoulder_elv`` 7.0 -> 0.16, ``shoulder_rot`` 13.1 -> 0.27; R^2 -8.5 /
+-0.11 -> 0.99 / 1.00) and its length to 0.4 mm (was 8-16 mm longer). Its stored
+``lengthrange`` (myo_sim, 80-142 mm) matches neither path (94-163 mm before,
+69-137 mm after, over the shoulder range).
+"""
+
+
+@dataclass(frozen=True)
+class SideSiteDrop:
+    """A geom wrap that loses its side site.
+
+    Attributes:
+        tendon: Right-side tendon; the left one has suffix ``_l``.
+        geom: Right-side wrap geom; the left one has suffix ``_l``.
+        sidesite: myo_sim 0.3.0 side site of the right wrap (``_r`` -> ``_l``).
+        jump_mm: Largest length jump on 256 random combined segments before.
+    """
+
+    tendon: str
+    geom: str
+    sidesite: str
+    jump_mm: float
+
+    def names(self, side: int) -> tuple[str, str, str]:
+        """``(tendon, geom, sidesite)`` of the right (0) or left (1) side."""
+        if side == 0:
+            return self.tendon, self.geom, self.sidesite
+        return self.tendon + "_l", self.geom + "_l", self.sidesite[:-2] + "_l"
+
+
+SIDE_SITE_DROPS: tuple[SideSiteDrop, ...] = (
+    SideSiteDrop(
+        "s_glenohum_ligament",
+        "LIGhh_s_ellipsoid_s_glenohum",
+        "LIGhh_s_ellipsoid_s_glenohum_1_sidesite_r",
+        16.0,
+    ),
+    SideSiteDrop(
+        "m_glenohum_ligament",
+        "LIGhh_mi_ellipsoid_m_glenohum",
+        "LIGhh_mi_ellipsoid_m_glenohum_1_sidesite_r",
+        10.1,
+    ),
+    SideSiteDrop(
+        "i_glenohum_ligament",
+        "LIGhh_mi_ellipsoid_i_glenohum",
+        "LIGhh_mi_ellipsoid_i_glenohum_1_sidesite_r",
+        0.0,
+    ),
+    SideSiteDrop(
+        "coracohum_ligament",
+        "LIGhh_s_ellipsoid_coracohum",
+        "LIGhh_s_ellipsoid_coracohum_1_sidesite_r",
+        0.0,
+    ),
+    SideSiteDrop(
+        "BIClong_tendon",
+        "BIClong_ellipsoid_BIClong",
+        "BIClong_ellipsoid_BIClong_2_sidesite_r",
+        20.2,
+    ),
+    SideSiteDrop(
+        "DELT1_tendon",
+        "DELT1hh_ellipsoid_DELT1",
+        "DELT1hh_ellipsoid_DELT1_2_sidesite_r",
+        18.6,
+    ),
+    SideSiteDrop(
+        "TMAJ_tendon",
+        "LAT_TMAJ2hh_sphere",
+        "LAT_TMAJ2hh_sphere_TMAJ_2_sidesite_r",
+        17.2,
+    ),
+    SideSiteDrop(
+        "SUPSP_tendon",
+        "SUPSP_ellipsoid_SUPSP",
+        "SUPSP_ellipsoid_SUPSP_1_sidesite_r",
+        3.6,
+    ),
+    SideSiteDrop(
+        "LAT3_tendon",
+        "delt2hum_cylinder",
+        "LAT_TMAJ2hh_sphere_LAT3_2_sidesite_r",
+        0.26,
+    ),
+)
+"""Wraps whose side site flipped the path (MuJoCo 4.1, v2 with and without fingers).
+
+Without a side site a wrap engages only where the straight segment crosses the
+geom and takes the shorter way round: continuous unless an endpoint enters the
+geom. Over 4000 random in-range arm poses the path is unchanged in 98.5-99.97 %
+of them; where it differs the side-site path had gone the long way (2-20 mm
+longer), and MoBL-ARMS (OpenSim) agrees with the new path in 96 % (BIClong) and
+69 % (TMAJ) of those poses. The MoBL single-joint tables are unchanged. The
+ligaments' length within the joint range differs in 0.05-0.1 % of poses (their
+engagement angles are unchanged), and the passive-energy rollout, which leaves
+the joint range, no longer jumps. ``i_glenohum`` and ``coracohum`` did not jump
+in the sampled segments but use the same rule on the same sphere.
+"""
+
+WRAP_RADII: dict[str, tuple[float, float]] = {
+    "DELT1hh_ellipsoid_DELT1": (0.029726, 0.0216),
+}
+"""Wrap sphere radii (suffix ``""``/``"_l"``): myo_sim's, then the new one [m].
+
+``DELT1``'s scapular point ``DELT1-P3`` comes to 23.1 mm from the sphere centre
+in range; the radius leaves 1.5 mm. Where the old sphere wrapped (7 % of random
+arm poses) DELT1's length was 2.1 mm (median) / 10 mm (p95) off its MoBL-ARMS
+offset; with the new radius 1.3 / 4.1 mm. The MoBL single-joint tables are
+unchanged.
 """
 
 
@@ -350,6 +481,65 @@ def _side_sites(spec: mujoco.MjSpec) -> list[Edit]:
     return edits
 
 
+def _wrap_radii(spec: mujoco.MjSpec) -> list[Edit]:
+    edits = []
+    for base, (old, new) in WRAP_RADII.items():
+        for name in (base, base + "_l"):
+            g = spec.geom(name)
+            _require(g is not None, f"geom {name} missing")
+            _require(
+                int(g.type) == _GEOM_SPHERE
+                and min(abs(g.size[0] - old), abs(g.size[0] - new)) < _TOL,
+                f"{name} is type {int(g.type)} size {list(g.size)}",
+            )
+            size = np.asarray(g.size, float).copy()
+            size[0] = new
+            edits.append(_setter(g, "size", size))
+    return edits
+
+
+def _path_points(spec: mujoco.MjSpec) -> list[Edit]:
+    edits = []
+    for name, (old, new) in PATH_POINTS.items():
+        for site, o, n in (
+            (name, old, new),
+            (name[:-2] + "_l", mirror(old), mirror(new)),
+        ):
+            s = spec.site(site)
+            _require(s is not None, f"path point {site} missing")
+            _require(
+                _close(s.pos, o) or _close(s.pos, n),
+                f"path point {site} is at {list(s.pos)}",
+            )
+            edits.append(_setter(s, "pos", list(n)))
+    return edits
+
+
+def _side_site_drops(spec: mujoco.MjSpec) -> dict[str, list[PathElement]]:
+    out = {}
+    for drop in SIDE_SITE_DROPS:
+        for side in (0, 1):
+            tname, geom, site = drop.names(side)
+            tendon = spec.tendon(tname)
+            _require(tendon is not None, f"tendon {tname} missing")
+            path = tendon_path(tendon)
+            at = [
+                k
+                for k, w in enumerate(path)
+                if w[0] in (_SPHERE, _CYLINDER) and w[1] == geom
+            ]
+            _require(len(at) == 1, f"{tname} does not wrap {geom} once")
+            k = at[0]
+            _require(
+                path[k][2] in (site, None),
+                f"{tname}: {geom} has side site {path[k][2]}, not {site}",
+            )
+            if path[k][2] is not None:
+                path[k] = (path[k][0], geom, None, path[k][3], path[k][4])
+                out[tname] = path
+    return out
+
+
 def _edited_path(
     spec: mujoco.MjSpec, edit: PathEdit, side: int
 ) -> list[PathElement] | None:
@@ -468,7 +658,16 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
             revisiting).
     """
     paths = _paths(spec, cfg)
-    edits = _knee_centre(spec) + _patella(spec) + _side_sites(spec)
+    drops = _side_site_drops(spec)
+    _require(not set(paths) & set(drops), "a tendon is in two path edits")
+    paths.update(drops)
+    edits = (
+        _knee_centre(spec)
+        + _patella(spec)
+        + _side_sites(spec)
+        + _wrap_radii(spec)
+        + _path_points(spec)
+    )
     for edit in edits:
         edit()
     return rewrite_tendon_paths(spec, paths)
