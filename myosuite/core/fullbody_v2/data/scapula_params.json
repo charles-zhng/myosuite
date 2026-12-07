@@ -1,0 +1,80 @@
+{
+ "meta": {
+  "frames": "scapula_r and torso of myo_sim myofullbody 0.3.0 (MoBL-ARMS shoulder on the Christophy/Rajagopal torso): x anterior, y up, z right; at qpos0 both frames are parallel. The left side mirrors z.",
+  "statuses": "verified / transferred / estimated / unverified, as in ligament_params.py",
+  "landmark_rule": "Landmarks are vertices of myo_sim's scapula_r mesh (geom 'scapula_r', 770 vertices) in the scapula_r body frame, chosen by the rule in each note; tests re-derive them from the mesh."
+ },
+ "landmarks": {
+  "AI": {
+   "value": [-0.105456, -0.125076, -0.075251],
+   "citation": "this work; myo_sim scapula_r mesh; landmark definition of Wu G et al. (2005) J Biomech 38:981 (ISB shoulder recommendation), angulus inferior",
+   "status": "estimated",
+   "note": "lowest mesh vertex (min y)"
+  },
+  "TS": {
+   "value": [-0.087999, -0.029233, -0.102063],
+   "citation": "this work; myo_sim scapula_r mesh; Wu et al. (2005) trigonum spinae scapulae",
+   "status": "estimated",
+   "note": "most medial vertex (min z) with -0.03 < y < -0.01, the medial border at the height of the spine root; the spine is not separable in the mesh by a simple rule, so the height band is chosen by eye"
+  },
+  "AA": {
+   "value": [-0.045221, -0.004924, 0.003054],
+   "citation": "this work; myo_sim scapula_r mesh; Wu et al. (2005) angulus acromialis",
+   "status": "estimated",
+   "note": "vertex minimising x - z/2 among vertices with z > -0.03 and y > -0.03 (the acromion): its most posterior-lateral point"
+  }
+ },
+ "thorax_ellipsoid": {
+  "center": {
+   "value": [-0.0084, 0.2474, 0.0544],
+   "citation": "this work; myo_sim torso mesh (geom 'torso_geom_13'); method of Seth A et al. (2016) PLoS ONE 11:e0141028 (scapula gliding on an ellipsoid fitted to the thorax)",
+   "status": "estimated",
+   "note": "least-squares ellipsoid (axes parallel to the torso frame) through the 454 torso-mesh vertices with x < 0, 0.18 < y < 0.38, z > -0.02 (posterior upper right rib cage); rms distance 7.5 mm"
+  },
+  "radii": {
+   "value": [0.0694, 0.1392, 0.0768],
+   "citation": "this work (see center)",
+   "status": "estimated",
+   "note": "semi-axes along torso x, y, z of the same fit"
+  }
+ },
+ "seth2019_comparison": {
+  "value": [0.0829975, 0.199991, 0.083001],
+  "citation": "Seth A, Dong M, Matias R, Delp SL (2019) Front Neurorobot 13:90 (thoracoscapular shoulder model, ThoracoscapularShoulderModel.osim from opensim-core @ 7e60ab54, Apache-2.0, staged in biomech_refs/opensim_models/seth2019_thoracoscapular); joint of Seth A et al. (2016) PLoS ONE 11:e0141028, Eq 6",
+  "status": "verified",
+  "note": "ScapulothoracicJoint radii (x, y, z) [m] of that model, centred at thorax offset (-0.0294, -0.0173, 0.0703) and rotated -0.87 rad about y in its thorax frame; one subject. Kept for comparison only: its thorax frame and rib cage are not myo_sim's, so the radii are not transferred. Our fit is about 17 %, 30 % and 7 % smaller"
+ },
+ "rhythm_reference": {
+  "ludewig2009_rest": {
+   "value": [41.1, 5.4, -13.5],
+   "citation": "Ludewig PM, Phadke V, Braman JP, Hassett DR, Cieminski CJ, LaPrade RF (2009) J Bone Joint Surg Am 91:378, doi:10.2106/JBJS.G.01483 (PMC2657311), Table I",
+   "status": "verified",
+   "note": "scapulothoracic internal rotation, upward rotation, posterior tilt [deg] (anterior tilt 13.5 negated) in relaxed standing, mean of 12 subjects, transcortical bone pins, ISB sequence"
+  },
+  "ludewig2009_range": {
+   "value": [[37.0, 35.0], [11.0, 50.0], [-13.0, 8.0]],
+   "citation": "Ludewig et al. (2009), Results (PMC2657311 main text)",
+   "status": "verified",
+   "note": "start and end [deg] of internal rotation, upward rotation, posterior tilt over humerothoracic elevation (15 to 120 deg), averaged over flexion, scapular-plane and abduction. The per-angle appendix tables could not be read, so validation targets at 30/60/90/120 deg interpolate linearly between these ends (estimated); the scapular plane differs from the plane mean by a few degrees (IR about 7 deg more in flexion, 7.5 less in abduction)"
+  },
+  "mcclure2001_change": {
+   "value": [-24.0, 50.0, 30.0],
+   "citation": "McClure PW, Michener LA, Sennett BJ, Karduna AR (2001) J Shoulder Elbow Surg 10:269, abstract only",
+   "status": "unverified",
+   "note": "change [deg] of internal rotation (external rotation 24 reported), upward rotation and posterior tilt over full scapular-plane elevation, 8 subjects, bone pins; read as abstract only, the elevation range is not stated there"
+  }
+ },
+ "contact_landmarks": ["TS", "AI"],
+ "free_range_margin": {
+  "value": 0.35,
+  "citation": "this work",
+  "status": "estimated",
+  "note": "freed sternoclavicular and acromioclavicular joints: MoBL-ARMS range (the regression's values over shoulder_elv 0-180 deg) widened by this margin [rad] on both sides, so the scapula can depress, retract and tilt beyond the rhythm; no joint-level range source was used"
+ },
+ "rhythm_stiffness": {
+  "value": 20.0,
+  "citation": "this work",
+  "status": "estimated",
+  "note": "spring mode: stiffness [N m/rad] of each fixed-tendon spring q_dep - c q_elv pulling a freed joint to the MoBL-ARMS regression (de Groot & Brand 2001 via Holzbaur 2005). Chosen so that the scapula plus a passive arm (about 3.5 kg at 0.3 m, about 10 N m) moves a few degrees off the rhythm; no tissue measurement"
+ }
+}

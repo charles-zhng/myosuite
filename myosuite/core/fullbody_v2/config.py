@@ -108,7 +108,16 @@ class FullbodyV2SpecConfig:
         flex_heel_counts: Grid points of each heel pad (length, width,
             thickness); ``3 x`` the points off the bone are DoFs.
         flex_fingertip_counts: Grid points of each fingertip pad.
-        enable_scapula_glide: P3.14, scapulothoracic gliding.
+        enable_scapula_glide: P3.14, scapulothoracic gliding
+            (:mod:`~myosuite.core.fullbody_v2.scapula_glide`, research prototype).
+        scapula_glide_mode: ``"coupled"`` keeps the MoBL-ARMS rhythm as hard
+            couplings (kinematically the base model); ``"spring"`` frees the
+            clavicle and scapula joints and pulls them to the rhythm with
+            springs; ``"free"`` frees them without a prior.
+        scapula_thorax_constraint: How the freed scapula rides the rib cage:
+            ``"contact"`` (two medial-border spheres on a thorax ellipsoid,
+            unilateral), ``"tendon"`` (fixed-length tendons from the ellipsoid
+            centre, bilateral) or ``"none"``. Ignored in ``"coupled"`` mode.
         scales: Subject body scales (``myo_sim.scaling.scale_spec``).
         strength_factors: ``(nu,)`` per-actuator muscle strength factors of the
             built model.
@@ -158,6 +167,8 @@ class FullbodyV2SpecConfig:
     flex_heel_counts: tuple[int, int, int] = (3, 3, 2)
     flex_fingertip_counts: tuple[int, int, int] = (2, 2, 2)
     enable_scapula_glide: bool = False
+    scapula_glide_mode: Literal["coupled", "spring", "free"] = "spring"
+    scapula_thorax_constraint: Literal["contact", "tendon", "none"] = "contact"
 
     scales: Scales | None = None
     strength_factors: tuple[float, ...] | None = None
