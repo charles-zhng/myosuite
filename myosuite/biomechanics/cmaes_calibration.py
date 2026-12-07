@@ -61,6 +61,7 @@ import numpy as np
 import torch
 
 from myosuite.biomechanics.cmaes import CMAESConfig, CMAESResult, minimize
+from myosuite.biomechanics.parity_contracts import jsonable
 from myosuite.core.muscle_strength import (
     scale_optimal_fiber_length,
     scaled_lengthrange,
@@ -158,12 +159,12 @@ class Protocol:
         ``muscles``, ``name``.
         """
 
-        def angle(d: Mapping[str, Any], key: str, default: float = 0.0) -> float:
-            if f"{key}_rad" in d:
-                return float(d[f"{key}_rad"])
-            if f"{key}_deg" in d:
-                return math.radians(float(d[f"{key}_deg"]))
-            return default
+        def angle(d: Mapping[str, Any], key: str, suffix: str = "") -> float:
+            if f"{key}_rad{suffix}" in d:
+                return float(d[f"{key}_rad{suffix}"])
+            if f"{key}_deg{suffix}" in d:
+                return math.radians(float(d[f"{key}_deg{suffix}"]))
+            return 0.0
 
         def posture(d: Mapping[str, Any]) -> dict[str, float]:
             out = {k: float(v) for k, v in d.get("posture_rad", {}).items()}
@@ -178,7 +179,7 @@ class Protocol:
                 angle=angle(s, "angle"),
                 direction=int(s["direction"]),
                 torque=None if s.get("torque_nm") is None else float(s["torque_nm"]),
-                velocity=angle(s, "velocity"),
+                velocity=angle(s, "velocity", "_s"),
                 posture=posture(s),
                 weight=float(s.get("weight", 1.0)),
                 curve=str(s.get("curve", "")),
@@ -1104,7 +1105,7 @@ class CalibrationResult:
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-serialisable form."""
-        return _jsonable(
+        return jsonable(
             {
                 "parameters": dict(
                     zip(self.parameter_names, np.exp(self.theta).tolist(), strict=True)
@@ -1133,23 +1134,6 @@ class CalibrationResult:
                 "samples": self.samples,
             }
         )
-
-
-def _jsonable(x: Any) -> Any:
-    if isinstance(x, Mapping):
-        return {str(k): _jsonable(v) for k, v in x.items()}
-    if isinstance(x, (list, tuple)):
-        return [_jsonable(v) for v in x]
-    if isinstance(x, np.ndarray):
-        return _jsonable(x.tolist())
-    if isinstance(x, (np.floating, float)):
-        v = float(x)
-        return v if math.isfinite(v) else None
-    if isinstance(x, (np.integer,)):
-        return int(x)
-    if isinstance(x, (np.bool_,)):
-        return bool(x)
-    return x
 
 
 def fit_summary(
