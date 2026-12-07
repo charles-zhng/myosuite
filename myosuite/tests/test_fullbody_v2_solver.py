@@ -27,7 +27,9 @@ _SLIDE = int(mujoco.mjtJoint.mjJNT_SLIDE)
 
 # Bounds with ~2.5x margin over the Job 1 CPU measurement of the default build
 # (2 s from the default pose 5 cm up: 1.8e-5 m / 2.4e-4 rad passive, 1.2e-5 m /
-# 2.9e-4 rad with random excitation). myo_sim's couplings give 2e-3 m / 1.8e-2 rad.
+# 2.9e-4 rad with random excitation). With the passive_params pass on (Gate 3
+# default): 1.8e-5 m / 2.8e-4 rad and 1.0e-5 m / 3.3e-5 rad. myo_sim's
+# couplings give 2e-3 m / 1.8e-2 rad.
 MAX_RESIDUAL_M = 5e-5
 MAX_RESIDUAL_RAD = 7.5e-4
 
