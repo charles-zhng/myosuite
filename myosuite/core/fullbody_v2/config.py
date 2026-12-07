@@ -23,10 +23,14 @@ class FullbodyV2SpecConfig:
     A toggle whose pass is not implemented yet defaults to ``False``; enabling it
     raises when the spec is built.
 
-    The solver defaults (``integrator``, ``sim_dt``, ``iterations``,
-    ``ls_iterations``) are placeholders until the GPU solver sweep (Job 1) picks
-    a winner. :meth:`with_legacy_solver` reproduces the options the MuscleMimic
-    full-body envs run with, for A/B comparisons.
+    The solver defaults (``discrete``, 2 ms, Newton, 8/12 iterations, coupling
+    time constant 0.5 ms) are the Job 1 sweep's choice: the only integrator that
+    holds the shoulder and knee couplings (< 1e-4 m, < 5e-3 rad) and stays
+    numerically stable from adversarial poses; use decimation 5 for a 10 ms
+    control step. ``euler``/``implicitfast`` are 1.5-1.9x faster on Warp but
+    leave 0.1-0.2 rad on the shoulder couplings. :meth:`with_legacy_solver`
+    reproduces the options the MuscleMimic full-body envs run with, for A/B
+    comparisons.
 
     Attributes:
         variant: ``"v2"``, or ``"v2_flex"`` with deformable pads.
@@ -78,7 +82,7 @@ class FullbodyV2SpecConfig:
     fix_phantom_inertia: bool = True
     fix_symmetry: bool = True
     fix_couplings: bool = True
-    coupling_timeconst: float = 0.002
+    coupling_timeconst: float = 0.0005
 
     enable_v4_wraps: bool = False
     enable_ligaments: bool = False

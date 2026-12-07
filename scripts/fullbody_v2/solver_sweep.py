@@ -778,6 +778,26 @@ def plan(stage: str) -> list[SweepPoint]:
         pts.append(P("discrete", 0.001, coupling_timeconst=0.001, block="T"))
         pts.append(P("euler", 0.001, coupling_timeconst=0.004, block="T"))
         pts.append(P("implicitfast", 0.001, coupling_timeconst=0.004, block="T"))
+        # V: the chosen default and the large-step alternative at tc = 0.5 ms.
+        for dt, it, ls in (
+            (0.002, 8, 12),
+            (0.002, 4, 8),
+            (0.005, 8, 12),
+            (0.005, 4, 8),
+        ):
+            pts.append(
+                P(
+                    "discrete",
+                    dt,
+                    iterations=it,
+                    ls_iterations=ls,
+                    coupling_timeconst=0.0005,
+                    block="V",
+                )
+            )
+        pts.append(
+            P("discrete", 0.005, coupling_timeconst=0.0005, cone="pyramidal", block="V")
+        )
         return pts
     if stage == "final":
         return [
@@ -830,6 +850,8 @@ def cpu_plan() -> list[SweepPoint]:
     """Configurations re-run on CPU to confirm the GPU stability verdicts."""
     P = SweepPoint
     return [
+        P("discrete", 0.002, coupling_timeconst=0.0005, block="F"),
+        P("discrete", 0.005, coupling_timeconst=0.0005, block="F"),
         P("discrete", 0.002, coupling_timeconst=0.002, block="F"),
         P("discrete", 0.002, block="F"),
         P("implicitfast", 0.002, coupling_timeconst=0.002, block="F"),

@@ -25,11 +25,11 @@ DEFAULT = FullbodyV2SpecConfig()
 _EQ = int(mujoco.mjtConstraint.mjCNSTR_EQUALITY)
 _SLIDE = int(mujoco.mjtJoint.mjJNT_SLIDE)
 
-# Bounds with ~2x margin over the Job 1 CPU measurement of the default build
-# (2 s from the default pose 5 cm up: 5.6e-5 m / 6.8e-4 rad passive, 3.1e-5 m /
-# 7.7e-4 rad with random excitation). myo_sim's couplings give 2e-3 m / 1.8e-2 rad.
-MAX_RESIDUAL_M = 1e-4
-MAX_RESIDUAL_RAD = 1.5e-3
+# Bounds with ~2.5x margin over the Job 1 CPU measurement of the default build
+# (2 s from the default pose 5 cm up: 1.8e-5 m / 2.4e-4 rad passive, 1.2e-5 m /
+# 2.9e-4 rad with random excitation). myo_sim's couplings give 2e-3 m / 1.8e-2 rad.
+MAX_RESIDUAL_M = 5e-5
+MAX_RESIDUAL_RAD = 7.5e-4
 
 
 def _rollout(model: mujoco.MjModel, excite: bool, seconds: float = 2.0) -> dict:
