@@ -23,10 +23,14 @@ class FullbodyV2SpecConfig:
     A toggle whose pass is not implemented yet defaults to ``False``; enabling it
     raises when the spec is built.
 
-    The solver defaults (``integrator``, ``sim_dt``, ``iterations``,
-    ``ls_iterations``) are placeholders until the GPU solver sweep (Job 1) picks
-    a winner. :meth:`with_legacy_solver` reproduces the options the MuscleMimic
-    full-body envs run with, for A/B comparisons.
+    The solver defaults (``discrete``, 2 ms, Newton, 8/12 iterations, coupling
+    time constant 0.5 ms) are the Job 1 sweep's choice: the only integrator that
+    holds the shoulder and knee couplings (< 1e-4 m, < 5e-3 rad) and stays
+    numerically stable from adversarial poses; use decimation 5 for a 10 ms
+    control step. ``euler``/``implicitfast`` are 1.5-1.9x faster on Warp but
+    leave 0.1-0.2 rad on the shoulder couplings. :meth:`with_legacy_solver`
+    reproduces the options the MuscleMimic full-body envs run with, for A/B
+    comparisons.
 
     Attributes:
         variant: ``"v2"``, or ``"v2_flex"`` with deformable pads.
@@ -43,6 +47,10 @@ class FullbodyV2SpecConfig:
             under Euler), as the MuscleMimic envs do.
         fix_phantom_inertia: P0.1, shoulder phantom-body inertia fix.
         fix_symmetry: P0.2, left/right symmetry fixes.
+        fix_couplings: P0.4, stiffer joint-coupling equalities
+            (:mod:`~myosuite.core.fullbody_v2.couplings`).
+        coupling_timeconst: ``solref`` time constant [s] of the joint-coupling
+            equalities when ``fix_couplings`` (myo_sim: 0.02).
         enable_v4_wraps: P1.4, MuJoCo 4 tendon wrapping.
         enable_ligaments: P1.5, pull-only ligaments.
         enable_elastic_muscles: P1.6, elastic-tendon muscles.
@@ -78,6 +86,8 @@ class FullbodyV2SpecConfig:
 
     fix_phantom_inertia: bool = True
     fix_symmetry: bool = True
+    fix_couplings: bool = True
+    coupling_timeconst: float = 0.0005
 
     enable_v4_wraps: bool = True
     enable_ligaments: bool = False
@@ -105,6 +115,10 @@ class FullbodyV2SpecConfig:
             raise ValueError(f"sim_dt must be positive, got {self.sim_dt}")
         if self.iterations < 1 or self.ls_iterations < 1:
             raise ValueError("iterations and ls_iterations must be at least 1")
+        if not self.coupling_timeconst > 0:
+            raise ValueError(
+                f"coupling_timeconst must be positive, got {self.coupling_timeconst}"
+            )
         if self.variant == "v2_flex" and not self.enable_flex_pads:
             raise ValueError("variant 'v2_flex' requires enable_flex_pads=True")
 

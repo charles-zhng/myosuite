@@ -25,6 +25,7 @@ pytestmark = pytest.mark.tier2
 PLAIN = FullbodyV2SpecConfig(
     fix_phantom_inertia=False,
     fix_symmetry=False,
+    fix_couplings=False,
     enable_fingers=True,
     enable_v4_wraps=False,
     enable_elliptic_contacts=False,

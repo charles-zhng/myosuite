@@ -65,6 +65,7 @@ class PassEntry:
 PASSES: tuple[PassEntry, ...] = (
     PassEntry("inertia", ("fix_phantom_inertia",)),
     PassEntry("symmetry", ("fix_symmetry",)),
+    PassEntry("couplings", ("fix_couplings",)),
     PassEntry("wrapping", ("enable_v4_wraps",)),
     PassEntry("ligaments", ("enable_ligaments",)),
     PassEntry("contacts", ("enable_elliptic_contacts",)),
