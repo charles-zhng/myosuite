@@ -496,6 +496,131 @@ def test_lat_side_sites_continuous_in_combined_motion(on, off) -> None:
     assert _segment_jumps(off, tendons, joints)["LAT3_tendon"] > 0
 
 
+def _restore_side_sites(spec: mujoco.MjSpec, names: set[str]) -> mujoco.MjSpec:
+    """Mutation: give the named right/left tendons of :data:`SIDE_SITE_DROPS` their side site back."""
+    paths = {}
+    for drop in wrapping.SIDE_SITE_DROPS:
+        if drop.tendon not in names:
+            continue
+        for side in (0, 1):
+            tname, geom, site = drop.names(side)
+            paths[tname] = [
+                (w[0], w[1], site if w[1] == geom else w[2], w[3], w[4])
+                for w in wrapping.tendon_path(spec.tendon(tname))
+            ]
+    return wrapping.rewrite_tendon_paths(spec, paths)
+
+
+@pytest.mark.parametrize("fixture", ["on", "on_fingers"])
+def test_no_jumps_in_combined_motion(fixture, request) -> None:
+    result = fp.wrap_continuity_combined(request.getfixturevalue(fixture))
+    assert result.metrics["n_c0_jumps"] == 0, result.details["by_tendon"]
+
+
+def test_restoring_a_side_site_brings_its_jumps_back() -> None:
+    spec = _restore_side_sites(build_fullbody_v2_spec(ON), {"BIClong_tendon"})
+    result = fp.wrap_continuity_combined(spec.compile())
+    assert set(result.details["tendons_with_c0_jumps"]) == {
+        "BIClong_tendon",
+        "BIClong_tendon_l",
+    }
+    assert result.metrics["max_c0_jump_m"] > 0.015
+
+
+def test_passive_energy_conserved() -> None:
+    result = fp.passive_energy(build_fullbody_v2_spec(ON))
+    assert result.metrics["max_rel_drift"] < 1e-3
+    assert result.metrics["n_spring_tendon_jumps"] == 0
+
+
+def test_passive_energy_drifts_with_the_ligament_side_sites() -> None:
+    spec = _restore_side_sites(build_fullbody_v2_spec(ON), {"s_glenohum_ligament"})
+    result = fp.passive_energy(spec)
+    assert result.metrics["max_rel_drift"] > 0.01
+    assert result.details["spring_tendon_jumps"][0]["tendon"] == "s_glenohum_ligament"
+
+
+def test_mirrored_rollout_jumps_alike() -> None:
+    """The right ligament jumped in the energy rollout and the left did not because the
+    arms moved differently: driven by the right arm's joint values, the left one's old
+    path matches the right one's to round-off, jumps included."""
+    spec = _restore_side_sites(build_fullbody_v2_spec(ON), {"s_glenohum_ligament"})
+    model = fp.pinned_root_spec(spec, freeze_coupled=True).compile()
+    data = mujoco.MjData(model)
+    arm = ("elv_angle", "shoulder_elv", "shoulder_rot", "elbow_flexion")
+    right = [model.jnt_qposadr[model.joint(f"{j}_r").id] for j in arm]
+    left = [model.jnt_qposadr[model.joint(f"{j}_l").id] for j in arm]
+    rt, lt = (
+        model.tendon("s_glenohum_ligament").id,
+        model.tendon("s_glenohum_ligament_l").id,
+    )
+    # Right-arm joints over the step of the seed-0 energy rollout where it jumped by 16 mm.
+    a = np.array([4.9383, -1.7386, 4.9695, 0.5042])
+    b = np.array([4.977, -1.7319, 5.0295, 0.4385])
+    lengths = []
+    for s in np.linspace(0, 1, 401):
+        data.qpos[:] = model.qpos0
+        data.qpos[right] = data.qpos[left] = (1 - s) * a + s * b
+        mujoco.mj_kinematics(model, data)
+        mujoco.mj_comPos(model, data)
+        mujoco.mj_tendon(model, data)
+        lengths.append((data.ten_length[rt], data.ten_length[lt]))
+    lengths = np.array(lengths)
+    assert np.abs(np.diff(lengths[:, 0])).max() > 0.01
+    np.testing.assert_allclose(lengths[:, 0], lengths[:, 1], atol=1e-12)
+
+
+def _delt1_clearance(model: mujoco.MjModel, side: str) -> float:
+    """Smallest distance of DELT1-P3 outside the DELT1 sphere over a grid of in-range shoulder poses."""
+    suffix = "" if side == "r" else "_l"
+    probe = fp.KinematicProbe(model)
+    q0 = probe.default_qpos()
+    g = model.geom(f"DELT1hh_ellipsoid_DELT1{suffix}").id
+    s = model.site(f"DELT1_DELT1-P3_{side}").id
+    joints = [
+        model.joint(f"{j}_{side}").id
+        for j in ("elv_angle", "shoulder_elv", "shoulder_rot")
+    ]
+    grids = [np.linspace(*fp.joint_sweep_range(model, j), 13) for j in joints]
+    worst = np.inf
+    for v in np.stack(np.meshgrid(*grids), -1).reshape(-1, 3):
+        q = q0.copy()
+        q[model.jnt_qposadr[joints]] = v
+        probe.set(q)
+        d = np.linalg.norm(probe.data.site_xpos[s] - probe.data.geom_xpos[g])
+        worst = min(worst, d - model.geom_size[g, 0])
+    return worst
+
+
+def test_delt1_insertion_stays_outside_its_sphere(on, off) -> None:
+    for side in ("r", "l"):
+        assert _delt1_clearance(on, side) > 1.2e-3
+        assert _delt1_clearance(off, side) < -6e-3
+
+
+def test_side_site_drops_keep_the_mobl_tables(on_fingers, off_fingers) -> None:
+    """MoBL-ARMS' staged single-joint sweeps do not reach the poses where the dropped
+    side sites or the DELT1 radius change the path."""
+    for drop in wrapping.SIDE_SITE_DROPS:
+        muscle = drop.tendon.removesuffix("_tendon")
+        if drop.tendon.endswith("ligament"):
+            continue
+        for coordinate in (
+            "elv_angle",
+            "shoulder_elv",
+            "shoulder_rot",
+            "elbow_flexion",
+        ):
+            after = np.array(
+                _recipe_errors(on_fingers, "mobl_arms", muscle, coordinate)
+            )
+            before = np.array(
+                _recipe_errors(off_fingers, "mobl_arms", muscle, coordinate)
+            )
+            if after.size:
+                np.testing.assert_allclose(after[:, 1:], before[:, 1:], atol=1e-9)
+
+
 def test_rect_abd_and_ri2_moment_arms_keep_their_sign(on_fingers) -> None:
     """Rectus abdominis flexes the trunk (lengthens in extension, ``flex_extension``
     up to its length peak at 0.45 rad); RI2 flexes the MCP joint."""
@@ -537,9 +662,10 @@ def test_only_named_elements_change(on, off) -> None:
         m.site[:-2] + "_l" for m in wrapping.SIDE_SITES
     }
     assert changed("site_pos", on.nsite, lambda i: on.site(i).name) == sites
+    radii = {g + s for g in wrapping.WRAP_RADII for s in ("", "_l")}
+    assert changed("geom_size", on.ngeom, lambda i: on.geom(i).name) == radii
     for attr in (
         "geom_type",
-        "geom_size",
         "geom_pos",
         "body_pos",
         "body_mass",
@@ -564,7 +690,9 @@ def test_only_named_elements_change(on, off) -> None:
             for w in range(a, a + n)
         ]
 
-    edited = {n for e in wrapping.PATH_EDITS if not e.fingers for n in e.tendons}
+    edited = {n for e in wrapping.PATH_EDITS if not e.fingers for n in e.tendons} | {
+        d.names(side)[0] for d in wrapping.SIDE_SITE_DROPS for side in (0, 1)
+    }
     assert {
         names[t] for t in range(on.ntendon) if path(on, t) != path(off, t)
     } == edited
@@ -607,6 +735,13 @@ def test_edits_are_mirrored() -> None:
         assert len(right) == len(left)
         for (tr, *_), (tl, *_) in zip(right, left):
             assert tr == tl
+    for drop in wrapping.SIDE_SITE_DROPS:
+        for side in (0, 1):
+            tname, geom, _ = drop.names(side)
+            path = wrapping.tendon_path(spec.tendon(tname))
+            assert [w[2] for w in path if w[1] == geom] == [None]
+    for base in wrapping.WRAP_RADII:
+        assert spec.geom(base).size[0] == spec.geom(base + "_l").size[0]
 
 
 def test_pass_is_idempotent() -> None:
@@ -635,6 +770,17 @@ def test_noop_path_rewrite_changes_nothing() -> None:
     assert scaling.model_digest(spec.compile()) == ref
 
 
+def _wrong_tmaj_side_site(spec: mujoco.MjSpec) -> None:
+    name = "TMAJ_tendon_l"
+    path = [
+        (w[0], w[1], "TMAJ_LAThum_cylinder_TMAJ_1_sidesite_l", w[3], w[4])
+        if w[1] == "LAT_TMAJ2hh_sphere_l"
+        else w
+        for w in wrapping.tendon_path(spec.tendon(name))
+    ]
+    wrapping.rewrite_tendon_paths(spec, {name: path})
+
+
 def _perturb_patella(spec: mujoco.MjSpec) -> None:
     eq = spec.equality("knee_angle_beta_rotation1_constraint_r")
     data = np.array(eq.data)
@@ -658,6 +804,13 @@ def _perturb_patella(spec: mujoco.MjSpec) -> None:
             "SUP_cylinder_SUP_2_sidesite_l",
         ),
         (_perturb_patella, "beta_rotation1"),
+        (
+            lambda s: setattr(
+                s.geom("DELT1hh_ellipsoid_DELT1_l"), "size", [0.03, 0, 0]
+            ),
+            "DELT1hh_ellipsoid_DELT1_l",
+        ),
+        (_wrong_tmaj_side_site, "TMAJ_tendon_l"),
         (lambda s: setattr(s.site("psoas-P2_l"), "name", "renamed"), "psoas"),
         (lambda s: s.delete(s.geom("Cylinder_abdomen")), "Cylinder_abdomen"),
     ],
