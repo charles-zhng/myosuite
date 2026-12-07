@@ -65,6 +65,7 @@ class PassEntry:
 
 
 PASSES: tuple[PassEntry, ...] = (
+    PassEntry("anatomy_fingers", ("fix_hands",)),
     PassEntry("inertia", ("fix_phantom_inertia",)),
     PassEntry("symmetry", ("fix_symmetry",)),
     PassEntry("couplings", ("fix_couplings",)),
@@ -82,14 +83,9 @@ PASSES: tuple[PassEntry, ...] = (
 )
 """Every toggled pass, in build order."""
 
-OPTIONAL_PASSES: tuple[PassEntry, ...] = (
-    PassEntry("anatomy_fingers", ("enable_fingers",)),
-)
-"""Passes whose toggle is already served by the base model.
-
-``enable_fingers=True`` keeps myo_sim's articulated hands; the P2.9 module adds
-its edits on top once it exists, and runs before every other pass.
-"""
+OPTIONAL_PASSES: tuple[PassEntry, ...] = ()
+"""Passes whose toggle is already served by the base model (none: the P2.9 hand
+pass is ``fix_hands`` in :data:`PASSES`, a no-op without ``enable_fingers``)."""
 
 
 def _load_pass(entry: PassEntry, required: bool) -> PassFn | None:

@@ -87,6 +87,9 @@ class FullbodyV2SpecConfig:
         enable_elliptic_contacts: P1.8, elliptic foot/hand contacts.
         enable_fingers: Keep the base model's articulated fingers; ``False``
             removes the finger joints, muscles and tendons as the mimic task does.
+        fix_hands: P2.9, the hand pass (:mod:`~myosuite.core.fullbody_v2.anatomy_fingers`):
+            side suffixes, goniometric joint ranges and hand self-collision; no
+            effect while ``enable_fingers`` is off.
         enable_midfoot: P2.10, Chopart midfoot joint.
         enable_neck: P2.10, muscled cervical spine.
         enable_flexible_spine: P2.11, the lumbar spine pass
@@ -167,6 +170,7 @@ class FullbodyV2SpecConfig:
     enable_elliptic_contacts: bool = True
 
     enable_fingers: bool = False
+    fix_hands: bool = True
     enable_midfoot: bool = False
     enable_neck: bool = False
     enable_flexible_spine: bool = False

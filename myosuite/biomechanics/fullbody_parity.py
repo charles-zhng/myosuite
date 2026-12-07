@@ -2669,6 +2669,19 @@ def _reference_artifacts(rows: Sequence[Any], tol: float) -> set[tuple]:
     return out
 
 
+def resolve_joint(model: mujoco.MjModel, name: str) -> int:
+    """Joint id of *name*, else of ``name + "_r"``; -1 if neither exists.
+
+    The OpenSim coordinate maps name four right-hand joints without a side
+    suffix (``cmc_flexion``, ``cmc_abduction``, ``md3_flexion``,
+    ``pm4_flexion``), as myo_sim does; ``myofullbody_v2``'s hand pass adds it.
+    """
+    jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
+    if jid < 0:
+        jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, f"{name}_r")
+    return int(jid)
+
+
 def opensim_parity(
     model: mujoco.MjModel,
     bundle: OpenSimRefBundle | None,
@@ -2778,9 +2791,7 @@ def opensim_parity(
     recipes = {c: _recipe(e) for c, e in coordinate_map.items()}
     joint_id: dict[str, dict[int, float]] = {}
     for coord, recipe in recipes.items():
-        ids = {
-            j: mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, j) for j in recipe
-        }
+        ids = {j: resolve_joint(model, j) for j in recipe}
         absent = sorted(j for j, i in ids.items() if i < 0)
         if absent:
             if any(r.coordinate == coord for r in ma_rows):

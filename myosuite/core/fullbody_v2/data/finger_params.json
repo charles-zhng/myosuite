@@ -1,0 +1,76 @@
+{
+ "meta": {
+  "model": "myo_sim 0.3.0 myofullbody hands (2nd-Hand / MoBL-ARMS thumb and finger axes)",
+  "angles": "degrees in this file; the pass converts to radians",
+  "sign_conventions": "fingers: positive mcpN_flexion / pmN_flexion / mdN_flexion = flexion, positive mcpN_abduction = radial deviation of the index (RI2 moment arm +5.6 mm); thumb (2nd-Hand coordinates, OpenSim moment arms in biomech_refs/opensim_models/derived/second_hand/moment_arms.csv): negative mp_flexion / ip_flexion = flexion (FPL -11.2 / -8.1 mm, EPL +9.1 / +4.5 mm), negative cmc_flexion = flexion in the plane of the palm (FPL -15.7 mm, EPB +14.1 mm), positive cmc_abduction = palmar abduction (APL +6.2 mm, EPL -8.8 mm). The left joints are mirrored so that the same coordinate value is the same anatomical posture (coordinate_map_myo_sim.json: coefficients apply unchanged to the _l joints).",
+  "aaos_source_note": "AAOS 1965, Joint Motion: Method of Measuring and Recording (Chicago: American Academy of Orthopaedic Surgeons), as tabulated in Norkin CC & White DJ, Measurement of Joint Motion: A Guide to Goniometry, Appendix A. The original was not read: flexion values read from the AAOS chart at https://goniometer.io/range-of-motion (finger MCP 90, PIP 100, DIP 90, thumb MCP 50, IP 80); extension values from AAOS reproductions in course decks (finger MCP extension 45, PIP 0, DIP 0, thumb MCP extension 0, IP extension 20) and, independently, the normal-ROM table at https://www.e-hand.com/nor/nor002.htm (finger MCP hyperextension 0-45, thumb IP hyperextension 15)."
+ },
+ "rename": {
+  "cmc_flexion": "cmc_flexion_r",
+  "cmc_abduction": "cmc_abduction_r",
+  "md3_flexion": "md3_flexion_r",
+  "pm4_flexion": "pm4_flexion_r"
+ },
+ "ranges": {
+  "mcp_flexion": {
+   "joints": ["mcp2_flexion", "mcp3_flexion", "mcp4_flexion", "mcp5_flexion"],
+   "range": [
+    {"value": -45.0, "citation": "AAOS 1965 (see meta.aaos_source_note); e-hand.com normal ROM table", "status": "unverified", "note": "MCP hyperextension 0-45 deg; myo_sim/2nd-Hand allowed none (0-90)"},
+    {"value": 90.0, "citation": "AAOS 1965 (see meta.aaos_source_note)", "status": "unverified", "note": "MCP flexion 90 deg, as myo_sim"}
+   ]
+  },
+  "pip_flexion": {
+   "joints": ["pm2_flexion", "pm3_flexion", "pm4_flexion", "pm5_flexion"],
+   "range": [
+    {"value": 0.0, "citation": "AAOS 1965 (see meta.aaos_source_note)", "status": "unverified", "note": "PIP extension 0"},
+    {"value": 100.0, "citation": "AAOS 1965 (see meta.aaos_source_note)", "status": "unverified", "note": "PIP flexion 100 deg (myo_sim 90)"}
+   ]
+  },
+  "dip_flexion": {
+   "joints": ["md2_flexion", "md3_flexion", "md4_flexion", "md5_flexion"],
+   "range": [
+    {"value": 0.0, "citation": "AAOS 1965 (see meta.aaos_source_note)", "status": "unverified", "note": "DIP extension 0 (e-hand.com: 0)"},
+    {"value": 90.0, "citation": "AAOS 1965 (see meta.aaos_source_note)", "status": "unverified", "note": "DIP flexion 90 deg, as myo_sim (e-hand.com: 80)"}
+   ]
+  },
+  "thumb_mcp": {
+   "joints": ["mp_flexion"],
+   "range": [
+    {"value": -50.0, "citation": "AAOS 1965 (see meta.aaos_source_note)", "status": "unverified", "note": "thumb MCP flexion 50 deg (negative = flexion); e-hand.com 55; myo_sim -45"},
+    {"value": 0.0, "citation": "AAOS 1965 (see meta.aaos_source_note)", "status": "unverified", "note": "thumb MCP extension 0 (e-hand.com: 10 deg hyperextension; Hume et al. 1990, J Hand Surg Am 15:240, abstract read, report active thumb MCP motion as bimodal); myo_sim allowed 40 deg of extension"}
+   ]
+  },
+  "thumb_ip": {
+   "joints": ["ip_flexion"],
+   "range": [
+    {"value": -80.0, "citation": "AAOS 1965 (see meta.aaos_source_note)", "status": "unverified", "note": "thumb IP flexion 80 deg (negative = flexion); myo_sim -75"},
+    {"value": 20.0, "citation": "AAOS 1965 (see meta.aaos_source_note)", "status": "unverified", "note": "thumb IP hyperextension 20 deg (e-hand.com: 15); myo_sim 25"}
+   ]
+  },
+  "thumb_cmc_flexion": {
+   "joints": ["cmc_flexion"],
+   "range": [
+    {"value": -18.88, "citation": "White J, Coppola L, Skomurski A, Mitchell-Rekrut E (2018) J Hand Ther 31:390, abstract read: CMC flexion 21.7 +/- 6.8 deg (96 adults, passive, universal goniometer)", "status": "estimated", "note": "coordinate value at which the first metacarpal has moved 21.7 deg ulnarward in the plane of the palm (angle between metacarpals 1 and 2 projected on the palm plane, as the goniometer measures it) from the model's neutral pose; computed from the compiled myofullbody_v2 hand at cmc_abduction = 0 with anatomy_fingers.thumb_cmc_angles; checked by test_thumb_cmc_clinical_excursions. myo_sim: -44.7"},
+    {"value": 17.82, "citation": "White et al. (2018) J Hand Ther 31:390, abstract read: CMC extension 19.5 +/- 5.7 deg", "status": "estimated", "note": "coordinate value at which metacarpal 1 has moved 19.5 deg radially in the palm plane from neutral (same method). myo_sim: 40.1"}
+   ]
+  },
+  "thumb_cmc_abduction": {
+   "joints": ["cmc_abduction"],
+   "range": [
+    {"value": 0.0, "citation": "e-hand.com normal ROM table (palmar adduction to contact); this work", "status": "estimated", "note": "adduction stops at contact with the index metacarpal; at the model's neutral the thumb metacarpal capsule already overlaps the index one by 4.3 mm (their collision is filtered: both hang off the carpus), so neutral is taken as contact. myo_sim: -28.6"},
+    {"value": 66.99, "citation": "White et al. (2018) J Hand Ther 31:390, abstract read: CMC abduction 51.1 +/- 5.5 deg", "status": "estimated", "note": "coordinate value at which metacarpal 1 has moved 51.1 deg palmarward (angle between metacarpals 1 and 2 projected on the plane normal to the palm through metacarpal 2) from neutral at cmc_flexion = 0; the axis is oblique, so the coordinate runs 1.3x the clinical angle. myo_sim: 44.7"}
+   ]
+  }
+ },
+ "proxy_radii": {
+  "proxph3_coll": {"value": 0.0069, "citation": "this work; myo_sim 0.3.0 hand skeleton", "status": "estimated", "note": "myo_sim 0.009. At the neutral pose the long-finger axes are 16.0 mm (middle-ring) and 16.3 mm (ring-little) apart over the proximal phalanges, so the myo_sim capsules overlapped by 1.5 mm (proxph3/proxph4) and 0.2 mm (proxph4/5proxph) and middle-index came within 0.5 mm; myo_sim excluded these pairs (the excludes are deleted by this pass). MuJoCo 4.1 includes a contact below the sum of the two geom margins (1 mm each, 2 mm per pair), so the radii leave more than 2 mm at neutral: middle-index 2.6 mm, middle-ring 2.2 mm, ring-little 2.5 mm. The model hand's metacarpal-head spacing (14.8-17.6 mm) is narrower than adult finger breadths (about 20 mm), so the proxies are thinner than the fingers."},
+  "proxph4_coll": {"value": 0.0069, "citation": "this work (see proxph3_coll)", "status": "estimated", "note": "myo_sim 0.0085"},
+  "5proxph_coll": {"value": 0.0069, "citation": "this work (see proxph3_coll)", "status": "estimated", "note": "myo_sim 0.008"}
+ },
+ "hand_contact_bit": {
+  "value": 2,
+  "citation": "this work",
+  "status": "estimated",
+  "note": "contype/conaffinity bit added to every hand collision geom (contacts.HAND_GEOMS, both hands), so hand geoms collide with each other (fingers, palm, thumb, and one hand with the other) but not with the rest of the body (contype 1, conaffinity 0), and still with any floor or scene geom of conaffinity 1. MuJoCo filters geoms of one weld and parent-child welds, so the metacarpals (welded to the carpus) never collide with the proximal phalanges or the thumb metacarpal, nor adjacent phalanges with each other."
+ }
+}
