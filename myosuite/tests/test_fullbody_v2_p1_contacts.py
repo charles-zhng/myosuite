@@ -7,6 +7,7 @@ on a plane with myo_sim's floor parameters.
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import functools
 
@@ -105,7 +106,8 @@ def foot_geoms(model: mujoco.MjModel, side: str = "r") -> list[dict]:
 def flat_pitch(cfg: FullbodyV2SpecConfig) -> float:
     """Pitch [rad] at which the heel and the toe geoms touch a plane together.
 
-    At ``mtp_angle = 0`` the toe capsules sit ~4 mm below the heel capsules.
+    Zero once the pass levels ``bofoot_col2`` onto the sole plane; myo_sim's
+    sits 2 mm below it.
     """
 
     def gap(pitch: float) -> float:
@@ -116,6 +118,8 @@ def flat_pitch(cfg: FullbodyV2SpecConfig) -> float:
         }
         return low["foot_col1_r"] - min(low["bofoot_col1_r"], low["bofoot_col2_r"])
 
+    if abs(gap(0.0)) < 1e-9:
+        return 0.0
     lo, hi = 0.0, np.deg2rad(10.0)
     assert gap(lo) > 0 > gap(hi)
     for _ in range(40):
@@ -245,11 +249,15 @@ def _settle(model: mujoco.MjModel, data: mujoco.MjData, seconds: float) -> None:
 
 
 def friction_capacity(
-    model: mujoco.MjModel, data: mujoco.MjData, heading: float, seconds: float = 2.0
+    model: mujoco.MjModel,
+    data: mujoco.MjData,
+    heading: float,
+    seconds: float = 2.0,
+    mu: float = contacts.SLIDING_FRICTION,
 ) -> tuple[float, float]:
     """Static friction ratio under a slow push at *heading* [rad].
 
-    The push ramps from 0 to 1.3 x (weight x sliding friction) over *seconds*.
+    The push ramps from 0 to 1.3 x (weight x *mu*) over *seconds*.
     The ratio is the largest horizontal over vertical contact force before the
     foot slides faster than 5 cm/s.
 
@@ -258,7 +266,7 @@ def friction_capacity(
     """
     _settle(model, data, 0.3)
     weight = float(model.body_mass[1]) * GRAVITY
-    target = 1.3 * weight * contacts.SLIDING_FRICTION
+    target = 1.3 * weight * mu
     dx, dy, dz = _dof(model, "x"), _dof(model, "y"), _dof(model, "z")
     direction = np.array([np.cos(heading), np.sin(heading)])
     steps = int(round(seconds / model.opt.timestep))
@@ -384,17 +392,63 @@ def test_mutation_missing_mirror_is_caught() -> None:
     assert any("condim" in p for p in contacts.mirror_asymmetries(spec))
 
 
+def _body_geom_ids(model: mujoco.MjModel) -> list[int]:
+    named = set(contacts.side_names(contacts.FOOT_GEOMS + contacts.HAND_GEOMS))
+    return [
+        g
+        for g in range(model.ngeom)
+        if model.geom_bodyid[g] != 0
+        and (model.geom_contype[g] or model.geom_conaffinity[g])
+        and model.geom(g).name not in named
+    ]
+
+
+def _changed_rows(a: np.ndarray, b: np.ndarray) -> set[int]:
+    return set(np.flatnonzero(np.any(np.reshape(a != b, (len(a), -1)), axis=1)))
+
+
 def test_only_named_elements_change() -> None:
     before, after = full_model(OFF), full_model(ON)
     named = sorted(
         after.geom(n).id
         for n in contacts.side_names(contacts.FOOT_GEOMS + contacts.HAND_GEOMS)
     )
-    for field in ("geom_condim", "geom_friction", "geom_priority"):
-        a, b = getattr(before, field), getattr(after, field)
-        changed = np.flatnonzero(np.any(np.reshape(a != b, (len(a), -1)), axis=1))
-        assert set(changed) <= set(named), field
+    others = _body_geom_ids(after)
+    assert len(others) == 27
+    allowed = {
+        "geom_condim": set(named),
+        "geom_friction": set(named),
+        "geom_priority": set(named) | set(others),
+        "geom_solref": set(named) | set(others),
+        "geom_solimp": set(named) | set(others),
+    }
+    for field, rows in allowed.items():
+        changed = _changed_rows(getattr(before, field), getattr(after, field))
+        assert changed <= rows, field
+    toes = [after.geom(f"{contacts.TOE_CAPSULE}_{s}").id for s in contacts.SIDES]
+    assert _changed_rows(before.geom_pos, after.geom_pos) == set(toes)
+    np.testing.assert_allclose(
+        after.geom_pos[toes] - before.geom_pos[toes], 0.0, atol=2e-3
+    )
+    np.testing.assert_array_equal(
+        after.geom_pos[toes][:, [0, 2]], before.geom_pos[toes][:, [0, 2]]
+    )
+    # The toes bodies' bounding-volume hierarchy follows the moved capsule.
+    bvh = set()
+    for side in contacts.SIDES:
+        b = after.body(f"toes_{side}").id
+        bvh |= set(
+            range(after.body_bvhadr[b], after.body_bvhadr[b] + after.body_bvhnum[b])
+        )
+    assert _changed_rows(before.bvh_aabb, after.bvh_aabb) <= bvh
     np.testing.assert_array_equal(after.geom_priority[named], contacts.CONTACT_PRIORITY)
+    np.testing.assert_array_equal(after.geom_priority[others], contacts.BODY_PRIORITY)
+    for g in named + others:
+        np.testing.assert_allclose(after.geom_solref[g], contacts.CONTACT_SOLREF)
+        np.testing.assert_allclose(after.geom_solimp[g], contacts.CONTACT_SOLIMP)
+    floor = after.geom("floor").id
+    np.testing.assert_array_equal(after.geom_solref[floor], before.geom_solref[floor])
+    np.testing.assert_array_equal(after.pair_solref, before.pair_solref)
     for n in contacts.side_names(contacts.FOOT_GEOMS):
         g = after.geom(n).id
         assert after.geom_condim[g] == contacts.FOOT_CONDIM
@@ -405,18 +459,52 @@ def test_only_named_elements_change() -> None:
         np.testing.assert_allclose(after.geom_friction[g], contacts.HAND_FRICTION)
     assert int(before.opt.cone) == _PYRAMIDAL and int(after.opt.cone) == _ELLIPTIC
     assert after.opt.impratio == contacts.IMPRATIO
-    skip = {"geom_condim", "geom_friction", "geom_priority"}
+    skip = set(allowed) | {"geom_pos", "bvh_aabb"}
     for field in dir(before):
         value = getattr(before, field)
         if field.startswith("_") or field in skip or not isinstance(value, np.ndarray):
             continue
         np.testing.assert_array_equal(value, getattr(after, field), err_msg=field)
+    fields = (
+        "geom_condim",
+        "geom_friction",
+        "geom_priority",
+        "geom_solref",
+        "geom_solimp",
+    )
     for stem in contacts.FOOT_GEOMS + contacts.HAND_GEOMS:
         r, l_ = after.geom(f"{stem}_r").id, after.geom(f"{stem}_l").id
-        for field in ("geom_condim", "geom_friction", "geom_priority"):
+        for field in fields:
             np.testing.assert_array_equal(
                 getattr(after, field)[r], getattr(after, field)[l_], err_msg=stem
             )
+
+
+def test_contacts_keep_the_model_symmetric() -> None:
+    from myosuite.core.fullbody_v2.symmetry import check_symmetry  # noqa: PLC0415
+
+    check_symmetry(full_model(ON))
+
+
+def test_kinematics_are_unchanged() -> None:
+    """No body, joint or site moves: reference clips and markers are unaffected."""
+    before, after = full_model(OFF), full_model(ON)
+    for field in (
+        "body_pos",
+        "body_quat",
+        "jnt_pos",
+        "jnt_axis",
+        "site_pos",
+        "site_quat",
+        "qpos0",
+    ):
+        np.testing.assert_array_equal(
+            getattr(before, field), getattr(after, field), err_msg=field
+        )
+    for field in ("body_mass", "body_inertia", "body_ipos", "body_iquat"):
+        np.testing.assert_array_equal(
+            getattr(before, field), getattr(after, field), err_msg=field
+        )
 
 
 def test_pass_is_idempotent() -> None:
@@ -433,21 +521,223 @@ def test_pass_raises_on_missing_geom() -> None:
 
 
 # --------------------------------------------------------------------------
+# Sole geometry
+# --------------------------------------------------------------------------
+
+
+def test_toe_capsule_is_levelled_onto_the_sole_plane() -> None:
+    """myo_sim's proximal toe capsule sits 2.0 mm below the sole; the pass lifts it.
+
+    Only its ``pos`` y changes, by the same amount on both feet, and the sole
+    plane (heel and metatarsal-head capsule ends) does not move.
+    """
+    base = myo_sim.load_spec("myofullbody")
+    built = contacts.apply(myo_sim.load_spec("myofullbody"), ON)
+    for side in contacts.SIDES:
+        assert contacts.sole_height(base, side) == pytest.approx(-0.020, abs=1e-12)
+        assert contacts.sole_height(built, side) == pytest.approx(-0.020, abs=1e-12)
+        assert contacts.toe_capsule_offset(base, side) == pytest.approx(
+            -0.002, abs=1e-12
+        )
+        assert contacts.toe_capsule_offset(built, side) == pytest.approx(0.0, abs=1e-12)
+        name = f"{contacts.TOE_CAPSULE}_{side}"
+        moved = np.asarray(built.geom(name).pos) - np.asarray(base.geom(name).pos)
+        np.testing.assert_allclose(moved, [0.0, 0.002, 0.0], atol=1e-12)
+    model = full_model(ON)
+    r, l_ = (model.geom(f"{contacts.TOE_CAPSULE}_{s}").id for s in contacts.SIDES)
+    np.testing.assert_allclose(
+        model.geom_pos[l_], model.geom_pos[r] * [1.0, 1.0, -1.0], atol=1e-12
+    )
+
+
+def test_mutation_unlevelled_toe_capsule_is_caught() -> None:
+    spec = myo_sim.load_spec("myofullbody")
+    spec.geom("bofoot_col2_l").alt.zaxis = [0.58, 0.05, 0.81]
+    with pytest.raises(ValueError, match="bofoot_col2_l is not horizontal"):
+        contacts.apply(spec, ON)
+    spec = myo_sim.load_spec("myofullbody")
+    geom = spec.geom("bofoot_col2_l")
+    geom.pos = [geom.pos[0], geom.pos[1] + 0.001, geom.pos[2]]
+    with pytest.raises(ValueError, match="toe capsules of the two feet differ"):
+        contacts.apply(spec, ON)
+    spec = myo_sim.load_spec("myofullbody")
+    spec.geom("foot_col3_r").fromto = [0.14, 0.001, 0.03, 0.01, 0.0, 0.01]
+    with pytest.raises(ValueError, match="not coplanar"):
+        contacts.apply(spec, ON)
+
+
+STANCE = dataclasses.replace(
+    ON, enable_jrf_sensors=True, jrf_sensor_groups=("plantar",), enable_midfoot=False
+)
+
+
+def _sole_points(model: mujoco.MjModel, data: mujoco.MjData) -> np.ndarray:
+    """World end-sphere centres of both feet's heel-to-metatarsal capsules."""
+    out = []
+    for side in contacts.SIDES:
+        for stem in contacts.SOLE_CAPSULES:
+            g = model.geom(f"{stem}_{side}").id
+            axis = data.geom_xmat[g].reshape(3, 3)[:, 2]
+            out += list(
+                data.geom_xpos[g] + np.outer([-1, 1], axis) * model.geom_size[g, 1]
+            )
+    return np.array(out)
+
+
+def _stance_qpos(model: mujoco.MjModel) -> np.ndarray:
+    """Flat feet 1 mm above the floor, the whole-body CoM over the middle of the soles."""
+    from scipy.optimize import brentq  # noqa: PLC0415
+
+    from myosuite.core.fullbody_v2.data.ligament_params import (  # noqa: PLC0415
+        coupled_qpos,
+    )
+
+    def pose(ankle: float, pitch: float) -> tuple[np.ndarray, mujoco.MjData]:
+        q = coupled_qpos(model, {f"ankle_angle_{s}": ankle for s in contacts.SIDES})
+        mujoco.mju_axisAngle2Quat(q[3:7], np.array([1.0, 0.0, 0.0]), pitch)
+        data = mujoco.MjData(model)
+        data.qpos[:] = q
+        mujoco.mj_kinematics(model, data)
+        mujoco.mj_comPos(model, data)
+        return q, data
+
+    def pitch_for(ankle: float) -> float:
+        def tilt(p: float) -> float:
+            sole = _sole_points(model, pose(ankle, p)[1])
+            return sole[0::2, 2].mean() - sole[1::2, 2].mean()
+
+        return brentq(tilt, -0.5, 0.5)
+
+    def com_offset(ankle: float) -> float:
+        _, data = pose(ankle, pitch_for(ankle))
+        return data.subtree_com[1][1] - _sole_points(model, data)[:, 1].mean()
+
+    ankle = brentq(com_offset, -0.1, 0.2)
+    q, data = pose(ankle, pitch_for(ankle))
+    q[2] += 0.001 - (_sole_points(model, data)[:, 2].min() - 0.02)
+    return q
+
+
+def quiet_stance(toe_drop: float = 0.0) -> dict[str, float]:
+    """Regional plantar load [% of body weight] and MTP angle [deg] in held stance.
+
+    Every joint but the MTPs is held by a stiff spring at :func:`_stance_qpos`;
+    the MTPs keep their passive properties. *toe_drop* lowers ``bofoot_col2``
+    [m] after the build (``0.002`` restores myo_sim's geometry).
+    """
+    from myosuite.core.fullbody_v2 import sensors  # noqa: PLC0415
+
+    spec = build_fullbody_v2_spec(STANCE)
+    for side in contacts.SIDES:
+        geom = spec.geom(f"{contacts.TOE_CAPSULE}_{side}")
+        geom.pos = [geom.pos[0], geom.pos[1] - toe_drop, geom.pos[2]]
+    model = spec.compile()
+    q = _stance_qpos(model)
+    model.qpos_spring[:] = q
+    mtp = {model.joint(f"mtp_angle_{s}").id for s in contacts.SIDES}
+    for j in range(1, model.njnt):
+        if j in mtp:
+            continue
+        slide = model.jnt_type[j] == mujoco.mjtJoint.mjJNT_SLIDE
+        model.jnt_stiffness[j] = 1e6 if slide else 1e4
+        model.dof_damping[model.jnt_dofadr[j]] = 0.02 * model.jnt_stiffness[j]
+    data = mujoco.MjData(model)
+    data.qpos[:] = q
+    _settle(model, data, 3.0)
+    mujoco.mj_forward(model, data)
+    weight = float(model.body_subtreemass[1]) * GRAVITY
+    out = {}
+    for region in sensors.PLANTAR_REGIONS:
+        fz = 0.0
+        for side in contacts.SIDES:
+            sensor = model.sensor(sensors.plantar_name(region.name, side))
+            fz += float(data.sensordata[sensor.adr[0] + 3])
+        out[region.name] = 100.0 * fz / weight
+    out["heel"] = out["heel_medial"] + out["heel_lateral"]
+    out["metatarsal"] = out["met_medial"] + out["met_lateral"]
+    out["toes"] = out["hallux"] + out["lesser_toes"]
+    out["mtp_deg"] = float(np.rad2deg(data.qpos[model.joint("mtp_angle_r").qposadr[0]]))
+    out["qvel"] = float(np.abs(data.qvel).max())
+    floor = model.geom("floor").id
+    out["depth_mm"] = 1e3 * max(
+        -float(data.contact[i].dist)
+        for i in range(data.ncon)
+        if floor in (data.contact[i].geom1, data.contact[i].geom2)
+    )
+    return out
+
+
+@pytest.mark.parametrize("levelled", [True, False], ids=["levelled", "myo_sim"])
+def test_quiet_stance_loads_heel_and_metatarsal_heads(levelled: bool) -> None:
+    """Quiet stance: heel 60%, midfoot 8%, forefoot 28%, toes the ~4% rest.
+
+    Cavanagh et al. 1987 (Foot Ankle 7:262; 107 feet, abstract read). The model
+    has no midfoot contact in stance (the arch ellipsoid is 5 mm up), so its
+    share goes to the heel and the metatarsal heads. With myo_sim's toe capsule
+    (2 mm low) the metatarsal heads carry nothing, the toes 38%, and the MTP is
+    pushed into 4.8 deg of dorsiflexion.
+    """
+    load = quiet_stance(0.0 if levelled else 0.002)
+    print(
+        "levelled" if levelled else "myo_sim", {k: round(v, 2) for k, v in load.items()}
+    )
+    assert load["qvel"] < 0.01
+    total = load["heel"] + load["midfoot"] + load["metatarsal"] + load["toes"]
+    assert total == pytest.approx(100.0, rel=1e-3)
+    # The geoms' 1 mm margin holds the sole just above the floor at rest.
+    assert load["depth_mm"] < 1.0
+    if levelled:
+        assert 50.0 < load["heel"] < 65.0
+        assert load["metatarsal"] > 30.0
+        assert load["toes"] < 10.0
+        assert abs(load["mtp_deg"]) < 1.0
+    else:
+        assert load["metatarsal"] < 1.0
+        assert load["toes"] > 30.0
+        assert load["mtp_deg"] < -3.0
+
+
+# --------------------------------------------------------------------------
 # Foot mechanics
 # --------------------------------------------------------------------------
 
 HEADINGS = np.deg2rad([0.0, 15.0, 30.0, 45.0, 60.0, 75.0, 90.0])
 
 
-def capacities(cone: int, single_point: bool) -> np.ndarray:
-    """Static friction ratio of the loaded foot at each of :data:`HEADINGS`."""
+def rig_sliding_friction(model: mujoco.MjModel) -> float:
+    """Sliding friction of the rig's foot-floor contacts (priority wins, else the max)."""
+    floor, foot = 0, 1
+    if model.geom_priority[foot] != model.geom_priority[floor]:
+        top = foot if model.geom_priority[foot] > model.geom_priority[floor] else floor
+        return float(model.geom_friction[top, 0])
+    return float(max(model.geom_friction[floor, 0], model.geom_friction[foot, 0]))
+
+
+def capacities(
+    cfg: FullbodyV2SpecConfig, cone: int | None, single_point: bool
+) -> tuple[np.ndarray, float]:
+    """Static friction ratio of the loaded foot at each of :data:`HEADINGS`, and mu."""
     out = []
     for heading in HEADINGS:
-        model, data = foot_rig(ON, "xyz", cone=cone, single_point=single_point)
-        mu, speed = friction_capacity(model, data, float(heading))
+        model, data = foot_rig(cfg, "xyz", cone=cone, single_point=single_point)
+        mu = rig_sliding_friction(model)
+        ratio, speed = friction_capacity(model, data, float(heading), mu=mu)
         assert speed > 0.1, "the foot never slid"
-        out.append(mu)
-    return np.array(out)
+        out.append(ratio)
+    return np.array(out), mu
+
+
+def pyramidal_reference(single_point: bool) -> tuple[np.ndarray, float]:
+    """The cone of the model as myo_sim ships it (contacts pass off).
+
+    Pyramidal, ``impratio`` 1, MuJoCo's default contact ``solref``/``solimp``
+    and myo_sim's friction (1.0). The contact parameters of the pass (soft
+    normal impedance, ``impratio`` 4) move the pyramid off its analytic shape,
+    so it is measured on the unmodified model.
+    """
+    assert int(full_model(OFF).opt.cone) == _PYRAMIDAL
+    assert full_model(OFF).opt.impratio == 1.0
+    return capacities(OFF, None, single_point)
 
 
 def test_single_contact_friction_cone_shape() -> None:
@@ -456,14 +746,14 @@ def test_single_contact_friction_cone_shape() -> None:
     The pyramid's edges lie along the contact-frame tangents (world x, y for a
     plane), so it is weakest on their diagonal, mu / sqrt(2).
     """
-    mu = contacts.SLIDING_FRICTION
-    elliptic = capacities(_ELLIPTIC, single_point=True)
-    pyramidal = capacities(_PYRAMIDAL, single_point=True)
+    elliptic, mu = capacities(ON, _ELLIPTIC, single_point=True)
+    pyramidal, mu_ref = pyramidal_reference(single_point=True)
     print(
         "single contact: elliptic", elliptic.round(4), "pyramidal", pyramidal.round(4)
     )
+    assert mu == contacts.SLIDING_FRICTION
     np.testing.assert_allclose(elliptic, mu, rtol=1e-3)
-    expected = mu / (np.abs(np.cos(HEADINGS)) + np.abs(np.sin(HEADINGS)))
+    expected = mu_ref / (np.abs(np.cos(HEADINGS)) + np.abs(np.sin(HEADINGS)))
     np.testing.assert_allclose(pyramidal, expected, rtol=0.02)
     assert pyramidal.min() / pyramidal.max() == pytest.approx(1 / np.sqrt(2), rel=0.01)
 
@@ -471,17 +761,18 @@ def test_single_contact_friction_cone_shape() -> None:
 def test_foot_friction_is_isotropic_with_the_elliptic_cone() -> None:
     """The whole foot (several contacts at different frames) at 7 headings.
 
-    Measured: elliptic 0.800 at every heading; pyramidal 0.693-0.765 (min at
-    30 deg), i.e. a 9% spread and 4-13% below the set friction.
+    Measured: elliptic 0.800 at every heading; the unmodified model's pyramid
+    (friction 1.0) 0.831-0.947 (min at 45 deg), i.e. a 12% spread and 5-17%
+    below its friction.
     """
-    mu = contacts.SLIDING_FRICTION
-    elliptic = capacities(_ELLIPTIC, single_point=False)
-    pyramidal = capacities(_PYRAMIDAL, single_point=False)
+    elliptic, mu = capacities(ON, _ELLIPTIC, single_point=False)
+    pyramidal, mu_ref = pyramidal_reference(single_point=False)
     print("foot: elliptic", elliptic.round(4), "pyramidal", pyramidal.round(4))
+    assert mu == contacts.SLIDING_FRICTION
     np.testing.assert_allclose(elliptic, mu, rtol=1e-3)
-    assert np.ptp(pyramidal) / mu > 0.08
-    assert pyramidal.min() < 0.9 * mu
-    assert pyramidal.max() < 0.97 * mu
+    assert np.ptp(pyramidal) / mu_ref > 0.08
+    assert pyramidal.min() < 0.9 * mu_ref
+    assert pyramidal.max() < 0.97 * mu_ref
 
 
 def test_single_point_spins_at_torsional_friction_times_load() -> None:
@@ -500,7 +791,7 @@ def test_single_point_spins_at_torsional_friction_times_load() -> None:
 @pytest.mark.parametrize(
     ("pitch_deg", "min_gain"),
     # Flat foot: spread contacts already resist spin by sliding (measured
-    # 54.9 -> 55.8 N m). Heel only (two points 2 cm apart): 3.8 -> 12.9 N m.
+    # 61.6 -> 62.4 N m). Heel only (two points 2 cm apart): 3.4 -> 12.8 N m.
     [(None, 0.5), (30.0, 8.0)],
     ids=["flat", "heel_only"],
 )
@@ -524,19 +815,33 @@ def test_foot_resists_spin(pitch_deg: float | None, min_gain: float) -> None:
         assert caps[4] > 10.0
 
 
+@pytest.mark.parametrize("shear", [0.2, 0.5, 0.7])
 @pytest.mark.parametrize("heading", [0.0, np.pi / 4], ids=["forward", "diagonal"])
-def test_loaded_foot_holds_under_stance_shear(heading: float) -> None:
+def test_loaded_foot_holds_under_stance_shear(heading: float, shear: float) -> None:
     """A body-weight-loaded foot under 0.2 W shear (peak walking shear) holds.
 
-    Measured: 0.67 mm/s at either heading (soft-constraint creep, linear in
-    shear and in 1 / impratio), far below the plan's 2 cm/s closed-loop bound.
-    The pyramid creeps 1.08 mm/s.
+    Soft-constraint creep is linear in shear and in 1 / impratio; it must stay
+    below 1 mm/s per 0.2 W, far below the plan's 2 cm/s closed-loop bound.
+    Measured at 0.2 W: 0.35 mm/s (MuJoCo's default contact parameters 0.34;
+    the contact parameters at impratio 1, 1.38).
     """
     weight = body_weight()
     model, data = foot_rig(ON, "xyz")
-    slip = stance_slip(model, data, 0.2 * weight, heading)
-    print(f"stance slip at {np.rad2deg(heading):.0f} deg: {slip * 1e3:.4f} mm/s")
-    assert slip < 1e-3
+    slip = stance_slip(model, data, shear * weight, heading)
+    print(
+        f"stance slip at {shear} W, {np.rad2deg(heading):.0f} deg: "
+        f"{slip * 1e3:.4f} mm/s"
+    )
+    assert slip < 1e-3 * shear / 0.2
+
+
+def test_mutation_impratio_one_lets_the_soft_foot_creep() -> None:
+    weight = body_weight()
+    model, data = foot_rig(ON, "xyz")
+    model.opt.impratio = 1.0
+    slip = stance_slip(model, data, 0.2 * weight)
+    print(f"impratio 1: stance slip {slip * 1e3:.4f} mm/s")
+    assert slip > 1e-3
 
 
 def test_cop_travels_heel_to_toe() -> None:
@@ -698,3 +1003,62 @@ def test_contacts_are_stable_under_each_integrator(integrator: str, pose: str) -
     peak = rollout_peaks(model, pose_qpos(model, pose), seconds=2.0, excite=True)
     assert peak["badqacc"] == 0
     assert peak["qvel"] < 50.0
+
+
+# --------------------------------------------------------------------------
+# Contact stiffness
+# --------------------------------------------------------------------------
+
+
+def _classes(model: mujoco.MjModel) -> dict[str, set[int]]:
+    """Geom ids of the feet and of the head, trunk and limbs."""
+    feet = {model.geom(n).id for n in contacts.side_names(contacts.FOOT_GEOMS)}
+    return {"feet": feet, "body": set(_body_geom_ids(model))}
+
+
+def _default_contact_params(model: mujoco.MjModel) -> mujoco.MjModel:
+    """A copy of *model* with MuJoCo's default contact solref/solimp on every geom."""
+    model = copy.copy(model)
+    model.geom_solref[:] = (0.02, 1.0)
+    model.geom_solimp[:] = (0.9, 0.95, 0.001, 0.5, 2.0)
+    return model
+
+
+def drop_penetration(
+    model: mujoco.MjModel, pose: str, seconds: float
+) -> dict[str, float]:
+    """Deepest floor penetration [m] per class in a passive drop from *pose*, 4 cm up."""
+    qpos = pose_qpos(model, pose)
+    qpos[2] += 0.03
+    data = mujoco.MjData(model)
+    data.qpos[:] = qpos
+    floor = model.geom("floor").id
+    ids = _classes(model)
+    deepest = dict.fromkeys(ids, 0.0)
+    for _ in range(int(round(seconds / model.opt.timestep))):
+        mujoco.mj_step(model, data)
+        for i in range(data.ncon):
+            c = data.contact[i]
+            if floor not in (c.geom1, c.geom2):
+                continue
+            g = c.geom2 if c.geom1 == floor else c.geom1
+            for k, v in ids.items():
+                if g in v:
+                    deepest[k] = max(deepest[k], -float(c.dist))
+    return deepest
+
+
+@pytest.mark.parametrize("pose", ["standing", "supine"])
+def test_contacts_do_not_sink_on_impact(pose: str) -> None:
+    """Passive drop: the feet, or the back and head, land within millimetres.
+
+    With MuJoCo's default contact parameters (20 ms time constant) the same
+    drop sinks them centimetres deep.
+    """
+    model = full_model(ON)
+    key = "feet" if pose == "standing" else "body"
+    ours = drop_penetration(model, pose, 0.5)[key]
+    default = drop_penetration(_default_contact_params(model), pose, 0.5)[key]
+    print(f"{pose}: {key} {ours * 1e3:.2f} mm, default params {default * 1e3:.2f} mm")
+    assert ours < 0.006
+    assert default > 2.0 * ours

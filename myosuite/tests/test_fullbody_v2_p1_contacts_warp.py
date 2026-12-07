@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import time
 
@@ -194,32 +195,90 @@ def test_foot_contact_force_matches_cpu(shear: float) -> None:
     assert contacts.warp_buffer_usage(wd).ok
 
 
-@pytest.mark.parametrize("integrator", cpu.INTEGRATORS)
-def test_contacts_are_stable_under_each_integrator(integrator: str) -> None:
-    """Named plus random poses, 2 s of random excitation, 2 ms, Newton, vs the pyramid.
+def old_contact_params(model: mujoco.MjModel) -> mujoco.MjModel:
+    """A copy of *model* with myo_sim's contact parameters: MuJoCo's default
+    ``solref``/``solimp`` on every geom and ``impratio`` 1 (cone unchanged)."""
+    model = copy.copy(model)
+    model.geom_solref[:] = (0.02, 1.0)
+    model.geom_solimp[:] = (0.9, 0.95, 0.001, 0.5, 2.0)
+    model.opt.impratio = 1.0
+    return model
 
-    Every world stays finite and bounded, and the elliptic model moves no
-    faster than the unmodified (pyramidal, condim 3) one from the same states.
-    Peak joint speeds under full random excitation reach ~60-90 rad/s on
-    either model (wrist/finger flicks), so the bound is relative.
+
+def peak_speeds(model: mujoco.MjModel, label: str, integrator: str) -> np.ndarray:
+    """Peak |qvel| per world: named plus random poses, 2 s of random excitation."""
+    qpos = worst_case_qpos(model, 256 - len(cpu.POSES))
+    usage, qvel, limited = run(
+        model, qpos, 1000, nconmax=ON.nconmax, njmax=ON.njmax, excite=True
+    )
+    assert usage.ok, usage
+    assert np.all(np.isfinite(qvel)) and qvel.max() < 1e3
+    print(
+        f"{integrator} {label}: named-pose peak |qvel| "
+        f"{dict(zip(cpu.POSES, qvel[: len(cpu.POSES)].round(1)))}, median "
+        f"{np.median(qvel):.1f}, p99 {np.quantile(qvel, 0.99):.1f}, "
+        f"max {qvel.max():.1f}, iteration-limited {limited}"
+    )
+    return qvel
+
+
+@pytest.mark.parametrize("integrator", cpu.INTEGRATORS)
+def test_elliptic_cone_is_stable_under_each_integrator(integrator: str) -> None:
+    """The cone alone: elliptic vs pyramidal at the pass's contact parameters.
+
+    Same ``solref``/``solimp`` and ``impratio`` 4 on both (the soft normal
+    impedance needs it on either cone; at 1 the pyramid creeps). Every world
+    stays finite and bounded, and the elliptic model moves no faster than the
+    pyramidal one from the same states. Peak joint speeds under full random
+    excitation reach ~60-90 rad/s on either (wrist/finger flicks), so the bound
+    is relative.
     """
-    peaks = {}
-    for label, base in (("elliptic", ON), ("pyramidal", OFF)):
-        cfg = dataclasses.replace(base, integrator=integrator)
-        model = cpu.full_model(cfg)
-        qpos = worst_case_qpos(model, 256 - len(cpu.POSES))
-        usage, qvel, limited = run(
-            model, qpos, 1000, nconmax=cfg.nconmax, njmax=cfg.njmax, excite=True
-        )
-        assert usage.ok, usage
-        assert np.all(np.isfinite(qvel)) and qvel.max() < 1e3
-        peaks[label] = qvel
-        print(
-            f"{integrator} {label}: named-pose peak |qvel| "
-            f"{dict(zip(cpu.POSES, qvel[: len(cpu.POSES)].round(1)))}, median "
-            f"{np.median(qvel):.1f}, max {qvel.max():.1f}, iteration-limited {limited}"
-        )
+    cfg = dataclasses.replace(ON, integrator=integrator)
+    elliptic = cpu.full_model(cfg)
+    pyramidal = copy.copy(elliptic)
+    pyramidal.opt.cone = int(mujoco.mjtCone.mjCONE_PYRAMIDAL)
+    assert pyramidal.opt.impratio == contacts.IMPRATIO
+    peaks = {
+        "elliptic": peak_speeds(elliptic, "elliptic", integrator),
+        "pyramidal": peak_speeds(pyramidal, "pyramidal", integrator),
+    }
     assert np.median(peaks["elliptic"]) <= 1.1 * np.median(peaks["pyramidal"])
+
+
+STIFFNESS_SPEEDUP = 1.2
+"""Largest allowed rise of the median per-world peak |qvel| from the contact
+parameters alone. Measured 1.15 (euler), 1.11 (implicitfast), 1.16 (discrete);
+time constants 2-4 ms with either impedance give the same 1.15-1.16 (Slurm
+66881864), while an underdamped contact (damping ratio 0.5 / 0.2 instead of 1)
+gives 1.20 / 1.24 (66882212)."""
+
+
+@pytest.mark.parametrize("integrator", cpu.INTEGRATORS)
+def test_contact_stiffness_sharpens_impacts_within_bounds(integrator: str) -> None:
+    """The contact parameters alone: the pass's vs myo_sim's, both elliptic.
+
+    Stiffer contacts stop limbs over 4 ms instead of 20 ms, so peak joint
+    speeds after impacts rise; the median per-world peak may rise by at most
+    :data:`STIFFNESS_SPEEDUP`.
+    """
+    model = cpu.full_model(dataclasses.replace(ON, integrator=integrator))
+    new = peak_speeds(model, "new contacts", integrator)
+    old = peak_speeds(old_contact_params(model), "old contacts", integrator)
+    ratio = np.median(new) / np.median(old)
+    print(f"{integrator}: median peak |qvel| ratio new / old {ratio:.3f}")
+    assert ratio <= STIFFNESS_SPEEDUP
+
+
+def test_mutation_bouncy_contacts_exceed_the_speedup_bound() -> None:
+    """Damping ratio 0.2 instead of 1: impacts rebound and the bound trips."""
+    model = cpu.full_model(ON)
+    bouncy = copy.copy(model)
+    bouncy.geom_solref[model.geom_bodyid > 0, 1] = 0.2
+    new = peak_speeds(bouncy, "damping ratio 0.2", "discrete")
+    old = peak_speeds(old_contact_params(model), "old contacts", "discrete")
+    ratio = np.median(new) / np.median(old)
+    print(f"damping ratio 0.2: median peak |qvel| ratio {ratio:.3f}")
+    assert ratio > STIFFNESS_SPEEDUP
 
 
 def test_noslip_is_unsupported_with_discrete() -> None:
