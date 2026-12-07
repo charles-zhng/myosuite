@@ -502,7 +502,7 @@ def test_thoracic_split_never_runs_when_off(monkeypatch) -> None:
         build_fullbody_v2_spec(THORACIC)
 
 
-def test_split_inertia_conserves_mass_com_inertia() -> None:
+def test_thoracic_split_inertia_conserves_mass_com_inertia() -> None:
     rng = np.random.default_rng(0)
     rot, _ = np.linalg.qr(rng.normal(size=(3, 3)))
     inertia = rot @ np.diag([0.132, 0.12, 0.1]) @ rot.T  # myo_sim torso, rotated
@@ -590,6 +590,9 @@ def test_thoracic_joint_parameters(thoracic: mujoco.MjModel) -> None:
     assert m.body_mass[lower] / (m.body_mass[lower] + m.body_mass[torso]) == (
         pytest.approx(T.lower_mass_fraction.value)
     )
+    # both bodies share the torso frame: lower COM below the joint, upper above
+    y = T.center()[1]
+    assert m.body_ipos[lower][1] < y - 0.04 and m.body_ipos[torso][1] > y + 0.04
 
 
 def _bruno_half(body: str) -> str | None:
