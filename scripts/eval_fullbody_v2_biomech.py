@@ -57,7 +57,9 @@ from typing import Any
 import mujoco
 import numpy as np
 
-REFS = Path("$MYOSUITE_BIOMECH_REFS")
+from myosuite.core.fullbody_v2.reference_data import biomech_refs_root
+
+REFS = biomech_refs_root()
 CAMARGO = REFS / "gait" / "camargo2021"
 JOINT_LOADS = REFS / "joint_loads"
 ENV_ID = "myoMimicFullbodyV2-v0"

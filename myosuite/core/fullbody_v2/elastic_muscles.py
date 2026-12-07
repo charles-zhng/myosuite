@@ -111,7 +111,7 @@ def elastic_params(
     if refused:
         raise ValueError(f"elastic_muscle_sources {sorted(refused)} hold placeholders")
     model = _compile(spec)
-    osim = load_muscle_params(model)
+    osim = load_muscle_params(model, only_sources=sorted(sources))
     src = np.array([s.split(":", 1)[0] for s in osim.source])
     ids = np.flatnonzero(osim.valid & np.isin(src, sorted(sources)))
     names = [osim.names[i] for i in ids]

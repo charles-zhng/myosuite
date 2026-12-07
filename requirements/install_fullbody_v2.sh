@@ -4,6 +4,7 @@
 # on branch myosuite-mj41 (mujocolab/mjlab 447b0edb + MuJoCo 4.1 pin, "discrete", Simulation.set_callbacks).
 # Overrides (requirements/fullbody-v2-overrides.txt) replace: myo-sim<0.3 (myosuite) with dev myo_sim,
 # mujoco<4 (myo_sim), mujoco-warp<4 (myosuite[mjlab]) and mjviser<0.0.17 (myosuite; mjlab needs >=0.0.17).
+# Tests and the OpenSim comparison need external reference data: myosuite/core/fullbody_v2/README.md.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 MJLAB_DIR=${MJLAB_DIR:-../mjlab}

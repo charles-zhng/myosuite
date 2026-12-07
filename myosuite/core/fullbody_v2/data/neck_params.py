@@ -13,10 +13,11 @@ C0-C1 and C1-C2, ``pitch2/roll2/yaw2`` over C2-C3 ... C7-T1; each coordinate is
 the total rotation of its group, the shares sum to 1), one bushing per joint,
 and 72 Millard muscles on straight-line paths (no wrapping).
 
-Three package files hold it, written by :func:`regenerate_neck_tables` from the
-staged ``.osim`` (kinematics, bushings, masses: read from the XML) and the
-OpenSim-generated derived tables (muscle parameters and path points, with the
-``.osim`` values cross-checked):
+Three package files hold it (located through
+:data:`~myosuite.core.fullbody_v2.reference_data.DATA_FILE_LOCATIONS`), written by
+:func:`regenerate_neck_tables` from the staged ``.osim`` (kinematics, bushings,
+masses: read from the XML) and the OpenSim-generated derived tables (muscle
+parameters and path points, with the ``.osim`` values cross-checked):
 
 - ``neck_skeleton.json``: joints (parent/child frame offsets, shares, bushings),
   coordinates (ranges), body masses/inertias, weld frames, and the design records
@@ -43,18 +44,22 @@ from pathlib import Path
 import numpy as np
 
 from myosuite.core.fullbody_v2.data.ligament_params import Cited
-
-DATA_DIR = Path(__file__).resolve().parent
-SKELETON_FILE = DATA_DIR / "neck_skeleton.json"
-MUSCLES_FILE = DATA_DIR / "neck_muscles.csv"
-POINTS_FILE = DATA_DIR / "neck_path_points.csv"
-
-BIOMECH_REFS = Path("$MYOSUITE_BIOMECH_REFS")
-OSIM = (
-    BIOMECH_REFS
-    / "opensim_models/neck_mortensen2018_hyoid/HYOID_1.2_ScaledStrenght_UpdatedInertia.osim"
+from myosuite.core.fullbody_v2.reference_data import (
+    biomech_refs_path,
+    data_file,
+    data_file_dir,
 )
-DERIVED = BIOMECH_REFS / "opensim_models/derived/mortensen2018_neck"
+
+SKELETON_FILE = "neck_skeleton.json"
+MUSCLES_FILE = "neck_muscles.csv"
+POINTS_FILE = "neck_path_points.csv"
+"""Table names (keys of ``reference_data.DATA_FILE_LOCATIONS``)."""
+
+OSIM = Path(
+    "opensim_models/neck_mortensen2018_hyoid/HYOID_1.2_ScaledStrenght_UpdatedInertia.osim"
+)
+DERIVED = Path("opensim_models/derived/mortensen2018_neck")
+"""Source model and its derived tables, relative to the reference-data root."""
 
 CITATION = (
     "Mortensen JD, Vasavada AN, Merryweather AS (2018) PLoS ONE 13:e0199912, "
@@ -395,7 +400,7 @@ def _records() -> dict[str, dict]:
 
 
 def regenerate_neck_tables(
-    osim: Path = OSIM, derived: Path = DERIVED, out: Path = DATA_DIR
+    osim: Path | None = None, derived: Path | None = None, out: Path | None = None
 ) -> dict:
     """Write ``neck_skeleton.json``, ``neck_muscles.csv`` and ``neck_path_points.csv``.
 
@@ -407,13 +412,21 @@ def regenerate_neck_tables(
     muscle. Deterministic.
 
     Args:
-        osim: Staged source model.
-        derived: Its derived reference tables.
-        out: Output directory.
+        osim: Staged source model; default :data:`OSIM` under the reference root.
+        derived: Its derived reference tables; default :data:`DERIVED` there.
+        out: Output directory; default each table's own location.
 
     Returns:
         The ``meta`` block written.
     """
+    osim = biomech_refs_path(OSIM) if osim is None else Path(osim)
+    derived = biomech_refs_path(DERIVED) if derived is None else Path(derived)
+
+    def target(name: str) -> Path:
+        d = data_file_dir(name) if out is None else Path(out)
+        d.mkdir(parents=True, exist_ok=True)
+        return d / name
+
     src = _parse_osim(osim)
     params = {r["muscle"]: r for r in _read_rows(derived / "muscle_params.csv")}
     points: dict[str, list[tuple[str, list[float]]]] = {}
@@ -449,7 +462,7 @@ def regenerate_neck_tables(
         "n_muscles": 2 * len(right),
     }
     skeleton = {"meta": meta, **src, "records": _records()}
-    (out / "neck_skeleton.json").write_text(json.dumps(skeleton, indent=1) + "\n")
+    target(SKELETON_FILE).write_text(json.dumps(skeleton, indent=1) + "\n")
     cols = (
         ("f_max_n", "max_isometric_force_n"),
         ("l_opt_m", "optimal_fiber_length_m"),
@@ -459,12 +472,12 @@ def regenerate_neck_tables(
         ("tau_act_s", "activation_time_constant"),
         ("tau_deact_s", "deactivation_time_constant"),
     )
-    with (out / "neck_muscles.csv").open("w", newline="") as f:
+    with target(MUSCLES_FILE).open("w", newline="") as f:
         w = csv.writer(f, lineterminator="\n")
         w.writerow(["muscle", *(c for c, _ in cols)])
         for m in right:
             w.writerow([m, *(params[m][k] for _, k in cols)])
-    with (out / "neck_path_points.csv").open("w", newline="") as f:
+    with target(POINTS_FILE).open("w", newline="") as f:
         w = csv.writer(f, lineterminator="\n")
         w.writerow(["muscle", "index", "body", "x_m", "y_m", "z_m"])
         for m in right:
@@ -479,9 +492,9 @@ def regenerate_neck_tables(
 @cache
 def load_neck_data() -> NeckData:
     """Parse the neck data files (cached)."""
-    raw = json.loads(SKELETON_FILE.read_text())
+    raw = json.loads(data_file(SKELETON_FILE).read_text())
     pts: dict[str, list] = {}
-    for r in _read_rows(POINTS_FILE):
+    for r in _read_rows(data_file(POINTS_FILE)):
         pts.setdefault(r["muscle"], []).append(
             (r["body"], tuple(float(r[k]) for k in ("x_m", "y_m", "z_m")))
         )
@@ -497,7 +510,7 @@ def load_neck_data() -> NeckData:
             tau_deact=float(r["tau_deact_s"]),
             points=tuple(pts[r["muscle"]]),
         )
-        for r in _read_rows(MUSCLES_FILE)
+        for r in _read_rows(data_file(MUSCLES_FILE))
     )
     return NeckData(
         joints=raw["joints"],

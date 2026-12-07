@@ -541,9 +541,7 @@ def test_anderson_velocity_factor() -> None:
     assert ecc == pytest.approx(con * 1.095)
 
 
-@pytest.mark.skipif(
-    not refs.BIODEX_DIR.is_dir(), reason="Grand Challenge data not staged"
-)
+@pytest.mark.biomech_refs(refs.BIODEX_DIR)
 def test_biodex_peaks() -> None:
     peaks = refs.biodex_isometric_peaks()
     assert 70 < peaks["extension"]["torque_nm"] < 90

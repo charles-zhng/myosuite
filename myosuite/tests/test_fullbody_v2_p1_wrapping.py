@@ -8,7 +8,6 @@ from __future__ import annotations
 import csv
 import dataclasses
 import json
-import os
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -20,6 +19,11 @@ from myosuite.biomechanics import fullbody_parity as fp
 from myosuite.biomechanics.parity_contracts import OpenSimRefBundle
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
 from myosuite.core.fullbody_v2 import wrapping
+from myosuite.core.fullbody_v2.reference_data import (
+    TABLES_DIR,
+    biomech_refs_root,
+    data_file,
+)
 from myosuite.core.fullbody_v2.symmetry import check_symmetry
 
 myo_sim = pytest.importorskip("myo_sim")
@@ -28,18 +32,25 @@ scaling = pytest.importorskip("myo_sim.scaling")
 pytestmark = pytest.mark.tier2
 
 DATA = Path(wrapping.__file__).parent / "data"
-REFS = Path(
-    os.environ.get(
-        "MYOSUITE_BIOMECH_REFS",
-        "$MYOSUITE_BIOMECH_REFS/opensim_models",
-    )
-)
+REFS = biomech_refs_root() / "opensim_models"
 RAJAGOPAL = REFS / "derived" / "rajagopal2016"
 OSIM = REFS / "rajagopal2016" / "Rajagopal2016.osim"
-needs_opensim = pytest.mark.skipif(
-    not (RAJAGOPAL / "moment_arms.csv").exists(),
-    reason="OpenSim reference tables not staged",
+needs_opensim = pytest.mark.biomech_refs(
+    "opensim_models/derived/rajagopal2016/moment_arms.csv"
 )
+needs_os_sweeps = pytest.mark.biomech_refs(
+    f"{TABLES_DIR}/wrapping_rajagopal_refs.json",
+    f"{TABLES_DIR}/wrapping_rajagopal_knee_pose.json",
+)
+"""OpenSim 4.5.2 sweeps of Rajagopal 2016, extracted for these tests."""
+
+
+def needs_derived(model_id: str) -> pytest.MarkDecorator:
+    """Needs the staged OpenSim tables of *model_id*."""
+    return pytest.mark.biomech_refs(
+        f"opensim_models/derived/{model_id}/coordinate_map_myo_sim.json"
+    )
+
 
 ON = FullbodyV2SpecConfig(
     enable_v4_wraps=True,
@@ -111,9 +122,8 @@ def _rows(parity: dict, muscle: str, coordinate: str) -> list[dict]:
 # --- knee kinematics -------------------------------------------------------------------
 
 
+@pytest.mark.biomech_refs("opensim_models/rajagopal2016/Rajagopal2016.osim")
 def test_knee_centre_is_rajagopals_tibia_offset() -> None:
-    if not OSIM.exists():
-        pytest.skip("Rajagopal2016.osim not staged")
     root = ET.parse(OSIM).getroot()
     for side in ("r", "l"):
         joint = root.find(f".//CustomJoint[@name='walker_knee_{side}']")
@@ -130,7 +140,7 @@ def test_knee_centre_is_rajagopals_tibia_offset() -> None:
 def _femur_relative(model: mujoco.MjModel, body: str, side: str = "r") -> list:
     probe = fp.KinematicProbe(model)
     q0 = probe.default_qpos()
-    ref = json.loads((DATA / "wrapping_rajagopal_knee_pose.json").read_text())
+    ref = json.loads(data_file("wrapping_rajagopal_knee_pose.json").read_text())
     f, b = model.body(f"femur_{side}").id, model.body(f"{body}_{side}").id
     out = []
     for i, angle in enumerate(ref["knee_angle_rad"]):
@@ -147,6 +157,7 @@ def _femur_relative(model: mujoco.MjModel, body: str, side: str = "r") -> list:
     return out
 
 
+@needs_os_sweeps
 def test_tibia_follows_opensim_and_did_not_before(on, off) -> None:
     after = np.array(_femur_relative(on, "tibia"))
     before = np.array(_femur_relative(off, "tibia"))
@@ -157,6 +168,7 @@ def test_tibia_follows_opensim_and_did_not_before(on, off) -> None:
     assert 0.0150 < before[:, 0].max() < 0.0160
 
 
+@needs_os_sweeps
 def test_patella_stays_within_myo_sims_fit_of_opensim(on, off) -> None:
     after = np.array(_femur_relative(on, "patella"))
     before = np.array(_femur_relative(off, "patella"))
@@ -222,8 +234,10 @@ def test_gastrocnemius_error_is_confined_to_the_condyle_wrap(on) -> None:
             assert abs(ma - float(r["moment_arm_fd_m"])) < 0.05e-3
 
 
-REFS_OS = json.loads((DATA / "wrapping_rajagopal_refs.json").read_text())
-"""OpenSim 4.5.2 sweeps of Rajagopal 2016 (see the file's ``script`` and ``note``)."""
+@pytest.fixture(scope="module")
+def os_sweeps() -> dict:
+    """OpenSim 4.5.2 sweeps of Rajagopal 2016 (see the file's ``script`` and ``note``)."""
+    return json.loads(data_file("wrapping_rajagopal_refs.json").read_text())
 
 
 def _lengths(
@@ -242,10 +256,11 @@ def _lengths(
     return np.array(out)
 
 
-def test_gastrocnemius_is_opensims_single_wrap_path(on) -> None:
+@needs_os_sweeps
+def test_gastrocnemius_is_opensims_single_wrap_path(on, os_sweeps) -> None:
     """With ``Gastroc_at_condyles`` deactivated, OpenSim's gastrocnemius lengths are
     MuJoCo's over the whole knee range (ankle 0)."""
-    ref = REFS_OS["gastrocnemius_ankle0"]
+    ref = os_sweeps["gastrocnemius_ankle0"]
     poses = [{"knee_angle_r": k} for k in ref["knee_angle_rad"]]
     mj = _lengths(on, poses, ["gasmed_r_tendon", "gaslat_r_tendon"])
     for i, m in enumerate(("gasmed_r", "gaslat_r")):
@@ -253,7 +268,10 @@ def test_gastrocnemius_is_opensims_single_wrap_path(on) -> None:
         assert np.abs(mj[:, i] - off).max() < 1e-6
 
 
-def test_opensim_two_wrap_gastrocnemius_length_is_not_a_path_length() -> None:
+@needs_os_sweeps
+def test_opensim_two_wrap_gastrocnemius_length_is_not_a_path_length(
+    os_sweeps,
+) -> None:
     """Near extension OpenSim's reported length (and so ``moment_arm_fd_m``) is not
     the length of any path around the shank cylinder.
 
@@ -263,7 +281,7 @@ def test_opensim_two_wrap_gastrocnemius_length_is_not_a_path_length() -> None:
     ``PathWrapPoint`` length (34.9 mm), which is shorter than the chord between
     that wrap's own tangent points (40.1 mm).
     """
-    ref = REFS_OS["gastrocnemius_ankle0"]
+    ref = os_sweeps["gastrocnemius_ankle0"]
     knee = np.degrees(ref["knee_angle_rad"])
     for m, deficit in (("gasmed_r", 4.8e-3), ("gaslat_r", 2.3e-3)):
         on = np.array(ref[m]["length_m"])
@@ -278,12 +296,13 @@ def test_opensim_two_wrap_gastrocnemius_length_is_not_a_path_length() -> None:
         )
 
 
-def test_opensim_gluteus_cylinder_jumps_inside_the_joint_range() -> None:
+@needs_os_sweeps
+def test_opensim_gluteus_cylinder_jumps_inside_the_joint_range(os_sweeps) -> None:
     """OpenSim's own glmax1 path jumps by 3.8 mm at hip flexion 30 deg, rotation
     -30.5 deg (in range): femoral point P3 enters ``Gmax1_at_pelvis`` and OpenSim
     drops the wrap. :func:`wrapping.apply_opensim_hip_wraps` reproduces the jump;
     the default path is continuous there."""
-    ref = REFS_OS["glmax_hip_rotation"]
+    ref = os_sweeps["glmax_hip_rotation"]
     poses = [
         {"hip_flexion_r": np.radians(30), "hip_adduction_r": 0.0, "hip_rotation_r": r}
         for r in ref["hip_rotation_rad"]
@@ -364,8 +383,6 @@ def _recipe_errors(
 ) -> list[tuple[float, float, float]]:
     """(angle, MA error, length error) at the default pose, joints set by the staged recipe."""
     root = REFS / "derived" / model_id
-    if not (root / "coordinate_map_myo_sim.json").exists():
-        pytest.skip(f"{model_id} tables not staged")
     recipe = json.loads((root / "coordinate_map_myo_sim.json").read_text())[
         "pose_recipe"
     ]
@@ -409,6 +426,7 @@ def _recipe_errors(
     return out
 
 
+@needs_derived("christophy2012_lumbar_c210")
 def test_rect_abd_matches_christophy(on_fingers, off_fingers) -> None:
     for coordinate, ma_tol, len_tol in (
         ("flex_extension", 0.7e-3, 0.25e-3),
@@ -430,6 +448,7 @@ def test_rect_abd_matches_christophy(on_fingers, off_fingers) -> None:
     assert np.abs(before[:, 1]).max() > 0.1
 
 
+@needs_derived("mobl_arms")
 def test_sup_follows_mobl_up_to_its_path_jump(on_fingers) -> None:
     """MoBL's own SUP path jumps by 41 mm at pro_sup ~0.04 rad; below it MuJoCo
     agrees, above it the continuous branch keeps a supinator moment arm of the
@@ -449,6 +468,7 @@ def test_sup_follows_mobl_up_to_its_path_jump(on_fingers) -> None:
     assert np.all(-slopes[:, 0] < -5e-3)
 
 
+@needs_derived("mobl_arms")
 def test_tmaj_lat2_keep_the_path_mobl_agrees_with(on_fingers) -> None:
     for muscle in ("TMAJ", "LAT2"):
         err = np.array(_recipe_errors(on_fingers, "mobl_arms", muscle, "shoulder_elv"))
@@ -699,6 +719,7 @@ def test_delt1_insertion_stays_outside_its_sphere(on, off) -> None:
         assert _delt1_clearance(off, side) < -6e-3
 
 
+@needs_derived("mobl_arms")
 def test_side_site_drops_keep_the_mobl_tables(on_fingers, off_fingers) -> None:
     """MoBL-ARMS' staged single-joint sweeps do not reach the poses where the dropped
     side sites or the DELT1 radius change the path."""
@@ -722,6 +743,7 @@ def test_side_site_drops_keep_the_mobl_tables(on_fingers, off_fingers) -> None:
                 np.testing.assert_allclose(after[:, 1:], before[:, 1:], atol=1e-9)
 
 
+@needs_derived("mobl_arms")
 def test_supsp_matches_mobl(on_fingers, off_fingers) -> None:
     for coordinate, ma_tol in (
         ("elv_angle", 7.5e-3),

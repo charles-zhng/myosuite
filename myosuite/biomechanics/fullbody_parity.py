@@ -248,7 +248,8 @@ RAJAGOPAL_REFERENCE_WINDOWS: tuple[ReferenceWindow, ...] = (
             "cylinder (gasmed at full extension 456.71 mm vs its own drawn path "
             "462.96 mm), so moment_arm_fd_m is an artifact there; computeMomentArm "
             "(moment_arm_m) is the consistent value "
-            "(test_fullbody_v2_p1_wrapping, data/wrapping_rajagopal_refs.json)"
+            "(test_fullbody_v2_p1_wrapping, "
+            "<biomech_refs>/myosuite_fullbody_v2/wrapping_rajagopal_refs.json)"
         ),
     ),
 )
