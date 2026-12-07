@@ -94,7 +94,7 @@ def test_pass_adds_only_its_sites_sensors_and_numeric() -> None:
     }
     assert new_sites == expected_sites
     assert _names(off.sites) <= _names(on.sites)
-    assert _names(on.sensors) - _names(off.sensors) == set(sensors._sensor_names(ON))
+    assert _names(on.sensors) - _names(off.sensors) == set(sensors.sensor_names(ON))
     assert (
         on.numeric("contact_sensor_maxmatch").data[0] == sensors.CONTACT_SENSOR_MAXMATCH
     )

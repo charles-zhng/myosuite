@@ -77,8 +77,8 @@ import numpy as np
 from myosuite.core.fullbody_v2.config import FullbodyV2SpecConfig
 from myosuite.core.fullbody_v2.data.opensim_params import (
     DATA_DIR,
-    _manifest_entry,
-    _read_commented_csv,
+    manifest_entry,
+    read_commented_csv,
     assign_sources,
     sha256_file,
 )
@@ -248,7 +248,7 @@ def load_table(
     path: Path = TABLE_FILE,
 ) -> tuple[dict[str, str], dict[str, NativeMuscleRow]]:
     """Metadata header and rows (by actuator name) of the parameter table."""
-    meta, raw = _read_commented_csv(path)
+    meta, raw = read_commented_csv(path)
     rows = {}
     for r in raw:
         rows[r["muscle"]] = NativeMuscleRow(
@@ -758,7 +758,7 @@ def _check_manifest(refs_dir: Path, rels: Sequence[str]) -> dict[str, str]:
     manifest = json.loads((refs_dir / "manifest.json").read_text())
     shas = {}
     for rel in rels:
-        expected = _manifest_entry(manifest, rel)["sha256"]
+        expected = manifest_entry(manifest, rel)["sha256"]
         actual = sha256_file(refs_dir / rel)
         if actual != expected:
             raise ValueError(f"{rel}: sha256 {actual} != manifest {expected}")

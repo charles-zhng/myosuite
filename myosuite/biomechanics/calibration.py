@@ -21,7 +21,7 @@ import mujoco
 import numpy as np
 from scipy.optimize import minimize
 
-from myosuite.core.muscle_conditions import CumulativeFatigue, _peak_force
+from myosuite.core.muscle_conditions import CumulativeFatigue, peak_force
 from myosuite.physics import elastic_muscle as em
 from myosuite.physics.joint_coupling import JointCouplings, project_joint_couplings
 
@@ -283,7 +283,7 @@ def scale_strength(
     is_elastic = em.elastic_actuator_mask(model)[ids]
     elastic, ids = ids[is_elastic], ids[~is_elastic]
     out.actuator_gainprm[elastic, 0] *= scale
-    out.actuator_gainprm[ids, 2] = _peak_force(model)[ids] * scale
+    out.actuator_gainprm[ids, 2] = peak_force(model)[ids] * scale
     bias = ids[model.actuator_biastype[ids] == mujoco.mjtBias.mjBIAS_MUSCLE]
     forces = model.actuator_biasprm[bias, 2].copy()
     auto = forces < 0

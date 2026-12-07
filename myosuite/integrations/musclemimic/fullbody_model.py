@@ -233,7 +233,7 @@ def _prepare_scene_xml_keep_only_floor(scene_xml: Path) -> Path:
             return Path(tmp.name)
 
 
-def _load_spec_with_floor_only_upstream_scene(xml_path: str) -> mujoco.MjSpec:
+def load_spec_with_floor_only_upstream_scene(xml_path: str) -> mujoco.MjSpec:
     """Load XML replacing upstream scene include with floor-only variant.
 
     Args:
@@ -342,7 +342,7 @@ def _mimic_fullbody_spec(xml_path: str, disable_fingers: bool) -> mujoco.MjSpec:
     """Edited full-body spec of *xml_path* (absolute), loaded once per process."""
     # Keep only ground from the upstream MuscleMimic scene, preserving floor
     # physics/height from that source scene.
-    spec = _load_spec_with_floor_only_upstream_scene(xml_path)
+    spec = load_spec_with_floor_only_upstream_scene(xml_path)
     return _apply_mimic_fullbody_spec_changes(
         spec, disable_fingers, FINGER_JOINT_TOKENS, FINGER_MUSCLE_TOKENS
     )

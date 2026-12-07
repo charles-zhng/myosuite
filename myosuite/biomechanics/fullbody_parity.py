@@ -309,7 +309,7 @@ def load_named_spec(
     if name == "native":
         if disable_fingers:
             cfg = config_dict.create(disable_fingers=True)
-            return fb._build_native_mimic_fullbody_spec(
+            return fb.build_native_mimic_fullbody_spec(
                 cfg
             ), f"{NATIVE_MODEL_ID}[no-fingers]"
         import myo_sim  # noqa: PLC0415
@@ -328,7 +328,7 @@ def load_named_spec(
             cfg.disable_fingers = True
             spec, _ = fb.build_mimic_fullbody_spec(cfg)
             return spec, f"{model_id}[no-fingers]"
-        spec = fb._load_spec_with_floor_only_upstream_scene(
+        spec = fb.load_spec_with_floor_only_upstream_scene(
             fb.resolve_mimic_fullbody_xml(cfg)
         )
         apply_models_version(spec, version)
@@ -2089,7 +2089,7 @@ def passive_energy(
 # --- integrator benchmark --------------------------------------------------------
 
 
-def _solver_model(
+def solver_model(
     spec: mujoco.MjSpec,
     integrator: str,
     timestep: float,
@@ -2097,7 +2097,19 @@ def _solver_model(
     ls_iterations: int,
     no_eulerdamp: bool,
 ) -> mujoco.MjModel:
-    """Compile *spec* with the given solver settings (*no_eulerdamp* sets ``mjDSBL_EULERDAMP``)."""
+    """Compile a copy of *spec* with the given solver settings and energy enabled.
+
+    Args:
+        spec: Uncompiled spec; not modified.
+        integrator: ``mjtIntegrator`` name without the prefix, e.g. ``"euler"``.
+        timestep: Timestep in seconds.
+        iterations: Constraint solver iterations.
+        ls_iterations: Line-search iterations.
+        no_eulerdamp: Set ``mjDSBL_EULERDAMP`` (cleared otherwise).
+
+    Returns:
+        The compiled model.
+    """
     s = spec.copy()
     s.option.integrator = int(
         getattr(mujoco.mjtIntegrator, f"mjINT_{integrator.upper()}")
@@ -2258,7 +2270,7 @@ def integrator_benchmark(
     for integ in integrators:
         for dt in timesteps:
             for it, ls, no_damp in solver_iterations:
-                model = _solver_model(
+                model = solver_model(
                     spec, integ, dt, it, ls, no_damp and integ == "euler"
                 )
                 for scenario, excitation in (("drop", "none"), ("excite", "random")):
@@ -2317,14 +2329,25 @@ def integrator_benchmark(
 # --- wrap continuity ----------------------------------------------------------------
 
 
-def _sweep_tendons(
+def sweep_tendons(
     probe: KinematicProbe,
     q0: np.ndarray,
     joint: int,
     angles: np.ndarray,
     tendons: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Tendon lengths and ``dL/dq`` (coupled direction) at *angles* of *joint*."""
+    """Tendon lengths and ``dL/dq`` (coupled direction) at *angles* of *joint*.
+
+    Args:
+        probe: Kinematic probe of the model.
+        q0: Base ``qpos``; only *joint*'s coordinate is swept.
+        joint: Joint id.
+        angles: Joint values to visit.
+        tendons: Tendon ids to keep (all if ``None``).
+
+    Returns:
+        Lengths and slopes, each ``(len(angles), n_tendons)``.
+    """
     adr = probe.model.jnt_qposadr[joint]
     lengths, slopes = [], []
     for a in angles:
@@ -2378,7 +2401,7 @@ def wrap_continuity(
     for j in independent_joints(model, probe.couplings):
         lo, hi = joint_sweep_range(model, j)
         angles = np.linspace(lo, hi, n_samples)
-        lengths, slopes = _sweep_tendons(probe, q0, j, angles)
+        lengths, slopes = sweep_tendons(probe, q0, j, angles)
         dq = angles[1] - angles[0]
         active = np.flatnonzero(np.abs(slopes).max(0) > 1e-7)
         n_joint_tendon += active.size
@@ -2391,7 +2414,7 @@ def wrap_continuity(
             gjump = np.abs(np.diff(g)) > ma_jump_tol
             for k in np.flatnonzero((resid > jump_tol) | flip | gjump):
                 fine = np.linspace(angles[k], angles[k + 1], refine + 1)
-                fl, fg = _sweep_tendons(probe, q0, j, fine, np.array([t]))
+                fl, fg = sweep_tendons(probe, q0, j, fine, np.array([t]))
                 fl, fg = fl[:, 0], fg[:, 0]
                 fdq = fine[1] - fine[0]
                 fres = np.abs(np.diff(fl) - 0.5 * (fg[1:] + fg[:-1]) * fdq)
@@ -3416,7 +3439,15 @@ def training_solver(model_name: str) -> Mapping[str, Any] | None:
     return {"native": NATIVE_SOLVER, "v1": MIMIC_SOLVER}.get(model_name)
 
 
-def _overflow_names(bits: int) -> list[str]:
+def overflow_names(bits: int) -> list[str]:
+    """Names of the ``mujoco_warp.OverflowType`` flags set in *bits*.
+
+    Args:
+        bits: OR of overflow flags.
+
+    Returns:
+        Flag names, excluding ``NONE`` and ``ALL``.
+    """
     import mujoco_warp as mjwarp  # noqa: PLC0415
 
     return [
@@ -3509,7 +3540,7 @@ def warp_parity(
     metrics: dict[str, Any] = {
         "ten_length_max_abs_m_step0": float(len0.max()),
         "overflow_bits": overflow,
-        "overflow": _overflow_names(overflow),
+        "overflow": overflow_names(overflow),
     }
     for key, vals in hist.items():
         for m in marks:
@@ -3631,7 +3662,7 @@ def warp_throughput(
                         if wp.is_mempool_enabled(dev)
                         else None,
                         finite=bool(np.isfinite(wd.qpos.numpy()).all()),
-                        overflow=_overflow_names(bits),
+                        overflow=overflow_names(bits),
                         max_nacon=int(wd.nacon.numpy()[0]),
                         max_nefc=int(wd.nefc.numpy().max()),
                         solver_niter_max=int(wd.solver_niter.numpy().max()),
@@ -3778,6 +3809,7 @@ __all__ = [
     "opensim_parity",
     "opensim_reference_sets",
     "OpenSimReferenceSet",
+    "overflow_names",
     "pair_names",
     "passive_energy",
     "passive_moment_reference",
@@ -3786,7 +3818,9 @@ __all__ = [
     "rollout_stats",
     "run_cpu_checks",
     "size_warp_buffers",
+    "solver_model",
     "static_symmetry",
+    "sweep_tendons",
     "symmetry_maps",
     "warp_parity",
     "warp_throughput",

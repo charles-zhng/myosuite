@@ -65,7 +65,7 @@ def _forward(model: mujoco.MjModel, pose: dict[str, float]):
 @pytest.mark.parametrize("pose", POSES, ids=[str(i) for i in range(len(POSES))])
 def test_ligament_lengths_and_forces_match_cpu(model, pose) -> None:
     data, wd = _forward(model, pose)
-    ids = lg._ligament_tendon_ids(model)
+    ids = lg.ligament_tendon_ids(model)
     np.testing.assert_allclose(
         wd.ten_length.numpy()[0][ids], data.ten_length[ids], rtol=0, atol=LENGTH_ATOL
     )
@@ -78,7 +78,7 @@ def test_ligament_lengths_and_forces_match_cpu(model, pose) -> None:
 
 
 def test_poses_load_every_group(model) -> None:
-    ids = lg._ligament_tendon_ids(model)
+    ids = lg.ligament_tendon_ids(model)
     taut: set[str] = set()
     for pose in POSES:
         data = mujoco.MjData(model)
@@ -95,6 +95,6 @@ def test_poses_load_every_group(model) -> None:
 
 def test_zero_force_when_slack_on_warp(model) -> None:
     data, wd = _forward(model, {"knee_angle_r": 2.09, "knee_angle_l": 2.09})
-    ids = lg._ligament_tendon_ids(model)
+    ids = lg.ligament_tendon_ids(model)
     assert np.all(data.ten_length[ids] <= model.tendon_lengthspring[ids, 1])
     np.testing.assert_array_equal(wd.qfrc_spring.numpy()[0], 0.0)

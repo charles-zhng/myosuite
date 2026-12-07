@@ -17,7 +17,7 @@ import pytest
 
 from myosuite import make_env
 from myosuite.core.model_builder import build_from_recipe
-from myosuite.core.muscle_conditions import _peak_force
+from myosuite.core.muscle_conditions import peak_force
 from myosuite.envs.myo.myoedits import edit_fn_arm_reaching
 from myosuite.physics.joint_coupling import JointCouplings, project_joint_couplings
 from myosuite.biomechanics.static_optimization import (
@@ -246,7 +246,7 @@ def _scaled_strength(model: mujoco.MjModel, k: float) -> mujoco.MjModel:
     """*model* without gravity or joint springs, its muscles *k* times as strong."""
     m = copy.deepcopy(model)
     muscle = m.actuator_gaintype == mujoco.mjtGain.mjGAIN_MUSCLE
-    force = _peak_force(m)[muscle] * k
+    force = peak_force(m)[muscle] * k
     m.actuator_gainprm[muscle, 2] = m.actuator_biasprm[muscle, 2] = force
     m.opt.gravity[:] = 0.0
     m.jnt_stiffness[:] = 0.0

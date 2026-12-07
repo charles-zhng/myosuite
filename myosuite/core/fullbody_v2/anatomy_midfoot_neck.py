@@ -1020,7 +1020,7 @@ def arch_state(
         mujoco.mj_comPos(model, data)
         mujoco.mj_tendon(model, data)
         stretch = float(data.ten_length[tendon]) - slack
-        dl = _tendon_jacobian(model, data, tendon)[dof]
+        dl = tendon_jacobian(model, data, tendon)[dof]
         return max(stretch, 0.0), dl
 
     def geometry(theta: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -1058,9 +1058,19 @@ def arch_state(
     )
 
 
-def _tendon_jacobian(
+def tendon_jacobian(
     model: mujoco.MjModel, data: mujoco.MjData, tendon: int
 ) -> np.ndarray:
+    """Dense ``dL/dq`` row of one tendon, from dense or sparse ``ten_J``.
+
+    Args:
+        model: Compiled model.
+        data: Data after ``mj_forward`` (or ``mj_tendon``).
+        tendon: Tendon id.
+
+    Returns:
+        Copy of the ``(nv,)`` Jacobian row.
+    """
     if data.ten_J.ndim == 2:
         return data.ten_J[tendon].copy()
     out = np.zeros(model.nv)

@@ -90,7 +90,7 @@ class MissingStrength(importlib.abc.MetaPathFinder):
 sys.meta_path.insert(0, MissingStrength())
 import mujoco
 import numpy as np
-from myosuite.core.muscle_conditions import _peak_force, apply_sarcopenia_to_model
+from myosuite.core.muscle_conditions import peak_force, apply_sarcopenia_to_model
 from myosuite.core.muscle_strength import (
     MaxTorqueMeasurement,
     calibrate_muscle_strength,
@@ -102,7 +102,7 @@ from myosuite.core.muscle_strength import (
 assert 'myo_sim.physics.muscle_strength' not in sys.modules
 spec = mujoco.MjSpec.from_string({_XML!r})
 model = spec.copy().compile()
-gain = _peak_force(model)
+gain = peak_force(model)
 apply_sarcopenia_to_model(model, 0.5)
 np.testing.assert_allclose(model.actuator_gainprm[0, 2], gain[0] * 0.5)
 trial = MaxTorqueMeasurement('hinge', np.array([0.2]), 5.0)

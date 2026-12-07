@@ -52,7 +52,7 @@ def _muscle_mask(model: mujoco.MjModel) -> np.ndarray:
     return np.ones(len(model.actuator_gainprm), dtype=bool)
 
 
-def _peak_force(model: mujoco.MjModel) -> np.ndarray:
+def peak_force(model: mujoco.MjModel) -> np.ndarray:
     """Per-actuator peak force ``gainprm[:, 2]`` as MuJoCo applies it.
 
     A negative muscle peak force (``force="-1"``) means automatic: MuJoCo
@@ -118,13 +118,13 @@ def apply_sarcopenia_to_spec(
         >>> apply_sarcopenia_to_spec(spec, force_scale=0.5)
     """
     compiled = compile_spec(spec)
-    peak_force = _peak_force(compiled)
+    peak = peak_force(compiled)
     is_muscle = _muscle_mask(compiled)
     passive, passive_force = _passive_peak_force(compiled)
     elastic = elastic_actuator_mask(compiled)
     for actuator, force, muscle, has_passive, p_force, el in zip(
         spec.actuators,
-        peak_force,
+        peak,
         is_muscle,
         passive,
         passive_force,
@@ -156,7 +156,7 @@ def apply_sarcopenia_to_model(model: mujoco.MjModel, force_scale: float = 0.5) -
     """
     mask = _muscle_mask(model)
     passive, passive_force = _passive_peak_force(model)
-    model.actuator_gainprm[mask, 2] = _peak_force(model)[mask] * force_scale
+    model.actuator_gainprm[mask, 2] = peak_force(model)[mask] * force_scale
     if np.any(passive):
         model.actuator_biasprm[passive, 2] = passive_force[passive] * force_scale
     elastic = elastic_actuator_mask(model)

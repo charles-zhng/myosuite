@@ -152,8 +152,17 @@ def _segment(
 
 
 @wp.func
-def _afl(lm: float, dp: vec10, t0: float) -> wp.vec3:
-    """Active force-length ``createFiberActiveForceLengthCurve(x0, x1, 1, x3, ylow, s, 1)``."""
+def active_force_length(lm: float, dp: vec10, t0: float) -> wp.vec3:
+    """Active force-length ``createFiberActiveForceLengthCurve(x0, x1, 1, x3, ylow, s, 1)``.
+
+    Args:
+        lm: Normalised fiber length.
+        dp: Muscle ``dynprm``; entries 4-8 are x0, x1, x3, s and ylow.
+        t0: Curve parameter of the previous solve (warm start), or ``-1``.
+
+    Returns:
+        ``(value, slope, curve parameter)``; the parameter is ``-1`` on a linear piece.
+    """
     x0 = dp[4]
     x1 = dp[5]
     x3 = dp[6]
@@ -182,8 +191,18 @@ def _afl(lm: float, dp: vec10, t0: float) -> wp.vec3:
 
 
 @wp.func
-def _fpl(lm: float, e_zero: float, e_iso: float, t0: float) -> wp.vec3:
-    """Passive fiber force-length ``createFiberForceLengthCurve`` (default optional params)."""
+def passive_force_length(lm: float, e_zero: float, e_iso: float, t0: float) -> wp.vec3:
+    """Passive fiber force-length ``createFiberForceLengthCurve`` (default optional params).
+
+    Args:
+        lm: Normalised fiber length.
+        e_zero: Fiber strain at zero passive force.
+        e_iso: Fiber strain at one isometric force.
+        t0: Curve parameter of the previous solve (warm start), or ``-1``.
+
+    Returns:
+        ``(value, slope, curve parameter)``; the parameter is ``-1`` on a linear piece.
+    """
     x_zero = 1.0 + e_zero
     x_iso = 1.0 + e_iso
     k_iso = _FPL_K_NUM / (e_iso - e_zero)
@@ -200,8 +219,17 @@ def _fpl(lm: float, e_zero: float, e_iso: float, t0: float) -> wp.vec3:
 
 
 @wp.func
-def _tfl(lt: float, e_iso: float, t0: float) -> wp.vec3:
-    """Tendon force-length ``createTendonForceLengthCurve`` (default optional params)."""
+def tendon_force_length(lt: float, e_iso: float, t0: float) -> wp.vec3:
+    """Tendon force-length ``createTendonForceLengthCurve`` (default optional params).
+
+    Args:
+        lt: Normalised tendon length.
+        e_iso: Tendon strain at one isometric force.
+        t0: Curve parameter of the previous solve (warm start), or ``-1``.
+
+    Returns:
+        ``(value, slope, curve parameter)``; the parameter is ``-1`` on a linear piece.
+    """
     k_iso = _TFL_K_NUM / e_iso
     x_toe = (_TFL_Y_TOE - 1.0) / k_iso + 1.0 + e_iso
     if lt <= 1.0:
@@ -220,8 +248,17 @@ def _tfl(lt: float, e_iso: float, t0: float) -> wp.vec3:
 
 
 @wp.func
-def _fv(v: float, bp: vec10, t0: float) -> wp.vec3:
-    """Force-velocity ``createFiberForceVelocityCurve`` (``bp`` = ``biasprm``)."""
+def force_velocity(v: float, bp: vec10, t0: float) -> wp.vec3:
+    """Force-velocity ``createFiberForceVelocityCurve`` (``bp`` = ``biasprm``).
+
+    Args:
+        v: Normalised fiber velocity.
+        bp: Muscle ``biasprm`` holding the curve's slopes, eccentric force and curviness.
+        t0: Curve parameter of the previous solve (warm start), or ``-1``.
+
+    Returns:
+        ``(value, slope, curve parameter)``; the parameter is ``-1`` on a linear piece.
+    """
     d_c = bp[1]
     d_near_c = bp[2]
     d_iso = bp[3]
@@ -316,10 +353,10 @@ def _residual(
     cos = _cos_penn(lm_new, s0)
     cos_safe = wp.max(cos, 1.0e-6)
     lt = (lmt - lm_new * cos * l_opt) / l_ts
-    fl = _afl(lm_new, dp, t[0])
-    fp = _fpl(lm_new, bp[0], gp[9], t[1])
-    fv = _fv(v, bp, t[2])
-    ft = _tfl(lt, gp[8], t[3])
+    fl = active_force_length(lm_new, dp, t[0])
+    fp = passive_force_length(lm_new, bp[0], gp[9], t[1])
+    fv = force_velocity(v, bp, t[2])
+    ft = tendon_force_length(lt, gp[8], t[3])
     afl = act * fl[0]
     fiber = afl * fv[0] + fp[0] + beta * v
     d_fiber = act * fl[1] * fv[0] + afl * fv[1] * vscale + fp[1] + beta * vscale
@@ -420,15 +457,15 @@ def _force_kernel(
         v = actuator_velocity_in[worldid, uid] * cos / (l_opt * gp[4])
         a = act_in[worldid, adr + 1]
         fiber = (
-            a * _afl(lm, dp, -1.0)[0] * _fv(v, bp, -1.0)[0]
-            + _fpl(lm, bp[0], gp[9], -1.0)[0]
+            a * active_force_length(lm, dp, -1.0)[0] * force_velocity(v, bp, -1.0)[0]
+            + passive_force_length(lm, bp[0], gp[9], -1.0)[0]
             + gp[5] * v
         )
         tension = f_max * wp.max(0.0, cos * fiber)
     else:
         lm = wp.max(act_in[worldid, adr], lm_min)
         lt = (lmt - lm * _cos_penn(lm, s0) * l_opt) / l_ts
-        tension = f_max * _tfl(lt, gp[8], -1.0)[0]
+        tension = f_max * tendon_force_length(lt, gp[8], -1.0)[0]
     actuator_force_out[worldid, uid] = -tension
 
 
@@ -465,8 +502,11 @@ def _equilibrium_kernel(
         mid = 0.5 * (lo + hi)
         cos = _cos_penn(mid, s0)
         lt = (lmt - mid * cos * l_opt) / l_ts
-        fiber = a * _afl(mid, dp, -1.0)[0] + _fpl(mid, bp[0], gp[9], -1.0)[0]
-        r = cos * fiber - _tfl(lt, gp[8], -1.0)[0]
+        fiber = (
+            a * active_force_length(mid, dp, -1.0)[0]
+            + passive_force_length(mid, bp[0], gp[9], -1.0)[0]
+        )
+        r = cos * fiber - tendon_force_length(lt, gp[8], -1.0)[0]
         if r < 0.0:
             lo = mid
         else:

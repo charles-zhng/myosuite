@@ -14,8 +14,6 @@ from types import ModuleType
 import mujoco
 import numpy as np
 
-from myosuite.core.muscle_conditions import _peak_force as _peak_force
-
 
 @dataclass(frozen=True)
 class MaxTorqueMeasurement:

@@ -459,7 +459,7 @@ def test_fullbody_playback_fps_and_standalone_bc_policy_roundtrip(
 def test_fullbody_scene_prep_falls_back_when_source_dir_read_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """_load_spec_with_floor_only_upstream_scene falls back to system temp when model dir refuses writes."""
+    """load_spec_with_floor_only_upstream_scene falls back to system temp when model dir refuses writes."""
     src_dir = tmp_path / "ro_pkg"
     src_dir.mkdir()
     (src_dir / "scene.xml").write_text(
@@ -485,7 +485,7 @@ def test_fullbody_scene_prep_falls_back_when_source_dir_read_only(
         return orig_ntf(*args, **kwargs)
 
     monkeypatch.setattr(fullbody_model.tempfile, "NamedTemporaryFile", _refuse_src_dir)
-    spec = fullbody_model._load_spec_with_floor_only_upstream_scene(str(model_xml))
+    spec = fullbody_model.load_spec_with_floor_only_upstream_scene(str(model_xml))
     compiled = spec.compile()
     assert mujoco.mj_name2id(compiled, mujoco.mjtObj.mjOBJ_BODY, "pelvis") >= 0
     assert mujoco.mj_name2id(compiled, mujoco.mjtObj.mjOBJ_BODY, "prop") == -1

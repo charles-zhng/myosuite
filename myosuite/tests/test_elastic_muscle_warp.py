@@ -216,10 +216,10 @@ def _curves_kernel(
     out: wp.array2d[float],
 ):
     i = wp.tid()
-    a = emw._afl(lm[i], dp, -1.0)
-    p = emw._fpl(lm[i], bp[0], gp[9], -1.0)
-    f = emw._fv(v[i], bp, -1.0)
-    t = emw._tfl(lt[i], gp[8], -1.0)
+    a = emw.active_force_length(lm[i], dp, -1.0)
+    p = emw.passive_force_length(lm[i], bp[0], gp[9], -1.0)
+    f = emw.force_velocity(v[i], bp, -1.0)
+    t = emw.tendon_force_length(lt[i], gp[8], -1.0)
     for k in range(2):
         out[i, k] = a[k]
         out[i, 2 + k] = p[k]

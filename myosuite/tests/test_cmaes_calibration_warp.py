@@ -13,7 +13,7 @@ mjwarp = pytest.importorskip("mujoco_warp")
 from myosuite.biomechanics import cmaes_calibration as cc  # noqa: E402
 from myosuite.biomechanics.cmaes import CMAESConfig  # noqa: E402
 from myosuite.biomechanics.cmaes_calibration_warp import WarpTorqueEvaluator  # noqa: E402
-from myosuite.tests.test_cmaes_calibration import _leg_protocol  # noqa: E402
+from myosuite.tests.test_cmaes_calibration import leg_protocol  # noqa: E402
 
 pytestmark = pytest.mark.tier2
 
@@ -40,7 +40,7 @@ def test_warp_per_world_parameters_match_cpu(
 ) -> None:
     """Each world's own gainprm/biasprm/lengthrange: Warp float32 == CPU float64."""
     _require_gpu()
-    g = cc.probe_protocol(model, _leg_protocol(active_only=active_only))
+    g = cc.probe_protocol(model, leg_protocol(active_only=active_only))
     p = cc.group_parameterisation(list(g.names), grouping="muscle")
     th = np.random.default_rng(0).normal(0.0, 0.25, (6, p.size))
     th[0] = 0.0
@@ -57,7 +57,7 @@ def test_warp_per_world_parameters_match_cpu(
 
 def test_cuda_evaluator_matches_cpu(model: mujoco.MjModel) -> None:
     _require_gpu()
-    g = cc.probe_protocol(model, _leg_protocol())
+    g = cc.probe_protocol(model, leg_protocol())
     p = cc.group_parameterisation(list(g.names))
     th = torch.as_tensor(np.random.default_rng(1).normal(0.0, 0.3, (64, p.size)))
     t64 = cc.TorqueEvaluator(g, p).torque(th).numpy()
@@ -72,11 +72,11 @@ def test_cuda_evaluator_matches_cpu(model: mujoco.MjModel) -> None:
 
 def test_cuda_calibration_is_deterministic(model: mujoco.MjModel) -> None:
     _require_gpu()
-    g = cc.probe_protocol(model, _leg_protocol(include_passive=False))
+    g = cc.probe_protocol(model, leg_protocol(include_passive=False))
     p = cc.group_parameterisation(list(g.names))
     true = np.random.default_rng(2).uniform(-0.2, 0.2, p.size)
     target = cc.TorqueEvaluator(g, p).torque(torch.as_tensor(true[None]))[0].numpy()
-    proto = _leg_protocol(include_passive=False).with_torques(target.tolist())
+    proto = leg_protocol(include_passive=False).with_torques(target.tolist())
     cfg = cc.CalibrationConfig(
         cmaes=CMAESConfig(sigma0=0.2, max_evals=1500, popsize=50, seed=7),
         device="cuda",
