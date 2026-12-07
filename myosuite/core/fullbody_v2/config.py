@@ -74,7 +74,7 @@ class FullbodyV2SpecConfig:
     fix_phantom_inertia: bool = True
     fix_symmetry: bool = True
 
-    enable_v4_wraps: bool = False
+    enable_v4_wraps: bool = True
     enable_ligaments: bool = False
     enable_elastic_muscles: bool = False
     enable_elliptic_contacts: bool = True
