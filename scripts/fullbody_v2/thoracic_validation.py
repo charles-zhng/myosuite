@@ -171,7 +171,9 @@ def invariance(off: mujoco.MjModel, on: mujoco.MjModel) -> dict[str, float]:
     for kind in ("site", "geom"):
         for i in range(getattr(off, "n" + kind)):
             name = getattr(off, kind)(i).name
-            j = getattr(on, kind)(name).id if name else i
+            if not name:
+                continue
+            j = getattr(on, kind)(name).id
             for f, key in (("xpos", "pos"), ("xmat", "mat")):
                 diff = np.abs(
                     getattr(da, f"{kind}_{f}")[i] - getattr(db, f"{kind}_{f}")[j]

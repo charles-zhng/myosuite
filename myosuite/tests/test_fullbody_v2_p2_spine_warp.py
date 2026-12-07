@@ -122,7 +122,8 @@ def test_thoracic_pose_lengths_match_cpu(axis: str) -> None:
 
 
 def test_thoracic_drop_1024_worlds() -> None:
-    """1024 worlds, 1 s passive drop from 5 cm: finite, no buffer overflow."""
+    """1024 worlds, 1 s passive drop from 5 cm: finite, no buffer overflow (the
+    solver iteration caps are hit with or without the joint)."""
     if not wp.is_cuda_available():
         pytest.skip("needs a CUDA device")
     m = build_fullbody_v2_spec(THORACIC).compile()
@@ -137,5 +138,6 @@ def test_thoracic_drop_1024_worlds() -> None:
             if k % 25 == 0:
                 overflow |= int(np.bitwise_or.reduce(wd.overflow.numpy().ravel()))
         wp.synchronize()
-    assert overflow == 0
+    solver = int(mjwarp.OverflowType.ITERATIONS | mjwarp.OverflowType.LS_ITERATIONS)
+    assert overflow & ~solver == 0, mjwarp.OverflowType(overflow)
     assert np.isfinite(wd.qpos.numpy()).all() and np.isfinite(wd.qvel.numpy()).all()

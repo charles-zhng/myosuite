@@ -557,9 +557,11 @@ def test_thoracic_split_keeps_the_neutral_pose(cfg: FullbodyV2SpecConfig) -> Non
     np.testing.assert_allclose(mb[:6, :6], ma[:6, :6], atol=1e-10)
     np.testing.assert_allclose(db.ten_length, da.ten_length, atol=1e-12)
 
-    def pairs(m: mujoco.MjModel) -> set[tuple[str, str]]:
+    def pairs(m: mujoco.MjModel) -> set[frozenset[str]]:
         g1, g2 = m.pair_geom1, m.pair_geom2
-        return {(m.geom(g1[p]).name, m.geom(g2[p]).name) for p in range(m.npair)}
+        return {
+            frozenset((m.geom(g1[p]).name, m.geom(g2[p]).name)) for p in range(m.npair)
+        }
 
     assert pairs(on) == pairs(off)
 
@@ -688,7 +690,9 @@ def test_thoracic_path_lengths_are_continuous(
     assert steps.max() < 1e-3, m.actuator(int(np.argmax(steps.max(axis=0)))).name
 
 
-def _pure_moment(m: mujoco.MjModel, axis: str, moment: float) -> tuple[float, float]:
+def _thoracic_pure_moment(
+    m: mujoco.MjModel, axis: str, moment: float
+) -> tuple[float, float]:
     """(lumbar total, thoracic) angle [rad] under a pure moment on the upper thorax:
     springs only, sacrum fixed."""
     from scipy.optimize import fsolve
@@ -727,7 +731,7 @@ def test_thoracic_pure_moment_reproduces_liebsch(
     axial rotation the lumbar spine takes 10-30% of the thoracolumbar total
     (Fujii et al. 2007: 17%)."""
     for sign in (-1.0, 1.0):
-        lumbar, thor = _pure_moment(thoracic, axis, sign * 2.0)
+        lumbar, thor = _thoracic_pure_moment(thoracic, axis, sign * 2.0)
         expected = sign * np.radians(LIEBSCH_ROM_2NM[axis] / 2)
         assert thor == pytest.approx(expected, rel=0.03)
         if axis == "AR":
