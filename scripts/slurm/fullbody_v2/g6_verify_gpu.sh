@@ -34,7 +34,7 @@ CPU_FILES="$(ls $T/test_fullbody_v2_*.py | grep -v -e '_warp.py$' -e warp_parity
     $(ls $T/test_mimic_*.py | grep -v test_mimic_cpu_mjlab_twin.py | tr '\n' ' ')
     $T/test_model_builder.py $T/test_terms_cpu.py $T/test_fragment_compat.py $T/test_parity.py $T/test_registry.py"
 declare -A SETS=(
-    [warp_modules]="$(ls $T/test_fullbody_v2_*_warp.py | tr '\n' ' ') $T/test_cmaes_calibration_warp.py"
+    [warp_modules]="$(ls $T/test_fullbody_v2_*_warp.py | tr '\n' ' ') $T/test_cmaes_calibration_warp.py $T/test_elastic_muscle_warp.py"
     [task_twins]="$T/test_fullbody_v2_warp_parity.py $T/test_fullbody_v2_task.py $T/test_fullbody_v2_closed_loop.py $T/test_mjlab_cpu_twins.py $T/test_mimic_cpu_mjlab_twin.py $T/test_mjlab_mimic_reset_termination.py"
     [mjlab_marked_of_cpu_files]="$CPU_FILES"
 )

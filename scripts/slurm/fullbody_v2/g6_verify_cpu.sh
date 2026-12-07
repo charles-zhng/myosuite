@@ -34,6 +34,7 @@ declare -A SETS=(
     [elastic]="$T/test_fullbody_v2_p1_elastic.py $T/test_elastic_muscle_cpu.py"
     [contacts_ligaments_passive]="$T/test_fullbody_v2_p1_contacts.py $T/test_fullbody_v2_p1_ligaments.py $T/test_fullbody_v2_p1_passive.py"
     [p2]="$T/test_fullbody_v2_p2_fingers.py $T/test_fullbody_v2_p2_midfoot_neck.py $T/test_fullbody_v2_p2_sensors.py $T/test_fullbody_v2_p2_spine.py"
+    [p3_strength_hygiene]="$T/test_fullbody_v2_p3_flex.py $T/test_fullbody_v2_p3_scapula.py $T/test_fullbody_v2_strength_variants.py $T/test_fullbody_v2_private_imports.py"
     [core]="$T/test_fullbody_v2_builder.py $T/test_fullbody_v2_ci_parity.py $T/test_fullbody_v2_p0_inertia.py $T/test_fullbody_v2_p0_symmetry.py $T/test_fullbody_v2_p1_muscle_params.py $T/test_fullbody_v2_params_data.py $T/test_fullbody_v2_solver.py"
     [biomech]="$T/test_metabolics.py $T/test_cmaes_calibration.py $T/test_joint_loads.py $T/test_subject_calibration.py $T/test_cocontraction.py"
     [mimic]="$(ls $T/test_mimic_*.py | grep -v test_mimic_cpu_mjlab_twin.py | tr '\n' ' ')"
