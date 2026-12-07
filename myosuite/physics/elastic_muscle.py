@@ -48,6 +48,7 @@ import weakref
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, fields
+from functools import cached_property
 from pathlib import Path
 
 import mujoco
@@ -196,26 +197,32 @@ class ElasticMuscleParams:
         values.update(changes)
         return ElasticMuscleParams(**values)
 
-    @property
+    # Derived arrays are cached: treat the parameter arrays as read-only.
+    @cached_property
     def rigid(self) -> np.ndarray:
         """Boolean mask of muscles that take the rigid-tendon branch."""
         return self.l_ts / self.l_opt < self.rigid_tendon_ratio_cutoff
 
-    @property
+    @cached_property
     def sin_alpha_0(self) -> np.ndarray:
         return np.sin(self.alpha_0)
 
-    @property
+    @cached_property
     def min_fiber_length(self) -> np.ndarray:
         """Lower bound of the normalized fiber length (pennation clamp or 0.2)."""
         return np.maximum(
             MIN_NORM_FIBER_LENGTH, self.sin_alpha_0 / np.sin(self.max_pennation_rad)
         )
 
-    @property
+    @cached_property
     def tendon_stiffness(self) -> np.ndarray:
         """De Groote tendon exponent ``k_T`` giving ``f_T = 1`` at ``tendon_strain``."""
         return np.log((1.0 + C3) / C1) / self.tendon_strain
+
+    @cached_property
+    def compliant(self) -> ElasticMuscleParams:
+        """The params of the muscles with a compliant tendon (not :attr:`rigid`)."""
+        return self.select(~self.rigid)
 
     def prm_arrays(self) -> tuple[np.ndarray, np.ndarray]:
         """Returns ``(dynprm, gainprm)`` rows of shape ``(n, 10)`` for the actuators."""
@@ -354,38 +361,72 @@ def rigid_fiber_length(lmt: np.ndarray, p: ElasticMuscleParams) -> np.ndarray:
     return np.clip(lm, p.min_fiber_length, MAX_NORM_FIBER_LENGTH)
 
 
+@dataclass(frozen=True)
+class _ResidualConstants:
+    """Per-step constants of :func:`_fiber_residual` (hoisted out of the Newton loop)."""
+
+    vscale: np.ndarray
+    offset: np.ndarray
+    passive_den: np.ndarray
+    kpe_e0: np.ndarray
+    lt_scale: np.ndarray
+
+    @classmethod
+    def of(cls, h: np.ndarray, p: ElasticMuscleParams) -> _ResidualConstants:
+        e0 = p.passive_fiber_strain
+        offset = np.exp(KPE * (MIN_NORM_FIBER_LENGTH - 1.0) / e0)
+        return cls(
+            vscale=1.0 / (h * p.v_max),
+            offset=offset,
+            passive_den=np.exp(KPE) - offset,
+            kpe_e0=KPE / e0,
+            lt_scale=p.l_opt / p.l_ts,
+        )
+
+
 def _fiber_residual(
     lm_new: np.ndarray,
     lm_old: np.ndarray,
     lmt: np.ndarray,
     act: np.ndarray,
-    h: float,
+    h: float | np.ndarray,
     p: ElasticMuscleParams,
+    c: _ResidualConstants | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Backward-Euler residual ``cos(alpha) * F_fiber - f_T`` and its derivative in ``lm_new``."""
-    vscale = 1.0 / (h * p.v_max)
+    """Backward-Euler residual ``cos(alpha) * F_fiber - f_T`` and its derivative in ``lm_new``.
+
+    Each curve and its derivative share their exponentials; the arithmetic is the same
+    as evaluating the curve functions above one by one.
+    """
+    c = _ResidualConstants.of(h, p) if c is None else c
+    vscale = c.vscale
     v = (lm_new - lm_old) * vscale
     s0 = p.sin_alpha_0
     cos = cos_pennation(lm_new, p)
     cos_safe = np.maximum(cos, 1e-6)
-    fl = active_force_length(lm_new)
-    fv = force_velocity(v)
-    fp = passive_force_length(lm_new, p.passive_fiber_strain)
+    x = lm_new[..., None]
+    den = _B3 + _B4 * x
+    g = _B1 * np.exp(-0.5 * (x - _B2) ** 2 / den**2)
+    fl = np.sum(g, axis=-1)
+    dfl = np.sum(g * (_B2 - x) * (_B3 + _B2 * _B4) / den**3, axis=-1)
+    u = D2 * v + D3
+    fv = D1 * np.arcsinh(u) + D4
+    dfv = D1 * D2 / np.sqrt(u**2 + 1.0)
+    ep = np.exp(KPE * (lm_new - 1.0) / p.passive_fiber_strain)
+    fp = (ep - c.offset) / c.passive_den
+    dfp = c.kpe_e0 * ep / c.passive_den
     beta = p.fiber_damping
     fiber = act * fl * fv + fp + beta * v
     lt = (lmt - lm_new * cos * p.l_opt) / p.l_ts
     k_t = p.tendon_stiffness
-    ft = tendon_force_length(lt, k_t)
-    d_fiber = (
-        act * active_force_length_deriv(lm_new) * fv
-        + act * fl * force_velocity_deriv(v) * vscale
-        + passive_force_length_deriv(lm_new, p.passive_fiber_strain)
-        + beta * vscale
-    )
+    et = np.exp(np.minimum(k_t * (lt - C2), MAX_TENDON_EXPONENT))
+    ft = np.maximum(0.0, C1 * et - C3)
+    dft = np.where(lt > 1.0, C1 * k_t * et, 0.0)
+    d_fiber = act * dfl * fv + act * fl * dfv * vscale + dfp + beta * vscale
     d_cos = s0 * s0 / (lm_new**3 * cos_safe)
-    d_lt = -(p.l_opt / p.l_ts) / cos_safe
+    d_lt = -c.lt_scale / cos_safe
     r = cos * fiber - ft
-    dr = d_cos * fiber + cos * d_fiber - tendon_force_length_deriv(lt, k_t) * d_lt
+    dr = d_cos * fiber + cos * d_fiber - dft * d_lt
     return r, dr
 
 
@@ -410,6 +451,7 @@ def step_fiber_length(
     nsub = p.substeps.astype(np.int64)
     max_sub = int(nsub.max()) if nsub.size else 0
     h = dt / nsub
+    c = _ResidualConstants.of(h, p)
     for k in range(max_sub):
         active = k < nsub
         s = (k + 1) * h
@@ -417,7 +459,7 @@ def step_fiber_length(
         a_k = act + s * act_dot
         guess = lm.copy()
         for _ in range(NEWTON_ITERS):
-            r, dr = _fiber_residual(guess, lm, lmt_k, a_k, h, p)
+            r, dr = _fiber_residual(guess, lm, lmt_k, a_k, h, p, c)
             guess = np.clip(
                 guess - r / np.where(np.abs(dr) > 1e-12, dr, 1e-12),
                 lo,
@@ -544,8 +586,14 @@ def elastic_muscle_step(
         rigid_fiber_length(lmt, p),
         np.clip(fiber_length, p.min_fiber_length, MAX_NORM_FIBER_LENGTH),
     )
-    lm_next = step_fiber_length(lm, lmt, vmt, activation, a_dot, dt, p)
-    lm_next = np.where(rigid, rigid_fiber_length(lmt + dt * vmt, p), lm_next)
+    lm_next = rigid_fiber_length(lmt + dt * vmt, p)
+    el = ~rigid
+    if el.all():
+        lm_next = step_fiber_length(lm, lmt, vmt, activation, a_dot, dt, p)
+    elif el.any():  # the fiber ODE only for the compliant muscles
+        lm_next[el] = step_fiber_length(
+            lm[el], lmt[el], vmt[el], activation[el], a_dot[el], dt, p.compliant
+        )
     cos = cos_pennation(lm, p)
     fl = active_force_length(lm)
     v_rigid = vmt * cos / (p.l_opt * p.v_max)
@@ -948,6 +996,23 @@ class _ModelInfo:
     mask: np.ndarray
     first: int
     adr: np.ndarray
+    is_elastic: list[bool]
+    actadr: list[int]
+    prm: tuple[np.ndarray, np.ndarray] | None = None
+    params: ElasticMuscleParams | None = None
+
+    def params_of(self, m: mujoco.MjModel) -> ElasticMuscleParams:
+        """The model's params, rebuilt only when its ``dynprm`` / ``gainprm`` change."""
+        dyn = np.asarray(m.actuator_dynprm)[self.ids]
+        gain = np.asarray(m.actuator_gainprm)[self.ids]
+        if (
+            self.params is None
+            or not np.array_equal(dyn, self.prm[0])
+            or not np.array_equal(gain, self.prm[1])
+        ):
+            self.prm = (dyn, gain)
+            self.params = ElasticMuscleParams.from_prm(dyn, gain)
+        return self.params
 
 
 class _Engine:
@@ -961,27 +1026,35 @@ class _Engine:
         self.models: weakref.WeakKeyDictionary[mujoco.MjModel, _ModelInfo] = (
             weakref.WeakKeyDictionary()
         )
-        self.cache: weakref.WeakKeyDictionary[mujoco.MjData, np.ndarray] = (
+        self.cache: weakref.WeakKeyDictionary[mujoco.MjData, list[list[float]]] = (
             weakref.WeakKeyDictionary()
         )
+        self._last: tuple[weakref.ref, _ModelInfo] | None = None
 
     def info(self, m: mujoco.MjModel) -> _ModelInfo:
+        last = self._last
+        if last is not None and last[0]() is m:
+            return last[1]
         info = self.models.get(m)
         if info is None:
             mask = elastic_actuator_mask(m)
             ids = np.flatnonzero(mask)
             first = int(ids[0]) if ids.size else -1
             info = _ModelInfo(
-                ids=ids, mask=mask, first=first, adr=np.asarray(m.actuator_actadr)[ids]
+                ids=ids,
+                mask=mask,
+                first=first,
+                adr=np.asarray(m.actuator_actadr)[ids],
+                is_elastic=mask.tolist(),
+                actadr=np.asarray(m.actuator_actadr).tolist(),
             )
             self.models[m] = info
+        self._last = (weakref.ref(m), info)
         return info
 
     def compute(self, m: mujoco.MjModel, d: mujoco.MjData, info: _ModelInfo) -> None:
         ids, adr = info.ids, info.adr
-        p = ElasticMuscleParams.from_prm(
-            np.asarray(m.actuator_dynprm)[ids], np.asarray(m.actuator_gainprm)[ids]
-        )
+        p = info.params_of(m)
         res = elastic_muscle_step(
             d.act[adr],
             d.act[adr + 1],
@@ -993,11 +1066,11 @@ class _Engine:
         )
         out = np.zeros((4, m.nu))
         out[:, ids] = (res.gain, res.bias, res.fiber_rate, res.activation_rate)
-        self.cache[d] = out
+        self.cache[d] = out.tolist()
 
     def dyn(self, m: mujoco.MjModel, d: mujoco.MjData, i: int) -> float:
         info = self.info(m)
-        if not info.mask[i]:
+        if not info.is_elastic[i]:
             prev = self.previous[0]
             return prev(m, d, i) if prev is not None else 0.0
         if i == info.first or d not in self.cache:
@@ -1005,21 +1078,22 @@ class _Engine:
         # MuJoCo zeroes this actuator's act_dot block right before the call and ignores the
         # return value for actnum > 1, so each call writes its own block.
         out = self.cache[d]
-        adr = int(m.actuator_actadr[i])
-        d.act_dot[adr] = out[2, i]
-        d.act_dot[adr + 1] = out[3, i]
-        return float(out[3, i])
+        adr = info.actadr[i]
+        act_dot = d.act_dot
+        act_dot[adr] = out[2][i]
+        act_dot[adr + 1] = out[3][i]
+        return out[3][i]
 
     def _term(self, m: mujoco.MjModel, d: mujoco.MjData, i: int, which: int) -> float:
         info = self.info(m)
-        if not info.mask[i]:
+        if not info.is_elastic[i]:
             prev = self.previous[1 + which]
             return prev(m, d, i) if prev is not None else (1.0 if which == 0 else 0.0)
         cached = self.cache.get(d)
         if cached is None:
             self.compute(m, d, info)
             cached = self.cache[d]
-        return float(cached[which][i])
+        return cached[which][i]
 
     def gain(self, m: mujoco.MjModel, d: mujoco.MjData, i: int) -> float:
         return self._term(m, d, i, 0)
