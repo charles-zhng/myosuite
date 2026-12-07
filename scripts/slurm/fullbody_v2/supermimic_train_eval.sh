@@ -34,8 +34,10 @@ cd "$REPO"
 source "$VENV/bin/activate"
 export PYTHONPATH=$REPO:$REPO/training/supermimic MUJOCO_GL=egl
 export WARP_CACHE_PATH=$BASE/warp_cache
-export TORCHINDUCTOR_CACHE_DIR=$BASE/supermimic/inductor_cache
-export TRITON_CACHE_DIR=$BASE/supermimic/triton_cache
+# per-run compile caches: concurrent jobs sharing one on a network filesystem fail with stale
+# file handles (set both to share a warm cache between runs that do not overlap)
+export TORCHINDUCTOR_CACHE_DIR=${TORCHINDUCTOR_CACHE_DIR:-$OUT/inductor_cache}
+export TRITON_CACHE_DIR=${TRITON_CACHE_DIR:-$OUT/triton_cache}
 export TMPDIR=$OUT/tmp
 mkdir -p "$OUT" "$TMPDIR"
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
