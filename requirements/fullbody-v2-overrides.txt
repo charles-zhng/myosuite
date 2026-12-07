@@ -1,0 +1,5 @@
+mujoco==4.1.0
+mujoco-core==4.1.0
+mujoco-warp==4.1.0
+myo-sim @ git+https://github.com/MyoHub/myo_sim.git@2369a08b
+mjviser>=0.0.17
