@@ -1,5 +1,5 @@
 {
-  "note": "OpenSim source model of each myo_sim component of myofullbody. A source turns 'available' once its .osim and derived muscle_params.csv are staged in biomech_refs and opensim_params.regenerate_tables has written its table. myo_sim_muscles from biomech_refs/opensim_models/myo_sim_muscle_names.json (myo_sim @ 5cd36ee4, sha256 d171c5cf826d13c46ab3b18e9418574035ad9e6c873dec78e3c63497fd1a1e15).",
+  "note": "OpenSim source model of each myo_sim component of myofullbody. A source turns 'available' once its .osim and derived muscle_params.csv are staged in biomech_refs and opensim_params.regenerate_tables has written its table. myo_sim_muscles: muscles of myo_sim_component (biomech_refs/opensim_models/myo_sim_muscle_names.json, myo_sim @ 5cd36ee4) that pass muscle_filter and whose OpenSim name (after name_map, myo_sim -> OpenSim) is in the source's derived table. mirror_suffix: the source also owns <name><suffix> (myo_sim mirrors the left arm from the right).",
   "sources": {
     "rajagopal2016": {
       "model": "Rajagopal 2016 full-body (opensim-models @ d9b05d47)",
@@ -93,14 +93,29 @@
       ]
     },
     "mobl_arms": {
-      "model": "MoBL-ARMS (Holzbaur 2005 / Saul 2015) + 2nd-Hand intrinsic finger muscles",
-      "citation": "Holzbaur KRS, Murray WM, Delp SL (2005) Ann Biomed Eng 33(6):829-840. doi:10.1007/s10439-005-3320-7",
-      "status": "not_staged",
-      "reason": "MoBL-ARMS .osim not staged in biomech_refs (SimTK login needed)",
-      "osim_path": "",
-      "table": "",
+      "model": "MoBL-ARMS upper limb, OpenSim 4.1 release, torso fixed (MOBL_ARMS_fixed_41.osim; Holzbaur 2005, Saul 2015, McFarland 2019)",
+      "citation": "Saul KR et al. (2015) Comput Methods Biomech Biomed Engin 18(13):1445-1458. doi:10.1080/10255842.2014.916698; McFarland DC, McCain EM, Poppo MN, Saul KR (2019) J Biomech Eng 141(5):051006. doi:10.1115/1.4043035; Holzbaur KRS, Murray WM, Delp SL (2005) Ann Biomed Eng 33(6):829-840. doi:10.1007/s10439-005-3320-7",
+      "status": "available",
+      "reason": "",
+      "osim_path": "opensim_models/mobl_arms/Model_4.1/MOBL_ARMS_fixed_41.osim",
+      "table": "opensim_muscle_params_mobl_arms.csv",
       "myo_sim_component": "myoarm_r_muscle.xml",
       "mirror_suffix": "_l",
+      "name_map": {
+        "FDS5": "FDSL",
+        "FDS4": "FDSR",
+        "FDS3": "FDSM",
+        "FDS2": "FDSI",
+        "FDP5": "FDPL",
+        "FDP4": "FDPR",
+        "FDP3": "FDPM",
+        "FDP2": "FDPI",
+        "EDC5": "EDCL",
+        "EDC4": "EDCR",
+        "EDC3": "EDCM",
+        "EDC2": "EDCI"
+      },
+      "name_map_rule": "myo_sim numbers the digits of FDS, FDP and EDC (2 index, 3 middle, 4 ring, 5 little); MoBL-ARMS letters them (I, M, R, L). The 2nd-Hand model already uses the numbered names, and myo_sim's forearm forces equal MoBL-ARMS 4.1's under this mapping (e.g. FDS5 75.3 N = FDSL).",
       "myo_sim_muscles": [
         "DELT1",
         "DELT2",
@@ -151,8 +166,21 @@
         "EPL",
         "EPB",
         "FPL",
-        "APL",
-        "OP",
+        "APL"
+      ]
+    },
+    "second_hand": {
+      "model": "2nd-Hand upper limb and hand (SimTK project hand_muscle), 2nd_Hand_Model_Mass.osim, OpenSim 1.9 XML",
+      "citation": "SimTK project 'hand_muscle' (https://simtk.org/projects/hand_muscle), cited as '2nd-Hand' by myo_sim models/arm/README_hand.md; the model files name no publication",
+      "status": "available",
+      "reason": "",
+      "osim_path": "opensim_models/second_hand/2nd_Hand_Model_Mass.osim",
+      "table": "opensim_muscle_params_second_hand.csv",
+      "myo_sim_component": "myoarm_r_muscle.xml",
+      "mirror_suffix": "_l",
+      "muscle_filter": "^(RI|LU_RB|UI_UB)[2-5]$",
+      "caveat": "Only the 12 intrinsic finger muscles are taken from this source; its other 50 muscles are older MoBL-ARMS parameters. All 12 carry FDS2's parameters unchanged (F_max 61.24 N, l_opt 0.0835 m, l_ts 0.275 m, 6 deg), so their tendon slack length exceeds their 3-7 cm musculotendon length and OpenSim reports them at minimum fibre length in every pose: placeholders, not measured values.",
+      "myo_sim_muscles": [
         "RI2",
         "LU_RB2",
         "UI_UB2",
@@ -167,13 +195,13 @@
         "UI_UB5"
       ]
     },
-    "christophy2012": {
-      "model": "Christophy 2012 lumbar spine, Lumbar_C_210",
+    "christophy2012_lumbar_c210": {
+      "model": "Christophy 2012 constrained lumbar spine, Lumbar_C_210.osim (OpenSim 2.0.1 XML)",
       "citation": "Christophy M, Faruk Senan NA, Lotz JC, O'Reilly OM (2012) Biomech Model Mechanobiol 11(1-2):19-34. doi:10.1007/s10237-011-0290-6",
-      "status": "not_staged",
-      "reason": "Lumbar_C_210 .osim not staged in biomech_refs (SimTK login needed)",
-      "osim_path": "",
-      "table": "",
+      "status": "available",
+      "reason": "",
+      "osim_path": "opensim_models/christophy2012_lumbar/Lumbar_C_210.osim",
+      "table": "opensim_muscle_params_christophy2012_lumbar_c210.csv",
       "myo_sim_component": "myotorso_muscle.xml",
       "myo_sim_muscles": [
         "Ps_L1_VB_r",
@@ -388,5 +416,8 @@
         "IO6_l"
       ]
     }
+  },
+  "unsourced": {
+    "OP": "opponens pollicis: in neither MoBL-ARMS 4.1 (50 muscles) nor 2nd-Hand (62 muscles); myo_sim adds it (180 N) with no OpenSim source staged in biomech_refs"
   }
 }

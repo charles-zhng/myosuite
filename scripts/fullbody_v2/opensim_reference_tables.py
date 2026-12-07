@@ -27,6 +27,11 @@ import numpy as np
 import opensim as osim
 
 TENDON_MODELS = ("model", "rigid")
+# Muscle classes that implement ignore_tendon_compliance; others (Thelen2003Muscle,
+# Schutte1993Muscle_Deprecated) throw at initSystem if it is set.
+RIGID_CAPABLE = ("Millard2012EquilibriumMuscle", "DeGrooteFregly2016Muscle")
+# Range span (rad or m) above which a coordinate is treated as unbounded and not swept.
+UNBOUNDED_RANGE = 100.0
 DEFAULT_SECONDARY_POSES: dict[str, dict[str, float]] = {
     "knee_flex_45deg": {r"^knee_angle_[rl]$": 45.0},
     "knee_flex_90deg": {r"^knee_angle_[rl]$": 90.0},
@@ -46,6 +51,7 @@ class ModelCtx:
     coords: dict[str, osim.Coordinate]
     muscles: dict[str, osim.Muscle]
     dependent: dict[str, str] = field(default_factory=dict)
+    rigid: set[str] = field(default_factory=set)
 
 
 def load_model(osim_path: Path, rigid_tendon: bool) -> ModelCtx:
@@ -54,6 +60,8 @@ def load_model(osim_path: Path, rigid_tendon: bool) -> ModelCtx:
     Locked coordinates are unlocked so that the moment-arm solver's constraint projection
     does not zero their coupling vector; they are still held at their default value
     unless swept. Clamping is removed so the assembler hits range endpoints exactly.
+    With ``rigid_tendon``, only muscles of a ``RIGID_CAPABLE`` class become rigid; they are
+    listed in ``ModelCtx.rigid``.
     """
     model = osim.Model(str(osim_path))
     cs = model.updCoordinateSet()
@@ -61,13 +69,15 @@ def load_model(osim_path: Path, rigid_tendon: bool) -> ModelCtx:
         cs.get(i).set_locked(False)
         cs.get(i).set_clamped(False)
     ms = model.updMuscles()
+    rigid = set()
     for i in range(ms.getSize()):
-        if rigid_tendon:
+        if rigid_tendon and ms.get(i).getConcreteClassName() in RIGID_CAPABLE:
             ms.get(i).set_ignore_tendon_compliance(True)
+            rigid.add(ms.get(i).getName())
     state = model.initSystem()
     coords = {cs.get(i).getName(): cs.get(i) for i in range(cs.getSize())}
     muscles = {ms.get(i).getName(): ms.get(i) for i in range(ms.getSize())}
-    ctx = ModelCtx(model, state, coords, muscles)
+    ctx = ModelCtx(model, state, coords, muscles, rigid=rigid)
     con = model.getConstraintSet()
     for i in range(con.getSize()):
         cc = osim.CoordinateCouplerConstraint.safeDownCast(con.get(i))
@@ -131,11 +141,20 @@ def resolve_poses(
     return poses
 
 
+def unbounded(c: osim.Coordinate) -> bool:
+    """True for a coordinate with OpenSim's placeholder range (about +/-1e5 rad or m)."""
+    return c.getRangeMax() - c.getRangeMin() > UNBOUNDED_RANGE
+
+
 def sweepable(ctx: ModelCtx, coord_filter: str | None) -> list[str]:
-    """Independent coordinates to sweep (dependent coupler coordinates are excluded)."""
+    """Independent coordinates to sweep.
+
+    Dependent coupler coordinates and coordinates with an unbounded range (such as the
+    locked wrap-body translations of the Christophy lumbar model) are excluded.
+    """
     out = []
     for name in ctx.coords:
-        if name in ctx.dependent:
+        if name in ctx.dependent or unbounded(ctx.coords[name]):
             continue
         if coord_filter and not re.search(coord_filter, name):
             continue
@@ -209,12 +228,19 @@ def pose_matters(
 def fd_moment_arms(
     ctx: ModelCtx, vals: dict[str, float], cname: str, mus: list[str], h: float = 1e-5
 ) -> dict[str, float]:
-    """Central-difference -dL/dq about ``cname`` with constraints re-assembled at each side."""
+    """Central-difference -dL/dq about ``cname`` with constraints re-assembled at each side.
+
+    The stencil is clipped to the coordinate's range (one-sided at the range ends), since
+    conditional path points may switch off just outside it.
+    """
+    c = ctx.coords[cname]
+    q = vals[cname]
+    hi, lo = min(q + h, c.getRangeMax()), max(q - h, c.getRangeMin())
     lens = []
-    for sgn in (1.0, -1.0):
-        set_pose(ctx, {**vals, cname: vals[cname] + sgn * h}, swept=cname)
+    for v in (hi, lo):
+        set_pose(ctx, {**vals, cname: v}, swept=cname)
         lens.append({m: ctx.muscles[m].getLength(ctx.state) for m in mus})
-    return {m: -(lens[0][m] - lens[1][m]) / (2 * h) for m in mus}
+    return {m: -(lens[0][m] - lens[1][m]) / (hi - lo) for m in mus}
 
 
 def equilibrate(ctx: ModelCtx, names: list[str], activation: float) -> list[str]:
@@ -229,7 +255,7 @@ def equilibrate(ctx: ModelCtx, names: list[str], activation: float) -> list[str]
         ctx.model.realizeVelocity(s)
         for n in names:
             try:
-                ctx.muscles[n].computeInitialFiberEquilibrium(s)
+                ctx.muscles[n].computeEquilibrium(s)
             except RuntimeError:
                 failed.append(n)
     ctx.model.realizeDynamics(s)
@@ -621,17 +647,22 @@ def run_sweeps(
                 fails: list[str] = []
                 for tm in TENDON_MODELS:
                     ctx = ctxs[tm]
+                    # The rigid model covers only muscles that support rigid tendons.
+                    sub = mus if tm == "model" else [m for m in mus if m in ctx.rigid]
+                    if not sub:
+                        torques += [""] * 5
+                        continue
                     if ctx is not comp:
                         ctx.state.setQ(comp.state.getQ())
                         ctx.state.setU(osim.Vector(ctx.state.getNU(), 0.0))
                         ctx.model.realizePosition(ctx.state)
                     res = {}
                     for a in (1.0, 0.0):
-                        fails += [f"{tm}:a{a:g}:{f}" for f in equilibrate(ctx, mus, a)]
+                        fails += [f"{tm}:a{a:g}:{f}" for f in equilibrate(ctx, sub, a)]
                         res[a] = {
-                            m: muscle_state(ctx.muscles[m], ctx.state) for m in mus
+                            m: muscle_state(ctx.muscles[m], ctx.state) for m in sub
                         }
-                        for m in mus:
+                        for m in sub:
                             r = res[a][m]
                             mf_w.writerow(
                                 [
@@ -646,7 +677,11 @@ def run_sweeps(
                                 ]
                                 + [fmt(r[k]) for k in mf_cols]
                             )
-                        counts["isometric_muscle_force"] += len(mus)
+                        counts["isometric_muscle_force"] += len(sub)
+                    if len(sub) < len(mus):
+                        # A partial sum over spanning muscles is not a joint torque.
+                        torques += [""] * 5
+                        continue
                     f1 = np.array(
                         [res[1.0][m]["fiber_force_along_tendon_n"] for m in mus]
                     )
@@ -739,6 +774,12 @@ def main() -> int:
         f"{len(comp.coords)} coordinates ({sum(f[0] for f in flags.values())} locked in file; all unlocked and unclamped here), "
         f"{len(comp.muscles)} muscles ({len(names)} selected), couplers: {comp.dependent}"
     )
+    no_rigid = sorted(set(comp.muscles) - ctxs["rigid"].rigid)
+    if no_rigid:
+        log(
+            f"rigid tendon model unsupported for {len(no_rigid)} muscles (class not in "
+            f"{RIGID_CAPABLE}); their rigid rows are omitted and rigid torques left empty: {no_rigid}"
+        )
 
     if args.no_default_poses:
         DEFAULT_SECONDARY_POSES.clear()
@@ -755,11 +796,18 @@ def main() -> int:
     (out / "poses.json").write_text(json.dumps(poses, indent=1))
     log(f"poses: {list(poses)}")
 
+    # Moving path point locations are reported at the default pose.
+    set_pose(comp, poses["default"])
     write_coordinates(comp, flags, out)
     write_muscle_params(comp, names, out)
     write_geometry(comp, names, out, scratch)
 
     coords = sweepable(comp, args.coord_filter)
+    skipped = [
+        n for n, c in comp.coords.items() if n not in comp.dependent and unbounded(c)
+    ]
+    if skipped:
+        log(f"not swept (unbounded range, independent): {skipped}")
     spans = find_spans(comp, names, coords, poses["default"], args.ma_tol, log)
     (out / "spans.json").write_text(
         json.dumps({c: m for c, m in spans.items() if m}, indent=1)

@@ -22,10 +22,17 @@ scaling = pytest.importorskip("myo_sim.scaling")
 
 pytestmark = pytest.mark.tier2
 
-BOTH = FullbodyV2SpecConfig(enable_ligaments=True, segment_passive_params=True)
+BOTH = FullbodyV2SpecConfig(
+    enable_v4_wraps=True, enable_ligaments=True, segment_passive_params=True
+)
+"""Both P1.5 passes on, on the build with the P1.4 wrapping pass (Rajagopal knee
+centre), which the knee strands are transferred onto."""
 BASE = dataclasses.replace(BOTH, enable_ligaments=False, segment_passive_params=False)
 LIGS = dataclasses.replace(BASE, enable_ligaments=True)
 PASSIVE = dataclasses.replace(BASE, segment_passive_params=True)
+
+ALL_SLACK = {"knee_angle_r": 2.09, "knee_angle_l": 2.09}
+"""A pose with every enabled strand slack (the ACL_am is -0.9% at 120 deg)."""
 
 EXPLICIT_RESCALED = {"mtp_angle", "shoulder_rot"}
 """Joints whose myo_sim damping alone limits explicit Euler below 4 ms once their
@@ -33,7 +40,7 @@ armature follows the segment rule (see ``passive_params``): the toes (2.8e-5 kg 
 and ``shoulder_rot``, co-axial with ``elv_angle`` while the arm hangs."""
 
 ENABLED = {
-    "knee": {"MCL_d", "MCL_s", "LCL", "PCL_al"},
+    "knee": {"MCL_d", "MCL_s", "LCL", "ACL_am"},
     "hip": {"IFL_sup", "IFL_inf", "ISFL", "PFL"},
     "ankle": {"ATFL", "CFL", "PTFL", "TCL"},
     "foot": {"PF"},
@@ -200,10 +207,10 @@ def test_zero_force_below_slack_at_every_swept_pose(models) -> None:
         slack = d.ten_length[ids] <= m.tendon_lengthspring[ids, 1]
         n_slack_all += bool(slack.all())
     # Under the slack length the strands carry no force at all.
-    d.qpos[:] = lp.coupled_qpos(m, {"knee_angle_r": 0.8, "knee_angle_l": 0.8})
+    d.qpos[:] = lp.coupled_qpos(m, ALL_SLACK)
     mujoco.mj_forward(m, d)
     assert np.all(d.ten_length[ids] <= m.tendon_lengthspring[ids, 1]), (
-        "every enabled strand should be slack with the knees flexed 46 deg"
+        "every enabled strand should be slack with the knees fully flexed"
     )
     np.testing.assert_array_equal(d.qfrc_spring, 0.0)
 
@@ -234,7 +241,7 @@ def test_enabled_strands_stay_below_failure_strain(sanity) -> None:
 def test_enabled_strands_engage_in_an_anatomical_direction(models, sanity) -> None:
     """Each enabled strand restrains at least one anatomical range end."""
     for s in lg.enabled_strands():
-        if _base(s.name) in ("MCL_d", "IGHL"):
+        if _base(s.name) in ("MCL_d", "IGHL", "ACL_am"):
             continue
         ok = [
             sanity[(s.name, sw.joint)].taut_in_expected_direction
@@ -246,6 +253,15 @@ def test_enabled_strands_engage_in_an_anatomical_direction(models, sanity) -> No
     # (O'Connell et al. 1990).
     m = models["ligs"]
     d = mujoco.MjData(m)
+    # The ACL anteromedial bundle is slack in extension and taut in flexion
+    # (Girgis et al. 1975; Amis & Dawkins 1991).
+    for side in ("r", "l"):
+        acl = next(s for s in lg.enabled_strands() if s.name == f"ACL_am_{side}")
+        knee = f"knee_angle_{side}"
+        assert lp.strand_length_at(m, d, acl, {knee: 0.0}) < acl.slack_length.value
+        assert (
+            lp.strand_length_at(m, d, acl, {knee: np.pi / 3}) > acl.slack_length.value
+        )
     for side in ("r", "l"):
         ighl = next(s for s in lg.enabled_strands() if s.name == f"IGHL_{side}")
         er = float(m.jnt_range[m.joint(f"shoulder_rot_{side}").id, 0])
@@ -354,11 +370,9 @@ def test_passive_moment_against_silder(models) -> None:
     assert rmse["ligs"]["hip"] == pytest.approx(rmse["base"]["hip"], abs=0.5), rmse
     m = models["ligs"]
     d = mujoco.MjData(m)
-    for jn, deg in (
-        ("hip_flexion_r", 10.0),
-        ("knee_angle_r", 45.0),
-        ("ankle_angle_r", 0.0),
-    ):
+    # No knee angle has every knee strand slack (collaterals to ~55 deg, ACL_am
+    # from ~30 deg), so the knee is not in this check.
+    for jn, deg in (("hip_flexion_r", 10.0), ("ankle_angle_r", 0.0)):
         mid = lg.passive_moment(m, d, jn, {jn: np.deg2rad(deg)})
         assert mid["ligament"] == pytest.approx(0.0, abs=1e-9), jn
 

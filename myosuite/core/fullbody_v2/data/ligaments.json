@@ -86,7 +86,7 @@
     }
    ],
    "enabled": true,
-   "disposition": "myo_sim's knee is one coupled DoF (tibia/patella follow knee_angle), so knee strands can only add flexion-extension torque. Taut at full extension (Lenhart 2015 reference strain +1.6%), slackens with flexion: an extension-end flexor moment; toe region by polynomial stiffness"
+   "disposition": "myo_sim's knee is one coupled DoF, so knee strands only add flexion-extension torque. Geometry on the P1.4 knee (hinges at Rajagopal's tibia centre; same pose at extension, so the Lenhart slack lengths are unchanged). Taut from extension (+1.6%, Lenhart reference strain) to ~45 deg flexion (peak +3.2% at 20 deg), slack beyond; toe region by polynomial stiffness"
   },
   {
    "name": "MCL_s",
@@ -177,7 +177,7 @@
     }
    ],
    "enabled": true,
-   "disposition": "myo_sim's knee is one coupled DoF (tibia/patella follow knee_angle), so knee strands can only add flexion-extension torque. Taut at full extension (Lenhart 2015 reference strain +6.1%), slack beyond ~20 deg flexion; resists the extension end as the sMCL does (tight in extension, Girgis 1975 / Amis 1991)"
+   "disposition": "myo_sim's knee is one coupled DoF, so knee strands only add flexion-extension torque. Geometry on the P1.4 knee (hinges at Rajagopal's tibia centre; same pose at extension, so the Lenhart slack lengths are unchanged). Taut from extension (+6.1%) to ~55 deg flexion, slack beyond: the sMCL's extension tightening (Girgis 1975, Amis 1991)"
   },
   {
    "name": "ACL_pl",
@@ -253,7 +253,7 @@
     }
    ],
    "enabled": false,
-   "disposition": "myo_sim's knee is one coupled DoF (tibia/patella follow knee_angle), so knee strands can only add flexion-extension torque. Never taut in the range: -3% strain at extension (Lenhart 2015 reference strain) and shortening with flexion, so it does no work; its role (anterior tibial translation) has no DoF here"
+   "disposition": "myo_sim's knee is one coupled DoF, so knee strands only add flexion-extension torque. Geometry on the P1.4 knee (hinges at Rajagopal's tibia centre; same pose at extension, so the Lenhart slack lengths are unchanged). Slack at extension (-3%) but taut from ~5 deg flexion (up to +10% at 50-60 deg), the opposite of the posterolateral bundle's extension tightening (Girgis 1975), so it would add a flexion-range torque the bundle does not provide"
   },
   {
    "name": "ACL_am",
@@ -328,8 +328,8 @@
      "tightens": ""
     }
    ],
-   "enabled": false,
-   "disposition": "myo_sim's knee is one coupled DoF (tibia/patella follow knee_angle), so knee strands can only add flexion-extension torque. Never taut in the range (-11% at extension, shortening with flexion), so it does no work; its role (anterior tibial translation) has no DoF here"
+   "enabled": true,
+   "disposition": "myo_sim's knee is one coupled DoF, so knee strands only add flexion-extension torque. Geometry on the P1.4 knee (hinges at Rajagopal's tibia centre; same pose at extension, so the Lenhart slack lengths are unchanged). Slack at extension (-11%), taut from ~30 to ~115 deg flexion (peak +5.5% at 60-70 deg): the anteromedial bundle's flexion tightening (Girgis 1975, Amis & Dawkins 1991). Re-enabled: it was off only because myo_sim's old knee centre never made it taut"
   },
   {
    "name": "PCL_al",
@@ -404,8 +404,8 @@
      "tightens": "+"
     }
    ],
-   "enabled": true,
-   "disposition": "myo_sim's knee is one coupled DoF (tibia/patella follow knee_angle), so knee strands can only add flexion-extension torque. Slack in extension, taut from ~60 deg flexion with its length rising in flexion as Girgis 1975 reports for the anterolateral bundle; adds an extensor moment in deep flexion"
+   "enabled": false,
+   "disposition": "myo_sim's knee is one coupled DoF, so knee strands only add flexion-extension torque. Geometry on the P1.4 knee (hinges at Rajagopal's tibia centre; same pose at extension, so the Lenhart slack lengths are unchanged). Peaks at only +0.8% near 40 deg and is -5.5% at 120 deg, so it does not tighten in deep flexion as the anterolateral bundle does (Girgis 1975). Disabled on the corrected knee (it was enabled on myo_sim's old knee centre, where it reached +9.6% at 120 deg)"
   },
   {
    "name": "PCL_pm",
@@ -481,7 +481,7 @@
     }
    ],
    "enabled": false,
-   "disposition": "myo_sim's knee is one coupled DoF (tibia/patella follow knee_angle), so knee strands can only add flexion-extension torque. The coupled kinematics lengthen it with flexion (taut from ~51 deg), opposite to the posteromedial bundle's tightening in extension (Girgis 1975), so it would add an extensor moment the bundle does not provide; kept for a knee with laxity DoFs"
+   "disposition": "myo_sim's knee is one coupled DoF, so knee strands only add flexion-extension torque. Geometry on the P1.4 knee (hinges at Rajagopal's tibia centre; same pose at extension, so the Lenhart slack lengths are unchanged). Slack at extension (-9.4%) and lengthening with flexion (to +1.4% at 90 deg), opposite to the posteromedial bundle's extension tightening (Girgis 1975)"
   },
   {
    "name": "LCL",
@@ -557,7 +557,7 @@
     }
    ],
    "enabled": true,
-   "disposition": "myo_sim's knee is one coupled DoF (tibia/patella follow knee_angle), so knee strands can only add flexion-extension torque. Taut at full extension (Lenhart 2015 reference strain +6%), shortens with flexion as Girgis 1975 reports; extension-end flexor moment"
+   "disposition": "myo_sim's knee is one coupled DoF, so knee strands only add flexion-extension torque. Geometry on the P1.4 knee (hinges at Rajagopal's tibia centre; same pose at extension, so the Lenhart slack lengths are unchanged). Taut from extension (+6%) to ~50 deg and shortening with flexion, as Girgis 1975 reports"
   },
   {
    "name": "IFL_sup",

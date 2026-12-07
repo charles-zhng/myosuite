@@ -17,7 +17,9 @@ mjwarp = pytest.importorskip("mujoco_warp")
 
 pytestmark = pytest.mark.tier2
 
-LIGS = FullbodyV2SpecConfig(enable_ligaments=True, segment_passive_params=True)
+LIGS = FullbodyV2SpecConfig(
+    enable_v4_wraps=True, enable_ligaments=True, segment_passive_params=True
+)
 
 POSES = [
     {},
@@ -92,7 +94,7 @@ def test_poses_load_every_group(model) -> None:
 
 
 def test_zero_force_when_slack_on_warp(model) -> None:
-    data, wd = _forward(model, {"knee_angle_r": 0.8, "knee_angle_l": 0.8})
+    data, wd = _forward(model, {"knee_angle_r": 2.09, "knee_angle_l": 2.09})
     ids = lg._ligament_tendon_ids(model)
     assert np.all(data.ten_length[ids] <= model.tendon_lengthspring[ids, 1])
     np.testing.assert_array_equal(wd.qfrc_spring.numpy()[0], 0.0)

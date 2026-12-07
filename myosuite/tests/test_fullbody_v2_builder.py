@@ -26,6 +26,7 @@ PLAIN = FullbodyV2SpecConfig(
     fix_phantom_inertia=False,
     fix_symmetry=False,
     enable_fingers=True,
+    enable_v4_wraps=False,
     enable_elliptic_contacts=False,
     enable_ligaments=False,
     segment_passive_params=False,
@@ -124,7 +125,7 @@ def test_registry_lists_every_toggle_once() -> None:
     }
     assert len(toggles) == len(set(toggles))
     assert set(toggles) == fields - {"enable_fingers"} | {"segment_passive_params"}
-    assert "enable_v4_wraps" in _UNIMPLEMENTED
+    assert "enable_midfoot" in _UNIMPLEMENTED
 
 
 def test_builds_are_private_copies() -> None:
