@@ -91,7 +91,11 @@ class FullbodyV2SpecConfig:
             ``data/spine_params.json``. Only with coupled flexion: the
             compliant ``FE`` springs are fitted to osteoligamentous specimens,
             so they already contain the ligaments.
-        enable_jrf_sensors: P2.12, joint-reaction-force and plantar sensors.
+        enable_jrf_sensors: P2.12, joint-contact-force and plantar sensors
+            (:mod:`~myosuite.core.fullbody_v2.sensors`).
+        jrf_sensor_groups: Sensor groups of P2.12: ``"joint_loads"`` (force and
+            torque at the hip, knee, ankle, shoulder, L5-S1, L4-L5) and
+            ``"plantar"`` (regional and whole-foot contact sensors).
         enable_flex_pads: P3.13, deformable pads.
         enable_scapula_glide: P3.14, scapulothoracic gliding.
         scales: Subject body scales (``myo_sim.scaling.scale_spec``).
@@ -135,6 +139,7 @@ class FullbodyV2SpecConfig:
     spine_compliant_axes: tuple[str, ...] = ("FE", "LB", "AR")
     spine_ligaments: bool = False
     enable_jrf_sensors: bool = False
+    jrf_sensor_groups: tuple[str, ...] = ("joint_loads", "plantar")
 
     enable_flex_pads: bool = False
     enable_scapula_glide: bool = False
