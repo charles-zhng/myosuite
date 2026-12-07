@@ -15,6 +15,8 @@ This suite owns canonical Mimic IDs and their legacy aliases:
 - ``myoMimicFullbodyV2-v0`` (the same task on ``myofullbody_v2``; ``task_kwargs``
   ``{"body": FullbodyV2SpecConfig(...)}`` picks the variant, ``model=
   "myofullbody_v2_native"`` the unmodified body)
+- ``myoFullBodyDirectionalV2-v0`` (walk at a commanded velocity, no clip, on the same
+  bodies, :mod:`.directional`)
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from __future__ import annotations
 import math
 
 import myosuite.core.registry as _registry
+from myosuite.envs.myo.tasks.mimic.directional import DIRECTIONAL_V2_ENV_ID
 from myosuite.envs.myo.tasks.mimic.tracking import MIMIC_ENV_ID, MIMIC_V2_ENV_ID
 from myosuite.envs.waypoint import WaypointTaskCfg
 from myosuite.terms.waypoint import WaypointRouteCfg
@@ -109,6 +112,16 @@ _registry.register_env(
 _registry.register_env(
     env_id=MIMIC_V2_ENV_ID,
     entry_point="myosuite.envs.myo.tasks.mimic.tracking.env:MimicEnv",
+    max_episode_steps=150_000,
+    mjlab_task_kwargs=True,
+    models=("myofullbody_v2", "myofullbody_v2_native"),
+    kwargs={"frame_skip": 5, "preset": "fullbody_v2", "model": "myofullbody_v2"},
+)
+
+# 10 ms control on v2's 2 ms step; the env truncates itself at the task's time limit.
+_registry.register_env(
+    env_id=DIRECTIONAL_V2_ENV_ID,
+    entry_point="myosuite.envs.myo.tasks.mimic.directional.env:DirectionalEnv",
     max_episode_steps=150_000,
     mjlab_task_kwargs=True,
     models=("myofullbody_v2", "myofullbody_v2_native"),

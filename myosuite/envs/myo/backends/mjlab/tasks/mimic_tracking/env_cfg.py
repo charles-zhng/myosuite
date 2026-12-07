@@ -24,6 +24,7 @@ from mjlab.actuator import XmlActuatorCfg
 from mjlab.actuator.actuator import TransmissionType
 from mjlab.entity import EntityArticulationInfoCfg, EntityCfg
 from mjlab.envs import ManagerBasedRlEnvCfg
+from mjlab.managers.event_manager import EventTermCfg
 from mjlab.managers.observation_manager import ObservationGroupCfg, ObservationTermCfg
 from mjlab.managers.reward_manager import RewardTermCfg
 from mjlab.managers.termination_manager import TerminationTermCfg
@@ -36,7 +37,7 @@ from mjlab.viewer import ViewerConfig
 from myosuite.core.muscle_conditions import apply_sarcopenia_to_spec
 from myosuite.envs.myo.backends.mjlab.tasks import cpu_reference as ref
 from myosuite.envs.myo.backends.mjlab.tasks import mdp as base_mdp
-from myosuite.envs.myo.tasks.mimic.tracking.config import MimicTaskCfg, resolve_task
+from myosuite.envs.myo.tasks.mimic.tracking.config import EffortCfg, resolve_task
 from myosuite.envs.myo.tasks.mimic.tracking.models import (
     DEFAULT_MODEL,
     GROUND_BODY,
@@ -67,9 +68,11 @@ def _body_spec(
     return spec
 
 
-def _entity_cfg(
-    model: MimicModelCfg, task: MimicTaskCfg, cpu: ref.CpuTaskSpec
+def body_entity_cfg(
+    model: MimicModelCfg, self_collisions: bool, cpu: ref.CpuTaskSpec
 ) -> EntityCfg:
+    """The body entity: the CPU body spec (with the registration's sarcopenia), its
+    muscles driven through their tendons."""
     m = compiled_body(model.name)
     root_q = m.qpos0[:7]
     return EntityCfg(
@@ -82,7 +85,7 @@ def _entity_cfg(
         spec_fn=functools.partial(
             _body_spec,
             model,
-            task.self_collisions,
+            self_collisions,
             cpu.wrapper_kwargs("SarcopeniaWrapper"),
         ),
         articulation=EntityArticulationInfoCfg(
@@ -98,13 +101,79 @@ def _entity_cfg(
     )
 
 
-def _effort_rewards(task: MimicTaskCfg) -> dict[str, RewardTermCfg]:
-    """The effort penalties of ``task.effort`` (mjlab multiplies the weights by dt)."""
-    effort, ref_dt = task.effort, task.reward.ref_dt
+def body_scene_cfg(
+    model: MimicModelCfg, self_collisions: bool, cpu: ref.CpuTaskSpec, num_envs: int
+) -> SceneCfg:
+    """The CPU scene: the body on a plane, with the net ground force on each foot."""
+    return SceneCfg(
+        terrain=TerrainEntityCfg(terrain_type="plane"),
+        num_envs=num_envs,
+        entities={ENTITY: body_entity_cfg(model, self_collisions, cpu)},
+        sensors=(
+            ContactSensorCfg(
+                name=TOUCH_SENSOR,
+                primary=ContactMatch(
+                    mode="body", pattern=model.foot_bodies, entity=ENTITY
+                ),
+                secondary=ContactMatch(mode="body", pattern=GROUND_BODY),
+                fields=("force",),
+                reduce="netforce",
+            ),
+        ),
+    )
+
+
+def body_sim_cfg(model: MimicModelCfg, cpu_model: mujoco.MjModel) -> SimulationCfg:
+    """The CPU physics options and the body's MuJoCo Warp buffer sizes."""
+    buffers = {
+        "njmax": model.njmax if model.njmax > 0 else _NJMAX,
+        "nconmax": model.nconmax if model.nconmax > 0 else _NCONMAX,
+    }
+    if model.contact_sensor_maxmatch is not None:
+        buffers["contact_sensor_maxmatch"] = model.contact_sensor_maxmatch
+    timestep = float(cpu_model.opt.timestep)
+    return SimulationCfg(
+        **buffers, mujoco=ref.mujoco_cfg_from_model(cpu_model, timestep=timestep)
+    )
+
+
+def body_events(cpu_model: mujoco.MjModel) -> dict[str, EventTermCfg]:
+    """The elastic-muscle callbacks and equilibrium reset, if the body has such muscles."""
+    if not has_elastic_muscles(cpu_model):
+        return {}
+    return {"elastic_muscles": base_mdp.elastic_muscle_event_cfg()}
+
+
+def body_viewer_cfg(model: MimicModelCfg) -> ViewerConfig:
+    """A camera following the root body."""
+    return ViewerConfig(
+        origin_type=ViewerConfig.OriginType.ASSET_BODY,
+        entity_name=ENTITY,
+        body_name=model.tracked_bodies[0],
+        distance=3.0,
+        fovy=55.0,
+        elevation=-5.0,
+        azimuth=120.0,
+    )
+
+
+def effort_rewards(
+    effort: EffortCfg, ref_dt: float, command_name: str = CMD["command_name"]
+) -> dict[str, RewardTermCfg]:
+    """The effort penalties of *effort* (mjlab multiplies the weights by dt).
+
+    Args:
+        effort: The penalties.
+        ref_dt: Control step their weights are set for.
+        command_name: Command whose ``transition()[0]`` is the post-step
+            :class:`~myosuite.terms.mimic_track.TrackState`.
+    """
     rewards = {}
     if effort.activation > 0:
         rewards["effort_activation"] = RewardTermCfg(
-            func=mdp.muscle_effort, weight=-effort.activation / ref_dt, params=dict(CMD)
+            func=mdp.muscle_effort,
+            weight=-effort.activation / ref_dt,
+            params={"command_name": command_name},
         )
     if effort.wasted_torque > 0:
         cost = WastedTorqueCfg(
@@ -166,7 +235,7 @@ def make_mimic_env_cfg(env_id: str, play: bool = False) -> ManagerBasedRlEnvCfg:
             )
             for t in rc.terms
         }
-        rewards.update(_effort_rewards(task))
+        rewards.update(effort_rewards(task.effort, rc.ref_dt))
     else:  # a method's reward per step; the proposed one is still computed (task_reward)
         if task.effort.step_weights(1.0, 1.0):
             raise NotImplementedError(
@@ -200,57 +269,22 @@ def make_mimic_env_cfg(env_id: str, play: bool = False) -> ManagerBasedRlEnvCfg:
     }
     if task.episode_length_s is None:
         terminations.pop("time_out")
-    events = (
-        {"elastic_muscles": base_mdp.elastic_muscle_event_cfg()}
-        if has_elastic_muscles(cpu_model)
-        else {}
-    )
-    buffers = {
-        "njmax": model.njmax if model.njmax > 0 else _NJMAX,
-        "nconmax": model.nconmax if model.nconmax > 0 else _NCONMAX,
-    }
-    if model.contact_sensor_maxmatch is not None:
-        buffers["contact_sensor_maxmatch"] = model.contact_sensor_maxmatch
     # excitations clipped to [0, 1], as MimicEnv.step
     action = ref.action_cfg(cpu, ENTITY, action_range=(0.0, 1.0), muscle_sigmoid=False)
     return ManagerBasedRlEnvCfg(
-        scene=SceneCfg(
-            terrain=TerrainEntityCfg(terrain_type="plane"),
-            num_envs=1 if play else 1024,
-            entities={ENTITY: _entity_cfg(model, task, cpu)},
-            sensors=(
-                ContactSensorCfg(
-                    name=TOUCH_SENSOR,
-                    primary=ContactMatch(
-                        mode="body", pattern=model.foot_bodies, entity=ENTITY
-                    ),
-                    secondary=ContactMatch(mode="body", pattern=GROUND_BODY),
-                    fields=("force",),
-                    reduce="netforce",
-                ),
-            ),
+        scene=body_scene_cfg(
+            model, task.self_collisions, cpu, num_envs=1 if play else 1024
         ),
         observations=observations,
         actions={"muscles": action},
         commands={
             "motion": MotionCommandCfg(task=task, model=model.name, entity_name=ENTITY)
         },
-        events=events,
+        events=body_events(cpu_model),
         rewards=rewards,
         terminations=terminations,
-        viewer=ViewerConfig(
-            origin_type=ViewerConfig.OriginType.ASSET_BODY,
-            entity_name=ENTITY,
-            body_name=model.tracked_bodies[0],
-            distance=3.0,
-            fovy=55.0,
-            elevation=-5.0,
-            azimuth=120.0,
-        ),
-        sim=SimulationCfg(
-            **buffers,
-            mujoco=ref.mujoco_cfg_from_model(cpu_model, timestep=timestep),
-        ),
+        viewer=body_viewer_cfg(model),
+        sim=body_sim_cfg(model, cpu_model),
         decimation=cpu.frame_skip,
         episode_length_s=1e9
         if task.episode_length_s is None
