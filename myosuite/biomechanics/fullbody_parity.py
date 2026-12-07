@@ -2046,6 +2046,8 @@ def rollout_stats(
     drop_height: float = 0.05,
     seed: int = 0,
     qvel_limit: float = 1e3,
+    qpos_init: np.ndarray | None = None,
+    qvel_init: np.ndarray | None = None,
 ) -> dict[str, Any]:
     """Stability, equality residuals, energy and speed of one rollout.
 
@@ -2058,6 +2060,8 @@ def rollout_stats(
         drop_height: Root raised by this much (m) above its default height.
         seed: Excitation seed.
         qvel_limit: ``|qvel|`` above this counts as unstable.
+        qpos_init: Start pose used as given instead of the raised default pose.
+        qvel_init: Start velocity (default zero).
 
     Returns:
         Metrics of the rollout.
@@ -2066,10 +2070,15 @@ def rollout_stats(
     couplings = JointCouplings.from_model(model)
     q = model.qpos0.copy()
     free = [j for j in range(model.njnt) if int(model.jnt_type[j]) == _FREE]
-    for j in free:
-        q[model.jnt_qposadr[j] + 2] += drop_height
-    project_joint_couplings(couplings, q)
+    if qpos_init is None:
+        for j in free:
+            q[model.jnt_qposadr[j] + 2] += drop_height
+        project_joint_couplings(couplings, q)
+    else:
+        q[:] = qpos_init
     data.qpos[:] = q
+    if qvel_init is not None:
+        data.qvel[:] = qvel_init
     mujoco.mj_forward(model, data)
     units = _equality_units(model)
     rng = np.random.default_rng(seed)
@@ -2777,8 +2786,14 @@ def apply_solver(
     return model
 
 
-def training_solver(model_name: str) -> Mapping[str, Any]:
-    """Solver settings the Mimic env trains *model_name* with (``native`` or ``v1``; others: the native ones)."""
+def training_solver(model_name: str) -> Mapping[str, Any] | None:
+    """Solver settings the Mimic env trains *model_name* with.
+
+    ``v1``: :data:`MIMIC_SOLVER`; ``v2``: ``None`` (the builder's own options);
+    others: :data:`NATIVE_SOLVER`.
+    """
+    if model_name == "v2":
+        return None
     return MIMIC_SOLVER if model_name == "v1" else NATIVE_SOLVER
 
 
@@ -2920,10 +2935,12 @@ def warp_throughput(
     njmax: Mapping[str, int] | None = None,
     device: str = "cuda:0",
     seed: int = 0,
+    warmup_steps: int = 0,
 ) -> CheckResult:
     """Env-steps/s and GPU memory of raw ``mujoco_warp`` stepping versus ``num_envs``.
 
-    Each world gets random ``ctrl ~ U(0, 1)``; one step is captured into a CUDA graph
+    Each world gets random ``ctrl ~ U(0, 1)``; after *warmup_steps* untimed steps
+    (to reach contact with the floor), one step is captured into a CUDA graph
     and launched *steps* times. Memory is the device's used memory (total - free) after
     the run and Warp's mempool high-water mark. Buffer sizes are per world.
 
@@ -2935,6 +2952,7 @@ def warp_throughput(
         njmax: Per-variant constraint rows per world.
         device: Warp CUDA device.
         seed: Ctrl seed.
+        warmup_steps: Untimed graph launches before timing.
 
     Returns:
         ``warp.throughput`` (always ``measured``); a point that fails is recorded with
@@ -2973,7 +2991,8 @@ def warp_throughput(
                     mjwarp.step(wm, wd)
                     with wp.ScopedCapture() as capture:
                         mjwarp.step(wm, wd)
-                    wp.capture_launch(capture.graph)
+                    for _ in range(warmup_steps + 1):
+                        wp.capture_launch(capture.graph)
                     wp.synchronize()
                     tic = time.perf_counter()
                     for _ in range(steps):
@@ -2994,6 +3013,7 @@ def warp_throughput(
                         overflow=_overflow_names(bits),
                         max_nacon=int(wd.nacon.numpy()[0]),
                         max_nefc=int(wd.nefc.numpy().max()),
+                        solver_niter_max=int(wd.solver_niter.numpy().max()),
                     )
                     del wd, capture
                 except Exception as err:  # noqa: BLE001 - recorded in the result
@@ -3007,6 +3027,7 @@ def warp_throughput(
     config = {
         "num_envs": list(num_envs),
         "steps": steps,
+        "warmup_steps": warmup_steps,
         "device": device,
         "buffers_per_world": sizes,
         "timing": "CUDA graph of one mjwarp.step, launched `steps` times",

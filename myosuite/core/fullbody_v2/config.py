@@ -41,6 +41,10 @@ class FullbodyV2SpecConfig:
             under Euler), as the MuscleMimic envs do.
         fix_phantom_inertia: P0.1, shoulder phantom-body inertia fix.
         fix_symmetry: P0.2, left/right symmetry fixes.
+        fix_couplings: P0.4, stiffer joint-coupling equalities
+            (:mod:`~myosuite.core.fullbody_v2.couplings`).
+        coupling_timeconst: ``solref`` time constant [s] of the joint-coupling
+            equalities when ``fix_couplings`` (myo_sim: 0.02).
         enable_v4_wraps: P1.4, MuJoCo 4 tendon wrapping.
         enable_ligaments: P1.5, pull-only ligaments.
         enable_elastic_muscles: P1.6, elastic-tendon muscles.
@@ -71,6 +75,8 @@ class FullbodyV2SpecConfig:
 
     fix_phantom_inertia: bool = True
     fix_symmetry: bool = True
+    fix_couplings: bool = True
+    coupling_timeconst: float = 0.002
 
     enable_v4_wraps: bool = False
     enable_ligaments: bool = False
@@ -96,6 +102,10 @@ class FullbodyV2SpecConfig:
             raise ValueError(f"sim_dt must be positive, got {self.sim_dt}")
         if self.iterations < 1 or self.ls_iterations < 1:
             raise ValueError("iterations and ls_iterations must be at least 1")
+        if not self.coupling_timeconst > 0:
+            raise ValueError(
+                f"coupling_timeconst must be positive, got {self.coupling_timeconst}"
+            )
         if self.variant == "v2_flex" and not self.enable_flex_pads:
             raise ValueError("variant 'v2_flex' requires enable_flex_pads=True")
 

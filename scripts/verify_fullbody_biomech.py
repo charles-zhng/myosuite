@@ -143,7 +143,9 @@ def warp_checks(args: argparse.Namespace, spec: mujoco.MjSpec) -> list[CheckResu
         return [fp.not_run(n, "needs --device cuda") for n in names]
     results = []
     solver = fp.training_solver(args.model)
-    model = fp.apply_solver(spec.compile(), solver)
+    model = spec.compile()
+    if solver is not None:
+        model = fp.apply_solver(model, solver)
     try:
         print("[check] warp.parity ...", flush=True)
         results.append(fp.warp_parity(model, device="cuda:0", gate=args.gate))

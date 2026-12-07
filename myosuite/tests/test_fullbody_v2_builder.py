@@ -23,7 +23,10 @@ pytestmark = pytest.mark.tier2
 
 # Every DoF-free edit off and fingers kept: the builder must add nothing but options.
 PLAIN = FullbodyV2SpecConfig(
-    fix_phantom_inertia=False, fix_symmetry=False, enable_fingers=True
+    fix_phantom_inertia=False,
+    fix_symmetry=False,
+    fix_couplings=False,
+    enable_fingers=True,
 )
 _EULERDAMP = int(mujoco.mjtDisableBit.mjDSBL_EULERDAMP)
 

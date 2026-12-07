@@ -1,0 +1,118 @@
+"""Solver defaults and coupling pass of ``myofullbody_v2`` (Job 1), on CPU.
+
+The legacy explicit-damping configuration diverging is covered by the strict
+xfail in ``test_fullbody_v2_p0_inertia.py``.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+
+import mujoco
+import numpy as np
+import pytest
+
+from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
+from myosuite.core.fullbody_v2 import couplings
+
+myo_sim = pytest.importorskip("myo_sim")
+scaling = pytest.importorskip("myo_sim.scaling")
+joint_coupling = pytest.importorskip("myo_sim.physics.joint_coupling")
+
+pytestmark = pytest.mark.tier2
+
+DEFAULT = FullbodyV2SpecConfig()
+_EQ = int(mujoco.mjtConstraint.mjCNSTR_EQUALITY)
+_SLIDE = int(mujoco.mjtJoint.mjJNT_SLIDE)
+
+# Bounds with ~2x margin over the Job 1 CPU measurement of the default build
+# (2 s from the default pose 5 cm up: 5.6e-5 m / 6.8e-4 rad passive, 3.1e-5 m /
+# 7.7e-4 rad with random excitation). myo_sim's couplings give 2e-3 m / 1.8e-2 rad.
+MAX_RESIDUAL_M = 1e-4
+MAX_RESIDUAL_RAD = 1.5e-3
+
+
+def _rollout(model: mujoco.MjModel, excite: bool, seconds: float = 2.0) -> dict:
+    """Peak |qvel| and joint-equality residuals from the default pose raised 5 cm."""
+    data = mujoco.MjData(model)
+    c = joint_coupling.JointCouplings.from_model(model)
+    q = model.qpos0.copy()
+    q[2] += 0.05
+    joint_coupling.project_joint_couplings(c, q)
+    data.qpos[:] = q
+    mujoco.mj_forward(model, data)
+    slide = np.array(
+        [int(model.jnt_type[j]) == _SLIDE for j in model.eq_obj1id], dtype=bool
+    )
+    rng = np.random.default_rng(0)
+    out = {"qvel": 0.0, "m": 0.0, "rad": 0.0}
+    for step in range(int(round(seconds / model.opt.timestep))):
+        if excite and step % 25 == 0:
+            data.ctrl[:] = rng.uniform(0.0, 1.0, model.nu)
+        mujoco.mj_step(model, data)
+        if not np.all(np.isfinite(data.qvel)):
+            out["qvel"] = np.inf
+            return out
+        out["qvel"] = max(out["qvel"], float(np.abs(data.qvel).max()))
+        rows = np.flatnonzero(data.efc_type[: data.nefc] == _EQ)
+        res, ids = np.abs(data.efc_pos[rows]), data.efc_id[rows]
+        out["m"] = max(out["m"], float(res[slide[ids]].max(initial=0.0)))
+        out["rad"] = max(out["rad"], float(res[~slide[ids]].max(initial=0.0)))
+    return out
+
+
+def test_pass_sets_only_joint_equality_solref() -> None:
+    before = build_fullbody_v2_spec(
+        dataclasses.replace(DEFAULT, fix_couplings=False)
+    ).compile()
+    after = build_fullbody_v2_spec(DEFAULT).compile()
+    joint = before.eq_type == int(mujoco.mjtEq.mjEQ_JOINT)
+    assert joint.sum() == 51
+    np.testing.assert_array_equal(before.eq_solref[joint], [couplings.BASE_SOLREF] * 51)
+    np.testing.assert_array_equal(
+        after.eq_solref[joint], [(DEFAULT.coupling_timeconst, 1.0)] * 51
+    )
+    np.testing.assert_array_equal(before.eq_solimp, after.eq_solimp)
+    np.testing.assert_array_equal(before.eq_data, after.eq_data)
+    np.testing.assert_array_equal(before.jnt_range, after.jnt_range)
+    np.testing.assert_array_equal(before.jnt_limited, after.jnt_limited)
+
+
+def test_pass_is_idempotent_and_checks_its_input() -> None:
+    spec = myo_sim.load_spec("myofullbody")
+    once = scaling.model_digest(couplings.apply(spec.copy(), DEFAULT).compile())
+    twice = couplings.apply(couplings.apply(spec.copy(), DEFAULT), DEFAULT)
+    assert scaling.model_digest(twice.compile()) == once
+    spec.equalities[0].solref = [0.05, 2.0]
+    with pytest.raises(ValueError, match="revisit"):
+        couplings.apply(spec, DEFAULT)
+
+
+def test_config_rejects_non_positive_timeconst() -> None:
+    with pytest.raises(ValueError, match="coupling_timeconst"):
+        FullbodyV2SpecConfig(coupling_timeconst=0.0)
+
+
+@pytest.fixture(scope="module")
+def default_model() -> mujoco.MjModel:
+    return build_fullbody_v2_spec(DEFAULT).compile()
+
+
+@pytest.mark.parametrize("excite", [False, True], ids=["passive_drop", "excitation"])
+def test_default_is_stable_with_small_coupling_residual(
+    default_model: mujoco.MjModel, excite: bool
+) -> None:
+    out = _rollout(default_model, excite)
+    assert out["qvel"] < 50.0
+    assert out["m"] < MAX_RESIDUAL_M
+    assert out["rad"] < MAX_RESIDUAL_RAD
+
+
+def test_myo_sim_couplings_exceed_the_bound() -> None:
+    """The bound above is one the pass is needed for (a known-bad mutation fails it)."""
+    model = build_fullbody_v2_spec(
+        dataclasses.replace(DEFAULT, fix_couplings=False)
+    ).compile()
+    out = _rollout(model, excite=False)
+    assert out["m"] > 5 * MAX_RESIDUAL_M
+    assert out["rad"] > 5 * MAX_RESIDUAL_RAD
