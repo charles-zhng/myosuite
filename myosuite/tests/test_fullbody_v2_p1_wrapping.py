@@ -603,7 +603,7 @@ def test_side_site_drops_keep_the_mobl_tables(on_fingers, off_fingers) -> None:
     side sites or the DELT1 radius change the path."""
     for drop in wrapping.SIDE_SITE_DROPS:
         muscle = drop.tendon.removesuffix("_tendon")
-        if drop.tendon.endswith("ligament"):
+        if drop.tendon.endswith("ligament") or muscle == "SUPSP":
             continue
         for coordinate in (
             "elv_angle",
@@ -619,6 +619,20 @@ def test_side_site_drops_keep_the_mobl_tables(on_fingers, off_fingers) -> None:
             )
             if after.size:
                 np.testing.assert_allclose(after[:, 1:], before[:, 1:], atol=1e-9)
+
+
+def test_supsp_matches_mobl(on_fingers, off_fingers) -> None:
+    for coordinate, ma_tol in (
+        ("elv_angle", 7.5e-3),
+        ("shoulder_elv", 0.5e-3),
+        ("shoulder_rot", 1.2e-3),
+    ):
+        after = np.array(_recipe_errors(on_fingers, "mobl_arms", "SUPSP", coordinate))
+        before = np.array(_recipe_errors(off_fingers, "mobl_arms", "SUPSP", coordinate))
+        assert np.abs(after[:, 1]).max() < ma_tol, coordinate
+        assert np.abs(np.median(after[:, 2])) < 0.6e-3, coordinate
+        assert np.median(before[:, 2]) > 7e-3, coordinate
+    assert np.abs(before[:, 1]).max() > 0.02
 
 
 def test_rect_abd_and_ri2_moment_arms_keep_their_sign(on_fingers) -> None:
@@ -661,7 +675,8 @@ def test_only_named_elements_change(on, off) -> None:
     sites = {m.site for m in wrapping.SIDE_SITES} | {
         m.site[:-2] + "_l" for m in wrapping.SIDE_SITES
     }
-    assert changed("site_pos", on.nsite, lambda i: on.site(i).name) == sites
+    points = {p for s in wrapping.PATH_POINTS for p in (s, s[:-2] + "_l")}
+    assert changed("site_pos", on.nsite, lambda i: on.site(i).name) == sites | points
     radii = {g + s for g in wrapping.WRAP_RADII for s in ("", "_l")}
     assert changed("geom_size", on.ngeom, lambda i: on.geom(i).name) == radii
     for attr in (
@@ -721,10 +736,10 @@ def test_edits_are_mirrored() -> None:
         np.testing.assert_array_equal(
             spec.joint(f"{j}_l").pos, wrapping.mirror(spec.joint(f"{j}_r").pos)
         )
-    for move in wrapping.SIDE_SITES:
+    for site in [m.site for m in wrapping.SIDE_SITES] + list(wrapping.PATH_POINTS):
         np.testing.assert_array_equal(
-            spec.site(move.site[:-2] + "_l").pos,
-            wrapping.mirror(spec.site(move.site).pos),
+            spec.site(site[:-2] + "_l").pos,
+            wrapping.mirror(spec.site(site).pos),
         )
     for base in wrapping.PATELLA_COEFFICIENTS:
         np.testing.assert_array_equal(
@@ -811,6 +826,10 @@ def _perturb_patella(spec: mujoco.MjSpec) -> None:
             "DELT1hh_ellipsoid_DELT1_l",
         ),
         (_wrong_tmaj_side_site, "TMAJ_tendon_l"),
+        (
+            lambda s: setattr(s.site("SUPSP_SUPSP-P2_l"), "pos", [0.0, 0.0, 0.0]),
+            "SUPSP_SUPSP-P2_l",
+        ),
         (lambda s: setattr(s.site("psoas-P2_l"), "name", "renamed"), "psoas"),
         (lambda s: s.delete(s.geom("Cylinder_abdomen")), "Cylinder_abdomen"),
     ],

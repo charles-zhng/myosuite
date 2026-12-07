@@ -42,6 +42,7 @@ is mirrored exactly to the left side (body-frame ``z`` negated).
 7. **DELT1 sphere radius.** Its scapular point entered the humeral-head
    sphere in 3 % of shoulder poses, where the wrap drops and the length jumps
    (:data:`WRAP_RADII`).
+8. **SUPSP via point.** Back at MoBL-ARMS' ``SUPSP-P2`` (:data:`PATH_POINTS`).
 """
 
 from __future__ import annotations
@@ -172,6 +173,25 @@ MoBL-ARMS agrees with the 4.0 path, so they are left alone. LAT1 snapped off
 ray opposite the side site) in 2 of 150 random segments. LAT3 did too; turning
 its side site left a 0.2 mm jump, so it lost the side site instead
 (:data:`SIDE_SITE_DROPS`).
+"""
+
+
+PATH_POINTS: dict[
+    str, tuple[tuple[float, float, float], tuple[float, float, float]]
+] = {
+    "SUPSP_SUPSP-P2_r": (
+        (-0.0071293297535122493, 0.0061517049319610526, 0.011581990794449191),
+        (-0.01918, 0.00127, -0.01271),
+    ),
+}
+"""Path points (right side; left ``_r`` -> ``_l``, mirrored): myo_sim's, then MoBL-ARMS' [m].
+
+myo_sim moved SUPSP's scapular via point 27.6 mm from MoBL-ARMS' ``SUPSP-P2``. Back at
+MoBL's point, SUPSP's moment arms match MoBL-ARMS (median error, mm: ``elv_angle``
+0.62 -> 0.17, ``shoulder_elv`` 7.0 -> 0.16, ``shoulder_rot`` 13.1 -> 0.27; R^2 -8.5 /
+-0.11 -> 0.99 / 1.00) and its length to 0.4 mm (was 8-16 mm longer). Its stored
+``lengthrange`` (myo_sim, 80-142 mm) matches neither path (94-163 mm before,
+69-137 mm after, over the shoulder range).
 """
 
 
@@ -478,6 +498,23 @@ def _wrap_radii(spec: mujoco.MjSpec) -> list[Edit]:
     return edits
 
 
+def _path_points(spec: mujoco.MjSpec) -> list[Edit]:
+    edits = []
+    for name, (old, new) in PATH_POINTS.items():
+        for site, o, n in (
+            (name, old, new),
+            (name[:-2] + "_l", mirror(old), mirror(new)),
+        ):
+            s = spec.site(site)
+            _require(s is not None, f"path point {site} missing")
+            _require(
+                _close(s.pos, o) or _close(s.pos, n),
+                f"path point {site} is at {list(s.pos)}",
+            )
+            edits.append(_setter(s, "pos", list(n)))
+    return edits
+
+
 def _side_site_drops(spec: mujoco.MjSpec) -> dict[str, list[PathElement]]:
     out = {}
     for drop in SIDE_SITE_DROPS:
@@ -624,7 +661,13 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
     drops = _side_site_drops(spec)
     _require(not set(paths) & set(drops), "a tendon is in two path edits")
     paths.update(drops)
-    edits = _knee_centre(spec) + _patella(spec) + _side_sites(spec) + _wrap_radii(spec)
+    edits = (
+        _knee_centre(spec)
+        + _patella(spec)
+        + _side_sites(spec)
+        + _wrap_radii(spec)
+        + _path_points(spec)
+    )
     for edit in edits:
         edit()
     return rewrite_tendon_paths(spec, paths)
