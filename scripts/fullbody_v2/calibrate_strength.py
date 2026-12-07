@@ -151,7 +151,7 @@ def benchmark(
 ) -> dict[str, Any]:
     """Candidate evaluations per second of the tensor and MuJoCo Warp evaluators."""
     out: dict[str, Any] = {"n_samples": geom.n_samples, "n_muscles": geom.n_muscles}
-    if "cuda" in devices and not geom.elastic.any():
+    if "cuda" in devices:
         from myosuite.biomechanics.cmaes_calibration_warp import (  # noqa: PLC0415
             WarpTorqueEvaluator,
         )
