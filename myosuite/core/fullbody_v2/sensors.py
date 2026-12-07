@@ -154,9 +154,10 @@ CONTACT_DATA = "found force torque pos"
 
 CONTACT_SENSOR_DIM = 10
 
-CONTACT_SENSOR_MAXMATCH = 16
-"""MuJoCo Warp's per-sensor match buffer (default 64). A region sees at most 4
-contacts and a foot at most 10 on flat ground."""
+CONTACT_SENSOR_MAXMATCH = 32
+"""MuJoCo Warp's per-sensor match buffer (default 64): twice the worst match
+count measured over the contacts tests' 1024 worst-case poses (10, a whole foot
+in the lying poses)."""
 
 REGION_POINTS: dict[str, int] = {
     "heel_medial": 1,
