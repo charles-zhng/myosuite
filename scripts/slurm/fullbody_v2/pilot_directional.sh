@@ -1,9 +1,5 @@
 #!/bin/bash
 #SBATCH --job-name=fbv2_dir_pilot
-#SBATCH --output=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.out
-#SBATCH --error=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.err
-#SBATCH --account=GPU_ACCOUNT
-#SBATCH --partition=GPU_PARTITION
 #SBATCH --gres=gpu:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
@@ -12,17 +8,19 @@
 #SBATCH --time=01:30:00
 # Pilot PPO of myoFullBodyDirectionalV2-v0 on one body (same reward and budget per body).
 # Submit from the repo (or worktree) root, one job per body:
-#   sbatch scripts/slurm/fullbody_v2/pilot_directional.sh MODEL [MINUTES] [NUM_ENVS]
+#   scripts/slurm/fullbody_v2/submit.sh scripts/slurm/fullbody_v2/pilot_directional.sh MODEL [MINUTES] [NUM_ENVS]
 set -uo pipefail
+BASE=${MYOSUITE_FULLBODY_V2_OUT:?see scripts/slurm/fullbody_v2/README.md}
 REPO=${SLURM_SUBMIT_DIR:-$PWD}
 cd "$REPO"
-source $MYOSUITE_ROOT/.venv/bin/activate
+VENV=${MYOSUITE_VENV:-${MYOSUITE_ROOT:?set MYOSUITE_VENV or MYOSUITE_ROOT}/.venv}
+source "$VENV/bin/activate"
 export PYTHONPATH=$REPO MUJOCO_GL=egl
-export WARP_CACHE_PATH=$MYOSUITE_FULLBODY_V2_OUT/warp_cache
+export WARP_CACHE_PATH=$BASE/warp_cache
 MODEL=${1:-myofullbody_v2}
 MINUTES=${2:-25}
 NUM_ENVS=${3:-4096}
-OUT=$MYOSUITE_FULLBODY_V2_OUT/pilot_directional/${SLURM_JOB_ID:-local}
+OUT=$BASE/pilot_directional/${SLURM_JOB_ID:-local}
 mkdir -p "$OUT"
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
 git log -1 --format='myosuite %H %s'

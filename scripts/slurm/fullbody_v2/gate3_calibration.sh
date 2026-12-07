@@ -1,9 +1,5 @@
 #!/bin/bash
 #SBATCH --job-name=fbv2_gate3_calib
-#SBATCH --output=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.out
-#SBATCH --error=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.err
-#SBATCH --account=GPU_ACCOUNT
-#SBATCH --partition=GPU_PARTITION
 #SBATCH --gres=gpu:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
@@ -12,15 +8,16 @@
 #SBATCH --time=01:00:00
 # P1.7 strength calibration evidence: tests (CPU + GPU), OpenSim-target, recovery,
 # human-data and normative calibrations, and evaluator throughput.
-# Submit from the repo (or worktree) root: sbatch scripts/slurm/fullbody_v2/gate3_calibration.sh
+# Submit from the repo (or worktree) root: scripts/slurm/fullbody_v2/submit.sh scripts/slurm/fullbody_v2/gate3_calibration.sh
 set -uo pipefail
+BASE=${MYOSUITE_FULLBODY_V2_OUT:?see scripts/slurm/fullbody_v2/README.md}
 REPO=${REPO:-$SLURM_SUBMIT_DIR}
-VENV=${VENV:-$MYOSUITE_ROOT/.venv}
-OUT=$MYOSUITE_FULLBODY_V2_OUT/calibration/job_${SLURM_JOB_ID}
+VENV=${MYOSUITE_VENV:-${MYOSUITE_ROOT:?set MYOSUITE_VENV or MYOSUITE_ROOT}/.venv}
+OUT=$BASE/calibration/job_${SLURM_JOB_ID}
 mkdir -p "$OUT"
 cd "$REPO"
 export PYTHONPATH=$REPO
-export WARP_CACHE_PATH=$MYOSUITE_FULLBODY_V2_OUT/warp_cache
+export WARP_CACHE_PATH=$BASE/warp_cache
 PY=$VENV/bin/python
 nvidia-smi --query-gpu=name,driver_version --format=csv
 git log -1 --format='myosuite %H %s'
@@ -29,7 +26,7 @@ $PY -c "import myosuite, mujoco, mujoco_warp, torch; print(myosuite.__file__, mu
 echo "=== pytest ==="
 $PY -m pytest -p no:cacheprovider myosuite/tests/test_cmaes_calibration.py \
     myosuite/tests/test_cmaes_calibration_warp.py -q -rfEs --durations=10 \
-    --basetemp=$MYOSUITE_FULLBODY_V2_OUT/pytest_tmp/gate3_${SLURM_JOB_ID}
+    --basetemp="$BASE/pytest_tmp/gate3_${SLURM_JOB_ID}"
 tests=$?
 
 CAL="$PY -u scripts/fullbody_v2/calibrate_strength.py --device cuda --dtype float32"

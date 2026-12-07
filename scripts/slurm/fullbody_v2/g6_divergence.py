@@ -9,7 +9,8 @@ joints perturbed by ``--eps`` rad, per body config (the dynamics' own sensitivit
 without Warp); also contacts, solver iterations at their limit, and the first
 non-foot ground contact. ``--mode gpu``: CPU vs mjlab and mjlab vs mjlab (a second
 rollout of the same env) per config, Warp solver-limit flags, and mjlab throughput.
-Writes one JSON line per config to ``--out``.
+Writes one JSON line per config to ``--out``. The clips are read from the external
+reference data (``$MYOSUITE_BIOMECH_REFS``).
 """
 
 from __future__ import annotations
@@ -30,12 +31,10 @@ import eval_fullbody_v2_biomech as ev  # noqa: E402
 
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, solver  # noqa: E402
 from myosuite.core.fullbody_v2.config import pass_toggles  # noqa: E402
+from myosuite.core.fullbody_v2.reference_data import biomech_refs_path  # noqa: E402
 from myosuite.physics.joint_coupling import project_joint_couplings  # noqa: E402
 
-CLIP = (
-    "$MYOSUITE_BIOMECH_REFS/clips/"
-    "camargo2021/myofullbody_v2/AB06_treadmill_speed125.npz"
-)
+CLIP_NAME = "AB06_treadmill_speed125.npz"
 TOLERANCE = os.environ.get("G6_TOLERANCE")
 if TOLERANCE is not None:
     _apply = solver.apply
@@ -74,9 +73,9 @@ def configs(names: list[str]) -> dict[str, FullbodyV2SpecConfig]:
 
 
 def kwargs(cfg: FullbodyV2SpecConfig) -> dict:
-    clip = CLIP
-    if cfg == FullbodyV2SpecConfig.all_passes_off():
-        clip = CLIP.replace("/myofullbody_v2/", "/myofullbody_v2_native/")
+    native = cfg == FullbodyV2SpecConfig.all_passes_off()
+    folder = "myofullbody_v2_native" if native else "myofullbody_v2"
+    clip = str(biomech_refs_path("clips", "camargo2021", folder, CLIP_NAME))
     return ev.task_kwargs(clip, "myofullbody_v2", cfg, terminate=False)
 
 

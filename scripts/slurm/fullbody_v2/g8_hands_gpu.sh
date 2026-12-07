@@ -1,9 +1,5 @@
 #!/bin/bash
 #SBATCH --job-name=fbv2_g8_hands_gpu
-#SBATCH --output=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.out
-#SBATCH --error=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.err
-#SBATCH --account=GPU_ACCOUNT
-#SBATCH --partition=GPU_PARTITION
 #SBATCH --gres=gpu:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
@@ -12,20 +8,21 @@
 #SBATCH --time=05:00:00
 # P2.9 hands on one H100: the Warp tests of the hand pass, then the per-body-part
 # throughput table (scripts/fullbody_v2/body_part_throughput.py, $REPEATS repeats,
-# each point in a fresh process). STAGES selects "tests throughput". Submit from the
+# each point in a fresh process). STAGES selects "tests throughput". Submit with submit.sh from the
 # repo (or worktree) root.
 set -uo pipefail
+BASE=${MYOSUITE_FULLBODY_V2_OUT:?see scripts/slurm/fullbody_v2/README.md}
 REPO=${SLURM_SUBMIT_DIR:-$PWD}
-VENV=${VENV:-$MYOSUITE_ROOT/.venv}
-OUT=${OUT:-$MYOSUITE_FULLBODY_V2_OUT/g8_hands/gpu_${SLURM_JOB_ID:-local}}
-TMP=$MYOSUITE_FULLBODY_V2_OUT/pytest_tmp/g8_hands_gpu_${SLURM_JOB_ID:-local}
+VENV=${MYOSUITE_VENV:-${MYOSUITE_ROOT:?set MYOSUITE_VENV or MYOSUITE_ROOT}/.venv}
+OUT=${OUT:-$BASE/g8_hands/gpu_${SLURM_JOB_ID:-local}}
+TMP=$BASE/pytest_tmp/g8_hands_gpu_${SLURM_JOB_ID:-local}
 STAGES=${STAGES:-"tests throughput"}
 REPEATS=${REPEATS:-3}
 cd "$REPO"
 source "$VENV/bin/activate"
 export PYTHONPATH=$REPO
 export MUJOCO_GL=egl
-export WARP_CACHE_PATH=$MYOSUITE_FULLBODY_V2_OUT/warp_cache
+export WARP_CACHE_PATH=$BASE/warp_cache
 mkdir -p "$OUT" "$TMP"
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv | tee "$OUT/gpu.txt"
 git log -1 --format='myosuite %H %s' | tee "$OUT/commit.txt"

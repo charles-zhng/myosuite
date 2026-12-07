@@ -1,9 +1,5 @@
 #!/bin/bash
 #SBATCH --job-name=fbv2_g6_eval_pilot
-#SBATCH --output=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.out
-#SBATCH --error=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.err
-#SBATCH --account=GPU_ACCOUNT
-#SBATCH --partition=GPU_PARTITION
 #SBATCH --gres=gpu:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
@@ -12,19 +8,20 @@
 #SBATCH --time=01:00:00
 # Pipeline check of scripts/eval_fullbody_v2_biomech.py on the Job 66864911 pilot
 # checkpoints (35 min of PPO, policies that still fall), CPU and mjlab, plus an
-# elastic-muscle smoke of the build order. Submit from the repo (or worktree) root.
+# elastic-muscle smoke of the build order. Submit with submit.sh from the repo (or worktree) root.
 set -uo pipefail
+BASE=${MYOSUITE_FULLBODY_V2_OUT:?see scripts/slurm/fullbody_v2/README.md}
 REPO=${SLURM_SUBMIT_DIR:-$PWD}
-VENV=${VENV:-$MYOSUITE_ROOT/.venv}
-PILOT=${PILOT:-$MYOSUITE_FULLBODY_V2_OUT/pilot/66864911}
-CLIPS=$MYOSUITE_BIOMECH_REFS/clips/camargo2021
-OUT=${OUT:-$MYOSUITE_FULLBODY_V2_OUT/eval/g6_${SLURM_JOB_ID:-local}}
+VENV=${MYOSUITE_VENV:-${MYOSUITE_ROOT:?set MYOSUITE_VENV or MYOSUITE_ROOT}/.venv}
+PILOT=${PILOT:-$BASE/pilot/66864911}
+CLIPS=${MYOSUITE_BIOMECH_REFS:?see scripts/slurm/fullbody_v2/README.md}/clips/camargo2021
+OUT=${OUT:-$BASE/eval/g6_${SLURM_JOB_ID:-local}}
 SECONDS_EVAL=${SECONDS_EVAL:-10}
 cd "$REPO"
 source "$VENV/bin/activate"
 export PYTHONPATH=$REPO
 export MUJOCO_GL=egl
-export WARP_CACHE_PATH=$MYOSUITE_FULLBODY_V2_OUT/warp_cache
+export WARP_CACHE_PATH=$BASE/warp_cache
 mkdir -p "$OUT"
 nvidia-smi --query-gpu=name,driver_version --format=csv
 git log -1 --format='myosuite %H %s'

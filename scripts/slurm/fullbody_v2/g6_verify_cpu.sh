@@ -1,9 +1,5 @@
 #!/bin/bash
 #SBATCH --job-name=fbv2_g6_verify_cpu
-#SBATCH --output=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.out
-#SBATCH --error=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.err
-#SBATCH --account=CPU_ACCOUNT
-#SBATCH --partition=CPU_PARTITION
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=16
@@ -14,17 +10,18 @@
 # run in the GPU job), the biomechanics modules, the mimic tests and the AGENTS.md
 # block, as parallel pytest groups with "-m 'not mjlab'" (the GPU job runs the
 # mjlab-marked tests of the same files). One output file per group under $OUT.
-# Submit from the repo (or worktree) root.
+# Submit with submit.sh from the repo (or worktree) root.
 set -uo pipefail
+BASE=${MYOSUITE_FULLBODY_V2_OUT:?see scripts/slurm/fullbody_v2/README.md}
 REPO=${SLURM_SUBMIT_DIR:-$PWD}
-VENV=${VENV:-$MYOSUITE_ROOT/.venv}
-OUT=${OUT:-$MYOSUITE_FULLBODY_V2_OUT/logs/g6_verify_cpu_${SLURM_JOB_ID:-local}}
-TMP=$MYOSUITE_FULLBODY_V2_OUT/pytest_tmp/g6_cpu_${SLURM_JOB_ID:-local}
+VENV=${MYOSUITE_VENV:-${MYOSUITE_ROOT:?set MYOSUITE_VENV or MYOSUITE_ROOT}/.venv}
+OUT=${OUT:-$BASE/logs/g6_verify_cpu_${SLURM_JOB_ID:-local}}
+TMP=$BASE/pytest_tmp/g6_cpu_${SLURM_JOB_ID:-local}
 cd "$REPO"
 source "$VENV/bin/activate"
 export PYTHONPATH=$REPO
 export MUJOCO_GL=egl
-export MYOSUITE_BIOMECH_REFS=${MYOSUITE_BIOMECH_REFS:-$MYOSUITE_BIOMECH_REFS}
+export MYOSUITE_BIOMECH_REFS=${MYOSUITE_BIOMECH_REFS:?see scripts/slurm/fullbody_v2/README.md}
 export OMP_NUM_THREADS=2
 mkdir -p "$OUT" "$TMP"
 git log -1 --format='myosuite %H %s' | tee "$OUT/commit.txt"

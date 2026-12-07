@@ -1,9 +1,5 @@
 #!/bin/bash
 #SBATCH --job-name=fbv2_job0_baseline
-#SBATCH --output=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.out
-#SBATCH --error=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.err
-#SBATCH --account=GPU_ACCOUNT
-#SBATCH --partition=GPU_PARTITION
 #SBATCH --gres=gpu:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
@@ -13,17 +9,18 @@
 # Job 0: baseline model-only scorecards of native (myo_sim:myofullbody) and v1
 # (musclemimic_models). The CPU checks of both models run in the background while the
 # GPU runs CPU-vs-Warp parity and the throughput curve; the two halves are then merged.
-# Submit from the checkout to score: sbatch scripts/slurm/fullbody_v2/job0_baseline.sh
+# Submit from the checkout to score: scripts/slurm/fullbody_v2/submit.sh scripts/slurm/fullbody_v2/job0_baseline.sh
 set -uo pipefail
+BASE=${MYOSUITE_FULLBODY_V2_OUT:?see scripts/slurm/fullbody_v2/README.md}
 REPO=${SLURM_SUBMIT_DIR:-$PWD}
-VENV=$MYOSUITE_ROOT/.venv
-OUT=$MYOSUITE_FULLBODY_V2_OUT/scorecards/job0_${SLURM_JOB_ID:-local}
+VENV=${MYOSUITE_VENV:-${MYOSUITE_ROOT:?set MYOSUITE_VENV or MYOSUITE_ROOT}/.venv}
+OUT=$BASE/scorecards/job0_${SLURM_JOB_ID:-local}
 mkdir -p "$OUT"
 cd "$REPO"
 source "$VENV/bin/activate"
 export PYTHONPATH="$REPO"
 export MUJOCO_GL=egl
-export WARP_CACHE_PATH=$MYOSUITE_FULLBODY_V2_OUT/warp_cache
+export WARP_CACHE_PATH=$BASE/warp_cache
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
 git log -1 --format='myosuite %H %s'

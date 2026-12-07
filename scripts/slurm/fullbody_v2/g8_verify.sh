@@ -1,30 +1,29 @@
 #!/bin/bash
 #SBATCH --job-name=fbv2_g8_verify
-#SBATCH --output=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.out
-#SBATCH --error=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.err
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --mem=96G
 #SBATCH --time=03:00:00
 # Verification of myoFullBodyDirectionalV2-v0 and of the tracking code it shares, as
 # parallel pytest groups (one output file per group under $OUT). MARK selects the
-# tests: "not mjlab" on a CPU node, "mjlab" (slow included) on a GPU node. Account,
-# partition and resources come from the sbatch command line, e.g.
-#   sbatch --account=CPU_ACCOUNT --partition=CPU_PARTITION --cpus-per-task=16 \
-#       --export=ALL,MARK='not mjlab' scripts/slurm/fullbody_v2/g8_verify.sh
-#   sbatch --account=GPU_ACCOUNT --partition=GPU_PARTITION --gres=gpu:1 \
-#       --cpus-per-task=8 --export=ALL,MARK=mjlab scripts/slurm/fullbody_v2/g8_verify.sh
+# tests: "not mjlab" on a CPU node, "mjlab" (slow included) on a GPU node. Resources
+# come from the submit.sh command line (--gres=gpu selects the GPU account), e.g.
+#   MARK='not mjlab' scripts/slurm/fullbody_v2/submit.sh --cpus-per-task=16 \
+#       scripts/slurm/fullbody_v2/g8_verify.sh
+#   MARK=mjlab scripts/slurm/fullbody_v2/submit.sh --gres=gpu:1 --cpus-per-task=8 \
+#       scripts/slurm/fullbody_v2/g8_verify.sh
 set -uo pipefail
+BASE=${MYOSUITE_FULLBODY_V2_OUT:?see scripts/slurm/fullbody_v2/README.md}
 REPO=${SLURM_SUBMIT_DIR:-$PWD}
-VENV=${VENV:-$MYOSUITE_ROOT/.venv}
+VENV=${MYOSUITE_VENV:-${MYOSUITE_ROOT:?set MYOSUITE_VENV or MYOSUITE_ROOT}/.venv}
 MARK=${MARK:-not mjlab}
 TAG=$([ "$MARK" = "mjlab" ] && echo gpu || echo cpu)
-OUT=${OUT:-$MYOSUITE_FULLBODY_V2_OUT/logs/g8_verify_${TAG}_${SLURM_JOB_ID:-local}}
-TMP=$MYOSUITE_FULLBODY_V2_OUT/pytest_tmp/g8_${TAG}_${SLURM_JOB_ID:-local}
+OUT=${OUT:-$BASE/logs/g8_verify_${TAG}_${SLURM_JOB_ID:-local}}
+TMP=$BASE/pytest_tmp/g8_${TAG}_${SLURM_JOB_ID:-local}
 cd "$REPO"
 source "$VENV/bin/activate"
 export PYTHONPATH=$REPO MUJOCO_GL=egl OMP_NUM_THREADS=2
-export WARP_CACHE_PATH=$MYOSUITE_FULLBODY_V2_OUT/warp_cache
+export WARP_CACHE_PATH=$BASE/warp_cache
 mkdir -p "$OUT" "$TMP"
 nvidia-smi --query-gpu=name,driver_version --format=csv 2>/dev/null
 git log -1 --format='myosuite %H %s' | tee "$OUT/commit.txt"

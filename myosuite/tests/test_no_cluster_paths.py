@@ -1,4 +1,4 @@
-"""No tracked package, test or script file hard-codes a cluster storage path."""
+"""No tracked package, test or script file names a cluster path, account or user."""
 
 from __future__ import annotations
 
@@ -9,9 +9,17 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
-# Split so this file does not match itself.
-FORBIDDEN = (b"/n/" + b"STORAGE", b"/n/" + b"SCRATCH")
-EXCLUDED = ("scripts/slurm/",)
+# Lower-case, and split so this file does not match itself.
+FORBIDDEN = (
+    b"/n/" + b"home",
+    b"holy" + b"lfs",
+    b"net" + b"scratch",
+    b"olvec" + b"zky",
+    b"pehle" + b"van",
+    b"kemp" + b"ner",
+    b"charles" + b"zhang",
+    b"sapph" + b"ire",
+)
 
 
 def _tracked_files() -> list[str]:
@@ -23,7 +31,7 @@ def _tracked_files() -> list[str]:
         check=True,
         capture_output=True,
     ).stdout
-    return [f for f in out.decode().split("\0") if f and not f.startswith(EXCLUDED)]
+    return [f for f in out.decode().split("\0") if f]
 
 
 def test_no_cluster_paths() -> None:
@@ -32,9 +40,10 @@ def test_no_cluster_paths() -> None:
     hits = [
         f
         for f in files
-        if (REPO / f).is_file() and any(p in (REPO / f).read_bytes() for p in FORBIDDEN)
+        if (REPO / f).is_file()
+        and any(p in (REPO / f).read_bytes().lower() for p in FORBIDDEN)
     ]
     assert not hits, (
-        "hard-coded cluster paths; use reference_data.biomech_refs_root() or a "
-        f"placeholder such as $SCRATCH: {hits}"
+        "cluster paths, accounts or user names; use environment variables "
+        f"(see scripts/slurm/fullbody_v2/README.md): {hits}"
     )

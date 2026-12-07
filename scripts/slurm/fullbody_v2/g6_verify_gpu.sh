@@ -1,9 +1,5 @@
 #!/bin/bash
 #SBATCH --job-name=fbv2_g6_verify_gpu
-#SBATCH --output=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.out
-#SBATCH --error=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.err
-#SBATCH --account=GPU_ACCOUNT
-#SBATCH --partition=GPU_PARTITION
 #SBATCH --gres=gpu:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
@@ -13,18 +9,19 @@
 # Full GPU verification of the myofullbody_v2 work, slow tests included: the Warp
 # modules, the task / closed-loop / Warp-parity modules, the mjlab twins, and the
 # mjlab-marked tests of the CPU job's files, as three pytest streams sharing the GPU.
-# One output file per stream under $OUT. Submit from the repo (or worktree) root.
+# One output file per stream under $OUT. Submit with submit.sh from the repo (or worktree) root.
 set -uo pipefail
+BASE=${MYOSUITE_FULLBODY_V2_OUT:?see scripts/slurm/fullbody_v2/README.md}
 REPO=${SLURM_SUBMIT_DIR:-$PWD}
-VENV=${VENV:-$MYOSUITE_ROOT/.venv}
-OUT=${OUT:-$MYOSUITE_FULLBODY_V2_OUT/logs/g6_verify_gpu_${SLURM_JOB_ID:-local}}
-TMP=$MYOSUITE_FULLBODY_V2_OUT/pytest_tmp/g6_gpu_${SLURM_JOB_ID:-local}
+VENV=${MYOSUITE_VENV:-${MYOSUITE_ROOT:?set MYOSUITE_VENV or MYOSUITE_ROOT}/.venv}
+OUT=${OUT:-$BASE/logs/g6_verify_gpu_${SLURM_JOB_ID:-local}}
+TMP=$BASE/pytest_tmp/g6_gpu_${SLURM_JOB_ID:-local}
 cd "$REPO"
 source "$VENV/bin/activate"
 export PYTHONPATH=$REPO
 export MUJOCO_GL=egl
-export MYOSUITE_BIOMECH_REFS=${MYOSUITE_BIOMECH_REFS:-$MYOSUITE_BIOMECH_REFS}
-export WARP_CACHE_PATH=$MYOSUITE_FULLBODY_V2_OUT/warp_cache
+export MYOSUITE_BIOMECH_REFS=${MYOSUITE_BIOMECH_REFS:?see scripts/slurm/fullbody_v2/README.md}
+export WARP_CACHE_PATH=$BASE/warp_cache
 mkdir -p "$OUT" "$TMP"
 nvidia-smi --query-gpu=name,driver_version --format=csv
 git log -1 --format='myosuite %H %s' | tee "$OUT/commit.txt"

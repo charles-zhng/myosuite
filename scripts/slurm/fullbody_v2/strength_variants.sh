@@ -1,9 +1,5 @@
 #!/bin/bash
 #SBATCH --job-name=fbv2_strength_variants
-#SBATCH --output=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.out
-#SBATCH --error=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.err
-#SBATCH --account=GPU_ACCOUNT
-#SBATCH --partition=GPU_PARTITION
 #SBATCH --gres=gpu:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
@@ -14,17 +10,18 @@
 # reference data, then validate the variants (passive change, CPU and 1024-world
 # mjlab stability). MODE=fit|validate|both (default both); PERSONS / TENDONS
 # restrict the validation (e.g. TENDONS=elastic) to split it over jobs.
-# Submit from the repo (or worktree) root: sbatch scripts/slurm/fullbody_v2/strength_variants.sh
+# Submit from the repo (or worktree) root: scripts/slurm/fullbody_v2/submit.sh scripts/slurm/fullbody_v2/strength_variants.sh
 set -uo pipefail
+BASE=${MYOSUITE_FULLBODY_V2_OUT:?see scripts/slurm/fullbody_v2/README.md}
 REPO=${REPO:-$SLURM_SUBMIT_DIR}
-VENV=${VENV:-$MYOSUITE_ROOT/.venv}
+VENV=${MYOSUITE_VENV:-${MYOSUITE_ROOT:?set MYOSUITE_VENV or MYOSUITE_ROOT}/.venv}
 MODE=${MODE:-both}
-OUT=${OUT:-$MYOSUITE_FULLBODY_V2_OUT/calibration/g6_variants/job_${SLURM_JOB_ID}}
+OUT=${OUT:-$BASE/calibration/g6_variants/job_${SLURM_JOB_ID}}
 mkdir -p "$OUT"
 cd "$REPO"
 export PYTHONPATH=$REPO
 export MYOSUITE_SCRATCH=$OUT/tmp
-export WARP_CACHE_PATH=$MYOSUITE_FULLBODY_V2_OUT/warp_cache
+export WARP_CACHE_PATH=$BASE/warp_cache
 PY=$VENV/bin/python
 nvidia-smi --query-gpu=name,driver_version --format=csv
 git log -1 --format='myosuite %H %s'

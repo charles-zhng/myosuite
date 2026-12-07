@@ -1,9 +1,5 @@
 #!/bin/bash
 #SBATCH --job-name=fbv2_stack_smoke
-#SBATCH --output=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.out
-#SBATCH --error=$MYOSUITE_FULLBODY_V2_OUT/logs/%x_%j.err
-#SBATCH --account=GPU_ACCOUNT
-#SBATCH --partition=GPU_PARTITION
 #SBATCH --gres=gpu:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
@@ -11,13 +7,14 @@
 #SBATCH --mem=64G
 #SBATCH --time=00:30:00
 # Stack go/no-go on MuJoCo / mujoco-warp 4.1 + patched mjlab, then the mjlab twin tests.
-# Submit from the repo root: sbatch scripts/slurm/fullbody_v2/gpu_stack_smoke.sh
+# Submit from the repo root: scripts/slurm/fullbody_v2/submit.sh scripts/slurm/fullbody_v2/gpu_stack_smoke.sh
 set -uo pipefail
-REPO=$MYOSUITE_ROOT
+BASE=${MYOSUITE_FULLBODY_V2_OUT:?see scripts/slurm/fullbody_v2/README.md}
+REPO=${MYOSUITE_ROOT:?see scripts/slurm/fullbody_v2/README.md}
 cd "$REPO"
-source .venv/bin/activate
+source "${MYOSUITE_VENV:-$REPO/.venv}/bin/activate"
 export MUJOCO_GL=egl
-export WARP_CACHE_PATH=$MYOSUITE_FULLBODY_V2_OUT/warp_cache
+export WARP_CACHE_PATH=$BASE/warp_cache
 nvidia-smi --query-gpu=name,driver_version --format=csv
 nvidia-smi | grep "CUDA Version"
 git log -1 --format='myosuite %H %s'
