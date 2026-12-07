@@ -181,7 +181,8 @@ def test_warp_elastic_matches_tensor_and_mj_forward(
     g = cc.probe_protocol(
         elastic_model, _isometric(_leg_protocol(active_only=active_only))
     )
-    assert g.elastic.sum() >= 20 and (~g.elastic).sum() >= 10
+    # every leg muscle is elastic here; native muscles: the preset test below
+    assert g.elastic.sum() >= 40
     p = cc.group_parameterisation(list(g.names))
     th = _bound_thetas(p, 6, seed=3)
     kf, kl = p.multipliers(th)
