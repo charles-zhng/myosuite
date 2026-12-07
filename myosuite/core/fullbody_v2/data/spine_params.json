@@ -901,5 +901,138 @@
    }
   },
   "note": "Added by anatomy_spine with spine_ligaments (coupled FE only). Not added: LF (engages from neutral, up to 35% strain at full flexion, and its in vivo pre-tension is unquantified in the sources we have), ALL (extension; up to 24% strain at 29 deg, no verified failure strain), PLL (lies near the rotation axes: 1.5-8% strain, and tightens in extension at L1-L3)."
+ },
+ "thoracic": {
+  "note": "One lumped T1-T12 joint at T7/T8 (spine_thoracic). The rigid myo_sim torso splits into torso (T1-T7, ribs 1-7, sternum, shoulder girdle, head) and thorax_lower (T8-T12, ribs 8-12). Sites and geoms of the torso and its welded children go to thorax_lower when they lie below the joint centre (torso frame y), except upper_patterns; wrap side sites follow their wrap geom. Against Bruno et al. 2015 (path points matched by order), this rule puts every matched IL/LTpT/QL/IO torso point on the same half as Bruno's rib or vertebra body, except the rect_abd insertion (rib 6), listed below.",
+  "joint_center": [
+   {
+    "value": -0.050142,
+    "citation": "this work; myo_sim torso_geom_5 (T8) and torso_geom_6 (T7) mesh centroids",
+    "status": "estimated",
+    "note": "torso frame x: centroid midpoint -0.056633 plus the L1/L2 joint-to-centroid-midpoint offset of myo_sim's lumbar spine (+0.006491 anterior), since the mesh centroids include the posterior elements"
+   },
+   {
+    "value": 0.246707,
+    "citation": "this work; myo_sim torso_geom_5 (T8) and torso_geom_6 (T7) mesh centroids",
+    "status": "estimated",
+    "note": "torso frame y: midpoint of the T7 and T8 centroids (0.259491, 0.233924); also the split plane"
+   },
+   {
+    "value": 0.0,
+    "citation": "this work",
+    "status": "estimated",
+    "note": "midsagittal"
+   }
+  ],
+  "lower_mass_fraction": {
+   "value": 0.5025307421434924,
+   "citation": "Bruno AG, Bouxsein ML, Anderson DE (2015) J Biomech Eng 137:081003, model MaleFullBodyModel_v2.0_OS4.osim (SimTK)",
+   "status": "verified",
+   "note": "masses of the thoracic8..thoracic12 trunk-slice bodies (7.6678 kg) over thoracic1..thoracic12 (15.2584 kg); Bruno's rib bodies are massless. The COMs and inertias of the halves are derived from myo_sim's torso inertia (anatomy_spine.split_inertia), not from Bruno's, whose slice inertias (1.28 / 1.66 / 0.69 kg m^2 for T1-T12) are an order of magnitude above myo_sim's torso"
+  },
+  "upper_patterns": {
+   "^rect_abd_rect_abd-P2_[rl]$": {
+    "value": 1.0,
+    "citation": "Bruno AG et al. (2015) J Biomech Eng 137:081003, model path point PathPoint_rib6_R/L of rect_abd",
+    "status": "verified",
+    "note": "rectus abdominis inserts on the costal cartilages of ribs 5-7 (true ribs, on the sternum), below the joint centre"
+   },
+   "^torso_geom_13$": {
+    "value": 1.0,
+    "citation": "this work",
+    "status": "estimated",
+    "note": "the single rib cage mesh (visual only, no contact); ribs 1-7 and the sternum make up most of it"
+   },
+   "^[Tt]horax_ellipsoid": {
+    "value": 1.0,
+    "citation": "Holzbaur KRS, Murray WM, Delp SL (2005) Ann Biomed Eng 33:829 (MoBL-ARMS thorax wrap ellipsoids of pectoralis major)",
+    "status": "estimated",
+    "note": "pectoralis major wraps over the upper anterior chest; its sites are all above the joint centre, the ellipsoid centres 4 mm below"
+   }
+  },
+  "stiffness": {
+   "FE": {
+    "value": 21.82696362403136,
+    "citation": "Liebsch C, Graf N, Appelt K, Wilke H-J (2017) PLoS ONE 12:e0178733, Table 1",
+    "status": "verified",
+    "note": "T1-T12 with intact rib cage, ROM 10.5 +- 4.0 deg under +-2 N m pure moments (6 specimens); secant 2 N m / (10.5/2 deg), read as the full range (it matches the 45-47 deg AR of rib-cage-free specimens in Borkowski et al. 2016 when the rib cage is removed). Includes the 7.9 deg neutral zone, as the lumbar springs include Yamamoto's"
+   },
+   "LB": {
+    "value": 15.381417318948273,
+    "citation": "Liebsch C, Graf N, Appelt K, Wilke H-J (2017) PLoS ONE 12:e0178733, Table 1",
+    "status": "verified",
+    "note": "T1-T12 with intact rib cage, ROM 14.9 +- 3.9 deg under +-2 N m; secant 2 N m / (14.9/2 deg)"
+   },
+   "AR": {
+    "value": 11.234466571192613,
+    "citation": "Liebsch C, Graf N, Appelt K, Wilke H-J (2017) PLoS ONE 12:e0178733, Table 1",
+    "status": "verified",
+    "note": "T1-T12 with intact rib cage, ROM 20.4 +- 7.4 deg under +-2 N m; secant 2 N m / (20.4/2 deg). Rib cage effect: without the rib heads AR ROM rises to 46.9 deg (x2.3), FE to 16.9 and LB to 23.6 deg (Table 1)"
+   }
+  },
+  "damping": {
+   "FE": {
+    "value": 0.5,
+    "citation": "myo_sim myofullbody (myotorso default class)",
+    "status": "estimated",
+    "note": "as the lumbar levels: no measurement of rotational intervertebral damping was found"
+   },
+   "LB": {
+    "value": 0.5,
+    "citation": "myo_sim myofullbody (myotorso default class)",
+    "status": "estimated",
+    "note": "as the lumbar levels"
+   },
+   "AR": {
+    "value": 0.5,
+    "citation": "myo_sim myofullbody (myotorso default class)",
+    "status": "estimated",
+    "note": "as the lumbar levels"
+   }
+  },
+  "range": {
+   "FE": {
+    "low": {
+     "value": -0.24434609527920614,
+     "citation": "Borkowski SL, Tamrazian E, Bowen RE, Scaduto AA, Ebramzadeh E, Sangiorgio SN (2016) JBJS Rev 4:e5, abstract",
+     "status": "estimated",
+     "note": "pooled cadaveric T1-T12 flexion-extension 28 deg (sum of segmental means, 23 pure-moment studies, 1.5-8 N m; 'similar to reported in vivo motions'), split evenly: the flexion/extension split is not in the abstract"
+    },
+    "high": {
+     "value": 0.24434609527920614,
+     "citation": "Borkowski SL et al. (2016) JBJS Rev 4:e5, abstract",
+     "status": "estimated",
+     "note": "see low"
+    }
+   },
+   "LB": {
+    "low": {
+     "value": -0.3141592653589793,
+     "citation": "Borkowski SL et al. (2016) JBJS Rev 4:e5, abstract",
+     "status": "unverified",
+     "note": "pooled T1-T12 lateral bending 36 deg, 18 deg each side [abstract figures read in a search excerpt; full text not read]"
+    },
+    "high": {
+     "value": 0.3141592653589793,
+     "citation": "Borkowski SL et al. (2016) JBJS Rev 4:e5, abstract",
+     "status": "unverified",
+     "note": "see low [abstract figures read in a search excerpt; full text not read]"
+    }
+   },
+   "AR": {
+    "low": {
+     "value": -0.43458698374658805,
+     "citation": "Fujimori T, Iwasaki M, Nagamoto Y et al. (2012) Spine 37:E1318, abstract",
+     "status": "unverified",
+     "note": "in vivo (3D CT, 13 volunteers) rotation of T1 relative to L1 to one side at maximum trunk rotation, 24.9 +- 4.9 deg; Borkowski et al. 2016: 45 deg total (22.5 each side) [abstract figures read in a search excerpt; full text not read]"
+    },
+    "high": {
+     "value": 0.43458698374658805,
+     "citation": "Fujimori T et al. (2012) Spine 37:E1318, abstract",
+     "status": "unverified",
+     "note": "see low [abstract figures read in a search excerpt; full text not read]"
+    }
+   }
+  }
  }
 }

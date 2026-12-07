@@ -21,6 +21,7 @@ SPINE = FullbodyV2SpecConfig(enable_flexible_spine=True, spine_wrap_body=True)
 COUPLED = dataclasses.replace(
     SPINE, spine_compliant_axes=(), spine_wrap_body=False, spine_ligaments=True
 )
+THORACIC = dataclasses.replace(SPINE, spine_thoracic=True)
 
 TORSO = ("IL_", "LTpT", "LTpL", "MF_", "QL_", "Ps_", "EO", "IO", "rect_abd", "lig_")
 
@@ -34,7 +35,11 @@ FORCE_RTOL, FORCE_ATOL = 1e-3, 0.05
 """Spring generalized force [N m]."""
 
 
-@pytest.fixture(scope="module", params=[SPINE, COUPLED], ids=["compliant", "coupled"])
+@pytest.fixture(
+    scope="module",
+    params=[SPINE, COUPLED, THORACIC],
+    ids=["compliant", "coupled", "thoracic"],
+)
 def model(request) -> mujoco.MjModel:
     if not wp.is_cuda_available():
         pytest.skip("needs a CUDA device")
@@ -71,11 +76,14 @@ def test_torso_lengths_and_springs_match_cpu(model, pose) -> None:
 
 def test_steps_stay_finite_and_close(model) -> None:
     """64 worlds, 250 steps (0.5 s) of random excitation: finite, and world 0
-    tracks CPU float64 on the lumbar joints."""
+    tracks CPU float64 on the lumbar (and thoracic) joints."""
     rng = np.random.default_rng(0)
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
-    lumbar = np.array(list(asp.lumbar_qpos_addresses(model).values()))
+    lumbar = np.array(
+        list(asp.lumbar_qpos_addresses(model).values())
+        + list(asp.thoracic_qpos_addresses(model).values())
+    )
     with wp.ScopedDevice("cuda:0"):
         wm, wd = _put(model, data, nworld=64)
         ctrl = rng.uniform(0.0, 1.0, model.nu)
@@ -88,3 +96,46 @@ def test_steps_stay_finite_and_close(model) -> None:
     q = wd.qpos.numpy()
     assert np.isfinite(q).all()
     assert np.abs(q[0, lumbar] - data.qpos[lumbar]).max() < 0.02
+
+
+@pytest.mark.parametrize("axis", ["FE", "LB", "AR"])
+def test_thoracic_pose_lengths_match_cpu(axis: str) -> None:
+    """Torso tendon lengths and springs at 80% of each thoracic limit."""
+    if not wp.is_cuda_available():
+        pytest.skip("needs a CUDA device")
+    m = build_fullbody_v2_spec(THORACIC).compile()
+    data = mujoco.MjData(m)
+    j = m.joint(asp.THORACIC_JOINTS[axis]).id
+    data.qpos[m.jnt_qposadr[j]] = 0.8 * m.jnt_range[j, 1]
+    mujoco.mj_forward(m, data)
+    ids = [i for i in range(m.ntendon) if m.tendon(i).name.startswith(TORSO)]
+    with wp.ScopedDevice("cuda:0"):
+        wm, wd = _put(m, data)
+        mjwarp.forward(wm, wd)
+        wp.synchronize()
+    np.testing.assert_allclose(
+        wd.ten_length.numpy()[0][ids], data.ten_length[ids], rtol=0, atol=LENGTH_ATOL
+    )
+    np.testing.assert_allclose(
+        wd.qfrc_spring.numpy()[0], data.qfrc_spring, rtol=FORCE_RTOL, atol=FORCE_ATOL
+    )
+
+
+def test_thoracic_drop_1024_worlds() -> None:
+    """1024 worlds, 1 s passive drop from 5 cm: finite, no buffer overflow."""
+    if not wp.is_cuda_available():
+        pytest.skip("needs a CUDA device")
+    m = build_fullbody_v2_spec(THORACIC).compile()
+    data = mujoco.MjData(m)
+    data.qpos[2] += 0.05
+    mujoco.mj_forward(m, data)
+    overflow = 0
+    with wp.ScopedDevice("cuda:0"):
+        wm, wd = _put(m, data, nworld=1024)
+        for k in range(int(1.0 / m.opt.timestep)):
+            mjwarp.step(wm, wd)
+            if k % 25 == 0:
+                overflow |= int(np.bitwise_or.reduce(wd.overflow.numpy().ravel()))
+        wp.synchronize()
+    assert overflow == 0
+    assert np.isfinite(wd.qpos.numpy()).all() and np.isfinite(wd.qvel.numpy()).all()

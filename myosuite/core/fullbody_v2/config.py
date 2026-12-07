@@ -106,6 +106,10 @@ class FullbodyV2SpecConfig:
             ``data/spine_params.json``. Only with coupled flexion: the
             compliant ``FE`` springs are fitted to osteoligamentous specimens,
             so they already contain the ligaments.
+        spine_thoracic: Split the rigid thorax at T7/T8 into ``thorax_lower``
+            and ``torso`` with one lumped T1-T12 spring-damper joint
+            (``T7_T8_FE``/``_LB``/``_AR``), stiffness from the intact rib cage
+            (``spine_params.json`` ``thoracic``).
         enable_jrf_sensors: P2.12, joint-contact-force and plantar sensors
             (:mod:`~myosuite.core.fullbody_v2.sensors`).
         jrf_sensor_groups: Sensor groups of P2.12: ``"joint_loads"`` (force and
@@ -170,6 +174,7 @@ class FullbodyV2SpecConfig:
     spine_wrap_body: bool = False
     spine_compliant_axes: tuple[str, ...] = ("FE", "LB", "AR")
     spine_ligaments: bool = False
+    spine_thoracic: bool = False
     enable_jrf_sensors: bool = False
     jrf_sensor_groups: tuple[str, ...] = ("joint_loads", "plantar")
 
