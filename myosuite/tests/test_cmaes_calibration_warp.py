@@ -34,10 +34,13 @@ def model() -> mujoco.MjModel:
     return build_fullbody_v2_spec(FullbodyV2SpecConfig()).compile()
 
 
-def test_warp_per_world_parameters_match_cpu(model: mujoco.MjModel) -> None:
+@pytest.mark.parametrize("active_only", [False, True])
+def test_warp_per_world_parameters_match_cpu(
+    model: mujoco.MjModel, active_only: bool
+) -> None:
     """Each world's own gainprm/biasprm/lengthrange: Warp float32 == CPU float64."""
     _require_gpu()
-    g = cc.probe_protocol(model, _leg_protocol())
+    g = cc.probe_protocol(model, _leg_protocol(active_only=active_only))
     p = cc.group_parameterisation(list(g.names), grouping="muscle")
     th = np.random.default_rng(0).normal(0.0, 0.25, (6, p.size))
     th[0] = 0.0

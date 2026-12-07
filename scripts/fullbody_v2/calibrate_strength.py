@@ -105,6 +105,8 @@ def parameterisation(args: argparse.Namespace, names: list[str]) -> cc.Parameter
         grouping=grouping,
         bilateral=not args.per_side,
         fit_length=not args.no_length,
+        force_bounds=(args.force_min, args.force_max),
+        length_bounds=(args.length_min, args.length_max),
         force_prior=args.force_prior,
         length_prior=args.length_prior,
     )
@@ -210,6 +212,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--calibrate", default=None, help="regex of calibrated muscles")
     ap.add_argument("--per-side", action="store_true")
     ap.add_argument("--no-length", action="store_true", help="fit k_F only")
+    ap.add_argument("--force-min", type=float, default=0.25)
+    ap.add_argument("--force-max", type=float, default=4.0)
+    ap.add_argument("--length-min", type=float, default=0.5)
+    ap.add_argument("--length-max", type=float, default=2.0)
     ap.add_argument("--force-prior", type=float, default=0.5)
     ap.add_argument("--length-prior", type=float, default=0.25)
     ap.add_argument("--torque-noise", type=float, default=0.05)

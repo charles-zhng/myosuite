@@ -194,9 +194,10 @@ def biodex_isometric_protocol(
 
     Knee at the trial angle (about 90 deg flexion), hip at 80 deg flexion (all Biodex
     trials, per the data README). MuJoCo's ``knee_angle`` is positive in flexion, so
-    extension is direction ``-1`` with a negative target. Joint passive forces are
-    included (the dynamometer measures the whole joint); gravity is not modelled and
-    its moment is near zero with the shank vertical.
+    extension is direction ``-1`` with a negative target. The targets are compared
+    with the model's active torque (``active_only``): in the passive trial
+    (``DM_passknee30``) gravity plus passive torque is within about 1 N m of zero at
+    89-90 deg, so the measured isometric torque there is essentially active.
     """
     peaks = biodex_isometric_peaks(folder, window_s=window_s)
     samples = []
@@ -214,7 +215,7 @@ def biodex_isometric_protocol(
     return Protocol(
         samples=tuple(samples),
         posture={f"hip_flexion_{side}": math.radians(hip_flexion_deg)},
-        include_joint_passive=True,
+        active_only=True,
         name="grand_challenge_6th:DM:isomet90",
     )
 
@@ -331,8 +332,11 @@ def anderson2007_protocol(
     Angles span the paper's range of motion where the isometric active torque is at
     least *min_fraction* of ``C1``. Default velocities are those tested: isometric,
     concentric 60/120 deg/s (hip, ankle) or 75/150 deg/s (knee), eccentric 60 or
-    75 deg/s. A MuJoCo joint velocity is ``direction × θ̇_concentric``. Targets are total
-    (Eq. 9 + Eq. 1) torques; the protocol includes the model's joint passive forces.
+    75 deg/s. A MuJoCo joint velocity is ``direction × θ̇_concentric``. Targets are the
+    active torque (Eq. 9; the paper subtracted gravity and passive torque fitted to a
+    slow passive sweep before fitting it), compared with the model's active torque
+    (``active_only``). Eq. 1's passive terms are not used: their units are not stated
+    and the hip terms reach ~1000 N m at the end of the range.
 
     Args:
         path: The coefficient table.
@@ -372,7 +376,7 @@ def anderson2007_protocol(
             om = math.radians(w)
             th = np.linspace(a0, a1, n_angles)
             torque = anderson2007_torque(
-                row, th, np.full_like(th, om), mass=m, height=h
+                row, th, np.full_like(th, om), mass=m, height=h, passive=False
             )
             for t, x in zip(th, torque, strict=True):
                 samples.append(
@@ -388,7 +392,7 @@ def anderson2007_protocol(
                 )
     return Protocol(
         samples=tuple(samples),
-        include_joint_passive=True,
+        active_only=True,
         name=f"anderson2007:{age_group}:{sex}",
     )
 

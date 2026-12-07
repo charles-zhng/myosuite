@@ -44,7 +44,7 @@ for seed in 1 2 3; do
 done
 run "recovery per-muscle seed 1" --target opensim --stride 2 --grouping muscle --synthetic 1 --popsize 128 --max-evals 300000 --out "$OUT/recovery_muscle_s1.json"
 run "elastic legs vs OpenSim model tendons" --target opensim --tendon-model model --elastic --stride 2 --popsize 64 --max-evals 30000 --out "$OUT/opensim_elastic_fmg.json"
-run "biodex knee (DM, 172 cm)" --target biodex --grouping knee --no-length --height-scale 1.0118 --popsize 32 --max-evals 5000 --out "$OUT/biodex_knee.json"
+run "biodex knee (DM, 172 cm)" --target biodex --grouping knee --no-length --height-scale 1.0118 --force-min 0.02 --popsize 32 --max-evals 5000 --out "$OUT/biodex_knee.json"
 run "anderson 18-25 M" --target anderson --age-group 18-25 --sex M --popsize 64 --max-evals 60000 --out "$OUT/anderson_young_m.json"
 run "anderson >65 M" --target anderson --age-group ">65" --sex M --popsize 64 --max-evals 60000 --out "$OUT/anderson_old_m.json"
 echo "EXIT tests=$tests runs=$rc out=$OUT"

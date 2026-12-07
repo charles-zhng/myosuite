@@ -133,6 +133,9 @@ class Protocol:
         activation: ``"agonist"`` (agonists at 1, others at 0) or ``"all"``.
         muscles: Actuators whose force counts; ``None`` counts every muscle.
         name: Free-text name.
+        active_only: Targets are active torques: the model torque is that of the
+            activation pattern minus that of zero activation (no joint passive),
+            as when a dynamometer protocol subtracts a passive sweep.
     """
 
     samples: tuple[TorqueSample, ...]
@@ -141,10 +144,13 @@ class Protocol:
     activation: Literal["agonist", "all"] = "agonist"
     muscles: tuple[str, ...] | None = None
     name: str = ""
+    active_only: bool = False
 
     def __post_init__(self) -> None:
         if not self.samples:
             raise ValueError("a protocol needs at least one sample")
+        if self.active_only and self.include_joint_passive:
+            raise ValueError("active_only excludes include_joint_passive")
         if self.activation not in ("agonist", "all"):
             raise ValueError("activation must be 'agonist' or 'all'")
 
@@ -156,7 +162,7 @@ class Protocol:
         ``torque_nm``, ``velocity_deg_s``/``velocity_rad_s``, ``posture_deg``/
         ``posture_rad``, ``weight``, ``curve``. Top level: ``samples``,
         ``posture_deg``/``posture_rad``, ``include_joint_passive``, ``activation``,
-        ``muscles``, ``name``.
+        ``muscles``, ``name``, ``active_only``.
         """
 
         def angle(d: Mapping[str, Any], key: str, suffix: str = "") -> float:
@@ -194,6 +200,7 @@ class Protocol:
             activation=raw.get("activation", "agonist"),
             muscles=None if muscles is None else tuple(muscles),
             name=str(raw.get("name", "")),
+            active_only=bool(raw.get("active_only", False)),
         )
 
     @classmethod
@@ -207,6 +214,7 @@ class Protocol:
             "name": self.name,
             "posture_rad": dict(self.posture),
             "include_joint_passive": self.include_joint_passive,
+            "active_only": self.active_only,
             "activation": self.activation,
             "muscles": None if self.muscles is None else list(self.muscles),
             "samples": [
@@ -276,6 +284,7 @@ class ProtocolGeometry:
         lengthrange: ``(M, 2)`` actuator length ranges [m].
         elastic: ``(M,)`` elastic-muscle mask.
         dynprm: ``(M, 10)`` dynamics parameters (elastic layout where elastic).
+        active_only: Torques are pattern minus zero activation.
     """
 
     muscles: np.ndarray
@@ -300,6 +309,7 @@ class ProtocolGeometry:
     lengthrange: np.ndarray
     elastic: np.ndarray
     dynprm: np.ndarray
+    active_only: bool = False
 
     @property
     def n_samples(self) -> int:
@@ -432,6 +442,7 @@ def probe_protocol(
         lengthrange=np.array(model.actuator_lengthrange[ids], dtype=float),
         elastic=elastic,
         dynprm=np.array(model.actuator_dynprm[ids], dtype=float),
+        active_only=protocol.active_only,
     )
 
 
@@ -820,7 +831,18 @@ class TorqueEvaluator:
         return torch.exp(theta @ self.force_map.T), torch.exp(theta @ self.length_map.T)
 
     def tension(self, k_force: torch.Tensor, k_length: torch.Tensor) -> torch.Tensor:
-        """Muscle tension ``(B, S, M)`` [N] for multipliers of shape ``(B, M)``."""
+        """Muscle tension ``(B, S, M)`` [N] for multipliers of shape ``(B, M)``.
+
+        With ``active_only`` geometry: the tension minus that at zero activation.
+        """
+        out = self._tension(k_force, k_length, self.act)
+        if self.geometry.active_only:
+            out = out - self._tension(k_force, k_length, torch.zeros_like(self.act))
+        return out
+
+    def _tension(
+        self, k_force: torch.Tensor, k_length: torch.Tensor, act: torch.Tensor
+    ) -> torch.Tensor:
         B, S, M = k_force.shape[0], self.arm.shape[0], self.arm.shape[1]
         out = torch.zeros(B, S, M, dtype=self.dtype, device=self.device)
         kf, kl = k_force[:, None, :], k_length[:, None, :]
@@ -829,7 +851,7 @@ class TorqueEvaluator:
             out[:, :, i] = native_tension(
                 self.length[:, i],
                 self.velocity[:, i],
-                self.act[:, i],
+                act[:, i],
                 self.gainprm[i],
                 self.biasprm[i],
                 self.lengthrange[i],
@@ -840,7 +862,7 @@ class TorqueEvaluator:
             i = self._ela
             out[:, :, i] = elastic_tension(
                 self.length[:, i][None],
-                self.act[:, i][None],
+                act[:, i][None],
                 self.gainprm[i],
                 kf[..., i],
                 kl[..., i],
@@ -908,6 +930,14 @@ def torque_numpy(
     :func:`~myosuite.physics.elastic_muscle.isometric_state`.
     """
     g = geometry
+    if g.active_only:
+        z = dataclasses.replace(
+            g, activation=np.zeros_like(g.activation), active_only=False
+        )
+        full = dataclasses.replace(g, active_only=False)
+        return torque_numpy(full, k_force, k_length) - torque_numpy(
+            z, k_force, k_length
+        )
     kf, kl = np.asarray(k_force, float), np.asarray(k_length, float)
     lr = scaled_lengthrange(g.lengthrange, g.gainprm[:, :2], kl)
     tension = np.zeros_like(g.arm)
@@ -978,6 +1008,12 @@ def torque_mj_forward(model: mujoco.MjModel, geometry: ProtocolGeometry) -> np.n
     the geometry's fixed term. Elastic muscles report the force of their current fiber
     state, so this check is for native muscles.
     """
+    if geometry.active_only:
+        z = dataclasses.replace(
+            geometry, activation=np.zeros_like(geometry.activation), active_only=False
+        )
+        full = dataclasses.replace(geometry, active_only=False)
+        return torque_mj_forward(model, full) - torque_mj_forward(model, z)
     data = mujoco.MjData(model)
     model = _without_actearly(model)
     out = np.zeros(geometry.n_samples)

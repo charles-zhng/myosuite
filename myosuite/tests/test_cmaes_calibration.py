@@ -60,20 +60,26 @@ def _runs(fn, x0, sigma0, separable=False, seeds=range(5)):
 # Budgets: the tutorial's reference code (purecmaes.m, arXiv:1604.00772 Appendix) stops at
 # 1e3 n^2 = 1e5 evaluations; these bounds are ~1.5x the medians measured over 20 seeds
 # (sphere 1695, ellipsoid 5905, Rosenbrock 6290; sep-CMA sphere 1380, ellipsoid 2650).
+# Rosenbrock (n >= 4) has a local minimum near x_1 = -1 that a run can converge to; it
+# must reach the global one in at least 8 of 10 seeds (CPU-dependent rounding changes
+# which seeds do).
 @pytest.mark.parametrize(
-    ("fn", "x0", "sigma0", "separable", "budget"),
+    ("fn", "x0", "sigma0", "separable", "budget", "min_success"),
     [
-        (sphere, 1.0, 1.0, False, 2_500),
-        (ellipsoid, 1.0, 1.0, False, 9_000),
-        (rosenbrock, 0.1, 0.5, False, 10_000),
-        (sphere, 1.0, 1.0, True, 2_000),
-        (ellipsoid, 1.0, 1.0, True, 4_500),
+        (sphere, 1.0, 1.0, False, 2_500, 10),
+        (ellipsoid, 1.0, 1.0, False, 9_000, 10),
+        (rosenbrock, 0.1, 0.5, False, 10_000, 8),
+        (sphere, 1.0, 1.0, True, 2_000, 10),
+        (ellipsoid, 1.0, 1.0, True, 4_500, 10),
     ],
 )
-def test_cmaes_solves_test_functions(fn, x0, sigma0, separable, budget) -> None:
-    runs = _runs(fn, x0, sigma0, separable)
-    assert all(r.f <= 1e-10 for r in runs)
-    assert max(r.evals for r in runs) <= budget
+def test_cmaes_solves_test_functions(
+    fn, x0, sigma0, separable, budget, min_success
+) -> None:
+    runs = _runs(fn, x0, sigma0, separable, seeds=range(10))
+    ok = [r for r in runs if r.f <= 1e-10]
+    assert len(ok) >= min_success
+    assert max(r.evals for r in ok) <= budget
 
 
 def test_covariance_learns_ellipsoid_hessian() -> None:
@@ -129,7 +135,9 @@ def model() -> mujoco.MjModel:
     return build_fullbody_v2_spec(FullbodyV2SpecConfig()).compile()
 
 
-def _leg_protocol(include_passive: bool = True) -> cc.Protocol:
+def _leg_protocol(
+    include_passive: bool = True, active_only: bool = False
+) -> cc.Protocol:
     samples = []
     for joint, (lo, hi) in (
         ("knee_angle_r", (0.1, 1.9)),
@@ -150,12 +158,19 @@ def _leg_protocol(include_passive: bool = True) -> cc.Protocol:
                             posture={"knee_angle_l": 0.4},
                         )
                     )
-    return cc.Protocol(tuple(samples), include_joint_passive=include_passive)
+    return cc.Protocol(
+        tuple(samples),
+        include_joint_passive=include_passive and not active_only,
+        active_only=active_only,
+    )
 
 
-def test_evaluator_equals_mj_forward_on_full_model(model: mujoco.MjModel) -> None:
+@pytest.mark.parametrize("active_only", [False, True])
+def test_evaluator_equals_mj_forward_on_full_model(
+    model: mujoco.MjModel, active_only: bool
+) -> None:
     """Torch == MuJoCo's own muscle curves == mj_forward, isometric and isokinetic."""
-    g = cc.probe_protocol(model, _leg_protocol())
+    g = cc.probe_protocol(model, _leg_protocol(active_only=active_only))
     assert g.n_muscles >= 60 and np.any(g.velocity != 0)
     p = cc.group_parameterisation(list(g.names))
     ev = cc.TorqueEvaluator(g, p)

@@ -21,6 +21,7 @@ only; elastic muscles need their fiber state and are evaluated by the tensor pat
 from __future__ import annotations
 
 import copy
+import dataclasses
 import time
 
 import mujoco
@@ -81,13 +82,25 @@ class WarpTorqueEvaluator:
         self, k_force: np.ndarray, k_length: np.ndarray
     ) -> np.ndarray:
         """Joint torque ``(B, S)`` [N m] for per-muscle multipliers ``(B, M)``."""
-        g, m, wp, mjw = self.geometry, self.model, self._wp, self._mjw
+        g = self.geometry
+        self.last_kernel_s = 0.0
+        if not g.active_only:
+            return self._torque(g, k_force, k_length)
+        full = dataclasses.replace(g, active_only=False)
+        zero = dataclasses.replace(full, activation=np.zeros_like(g.activation))
+        return self._torque(full, k_force, k_length) - self._torque(
+            zero, k_force, k_length
+        )
+
+    def _torque(
+        self, g: ProtocolGeometry, k_force: np.ndarray, k_length: np.ndarray
+    ) -> np.ndarray:
+        m, wp, mjw = self.model, self._wp, self._mjw
         kf = np.atleast_2d(np.asarray(k_force, dtype=float))
         kl = np.atleast_2d(np.asarray(k_length, dtype=float))
         B, S = kf.shape[0], g.n_samples
         ids = g.muscles
         out = np.zeros(B * S)
-        self.last_kernel_s = 0.0
         for start in range(0, B * S, self.nworld):
             w = np.arange(start, min(start + self.nworld, B * S))
             n = w.size
