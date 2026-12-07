@@ -42,6 +42,7 @@ import math
 import multiprocessing as mp
 import sys
 import time
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
@@ -263,8 +264,13 @@ def gpu_stability(
     nconmax: int = 256,
     njmax: int = 1024,
     device: str = "cuda:0",
+    limit_fail: bool = True,
 ) -> dict[str, Any]:
-    """Run the three scenarios of *p* side by side on the GPU; per-scenario metrics."""
+    """Run the three scenarios of *p* side by side on the GPU; per-scenario metrics.
+
+    With ``limit_fail=False`` only non-finite or fast (``|qvel| >= 1e3``) worlds
+    fail; limit excursions are still measured.
+    """
     import mujoco_warp as mjwarp  # noqa: PLC0415
     import torch  # noqa: PLC0415
     import warp as wp  # noqa: PLC0415
@@ -357,6 +363,8 @@ def gpu_stability(
             ],
             device=tdev,
         )
+        if not limit_fail:
+            lim_margin.fill_(float("inf"))
         floor = int(np.flatnonzero(model.geom_type == _PLANE)[0])
         excited = torch.as_tensor(scen != 0, device=tdev)
         gen = torch.Generator(device=tdev).manual_seed(seed)
@@ -371,6 +379,7 @@ def gpu_stability(
         alive = torch.ones(N, dtype=torch.bool, device=tdev)
         fail_step = torch.full((N,), -1, dtype=torch.int64, device=tdev)
         fail_kind = torch.zeros(N, dtype=torch.int64, device=tdev)
+        fail_joint = torch.full((N,), -1, dtype=torch.int64, device=tdev)
         res_m = torch.zeros(N, device=tdev)
         res_rad = torch.zeros(N, device=tdev)
         pen_all = torch.zeros(N, device=tdev)
@@ -424,6 +433,7 @@ def gpu_stability(
             new = alive & bad
             fail_step[new] = k
             fail_kind[new] = torch.where(~finite[new], 1, torch.where(fast[new], 2, 3))
+            fail_joint[new] = (viol - lim_margin).argmax(1)[new]
             alive &= ~bad
             if bool(new.any()):
                 # Put a failed world back at its start so it cannot flood shared buffers.
@@ -479,6 +489,7 @@ def gpu_stability(
             "alive": alive,
             "fail_step": fail_step,
             "fail_kind": fail_kind,
+            "fail_joint": fail_joint,
             "res_m": res_m,
             "res_rad": res_rad,
             "pen_all": pen_all,
@@ -504,6 +515,12 @@ def gpu_stability(
             "n_fail_nonfinite": int((kinds == 1).sum()),
             "n_fail_qvel": int((kinds == 2).sum()),
             "n_fail_limits": int((kinds == 3).sum()),
+            "limit_fail_joints": dict(
+                Counter(
+                    model.joint(lim[j]).name
+                    for j in A["fail_joint"][sel & ~A["alive"]][kinds == 3]
+                ).most_common(5)
+            ),
             "first_fail_s": float(fails.min() * model.opt.timestep)
             if fails.size
             else None,
@@ -660,6 +677,24 @@ def plan(stage: str) -> list[SweepPoint]:
         for dt in (0.0025, 0.004):
             pts.append(P("discrete", dt, coupling_timeconst=None, block="D"))
         return pts
+    if stage == "final":
+        return [
+            P("discrete", 0.002, coupling_timeconst=0.002, block="G"),
+            P(
+                "discrete",
+                0.002,
+                iterations=4,
+                ls_iterations=8,
+                coupling_timeconst=0.002,
+                block="G",
+            ),
+            P("discrete", 0.004, coupling_timeconst=0.002, block="G"),
+            P("discrete", 0.0025, coupling_timeconst=0.002, block="G"),
+            P("discrete", 0.002, block="G"),
+            P("implicitfast", 0.002, coupling_timeconst=0.002, block="G"),
+            P("euler", 0.002, coupling_timeconst=0.002, block="G"),
+            P("euler", 0.001, coupling_timeconst=0.002, block="G"),
+        ]
     if stage == "shoulder":
         pts = []
         for scale in (1.0, 0.1, 0.01, 0.0):
@@ -814,13 +849,15 @@ def run_gpu(
     nconmax: int,
     njmax: int,
     blocks: Sequence[str] = (),
+    limit_fail: bool = True,
 ) -> None:
     """Run the GPU points of *stage* (in *blocks*) not yet in its ``.jsonl``.
 
     The file is ``<out>/<stage>.jsonl``, or ``<out>/<stage>_<blocks>.jsonl`` when
     *blocks* (block-name prefixes) selects a subset, so jobs can split a stage.
     """
-    path = out / (f"{stage}_{'-'.join(blocks)}.jsonl" if blocks else f"{stage}.jsonl")
+    name = "_".join([stage, "-".join(blocks)] if blocks else [stage])
+    path = out / f"{name}{'' if limit_fail else '_nolimfail'}.jsonl"
     done = (
         {json.loads(x)["key"] for x in path.read_text().splitlines() if x.strip()}
         if path.exists()
@@ -840,7 +877,12 @@ def run_gpu(
         row: dict[str, Any] = {"key": p.key, **dataclasses.asdict(p)}
         try:
             row["stability"] = gpu_stability(
-                p, worlds=worlds, duration=duration, nconmax=nconmax, njmax=njmax
+                p,
+                worlds=worlds,
+                duration=duration,
+                nconmax=nconmax,
+                njmax=njmax,
+                limit_fail=limit_fail,
             )
             peaks = [row["stability"][s].get("nefc_max") or 0 for s in SCENARIOS]
             cons = [row["stability"][s].get("ncon_max") or 0 for s in SCENARIOS]
@@ -895,7 +937,9 @@ def main(argv: list[str] | None = None) -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     ap.add_argument(
-        "--stage", required=True, choices=("pilot", "main", "shoulder", "cpu", "table")
+        "--stage",
+        required=True,
+        choices=("pilot", "main", "final", "shoulder", "cpu", "table"),
     )
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--worlds", type=int, default=1024, help="worlds per scenario")
@@ -923,6 +967,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--blocks", default="", help="comma list of block prefixes (default all)"
     )
+    ap.add_argument(
+        "--no-limit-fail",
+        action="store_true",
+        help="count only non-finite / |qvel| >= 1e3 worlds as failed",
+    )
     ap.add_argument("--procs", type=int, default=6, help="CPU stage processes")
     ap.add_argument("--seeds", type=int, default=8, help="CPU stage seeds per scenario")
     args = ap.parse_args(argv)
@@ -945,6 +994,7 @@ def main(argv: list[str] | None = None) -> int:
         nconmax=args.nconmax,
         njmax=args.njmax,
         blocks=tuple(b for b in args.blocks.split(",") if b),
+        limit_fail=not args.no_limit_fail,
     )
     return 0
 
