@@ -16,7 +16,9 @@ Two package data files hold the parameters:
   each myo_sim muscle no source owns.
 - ``opensim_muscle_params_<source>.csv``: one row per OpenSim muscle, written by
   :func:`regenerate_tables` from the staged ``biomech_refs`` OpenSim tables; its
-  ``#`` header records the sha256 of the ``.osim`` and of the derived table.
+  ``#`` header records the sha256 of the ``.osim`` and of the derived table. Sources
+  marked ``millard_curves`` also ship each muscle's Millard curve parameters
+  (:func:`load_curve_params`).
 - ``slow_twitch_fractions.csv``: per-muscle slow-twitch fibre fraction, with a
   citation and ``verified``/``unverified`` status per row.
 
