@@ -320,6 +320,50 @@ def test_curve_parameters_are_opensims() -> None:
     np.testing.assert_array_equal(ref.tfl_curviness_in_use, em.TFL_CURVINESS)
 
 
+def _isometric_reference() -> pd.DataFrame:
+    """OpenSim's equilibrium per muscle and pose (model tendons) with its MTU length."""
+    iso = _reference("isometric_muscle_force.csv")
+    ma = _reference("moment_arms.csv")
+    iso = iso[iso.tendon_model == "model"]
+    keys = ["pose_id", "muscle", "coordinate", "angle_rad"]
+    return iso.merge(ma[[*keys, "mtu_length_m"]], on=keys, how="left")
+
+
+def test_isometric_equilibrium_matches_opensim() -> None:
+    """At OpenSim's MTU lengths the static equilibrium is OpenSim's, for every muscle and pose.
+
+    All 80 Rajagopal muscles (rigid ones included), every staged pose, OpenSim's activation
+    (0.01 for the passive rows, 1 for the active ones). This also covers the fiber
+    stretched past the old 1.8 cap (semimem: 1.91 at 120 deg hip flexion, knee straight).
+    """
+    if not OSIM.exists():
+        pytest.skip("Rajagopal2016.osim not staged")
+    ref = _isometric_reference()
+    muscles = sorted(ref.muscle.unique())
+    p_all = em.params_from_opensim(OSIM, muscles)
+    col = {m: k for k, m in enumerate(muscles)}
+    idx = ref.muscle.map(col).to_numpy()
+    p = p_all.select(idx)
+    s = em.isometric_state(p, ref.mtu_length_m.to_numpy(), ref.activation.to_numpy())
+    force_err = (
+        np.abs(s.tension - ref.fiber_force_along_tendon_n) / p.f_max
+    ).to_numpy()
+    lm_err = np.abs(s.fiber_length - ref.norm_fiber_length).to_numpy()
+    strain_err = np.abs(s.tendon_strain - ref.tendon_strain).to_numpy()
+    # Where the tendon is slack the force is ~0 and the fiber length barely determined
+    # (fibers at the 0.25 minimum, f_L ~ 0): compare lengths where the tendon is loaded.
+    loaded = p.rigid | (ref.tendon_strain.to_numpy() > 1e-3)
+    print(
+        f"\n{len(ref)} rows: max |dF| / F_max {force_err.max():.2e}; loaded rows max |dlm| "
+        f"{lm_err[loaded].max():.2e} (all {lm_err.max():.2e}); compliant max |d strain| "
+        f"{strain_err[~p.rigid].max():.2e}; OpenSim lm up to {ref.norm_fiber_length.max():.3f}"
+    )
+    assert ref.norm_fiber_length.max() > 1.8
+    assert force_err.max() < 1e-6
+    assert lm_err[loaded].max() < 1e-6
+    assert strain_err[~p.rigid].max() < 1e-4
+
+
 def test_parameters_round_trip_through_the_model() -> None:
     p = rajagopal_params(VALIDATION)
     q = em.ElasticMuscleParams.from_prm(*p.prm_arrays())
@@ -433,7 +477,9 @@ def _reference_force(
     )
 
 
-@pytest.mark.parametrize("name", ["soleus_r", "gasmed_r", "tibant_r", "vaslat_r"])
+@pytest.mark.parametrize(
+    "name", ["soleus_r", "gasmed_r", "tibant_r", "vaslat_r", "semimem_r"]
+)
 @pytest.mark.parametrize("scenario", ["isometric", "fast_sine"])
 def test_substepped_update_matches_stiff_reference(name: str, scenario: str) -> None:
     """Backward-Euler substeps at 2 ms vs a Radau solve of the same continuous model.
@@ -474,6 +520,41 @@ def test_substepped_update_matches_stiff_reference(name: str, scenario: str) -> 
     ref = _reference_force(p, t, lmt, np.array(acts), lm0)
     err = np.max(np.abs(np.array(forces) - ref)) / p.f_max[0]
     assert err < 0.01, f"{name} {scenario}: max force error {100 * err:.3f} % F_max"
+
+
+@pytest.mark.parametrize(
+    ("scenario", "dt"),
+    [("sine_a1", DT), ("sine_a0", DT), ("release_a1", DT), ("stretch_a1", DT / 4)],
+)
+def test_dynamics_match_opensim(scenario: str, dt: float) -> None:
+    """Substepped model vs OpenSim's Manager (accuracy 1e-9) at prescribed MTU length.
+
+    Five muscles, OpenSim's activation (no activation dynamics) and fiber length at t = 0;
+    each step sees OpenSim's MTU length and speed at its start, as MuJoCo would. Bound:
+    1 % of F_max. The 10 ms stretch reaches 2 v_max; at 2 ms the linear MTU extrapolation
+    inside each of its five steps alone costs up to 6 % F_max (vaslat), so it runs at 0.5 ms.
+    """
+    ref = _reference("millard_dynamics.csv")
+    ref = ref[ref.scenario == scenario]
+    worst = {}
+    for muscle, g in ref.groupby("muscle"):
+        p = rajagopal_params((muscle,))
+        stride = int(round(dt / (g.time_s.iloc[1] - g.time_s.iloc[0])))
+        s = g.iloc[::stride]
+        lmt = s.mtu_length_m.to_numpy()
+        vmt = s.mtu_lengthening_speed_m_s.to_numpy()
+        a = s.activation.to_numpy()[:1]
+        lm = s.norm_fiber_length.to_numpy()[:1]
+        force = []
+        for k in range(len(s)):
+            force.append(em.tendon_force(lm, lmt[k : k + 1], p)[0])
+            lm = em.step_fiber_length(
+                lm, lmt[k : k + 1], vmt[k : k + 1], a, 0 * a, dt, p
+            )
+        err = np.abs(np.array(force) - s.tendon_force_n.to_numpy()) / p.f_max[0]
+        worst[muscle] = float(err.max())
+    print(f"\n{scenario} at {1e3 * dt:g} ms: max |dF| / F_max {worst}")
+    assert max(worst.values()) < 0.01
 
 
 def test_stiff_tendon_converges_to_rigid_branch() -> None:

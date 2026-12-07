@@ -216,10 +216,10 @@ def _curves_kernel(
     out: wp.array2d[float],
 ):
     i = wp.tid()
-    a = emw._afl(lm[i], dp)
-    p = emw._fpl(lm[i], bp[0], gp[9])
-    f = emw._fv(v[i], bp)
-    t = emw._tfl(lt[i], gp[8])
+    a = emw._afl(lm[i], dp, -1.0)
+    p = emw._fpl(lm[i], bp[0], gp[9], -1.0)
+    f = emw._fv(v[i], bp, -1.0)
+    t = emw._tfl(lt[i], gp[8], -1.0)
     for k in range(2):
         out[i, k] = a[k]
         out[i, 2 + k] = p[k]
@@ -288,13 +288,13 @@ def test_per_world_curve_parameters() -> None:
         handle.restore()
     ids = em.elastic_actuator_ids(model)
     wm, wd, _ = _warp_model(model, data, 2)
-    # World 1: eccentric plateau 1.8 and a narrower active force-length curve.
+    # World 1: a flatter force-velocity curve at v = 0 and a steeper ascending limb.
     bias = np.repeat(model.actuator_biasprm[None], 2, axis=0)
     dyn = np.repeat(model.actuator_dynprm[None], 2, axis=0)
-    k_ecc = em.BIASPRM_LAYOUT.index("fv_max_eccentric_multiplier")
-    k_max = em.DYNPRM_LAYOUT.index("afl_max_length")
-    bias[1, ids, k_ecc] = 1.8
-    dyn[1, ids, k_max] = 1.6
+    k_iso = em.BIASPRM_LAYOUT.index("fv_isometric_slope")
+    k_slope = em.DYNPRM_LAYOUT.index("afl_shallow_slope")
+    bias[1, ids, k_iso] = 2.0
+    dyn[1, ids, k_slope] = 0.3
     wm.actuator_biasprm = wp.array(bias, dtype=vec10)
     wm.actuator_dynprm = wp.array(dyn, dtype=vec10)
     wd.ctrl.assign(np.ones((2, model.nu), dtype=np.float32))
@@ -314,4 +314,7 @@ def test_per_world_curve_parameters() -> None:
             p,
         )
         np.testing.assert_allclose(lm_dot[w], res.fiber_rate, rtol=1e-3, atol=1e-3)
-    assert np.abs(lm_dot[1] - lm_dot[0]).max() > 1e-2
+    el = ~params.rigid
+    change = np.abs(lm_dot[1, el] - lm_dot[0, el]) / np.abs(lm_dot[0, el])
+    print(f"\nrelative change of the elastic fiber rates in world 1: {change}")
+    assert change.min() > 0.05
