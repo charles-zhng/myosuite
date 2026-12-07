@@ -396,6 +396,7 @@ def gpu_stability(
         pen_all = torch.zeros(N, device=tdev)
         pen_floor = torch.zeros(N, device=tdev)
         lim_viol = torch.zeros(N, device=tdev)
+        qvel_peak = torch.zeros(N, device=tdev)
         e_gain = torch.zeros(N, device=tdev)
         niter_sum = torch.zeros(N, device=tdev)
         niter_max = torch.zeros(N, dtype=torch.int32, device=tdev)
@@ -450,16 +451,18 @@ def gpu_stability(
             fail_kind[new] = torch.where(~finite[new], 1, torch.where(fast[new], 2, 3))
             fail_joint[new] = (viol - lim_margin).argmax(1)[new]
             alive &= ~bad
-            if bool(new.any()):
+            reset = new | ~finite | fast
+            if bool(reset.any()):
                 # Put a failed world back at its start so it cannot flood shared buffers.
-                qp[new] = q0[new]
-                qv[new] = 0.0
-                T["qacc_warmstart"][new] = 0.0
+                qp[reset] = q0[reset]
+                qv[reset] = 0.0
+                T["qacc_warmstart"][reset] = 0.0
                 if T["act"] is not None:
-                    T["act"][new] = 0.0
+                    T["act"][reset] = 0.0
             ok = alive
             okf = ok.float()
             lim_viol = torch.maximum(lim_viol, viol.amax(1) * okf)
+            qvel_peak = torch.maximum(qvel_peak, qv.abs().amax(1) * okf)
             x = qp[:, c.master_qpos] - c.master_ref
             val, _ = _poly(c.coef, x)
             r_dep = (qp[:, c.dep_qpos] - c.dep_ref - val).abs()
@@ -516,6 +519,7 @@ def gpu_stability(
             "pen_all": pen_all,
             "pen_floor": pen_floor,
             "lim_viol": lim_viol,
+            "qvel_peak": qvel_peak,
             "lim_exceed": lim_exceed,
             "exceed_joint": exceed_joint,
             "e_gain": e_gain,
@@ -584,6 +588,7 @@ def gpu_stability(
             ("pen_all_m", "pen_all"),
             ("pen_floor_m", "pen_floor"),
             ("limit_viol", "lim_viol"),
+            ("qvel_peak", "qvel_peak"),
             ("energy_gain_j", "e_gain"),
         ):
             for qk, qv in _quantiles(A[key][ok]).items():
