@@ -235,9 +235,16 @@ class ElasticMuscleParams:
         return cls(**values)
 
     @classmethod
-    def from_model(cls, model: mujoco.MjModel) -> ElasticMuscleParams:
-        """Reads the params of every elastic muscle of a compiled model, in actuator order."""
-        ids = elastic_actuator_ids(model)
+    def from_model(
+        cls, model: mujoco.MjModel, ids: np.ndarray | Sequence[int] | None = None
+    ) -> ElasticMuscleParams:
+        """Reads the params of elastic muscles of a compiled model.
+
+        Args:
+            model: Compiled model.
+            ids: Elastic actuator ids; ``None`` reads all of them, in actuator order.
+        """
+        ids = elastic_actuator_ids(model) if ids is None else np.asarray(ids, int)
         return cls.from_prm(
             np.asarray(model.actuator_dynprm)[ids],
             np.asarray(model.actuator_gainprm)[ids],
@@ -568,7 +575,21 @@ def elastic_muscle_step(
 
 
 def elastic_actuator_mask(model: mujoco.MjModel) -> np.ndarray:
-    """Boolean mask over actuators that are elastic muscles (tagged user actuators)."""
+    """Boolean mask over actuators that are elastic muscles (tagged user actuators).
+
+    Model stand-ins without the actuator type/parameter fields (test doubles) give an
+    all-false mask.
+    """
+    try:
+        return _elastic_mask(model)
+    except (AttributeError, IndexError, TypeError):
+        n = len(
+            getattr(model, "actuator_dyntype", getattr(model, "actuator_gainprm", ()))
+        )
+        return np.zeros(n, dtype=bool)
+
+
+def _elastic_mask(model: mujoco.MjModel) -> np.ndarray:
     user = int(mujoco.mjtDyn.mjDYN_USER)
     return (
         (np.asarray(model.actuator_dyntype).astype(int) == user)
@@ -590,12 +611,35 @@ def elastic_actuator_ids(model: mujoco.MjModel) -> np.ndarray:
     return np.flatnonzero(elastic_actuator_mask(model))
 
 
+def muscle_actuator_mask(model: mujoco.MjModel) -> np.ndarray:
+    """Boolean mask over actuators that are native MuJoCo muscles or elastic muscles."""
+    native = (
+        np.asarray(model.actuator_dyntype).astype(int)
+        == int(mujoco.mjtDyn.mjDYN_MUSCLE)
+    ) | (
+        np.asarray(model.actuator_gaintype).astype(int)
+        == int(mujoco.mjtGain.mjGAIN_MUSCLE)
+    )
+    return native | elastic_actuator_mask(model)
+
+
 def is_muscle_actuator(model: mujoco.MjModel, idx: int) -> bool:
     """True for native MuJoCo muscles and for elastic muscles."""
-    native = int(model.actuator_dyntype[idx]) == int(mujoco.mjtDyn.mjDYN_MUSCLE) or int(
-        model.actuator_gaintype[idx]
-    ) == int(mujoco.mjtGain.mjGAIN_MUSCLE)
-    return bool(native or elastic_actuator_mask(model)[idx])
+    return bool(muscle_actuator_mask(model)[idx])
+
+
+def has_elastic_muscles(model: mujoco.MjModel) -> bool:
+    """True if ``model`` has at least one elastic muscle."""
+    return bool(elastic_actuator_mask(model).any())
+
+
+def is_elastic_spec_actuator(actuator: mujoco.MjsActuator) -> bool:
+    """Spec-level counterpart of :func:`elastic_actuator_mask` for one actuator."""
+    return (
+        int(actuator.dyntype) == int(mujoco.mjtDyn.mjDYN_USER)
+        and int(actuator.actdim) == 2
+        and float(actuator.dynprm[_TAG_SLOT]) == ELASTIC_MUSCLE_TAG
+    )
 
 
 def muscle_activation_slice(
@@ -610,7 +654,7 @@ def muscle_activation_slice(
     Returns:
         The indices into ``data.act``, or the selected activations when ``act`` is given.
     """
-    ids = [i for i in range(model.nu) if is_muscle_actuator(model, i)]
+    ids = np.flatnonzero(muscle_actuator_mask(model))
     idx = (
         np.asarray(model.actuator_actadr)[ids]
         + np.asarray(model.actuator_actnum)[ids]
@@ -618,6 +662,44 @@ def muscle_activation_slice(
     )
     idx = idx.astype(np.int64)
     return idx if act is None else np.asarray(act)[..., idx]
+
+
+def activation_indices(model: mujoco.MjModel) -> np.ndarray:
+    """Per actuator, the index of its activation element in ``data.act`` (``-1`` if stateless).
+
+    The activation is the last element of each block, so this is ``actuator_actadr`` for
+    native actuators and ``actadr + 1`` for elastic muscles.
+    """
+    adr = np.asarray(model.actuator_actadr).astype(np.int64)
+    num = np.asarray(model.actuator_actnum).astype(np.int64)
+    return np.where(num > 0, adr + num - 1, -1)
+
+
+_ACT_STATE_CACHE: weakref.WeakKeyDictionary[mujoco.MjModel, np.ndarray | None] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def activation_state_indices(model: mujoco.MjModel) -> np.ndarray | None:
+    """Indices of ``data.act`` without the elastic muscles' fiber-length elements.
+
+    Policy observations of the activation state must not contain fiber lengths. Returns
+    ``None`` for models without elastic muscles (use ``data.act`` as is); the result is
+    cached per model.
+    """
+    try:
+        return _ACT_STATE_CACHE[model]
+    except KeyError:
+        pass
+    mask = elastic_actuator_mask(model)
+    if mask.any():
+        keep = np.ones(int(model.na), dtype=bool)
+        keep[np.asarray(model.actuator_actadr)[mask]] = False
+        out: np.ndarray | None = np.flatnonzero(keep)
+    else:
+        out = None
+    _ACT_STATE_CACHE[model] = out
+    return out
 
 
 def convert_spec_muscles(
@@ -662,6 +744,110 @@ def initialize_fiber_lengths(model: mujoco.MjModel, data: mujoco.MjData) -> None
     adr = np.asarray(model.actuator_actadr)[ids]
     data.act[adr] = equilibrium_fiber_length(
         data.actuator_length[ids], data.act[adr + 1], p
+    )
+
+
+@dataclass(frozen=True)
+class IsometricState:
+    """Static equilibrium of elastic muscles at fixed MTU length (arrays of shape ``(n,)``).
+
+    Attributes:
+        fiber_length: Normalized fiber length.
+        pennation: Pennation angle [rad].
+        tendon_strain: Tendon strain (0 for rigid-branch muscles).
+        tension: Tendon force [N], positive in tension.
+        passive_tension: Passive fiber force along the tendon [N].
+    """
+
+    fiber_length: np.ndarray
+    pennation: np.ndarray
+    tendon_strain: np.ndarray
+    tension: np.ndarray
+    passive_tension: np.ndarray
+
+
+def isometric_state(
+    p: ElasticMuscleParams, lmt: np.ndarray, activation: np.ndarray | float
+) -> IsometricState:
+    """Muscle state at static equilibrium (zero fiber velocity) and fixed activation.
+
+    Elastic muscles balance the fiber against the tendon; rigid-branch muscles take the
+    geometric fiber length. Matches OpenSim's equilibrium at zero velocity.
+    """
+    act = np.broadcast_to(np.asarray(activation, dtype=np.float64), (len(p),))
+    lm = equilibrium_fiber_length(lmt, act, p)
+    cos = cos_pennation(lm, p)
+    fp = passive_force_length(lm, p.passive_fiber_strain)
+    rigid_tension = p.f_max * np.maximum(
+        cos * (act * active_force_length(lm) + fp), 0.0
+    )
+    strain = np.where(p.rigid, 0.0, normalized_tendon_length(lm, lmt, p) - 1.0)
+    return IsometricState(
+        fiber_length=lm,
+        pennation=np.arccos(np.clip(cos, -1.0, 1.0)),
+        tendon_strain=strain,
+        tension=np.where(p.rigid, rigid_tension, tendon_force(lm, lmt, p)),
+        passive_tension=p.f_max * cos * fp,
+    )
+
+
+@dataclass(frozen=True)
+class FiberState:
+    """Instantaneous fiber state of elastic muscles (arrays of shape ``(n,)``).
+
+    Attributes:
+        fiber_length: Fiber length [m].
+        fiber_velocity: Fiber velocity [m/s], positive when lengthening.
+        activation: Activation.
+        active_force_length: ``f_L``.
+        active_fiber_force: ``F_max a f_L f_V`` along the fiber [N].
+        passive_fiber_force: ``F_max (f_P + beta v)`` along the fiber [N].
+        params: Muscle parameters.
+    """
+
+    fiber_length: np.ndarray
+    fiber_velocity: np.ndarray
+    activation: np.ndarray
+    active_force_length: np.ndarray
+    active_fiber_force: np.ndarray
+    passive_fiber_force: np.ndarray
+    params: ElasticMuscleParams
+
+
+def fiber_state(
+    model: mujoco.MjModel, data: mujoco.MjData, ids: np.ndarray | Sequence[int]
+) -> FiberState:
+    """Fiber length, velocity and forces of elastic muscles from their own state.
+
+    Elastic muscles read the fiber length from ``data.act`` and the velocity from the
+    force equilibrium (:func:`fiber_velocity`); rigid-branch muscles follow the MTU.
+    Needs ``actuator_length`` / ``actuator_velocity`` of the current state.
+    """
+    ids = np.asarray(ids, dtype=int)
+    p = ElasticMuscleParams.from_model(model, ids)
+    adr = np.asarray(model.actuator_actadr)[ids]
+    lmt = np.asarray(data.actuator_length)[ids]
+    vmt = np.asarray(data.actuator_velocity)[ids]
+    a = np.asarray(data.act)[adr + 1]
+    lm = np.where(
+        p.rigid,
+        rigid_fiber_length(lmt, p),
+        np.clip(np.asarray(data.act)[adr], p.min_fiber_length, MAX_NORM_FIBER_LENGTH),
+    )
+    cos = cos_pennation(lm, p)
+    v = np.where(
+        p.rigid, vmt * cos / (p.l_opt * p.v_max), fiber_velocity(lm, lmt, a, p)
+    )
+    fl = active_force_length(lm)
+    return FiberState(
+        fiber_length=lm * p.l_opt,
+        fiber_velocity=v * p.v_max * p.l_opt,
+        activation=a,
+        active_force_length=fl,
+        active_fiber_force=p.f_max * a * fl * force_velocity(v),
+        passive_fiber_force=p.f_max
+        * (passive_force_length(lm, p.passive_fiber_strain) + p.fiber_damping * v),
+        params=p,
     )
 
 
@@ -881,3 +1067,47 @@ def install_cpu_callbacks() -> CallbackHandle:
     mujoco.set_mjcb_act_gain(engine.gain)
     mujoco.set_mjcb_act_bias(engine.bias)
     return CallbackHandle(previous=previous, engine=engine)  # type: ignore[arg-type]
+
+
+_SHARED: dict[str, CallbackHandle | int | None] = {"handle": None, "users": 0}
+
+
+class CpuElasticRuntime:
+    """One env's share of the process-global CPU callbacks.
+
+    The first runtime installs the callbacks (:func:`install_cpu_callbacks`); the last
+    :meth:`release` restores the ones that were there before. Native muscles never reach
+    the callbacks, so native-muscle envs in the same process keep their behaviour.
+    """
+
+    def __init__(self) -> None:
+        self.active = True
+        _SHARED["users"] = int(_SHARED["users"] or 0) + 1
+        if _SHARED["handle"] is None:
+            _SHARED["handle"] = install_cpu_callbacks()
+
+    @classmethod
+    def acquire(cls, model: mujoco.MjModel) -> CpuElasticRuntime | None:
+        """Returns a runtime if ``model`` has elastic muscles, else ``None``."""
+        return cls() if has_elastic_muscles(model) else None
+
+    @staticmethod
+    def reset(model: mujoco.MjModel, data: mujoco.MjData) -> None:
+        """Puts the fibers at static equilibrium for the current pose and activation.
+
+        Call after the reset pose is written and ``mj_forward`` has run; runs
+        ``mj_forward`` again so the derived quantities see the new fiber lengths.
+        """
+        initialize_fiber_lengths(model, data)
+        mujoco.mj_forward(model, data)
+
+    def release(self) -> None:
+        """Drops this env's share (idempotent)."""
+        if not self.active:
+            return
+        self.active = False
+        _SHARED["users"] = int(_SHARED["users"] or 0) - 1
+        handle = _SHARED["handle"]
+        if _SHARED["users"] == 0 and isinstance(handle, CallbackHandle):
+            handle.restore()
+            _SHARED["handle"] = None
