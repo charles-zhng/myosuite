@@ -712,6 +712,295 @@ def run_sweeps(
     return counts
 
 
+# ---------------------------------------------------------------- Millard curves and dynamics
+# ``--millard`` writes three extra tables and nothing else (the existing tables are left as
+# they are): the curve parameters each Millard2012EquilibriumMuscle uses (with the
+# optional ones OpenSim resolves at build time), the curves sampled densely through
+# OpenSim's own SmoothSegmentedFunction, and single-muscle simulations at prescribed
+# musculotendon length integrated by OpenSim's Manager.
+
+CURVE_GRIDS: dict[str, tuple[float, float, float]] = {
+    "active_force_length": (0.0, 2.2, 0.0005),
+    "passive_force_length": (0.8, 2.6, 0.0005),
+    "tendon_force_length": (0.98, 1.15, 0.00005),
+    "force_velocity": (-1.3, 1.3, 0.0005),
+}
+DYNAMIC_MUSCLES = ("soleus_r", "gasmed_r", "vaslat_r", "semimem_r", "tibant_r")
+
+
+def curve_params_in_use(m: osim.Millard2012EquilibriumMuscle) -> dict[str, float]:
+    """Every parameter of the four Millard curves, optional ones as OpenSim resolves them."""
+    afl = m.getActiveForceLengthCurve()
+    fpl = m.getFiberForceLengthCurve()
+    tfl = m.getTendonForceLengthCurve()
+    fv = m.getForceVelocityCurve()
+    return {
+        "afl_min_norm_active_fiber_length": afl.getMinActiveFiberLength(),
+        "afl_transition_norm_fiber_length": afl.getTransitionFiberLength(),
+        "afl_max_norm_active_fiber_length": afl.getMaxActiveFiberLength(),
+        "afl_shallow_ascending_slope": afl.getShallowAscendingSlope(),
+        "afl_minimum_value": afl.getMinValue(),
+        "fpl_strain_at_zero_force": fpl.getStrainAtZeroForce(),
+        "fpl_strain_at_one_norm_force": fpl.getStrainAtOneNormForce(),
+        "fpl_stiffness_at_low_force_in_use": fpl.getStiffnessAtLowForceInUse(),
+        "fpl_stiffness_at_one_norm_force_in_use": fpl.getStiffnessAtOneNormForceInUse(),
+        "fpl_curviness_in_use": fpl.getCurvinessInUse(),
+        "fpl_optional_set": float(fpl.getPropertyByName("curviness").size() > 0),
+        "tfl_strain_at_one_norm_force": tfl.getStrainAtOneNormForce(),
+        "tfl_stiffness_at_one_norm_force_in_use": tfl.getStiffnessAtOneNormForceInUse(),
+        "tfl_norm_force_at_toe_end_in_use": tfl.getNormForceAtToeEndInUse(),
+        "tfl_curviness_in_use": tfl.getCurvinessInUse(),
+        "tfl_optional_set": float(tfl.getPropertyByName("curviness").size() > 0),
+        "fv_concentric_slope_at_vmax": fv.getConcentricSlopeAtVmax(),
+        "fv_concentric_slope_near_vmax": fv.getConcentricSlopeNearVmax(),
+        "fv_isometric_slope": fv.getIsometricSlope(),
+        "fv_eccentric_slope_at_vmax": fv.getEccentricSlopeAtVmax(),
+        "fv_eccentric_slope_near_vmax": fv.getEccentricSlopeNearVmax(),
+        "fv_max_eccentric_velocity_force_multiplier": fv.getMaxEccentricVelocityForceMultiplier(),
+        "fv_concentric_curviness": fv.getConcentricCurviness(),
+        "fv_eccentric_curviness": fv.getEccentricCurviness(),
+        "fiber_damping": m.getFiberDamping(),
+        "minimum_fiber_length_m": m.getMinimumFiberLength(),
+        "minimum_fiber_length_along_tendon_m": m.getMinimumFiberLengthAlongTendon(),
+        "maximum_pennation_angle_rad": m.get_maximum_pennation_angle(),
+        "minimum_activation": m.getMinimumActivation(),
+    }
+
+
+def write_millard_curves(ctx: ModelCtx, names: list[str], out: Path) -> list[str]:
+    """millard_curve_params.csv (per muscle) and millard_curves.csv (one sample set per
+    distinct parameter set, evaluated with OpenSim's calcValue / calcDerivative)."""
+    params: dict[str, dict[str, float]] = {}
+    for n in names:
+        m = osim.Millard2012EquilibriumMuscle.safeDownCast(ctx.muscles[n])
+        if m is not None:
+            params[n] = curve_params_in_use(m)
+    keys = list(next(iter(params.values())))
+    sets: dict[tuple, int] = {}
+    set_of: dict[str, int] = {}
+    for n, p in params.items():
+        sig = tuple(
+            p[k]
+            for k in keys
+            if not k.startswith(("minimum_fiber", "maximum_pennation", "fiber_damping"))
+        )
+        set_of[n] = sets.setdefault(sig, len(sets))
+    write_csv(
+        out / "millard_curve_params.csv",
+        ["muscle", "curve_set", *keys],
+        [[n, set_of[n], *(fmt(p[k]) for k in keys)] for n, p in params.items()],
+    )
+    rows = []
+    done: set[int] = set()
+    for n in params:
+        sid = set_of[n]
+        if sid in done:
+            continue
+        done.add(sid)
+        m = osim.Millard2012EquilibriumMuscle.safeDownCast(ctx.muscles[n])
+        curves = {
+            "active_force_length": m.getActiveForceLengthCurve(),
+            "passive_force_length": m.getFiberForceLengthCurve(),
+            "tendon_force_length": m.getTendonForceLengthCurve(),
+            "force_velocity": m.getForceVelocityCurve(),
+        }
+        for cname, c in curves.items():
+            lo, hi, step = CURVE_GRIDS[cname]
+            for x in np.arange(lo, hi + 0.5 * step, step):
+                rows.append(
+                    [
+                        cname,
+                        sid,
+                        n,
+                        fmt(x),
+                        fmt(c.calcValue(x)),
+                        fmt(c.calcDerivative(x, 1)),
+                    ]
+                )
+    write_csv(
+        out / "millard_curves.csv",
+        ["curve", "curve_set", "sampled_from_muscle", "x", "y", "dydx"],
+        rows,
+    )
+    return [f"{len(params)} Millard muscles, {len(sets)} distinct curve parameter sets"]
+
+
+def single_muscle_model(
+    src: osim.Millard2012EquilibriumMuscle,
+) -> tuple[osim.Model, osim.Millard2012EquilibriumMuscle, osim.Coordinate]:
+    """The muscle of ``src`` (all properties but its path) between ground and a slider.
+
+    The path is a straight line along the slider axis, so the musculotendon length equals
+    the slider coordinate. Activation dynamics are ignored (activation = excitation), so a
+    comparison sees the fiber and tendon dynamics alone.
+    """
+    model = osim.Model()
+    model.setGravity(osim.Vec3(0, 0, 0))
+    body = osim.Body("block", 1.0, osim.Vec3(0), osim.Inertia(1e-3))
+    model.addBody(body)
+    joint = osim.SliderJoint("slide", model.getGround(), body)
+    coord = joint.updCoordinate()
+    coord.setName("mtu_length")
+    coord.setRangeMin(0.0)
+    coord.setRangeMax(2.0)
+    model.addJoint(joint)
+    m = osim.Millard2012EquilibriumMuscle(
+        src.getName(),
+        src.getMaxIsometricForce(),
+        src.getOptimalFiberLength(),
+        src.getTendonSlackLength(),
+        src.getPennationAngleAtOptimalFiberLength(),
+    )
+    m.setMaxContractionVelocity(src.getMaxContractionVelocity())
+    m.setActiveForceLengthCurve(src.getActiveForceLengthCurve())
+    m.setFiberForceLengthCurve(src.getFiberForceLengthCurve())
+    m.setTendonForceLengthCurve(src.getTendonForceLengthCurve())
+    m.setForceVelocityCurve(src.getForceVelocityCurve())
+    m.setFiberDamping(src.getFiberDamping())
+    m.set_maximum_pennation_angle(src.get_maximum_pennation_angle())
+    m.setMinimumActivation(src.getMinimumActivation())
+    m.set_ignore_tendon_compliance(False)
+    m.set_ignore_activation_dynamics(True)
+    m.addNewPathPoint("origin", model.getGround(), osim.Vec3(0, 0, 0))
+    m.addNewPathPoint("insertion", body, osim.Vec3(0, 0, 0))
+    model.addForce(m)
+    return model, m, coord
+
+
+def dynamic_scenarios(
+    m: osim.Millard2012EquilibriumMuscle,
+) -> dict[str, tuple[osim.Function, float, float]]:
+    """``{name: (prescribed MTU length function, activation, duration)}``.
+
+    The reference length ``l0 = l_opt cos(alpha_0) + 1.02 l_ts`` puts the fiber near its
+    optimum under full activation. ``sine_*``: 3 Hz, amplitude ``0.3 l_opt`` (peak MTU
+    speed about 0.57 v_max). ``release``/``stretch``: a smooth 10 ms length step of
+    ``0.01 l_ts + 0.1 l_opt`` (shortening / lengthening) at 0.2 s.
+    """
+    lo, lts = m.getOptimalFiberLength(), m.getTendonSlackLength()
+    l0 = lo * math.cos(m.getPennationAngleAtOptimalFiberLength()) + 1.02 * lts
+    amp = 0.3 * lo
+    step = 0.01 * lts + 0.1 * lo
+    sine = osim.Sine(amp, 2 * math.pi * 3.0, 0.0, l0)
+    return {
+        "sine_a1": (sine, 1.0, 1.0),
+        "sine_a0": (sine.clone(), 0.01, 1.0),
+        "release_a1": (osim.StepFunction(0.2, 0.21, l0, l0 - step), 1.0, 0.5),
+        "stretch_a1": (osim.StepFunction(0.2, 0.21, l0, l0 + step), 1.0, 0.5),
+    }
+
+
+def simulate_prescribed(
+    src: osim.Millard2012EquilibriumMuscle,
+    func: osim.Function,
+    activation: float,
+    duration: float,
+    report_dt: float,
+    accuracy: float,
+) -> list[list[float]]:
+    """Integrates one muscle at prescribed MTU length and constant activation."""
+    model, m, coord = single_muscle_model(src)
+    coord.setPrescribedFunction(func)
+    coord.setDefaultIsPrescribed(True)
+    ctrl = osim.PrescribedController()
+    ctrl.addActuator(m)
+    ctrl.prescribeControlForActuator(m.getName(), osim.Constant(activation))
+    model.addController(ctrl)
+    state = model.initSystem()
+    coord.setValue(state, func.calcValue(osim.Vector(1, 0.0)))
+    model.equilibrateMuscles(state)
+    manager = osim.Manager(model)
+    manager.setIntegratorAccuracy(accuracy)
+    manager.setIntegratorMaximumStepSize(1e-3)
+    state.setTime(0.0)
+    manager.initialize(state)
+    rows = []
+    n = int(round(duration / report_dt))
+    for k in range(n + 1):
+        t = k * report_dt
+        if k:
+            state = manager.integrate(t)
+        model.realizeDynamics(state)
+        rows.append(
+            [
+                t,
+                m.getLength(state),
+                m.getLengtheningSpeed(state),
+                m.getActivation(state),
+                m.getTendonForce(state),
+                m.getNormalizedFiberLength(state),
+                m.getNormalizedFiberVelocity(state),
+                m.getTendonStrain(state),
+                m.getPennationAngle(state),
+            ]
+        )
+    return rows
+
+
+def write_millard_dynamics(
+    ctx: ModelCtx, names: list[str], out: Path, report_dt: float, accuracy: float
+) -> list[str]:
+    """millard_dynamics.csv: prescribed-length simulations of ``DYNAMIC_MUSCLES``."""
+    rows = []
+    for n in names:
+        src = osim.Millard2012EquilibriumMuscle.safeDownCast(ctx.muscles[n])
+        for scen, (func, act, dur) in dynamic_scenarios(src).items():
+            for r in simulate_prescribed(src, func, act, dur, report_dt, accuracy):
+                rows.append([n, scen, *(fmt(x) for x in r)])
+    write_csv(
+        out / "millard_dynamics.csv",
+        [
+            "muscle",
+            "scenario",
+            "time_s",
+            "mtu_length_m",
+            "mtu_lengthening_speed_m_s",
+            "activation",
+            "tendon_force_n",
+            "norm_fiber_length",
+            "norm_fiber_velocity",
+            "tendon_strain",
+            "pennation_rad",
+        ],
+        rows,
+    )
+    return [
+        f"millard_dynamics: {len(rows)} rows, accuracy {accuracy}, report dt {report_dt}"
+    ]
+
+
+def main_millard(args: argparse.Namespace) -> int:
+    """``--millard``: write only the Millard curve and dynamics tables."""
+    out = args.out_dir / args.model_id
+    out.mkdir(parents=True, exist_ok=True)
+    log_f = (out / "run_millard.log").open("w")
+
+    def log(msg: str) -> None:
+        print(msg, flush=True)
+        log_f.write(msg + "\n")
+        log_f.flush()
+
+    log(
+        f"opensim {osim.__version__}  numpy {np.__version__}  python {sys.version.split()[0]}"
+    )
+    log("command: " + " ".join([Path(sys.executable).name] + sys.argv))
+    t0 = time.time()
+    ctx = load_model(args.osim, False)
+    names = [
+        n
+        for n in ctx.muscles
+        if not args.muscle_filter or re.search(args.muscle_filter, n)
+    ]
+    for msg in write_millard_curves(ctx, names, out):
+        log(msg)
+    dyn = [n for n in DYNAMIC_MUSCLES if n in ctx.muscles]
+    for msg in write_millard_dynamics(ctx, dyn, out, 5e-4, args.millard_accuracy):
+        log(msg)
+    log(f"total {time.time() - t0:.1f}s")
+    log_f.close()
+    return 0
+
+
 def main() -> int:
     """CLI entry point."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -744,7 +1033,20 @@ def main() -> int:
         action="store_true",
         help="skip the built-in hip/knee/ankle secondary poses",
     )
+    ap.add_argument(
+        "--millard",
+        action="store_true",
+        help="only write the Millard curve and single-muscle dynamics tables",
+    )
+    ap.add_argument(
+        "--millard-accuracy",
+        type=float,
+        default=1e-9,
+        help="integrator accuracy of the --millard simulations",
+    )
     args = ap.parse_args()
+    if args.millard:
+        return main_millard(args)
 
     out = args.out_dir / args.model_id
     out.mkdir(parents=True, exist_ok=True)
