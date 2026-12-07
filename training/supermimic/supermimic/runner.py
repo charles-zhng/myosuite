@@ -978,6 +978,11 @@ class SuperMimicRunner:
             step_acc -= n
             self.iterate(it, n, stats, agg, wm_update, policy_update)
             self.it = it + 1
+            if it == max(c.wm_only_iters, start_it):
+                if str(self.device).startswith("cuda"):
+                    torch.cuda.synchronize()
+                print(f"first policy update done at it {self.it}: {time.time() - t_start:.1f} s of training clock "
+                      "(world-model warm-up, compilation and graph capture included)", flush=True)  # fmt: skip
             if self.it % c.log_interval == 0:
                 mean = lambda x: _nanmean([float(v) for v in x])  # noqa: E731  (collect_graph: NaN = no episode ended)
                 ips = c.log_interval / (time.time() - t_log)
@@ -1012,6 +1017,8 @@ class SuperMimicRunner:
                         )
                 if c.state_grad_clip > 0:
                     row["pi_state_clip"] = mean(agg["clip"])
+                if self.collector is not None:
+                    row.update(self.collector.read_monitor())
                 if stats["r_terms"]:
                     terms = torch.stack(stats["r_terms"]).mean(0).tolist()
                     row.update(

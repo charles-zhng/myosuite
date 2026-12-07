@@ -399,11 +399,9 @@ def test_collector_matches_the_eager_env_step(clips: Path) -> None:
         torch.testing.assert_close(
             bg.data[key][:n].float(), be.data[key][:n].float(), **tol, msg=key
         )
-    # foot touch: the collector reads the contacts before forward() (as the analytic env did), the env after its
-    # sync_forward, one physics substep apart
+    # foot touch: both read the contacts after the task's sync_forward
     for key in ("touch", "touch1"):
-        e, g = be.data[key][:n].float(), bg.data[key][:n].float()
-        assert ((e - g).abs() <= 0.25 * e.abs().max() + 1.0).all(), key
+        torch.testing.assert_close(bg.data[key][:n].float(), be.data[key][:n].float(), atol=1e-2, rtol=1e-3, msg=key)
     # rewards: the env scores MuJoCo's state, the collector the method's kinematics of it
     torch.testing.assert_close(bg.data["r"][:n], be.data["r"][:n], atol=2e-3, rtol=2e-2)
     ends = int(bg.data["done"][:n].sum())

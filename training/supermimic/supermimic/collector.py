@@ -10,10 +10,10 @@ A thin simulator wrapper replaces mjlab's manager env during collection. One ste
 1. the policy observation of the current state (the analytic observation terms; no history),
 2. the live policy plus Gaussian noise, clipped to [0, 1], written as the muscles' ``ctrl``,
 3. the decimation substeps (MuJoCo-Warp's ``step``, solver loop included), the episode-length update,
-4. rewards and terminations of the post-step state against frame f + 1 before ``forward``, as the env computes them
-   (the analytic heads, hard thresholds, NaN rewards zeroed), and the time-out terms of the env itself,
-5. ``forward``, the post-step state, the motion command's update, the replay-buffer write at the device-side write
-   head, the normalizer updates and the step statistics,
+4. ``forward`` (the task's ``sync_forward`` termination), then rewards and terminations of the post-step state
+   against frame f + 1 (the analytic heads, hard thresholds, NaN rewards zeroed) and the time-out terms of the env,
+5. the motion command's update, the replay-buffer write at the device-side write head, the normalizer updates and
+   the step statistics,
 6. the episode ends as fixed-size masked updates: the bin statistics, MuJoCo-Warp's ``reset_data`` of the ended
    worlds, reset frames drawn for every env and written where an episode ended, the action history zeroed there,
    and a second ``forward`` (the eager reset's).
@@ -54,6 +54,9 @@ if TYPE_CHECKING:
     from supermimic.runner import SuperMimicRunner
 
 STATS = ("r", "r_terms", "ep_len", "ep_ret", "term", "done")
+OVERFLOWS = ("NEFC", "NJMAX_NNZ", "BROADPHASE", "NARROWPHASE", "CCD", "CONTACT_MATCH",
+             "ITERATIONS", "LS_ITERATIONS", "BADQACC")  # fmt: skip
+"""MuJoCo-Warp overflow and solver flags the collector counts (``mujoco_warp.OverflowType``)."""
 
 
 class Collector:
@@ -96,12 +99,25 @@ class Collector:
         tm = u.termination_manager
         self.time_outs = [(tc.func, tc.params) for tc in tm._term_cfgs if tc.time_out]
         # the foot touch the next observation reads, with the eager path's sensor caching: mjlab's contact-sensor cache
-        # is filled by the reward terms before forward() and only dropped by a reset, so after a step the observation
-        # reads the touch of the last substep's start, unless some env reset (then every env reads the post-forward
-        # touch; at thousands of envs nearly every step)
+        # is filled after the task's sync_forward and only dropped by a reset, so after a step the observation reads
+        # the post-step touch, or (if some env reset) every env the post-reset one
         self.touch = cmd.read_state()[7].clone()
         self.cuda = str(r.device).startswith("cuda")
         self.warmup, self.calls, self.graph, self.out = warmup, 0, None, None
+        # MuJoCo-Warp's overflow flags and buffer peaks after every substep (mjlab's step, which the PPO pilots monitor,
+        # is bypassed here): per-flag world-substep counts, largest nefc and total contacts; read_monitor() resets them.
+        # The flags are sticky until a world's reset and nothing in MuJoCo-Warp reads them, so each substep clears them
+        # after counting (a count is a substep that raised the flag)
+        import warp as wp
+
+        wd = sim.wp_data
+        self._overflow, self._nefc, self._nacon = (wp.to_torch(getattr(wd, k)) for k in ("overflow", "nefc", "nacon"))
+        self._bits = torch.tensor([int(mjwarp.OverflowType[n]) for n in OVERFLOWS], dtype=self._overflow.dtype,
+                                  device=self._overflow.device)  # fmt: skip
+        self.flag_hits = torch.zeros(len(OVERFLOWS), dtype=torch.int64, device=self._overflow.device)
+        self.flag_worlds = torch.zeros_like(self._overflow)
+        self.nefc_max, self.nacon_max = self._nefc.max().clone(), self._nacon.max().clone()
+        self.world_substeps = torch.zeros((), dtype=torch.int64, device=self._overflow.device)
         # the policy it acts with and the normalizers it updates: the trainer's own, or (overlap) copies of them
         self.overlap = overlap
         assert not overlap or self.cuda, "overlap_collect needs a GPU"
@@ -162,9 +178,11 @@ class Collector:
         )
         for _ in range(u.cfg.decimation):
             mjwarp.step(sim.wp_model, sim.wp_data)
+            self._monitor()
         u.episode_length_buf.add_(1)
 
-        # rewards and terminations: the post-step state against frame f + 1, before forward() as in the env
+        # the task's sync_forward, then rewards and terminations: the post-step state against frame f + 1
+        mjwarp.forward(sim.wp_model, sim.wp_data)
         S1 = cmd.read_state(fresh_touch=True)
         tctx = StepCtx(
             S1, torch.minimum(f + 1, m.clip_end[m.clip_id[f]]), a, self.a_last
@@ -184,9 +202,7 @@ class Collector:
             trunc = trunc | fn(u, **p)
         done = fail | trunc
 
-        # forward() (derived quantities of the post-step state; S1, touch included, is what the eager path stores: the
-        # cached pre-forward read), then the motion command's update (every env stepped)
-        mjwarp.forward(sim.wp_model, sim.wp_data)
+        # the motion command's update (every env stepped)
         T = u.episode_length_buf.float()
         cmd.ep_disc_ret.add_((cmd.gamma ** (T - 1).clamp(min=0)) * rew)
         cmd.ep_ret.add_(rew)
@@ -229,6 +245,29 @@ class Collector:
         fresh = cmd.read_state(fresh_touch=True)[7]
         self.touch.copy_(torch.where(done.any(), fresh, S1[7]))
         return stats
+
+    def _monitor(self) -> None:
+        ov = self._overflow
+        self.flag_hits.add_(((ov.unsqueeze(-1) & self._bits) != 0).sum(0))
+        self.flag_worlds.bitwise_or_(ov)
+        torch.maximum(self.nefc_max, self._nefc.max(), out=self.nefc_max)
+        torch.maximum(self.nacon_max, self._nacon.max(), out=self.nacon_max)
+        self.world_substeps.add_(ov.numel())
+        ov.zero_()
+
+    @torch.no_grad()
+    def read_monitor(self) -> dict[str, float]:
+        """Overflow and solver flags since the last read (host sync): per flag the share of world-substeps and the
+        number of worlds that raised it, the largest ``nefc`` of a world and of total contacts; then resets them."""
+        n = max(int(self.world_substeps), 1)
+        out: dict[str, float] = {"nefc_max": int(self.nefc_max), "nacon_total_max": int(self.nacon_max)}
+        worlds = ((self.flag_worlds.unsqueeze(-1) & self._bits) != 0).sum(0).tolist()
+        for name, hits, w in zip(OVERFLOWS, self.flag_hits.tolist(), worlds, strict=True):
+            out[f"ovf_{name.lower()}_frac"] = hits / n
+            out[f"ovf_{name.lower()}_worlds"] = w
+        for t in (self.flag_hits, self.flag_worlds, self.nefc_max, self.nacon_max, self.world_substeps):
+            t.zero_()
+        return out
 
     # ------------------------------------------------------------------ eager warm-up, capture, replay
     @torch.no_grad()
