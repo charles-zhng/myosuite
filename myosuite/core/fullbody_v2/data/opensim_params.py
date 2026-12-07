@@ -7,9 +7,13 @@
 Two package data files hold the parameters:
 
 - ``opensim_sources.json``: one entry per OpenSim source model of a myo_sim
-  component (legs: Rajagopal 2016; arm/hand: MoBL-ARMS; torso: Christophy 2012
-  ``Lumbar_C_210``), with its status (``available`` or ``not_staged``), the
-  myo_sim muscle names it owns and, when available, its parameter table.
+  component (legs: Rajagopal 2016; arm: MoBL-ARMS 4.1; intrinsic finger
+  muscles: 2nd-Hand; torso: Christophy 2012 ``Lumbar_C_210``), with its status
+  (``available`` or ``not_staged``), the myo_sim muscle names it owns and, when
+  available, its parameter table. An entry may rename muscles (``name_map``,
+  myo_sim -> OpenSim), restrict its muscles (``muscle_filter`` regex) and own
+  the mirrored left side (``mirror_suffix``). ``unsourced`` gives the reason for
+  each myo_sim muscle no source owns.
 - ``opensim_muscle_params_<source>.csv``: one row per OpenSim muscle, written by
   :func:`regenerate_tables` from the staged ``biomech_refs`` OpenSim tables; its
   ``#`` header records the sha256 of the ``.osim`` and of the derived table.
@@ -44,6 +48,8 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import math
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -110,7 +116,8 @@ class OpenSimMuscleRow:
         v_max: Maximum contraction velocity [l_opt/s].
         tau_act: Activation time constant [s].
         tau_deact: Deactivation time constant [s].
-        fiber_damping: Millard fibre damping [-].
+        fiber_damping: Millard fibre damping [-]; NaN for muscle classes
+            without the property (Thelen, Schutte).
         rigid_tendon: ``ignore_tendon_compliance`` in the source model.
     """
 
@@ -322,6 +329,15 @@ def load_sources() -> dict[str, dict]:
     return json.loads(SOURCES_FILE.read_text())["sources"]
 
 
+def load_unsourced() -> dict[str, str]:
+    """Right-side myo_sim muscles that no source owns, with the reason."""
+    return json.loads(SOURCES_FILE.read_text()).get("unsourced", {})
+
+
+def _float(s: str) -> float:
+    return float(s) if s else math.nan
+
+
 def load_source_table(
     source: str,
 ) -> tuple[dict[str, str], dict[str, OpenSimMuscleRow]]:
@@ -344,14 +360,14 @@ def load_source_table(
         r["muscle"]: OpenSimMuscleRow(
             muscle=r["muscle"],
             source=source,
-            f_max=float(r["f_max_n"]),
-            l_opt=float(r["l_opt_m"]),
-            l_ts=float(r["l_ts_m"]),
-            alpha_0=float(r["alpha_0_rad"]),
-            v_max=float(r["v_max_lopt_s"]),
-            tau_act=float(r["tau_act_s"]),
-            tau_deact=float(r["tau_deact_s"]),
-            fiber_damping=float(r["fiber_damping"]),
+            f_max=_float(r["f_max_n"]),
+            l_opt=_float(r["l_opt_m"]),
+            l_ts=_float(r["l_ts_m"]),
+            alpha_0=_float(r["alpha_0_rad"]),
+            v_max=_float(r["v_max_lopt_s"]),
+            tau_act=_float(r["tau_act_s"]),
+            tau_deact=_float(r["tau_deact_s"]),
+            fiber_damping=_float(r["fiber_damping"]),
             rigid_tendon=r["rigid_tendon"] == "true",
         )
         for r in raw
@@ -388,18 +404,20 @@ def _is_muscle(model: mujoco.MjModel) -> np.ndarray:
 def assign_sources(names: Sequence[str]) -> list[tuple[str, str]]:
     """Map actuator names to ``(source id, OpenSim muscle name)``.
 
-    A name owned by no source maps to ``("", "")``. A source with a
-    ``mirror_suffix`` (MoBL-ARMS: the left arm is mirrored from the right at build
-    time) also owns ``<name><suffix>`` for each of its muscles.
+    A name owned by no source maps to ``("", "")``. A source's ``name_map``
+    renames myo_sim muscles to their OpenSim names (MoBL-ARMS: ``FDS5`` is
+    ``FDSL``). A source with a ``mirror_suffix`` (the left arm is mirrored from
+    the right at build time) also owns ``<name><suffix>`` for each of its muscles.
     """
     sources = load_sources()
     owner: dict[str, tuple[str, str]] = {}
     for sid, entry in sources.items():
+        rename = entry.get("name_map", {})
         for muscle in entry["myo_sim_muscles"]:
-            owner[muscle] = (sid, muscle)
+            owner[muscle] = (sid, rename.get(muscle, muscle))
             suffix = entry.get("mirror_suffix")
             if suffix:
-                owner[muscle + suffix] = (sid, muscle)
+                owner[muscle + suffix] = owner[muscle]
     return [owner.get(n, ("", "")) for n in names]
 
 
@@ -428,6 +446,7 @@ def load_muscle_params(
         if e["status"] == "available"
     }
     slow = load_slow_twitch()
+    unsourced = load_unsourced()
 
     nu = len(names)
     out = {
@@ -453,7 +472,8 @@ def load_muscle_params(
         if not is_muscle[i]:
             why = "not a muscle actuator"
         elif not sid:
-            why = "no OpenSim source model owns this muscle"
+            base = name[:-2] if name.endswith("_l") else name
+            why = unsourced.get(base, "no OpenSim source model owns this muscle")
         elif sid not in tables:
             e = sources[sid]
             why = f"source {sid} ({e['model']}) {e['status']}: {e['reason']}"
@@ -713,13 +733,30 @@ def regenerate_tables(
         writer = csv.writer(f, lineterminator="\n")
         writer.writerow(["muscle", *_DERIVED_COLUMNS.values()])
         for r in rows:
-            writer.writerow([r["muscle"], *(r[c] for c in _DERIVED_COLUMNS)])
+            # Columns a muscle class lacks (Thelen: fiber_damping) are left empty.
+            writer.writerow([r["muscle"], *(r.get(c, "") for c in _DERIVED_COLUMNS)])
 
     registry = json.loads(SOURCES_FILE.read_text())
     names = json.loads((refs_dir / _NAMES_FILE).read_text())["files"]
-    for e in registry["sources"].values():
-        e["myo_sim_muscles"] = names[e["myo_sim_component"]]
+    for sid, e in registry["sources"].items():
+        e["myo_sim_muscles"] = _owned_muscles(refs_dir, sid, e, names)
     (Path(out_dir) / SOURCES_FILE.name).write_text(
         json.dumps(registry, indent=2) + "\n"
     )
     return out
+
+
+def _owned_muscles(
+    refs_dir: Path, sid: str, entry: Mapping, names: Mapping[str, list[str]]
+) -> list[str]:
+    """The component's myo_sim muscles that pass the filter and, once the source
+    is available, exist (after renaming) in its derived OpenSim table."""
+    owned = names[entry["myo_sim_component"]]
+    if entry.get("muscle_filter"):
+        owned = [n for n in owned if re.search(entry["muscle_filter"], n)]
+    if entry["status"] == "available":
+        with (refs_dir / f"opensim_models/derived/{sid}/muscle_params.csv").open() as f:
+            osim = {r["muscle"] for r in csv.DictReader(f)}
+        rename = entry.get("name_map", {})
+        owned = [n for n in owned if rename.get(n, n) in osim]
+    return owned
