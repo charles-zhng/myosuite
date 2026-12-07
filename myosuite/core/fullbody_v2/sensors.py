@@ -178,8 +178,56 @@ _NETFORCE = 3
 
 _FOOT_GEOMS = {
     "calcn": ("foot_col1", "foot_col3", "foot_col4"),
+    "forefoot": ("forefoot_col1", "forefoot_col3", "forefoot_col4"),
     "toes": ("bofoot_col1", "bofoot_col2"),
 }
+
+SPLIT_HEEL_MIDFOOT_X = 0.02
+"""Split foot (P2.10 midfoot): calcaneus-frame x [m] between the heel contact
+points (capsule ends at x = 0.010) and the rearfoot arch ellipsoid centre
+(x = 0.030); the cut ends of the rearfoot capsules (x = 0.055 and 0.075) fall
+in ``midfoot``."""
+
+SPLIT_FOREFOOT_Z = 0.003
+"""Split foot: forefoot-frame z [m] between the medial column (capsule at
+z = -0.027, ellipsoid centre at z = -0.007) and the lateral one (capsule at
+z = +0.013); right foot."""
+
+SPLIT_PLANTAR_REGIONS: tuple[PlantarRegion, ...] = (
+    PlantarRegion("heel_medial", "calcn", (None, SPLIT_HEEL_MIDFOOT_X), (None, 0.0)),
+    PlantarRegion("heel_lateral", "calcn", (None, SPLIT_HEEL_MIDFOOT_X), (0.0, None)),
+    PlantarRegion("midfoot", "calcn", (SPLIT_HEEL_MIDFOOT_X, None), (None, None)),
+    PlantarRegion("met_medial", "forefoot", (None, None), (None, SPLIT_FOREFOOT_Z)),
+    PlantarRegion("met_lateral", "forefoot", (None, None), (SPLIT_FOREFOOT_Z, None)),
+    PlantarRegion("hallux", "toes", (None, None), (None, TOE_SPLIT_Z)),
+    PlantarRegion("lesser_toes", "toes", (None, None), (TOE_SPLIT_Z, None)),
+)
+"""The seven regions (same names and order) on the split foot of the midfoot
+pass: the heel and midfoot on the rearfoot (``calcn``), the medial and lateral
+columns of the whole forefoot segment (navicular/cuboid to the metatarsal
+heads) on ``forefoot``."""
+
+SPLIT_REGION_POINTS: dict[str, int] = {
+    "heel_medial": 1,
+    "heel_lateral": 1,
+    "midfoot": 3,
+    "met_medial": 3,
+    "met_lateral": 2,
+    "hallux": 2,
+    "lesser_toes": 2,
+}
+"""Contact points per region on the split foot."""
+
+
+def plantar_regions(spec: mujoco.MjSpec) -> tuple[PlantarRegion, ...]:
+    """The plantar regions of *spec*'s foot (split when it has the midfoot joint)."""
+    split = spec.body("forefoot_r") is not None
+    return SPLIT_PLANTAR_REGIONS if split else PLANTAR_REGIONS
+
+
+def _region_points(spec: mujoco.MjSpec) -> dict[str, int]:
+    split = spec.body("forefoot_r") is not None
+    return SPLIT_REGION_POINTS if split else REGION_POINTS
 
 
 def joint_site(cut: JointCut) -> str:
@@ -244,7 +292,10 @@ def _check_preconditions(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> None
                 )
     if "plantar" in cfg.jrf_sensor_groups:
         for side in SIDES:
+            bodies = {r.body for r in plantar_regions(spec)}
             for body, geoms in _FOOT_GEOMS.items():
+                if body not in bodies:
+                    continue
                 for stem in geoms:
                     geom = spec.geom(f"{stem}_{side}")
                     if geom is None or geom.parent.name != f"{body}_{side}":
@@ -252,12 +303,13 @@ def _check_preconditions(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> None
                             f"Foot geom {stem}_{side} is not on {body}_{side}; the "
                             "plantar regions assume myo_sim's foot (revisit after P2.10)"
                         )
-            for region in PLANTAR_REGIONS:
+            expected = _region_points(spec)
+            for region in plantar_regions(spec):
                 inside = _points_inside(spec, region, side)
-                if inside != REGION_POINTS[region.name]:
+                if inside != expected[region.name]:
                     raise ValueError(
                         f"Region {region.name}_{side} holds {inside} foot contact "
-                        f"points, expected {REGION_POINTS[region.name]}"
+                        f"points, expected {expected[region.name]}"
                     )
 
 
@@ -342,7 +394,7 @@ def _add_contact_sensor(
 
 def _add_plantar(spec: mujoco.MjSpec) -> None:
     for side in SIDES:
-        for region in PLANTAR_REGIONS:
+        for region in plantar_regions(spec):
             body = f"{region.body}_{side}"
             centre, half = region_box(region, side)
             site = spec.body(body).add_site(
