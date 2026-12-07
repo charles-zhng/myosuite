@@ -72,6 +72,10 @@ from myosuite.core.trajectory_io import MotionClip
 from myosuite.envs.myo.backends.mjlab.mjlab_env_base import (
     MjlabEntityAccessor,
 )
+from myosuite.physics.elastic_muscle import (
+    activation_state_indices,
+    elastic_actuator_mask,
+)
 from myosuite.physics.joint_coupling import JointCouplings, project_joint_couplings
 from myosuite.physics.quat_math import quat2mat
 from myosuite.terms.cocontraction import WastedTorqueCfg
@@ -487,8 +491,12 @@ def _muscle_actuator_names(mj_model: Any) -> tuple[str, ...]:
     import mujoco
 
     names: list[str] = []
+    elastic = elastic_actuator_mask(mj_model)
     for i in range(mj_model.nu):
-        if int(mj_model.actuator_dyntype[i]) != int(mujoco.mjtDyn.mjDYN_MUSCLE):
+        if (
+            int(mj_model.actuator_dyntype[i]) != int(mujoco.mjtDyn.mjDYN_MUSCLE)
+            and not elastic[i]
+        ):
             continue
         n = mujoco.mj_id2name(mj_model, mujoco.mjtObj.mjOBJ_ACTUATOR, i)
         if n:
@@ -501,8 +509,12 @@ def _muscle_tendon_names(mj_model: Any) -> tuple[str, ...]:
     import mujoco
 
     names: list[str] = []
+    elastic = elastic_actuator_mask(mj_model)
     for i in range(mj_model.nu):
-        if int(mj_model.actuator_dyntype[i]) != int(mujoco.mjtDyn.mjDYN_MUSCLE):
+        if (
+            int(mj_model.actuator_dyntype[i]) != int(mujoco.mjtDyn.mjDYN_MUSCLE)
+            and not elastic[i]
+        ):
             continue
         tid = int(mj_model.actuator_trnid[i, 0])
         if tid < 0:
@@ -855,10 +867,23 @@ def _mimic_obs_qvel(entity_name: str) -> Callable[[Any], Any]:
 
 
 def _mimic_obs_act(entity_name: str) -> Callable[[Any], Any]:
-    """Muscle activation state ``(N, na)``."""
+    """Muscle activation state ``(N, na)``, without elastic-muscle fiber lengths."""
+    index: weakref.WeakKeyDictionary[Any, Any] = weakref.WeakKeyDictionary()
 
     def _fn(env: Any) -> Any:
-        return env.scene[entity_name].data.data.act.clone()
+        act = env.scene[entity_name].data.data.act
+        model = getattr(env.sim, "mj_model", None)
+        if model is None:
+            return act.clone()
+        if model not in index:
+            import torch  # noqa: PLC0415
+
+            idx = activation_state_indices(model)
+            index[model] = (
+                None if idx is None else torch.as_tensor(idx, device=act.device)
+            )
+        idx = index[model]
+        return act.clone() if idx is None else act[:, idx]
 
     return _fn
 

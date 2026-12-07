@@ -10,6 +10,11 @@ from .commands import (  # noqa: F401
     UniformVectorCommandCfg,
     site_position_command_cfg,
 )
+from .elastic_muscles import (  # noqa: F401
+    elastic_muscle_event_cfg,
+    install_elastic_muscles,
+    reset_elastic_fiber_lengths,
+)
 from .events import (  # noqa: F401
     randomize_carry_weight,
     reset_joints_uniform_in_range,

@@ -525,10 +525,16 @@ def mujoco_muscle_inputs(
     tension); ``f_L`` is the gain at zero velocity over ``-F_max``. Excitation is
     ``ctrl`` clipped to ``[0, 1]``. Requires ``mj_forward`` (or a step) first.
 
+    Elastic-tendon muscles (:mod:`myosuite.physics.elastic_muscle`) report their own
+    fiber state instead (:func:`~myosuite.physics.elastic_muscle.fiber_state`): fiber
+    length from the muscle state, velocity from the force equilibrium, forces along the
+    fiber, and their own ``F_max``, ``l_opt`` and ``v_max``.
+
     Args:
         model: Compiled ``mujoco.MjModel``.
         data: ``mujoco.MjData`` after ``mj_forward``.
-        actuator_ids: Muscle actuator indices; default all muscle-gain actuators.
+        actuator_ids: Muscle actuator indices; default all muscle-gain and elastic
+            muscle actuators.
         slow_twitch_fraction: Slow-twitch fraction, scalar or ``(M,)``.
         specific_tension_pa: Specific tension for :func:`muscle_mass`, in Pa.
         density_kg_m3: Muscle density for :func:`muscle_mass`, in kg/m^3.
@@ -538,10 +544,20 @@ def mujoco_muscle_inputs(
     """
     import mujoco  # noqa: PLC0415
 
+    from myosuite.physics import elastic_muscle as em  # noqa: PLC0415
+
+    elastic_mask = em.elastic_actuator_mask(model)
     if actuator_ids is None:
-        ids = np.flatnonzero(model.actuator_gaintype == mujoco.mjtGain.mjGAIN_MUSCLE)
+        ids = np.flatnonzero(
+            (model.actuator_gaintype == mujoco.mjtGain.mjGAIN_MUSCLE) | elastic_mask
+        )
     else:
         ids = np.asarray(actuator_ids, dtype=int)
+    all_ids, elastic = ids, elastic_mask[ids]
+    ids = ids[~elastic]
+    slow_twitch = np.broadcast_to(
+        np.asarray(slow_twitch_fraction, dtype=float), all_ids.shape
+    ).copy()
     gain_prm = model.actuator_gainprm[ids, :9]
     bias_prm = model.actuator_biasprm[ids, :9]
     length_range = model.actuator_lengthrange[ids]
@@ -581,9 +597,67 @@ def mujoco_muscle_inputs(
         max_isometric_force=f_max,
         optimal_fiber_length=l_opt,
         max_contraction_velocity=gain_prm[:, 6].copy(),
-        slow_twitch_fraction=np.broadcast_to(
-            np.asarray(slow_twitch_fraction, dtype=float), ids.shape
-        ).copy(),
+        slow_twitch_fraction=slow_twitch[~elastic],
+        mass=muscle_mass(
+            f_max,
+            l_opt,
+            specific_tension_pa=specific_tension_pa,
+            density_kg_m3=density_kg_m3,
+        ),
+    )
+    if elastic.any():
+        state, params = _with_elastic_muscles(
+            model,
+            data,
+            all_ids,
+            elastic,
+            state,
+            params,
+            slow_twitch,
+            specific_tension_pa,
+            density_kg_m3,
+        )
+    return state, params
+
+
+def _with_elastic_muscles(
+    model: Any,
+    data: Any,
+    ids: np.ndarray,
+    elastic: np.ndarray,
+    state: MuscleState,
+    params: MuscleParameters,
+    slow_twitch: np.ndarray,
+    specific_tension_pa: float,
+    density_kg_m3: float,
+) -> tuple[MuscleState, MuscleParameters]:
+    """Merge the elastic muscles' own fiber state into the native-muscle inputs."""
+    from myosuite.physics import elastic_muscle as em  # noqa: PLC0415
+
+    fs = em.fiber_state(model, data, ids[elastic])
+    p = fs.params
+
+    def merge(native: np.ndarray, own: np.ndarray) -> np.ndarray:
+        out = np.empty(len(ids))
+        out[~elastic], out[elastic] = native, own
+        return out
+
+    state = MuscleState(
+        excitation=np.clip(data.ctrl[ids], 0.0, 1.0),
+        activation=merge(state.activation, fs.activation),
+        fiber_length=merge(state.fiber_length, fs.fiber_length),
+        fiber_velocity=merge(state.fiber_velocity, fs.fiber_velocity),
+        active_fiber_force=merge(state.active_fiber_force, fs.active_fiber_force),
+        passive_fiber_force=merge(state.passive_fiber_force, fs.passive_fiber_force),
+        active_force_length=merge(state.active_force_length, fs.active_force_length),
+    )
+    f_max = merge(params.max_isometric_force, p.f_max)
+    l_opt = merge(params.optimal_fiber_length, p.l_opt)
+    params = MuscleParameters(
+        max_isometric_force=f_max,
+        optimal_fiber_length=l_opt,
+        max_contraction_velocity=merge(params.max_contraction_velocity, p.v_max),
+        slow_twitch_fraction=slow_twitch,
         mass=muscle_mass(
             f_max,
             l_opt,

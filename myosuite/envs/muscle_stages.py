@@ -42,6 +42,8 @@ from typing import Any
 import mujoco
 import numpy as np
 
+from myosuite.physics.elastic_muscle import elastic_actuator_mask
+
 MAP_ORDER = 10
 """Priority of the env's own action-to-excitation map; stages run after it."""
 
@@ -367,4 +369,6 @@ def reroute_stage(model: Any, suffix: str) -> CtrlStage:
 
 def muscle_mask(model: mujoco.MjModel) -> np.ndarray:
     """Boolean mask of the muscle actuators of *model*."""
-    return model.actuator_dyntype == mujoco.mjtDyn.mjDYN_MUSCLE
+    return (
+        model.actuator_dyntype == mujoco.mjtDyn.mjDYN_MUSCLE
+    ) | elastic_actuator_mask(model)

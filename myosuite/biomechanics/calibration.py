@@ -22,11 +22,14 @@ import numpy as np
 from scipy.optimize import minimize
 
 from myosuite.core.muscle_conditions import CumulativeFatigue, _peak_force
+from myosuite.physics import elastic_muscle as em
 from myosuite.physics.joint_coupling import JointCouplings, project_joint_couplings
 
 
 def _muscles(model: mujoco.MjModel, muscles: Sequence[str] | None) -> np.ndarray:
-    mask = model.actuator_gaintype == mujoco.mjtGain.mjGAIN_MUSCLE
+    mask = (
+        model.actuator_gaintype == mujoco.mjtGain.mjGAIN_MUSCLE
+    ) | em.elastic_actuator_mask(model)
     if muscles is None:
         return np.flatnonzero(mask)
     ids = np.array([model.actuator(name).id for name in muscles], dtype=int)
@@ -44,10 +47,12 @@ def _posture(model: mujoco.MjModel, qpos: np.ndarray) -> np.ndarray:
 
 
 def _validate_mvc_model(model: mujoco.MjModel) -> None:
+    elastic = em.elastic_actuator_mask(model)
     unsupported = [
         model.actuator(i).name
         for i in range(model.nu)
-        if model.actuator_forcelimited[i] or model.actuator_actnum[i] > 1
+        if model.actuator_forcelimited[i]
+        or (model.actuator_actnum[i] > 1 and not elastic[i])
     ] + [model.joint(int(j)).name for j in np.flatnonzero(model.jnt_actfrclimited)]
     if unsupported:
         raise ValueError(
@@ -132,6 +137,12 @@ def _torque_terms(
         data.ctrl[~stateful] = level
         mujoco.mj_fwdActuation(model, data)
         forces.append(data.actuator_force.copy())
+    elastic = em.elastic_actuator_ids(model)
+    if elastic.size:  # tendon force at static fiber equilibrium
+        p = em.ElasticMuscleParams.from_model(model, elastic)
+        for level, force in zip((0.0, 1.0), forces, strict=True):
+            lmt = data.actuator_length[elastic]
+            force[elastic] = -em.isometric_state(p, lmt, level).tension
     moment = np.zeros((model.nu, model.nv))
     mujoco.mju_sparse2dense(
         moment,
@@ -269,6 +280,9 @@ def scale_strength(
         raise ValueError("strength scale must be positive and finite")
     out = copy.deepcopy(model)
     ids = _muscles(out, muscles)
+    is_elastic = em.elastic_actuator_mask(model)[ids]
+    elastic, ids = ids[is_elastic], ids[~is_elastic]
+    out.actuator_gainprm[elastic, 0] *= scale
     out.actuator_gainprm[ids, 2] = _peak_force(model)[ids] * scale
     bias = ids[model.actuator_biastype[ids] == mujoco.mjtBias.mjBIAS_MUSCLE]
     forces = model.actuator_biasprm[bias, 2].copy()

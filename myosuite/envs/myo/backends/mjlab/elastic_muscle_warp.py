@@ -288,13 +288,15 @@ def _force_kernel(
 
 @wp.kernel
 def _equilibrium_kernel(
+    worlds: wp.array[int],
     ids: wp.array[int],
     actuator_actadr: wp.array[int],
     actuator_gainprm: wp.array2d[vec10],
     actuator_length_in: wp.array2d[float],
     act_out: wp.array2d[float],
 ):
-    worldid, k = wp.tid()
+    w, k = wp.tid()
+    worldid = worlds[w]
     uid = ids[k]
     gp = actuator_gainprm[worldid % actuator_gainprm.shape[0], uid]
     adr = actuator_actadr[uid]
@@ -401,20 +403,37 @@ def make_callbacks(
 
 
 def initialize_fiber_lengths(
-    m: Any, d: Any, actuator_ids: np.ndarray | list[int]
+    m: Any,
+    d: Any,
+    actuator_ids: np.ndarray | list[int] | Any,
+    worlds: Any | None = None,
 ) -> None:
     """Writes the static-equilibrium fiber length into ``d.act`` for each elastic muscle.
 
     Uses the activation already in ``d.act`` and ``d.actuator_length``, so run
     ``mujoco_warp.forward`` (or kinematics + transmission) on the reset state first.
+
+    Args:
+        m: ``mujoco_warp.Model``.
+        d: ``mujoco_warp.Data``.
+        actuator_ids: Elastic-muscle actuator ids (array-like or an int ``wp.array``).
+        worlds: Int ``wp.array`` of the worlds to initialise; ``None`` for all.
     """
-    ids_np = np.asarray(actuator_ids, dtype=np.int32)
-    if ids_np.size == 0:
+    device = m.actuator_actadr.device
+    ids = (
+        actuator_ids
+        if isinstance(actuator_ids, wp.array)
+        else wp.array(
+            np.asarray(actuator_ids, dtype=np.int32), dtype=int, device=device
+        )
+    )
+    if worlds is None:
+        worlds = wp.array(np.arange(d.nworld, dtype=np.int32), dtype=int, device=device)
+    if ids.shape[0] == 0 or worlds.shape[0] == 0:
         return
-    ids = wp.array(ids_np, dtype=int, device=m.actuator_actadr.device)
     wp.launch(
         _equilibrium_kernel,
-        dim=(d.nworld, ids_np.size),
-        inputs=[ids, m.actuator_actadr, m.actuator_gainprm, d.actuator_length],
+        dim=(worlds.shape[0], ids.shape[0]),
+        inputs=[worlds, ids, m.actuator_actadr, m.actuator_gainprm, d.actuator_length],
         outputs=[d.act],
     )

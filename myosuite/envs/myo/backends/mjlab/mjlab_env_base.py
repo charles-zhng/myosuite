@@ -222,12 +222,19 @@ class MjlabEntityAccessor(EnvAccessor):
         if mj_model is not None and ctrl_ids is not None and int(mj_model.na) > 0:
             import torch
 
+            from myosuite.physics.elastic_muscle import elastic_actuator_mask
+
             ids_np = ctrl_ids.detach().cpu().numpy()
             adrs = mj_model.actuator_actadr[ids_np]
             nums = mj_model.actuator_actnum[ids_np]
+            elastic = elastic_actuator_mask(mj_model)[ids_np]
             cols: list[int] = []
-            for adr, num in zip(adrs.tolist(), nums.tolist(), strict=False):
-                if adr >= 0 and num > 0:
+            for adr, num, el in zip(
+                adrs.tolist(), nums.tolist(), elastic.tolist(), strict=False
+            ):
+                if el:  # activation only, never the fiber length
+                    cols.append(int(adr) + int(num) - 1)
+                elif adr >= 0 and num > 0:
                     cols.extend(range(int(adr), int(adr) + int(num)))
             if cols != list(range(int(mj_model.na))):
                 act_ids = torch.tensor(cols, dtype=torch.long, device=device)

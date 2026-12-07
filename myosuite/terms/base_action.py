@@ -212,6 +212,8 @@ def normalized_action_bounds(
     """
     import mujoco  # noqa: PLC0415
 
+    from myosuite.physics.elastic_muscle import elastic_actuator_mask  # noqa: PLC0415
+
     lo, hi = action_transform_range(action_transform)
     n = int(model.nu) if n_actuators is None else int(n_actuators)
     if not normalize_act:
@@ -221,7 +223,9 @@ def normalized_action_bounds(
         )
     low = -np.ones(n, dtype=np.float32)
     high = np.ones(n, dtype=np.float32)
-    is_muscle = model.actuator_dyntype[:n] == int(mujoco.mjtDyn.mjDYN_MUSCLE)
+    is_muscle = (
+        model.actuator_dyntype[:n] == int(mujoco.mjtDyn.mjDYN_MUSCLE)
+    ) | elastic_actuator_mask(model)[:n]
     low[is_muscle], high[is_muscle] = lo, hi
     return low, high
 
@@ -432,6 +436,9 @@ class MuscleActionTerm:
             import mujoco  # noqa: PLC0415
 
             from myosuite.core.muscle_conditions import TorchFatigueState  # noqa: PLC0415
+            from myosuite.physics.elastic_muscle import (  # noqa: PLC0415
+                elastic_actuator_mask,
+            )
 
             num_envs = getattr(env, "num_envs", 1)
             device = str(getattr(env, "device", "cpu"))
@@ -448,8 +455,11 @@ class MuscleActionTerm:
                     )
                     n_muscles = int(
                         np.sum(
-                            mj_model.actuator_dyntype[ids_np]
-                            == int(mujoco.mjtDyn.mjDYN_MUSCLE)
+                            (
+                                mj_model.actuator_dyntype[ids_np]
+                                == int(mujoco.mjtDyn.mjDYN_MUSCLE)
+                            )
+                            | elastic_actuator_mask(mj_model)[ids_np]
                         )
                     )
                     self._fatigue = TorchFatigueState(

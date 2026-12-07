@@ -75,8 +75,10 @@ class MotionCommand(CommandTerm):
             device=dev,
         )
         idx = self.robot.indexing
+        ctrl_np = idx.ctrl_ids.cpu().numpy()
+        mj = env.sim.mj_model
         self._act_adr = torch.tensor(
-            env.sim.mj_model.actuator_actadr[idx.ctrl_ids.cpu().numpy()], device=dev
+            mj.actuator_actadr[ctrl_np] + mj.actuator_actnum[ctrl_np] - 1, device=dev
         ).long()
         self._ctrl_ids = idx.ctrl_ids.long()
         self._joint_qadr = torch.as_tensor(self.info.joint_qadr, device=dev)

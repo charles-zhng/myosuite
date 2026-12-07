@@ -46,6 +46,11 @@ class FullbodyV2SpecConfig:
         enable_v4_wraps: P1.4, MuJoCo 4 tendon wrapping.
         enable_ligaments: P1.5, pull-only ligaments.
         enable_elastic_muscles: P1.6, elastic-tendon muscles.
+        elastic_muscle_substeps: Backward-Euler fibre-length substeps per physics
+            step of the elastic muscles.
+        elastic_muscle_sources: OpenSim source models (keys of
+            ``data/opensim_sources.json``) whose muscles become elastic; the
+            others stay native. Default: the legs (Rajagopal 2016) only.
         enable_elliptic_contacts: P1.8, elliptic foot/hand contacts.
         enable_fingers: Keep the base model's articulated fingers; ``False``
             removes the finger joints, muscles and tendons as the mimic task does.
@@ -77,6 +82,8 @@ class FullbodyV2SpecConfig:
     enable_v4_wraps: bool = True
     enable_ligaments: bool = False
     enable_elastic_muscles: bool = False
+    elastic_muscle_substeps: int = 8
+    elastic_muscle_sources: tuple[str, ...] = ("rajagopal2016",)
     enable_elliptic_contacts: bool = True
 
     enable_fingers: bool = False

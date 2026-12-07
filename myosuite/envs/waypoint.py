@@ -26,6 +26,7 @@ from numpy.typing import ArrayLike
 from myosuite.core.model_builder import build_from_recipe
 from myosuite.envs.gymnasium_env import CpuEnvAccessor, MyoGymnasiumEnv
 from myosuite.envs.muscle_stages import CtrlStageHost
+from myosuite.physics.elastic_muscle import elastic_actuator_mask
 from myosuite.terms.base_obs import joint_vel_obs, muscle_act_obs
 from myosuite.terms.waypoint import (
     WaypointRewardCfg,
@@ -243,7 +244,9 @@ class WaypointEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
         )
         self.seed(seed)
         self.model, self.data = model, mujoco.MjData(model)
-        self._muscle_act_ind = self.model.actuator_dyntype == mujoco.mjtDyn.mjDYN_MUSCLE
+        self._muscle_act_ind = (
+            self.model.actuator_dyntype == mujoco.mjtDyn.mjDYN_MUSCLE
+        ) | elastic_actuator_mask(self.model)
         self._ctrl_dt = model.opt.timestep * self.frame_skip
         self.metadata = {
             **self.metadata,

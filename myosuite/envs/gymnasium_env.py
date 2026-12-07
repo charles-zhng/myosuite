@@ -165,7 +165,12 @@ class CpuEnvAccessor:
         return self._data.qvel.copy()
 
     def muscle_act(self) -> np.ndarray:
-        return self._data.act.copy() if self._data.act is not None else np.zeros(0)
+        if self._data.act is None:
+            return np.zeros(0)
+        from myosuite.physics.elastic_muscle import activation_state_indices
+
+        idx = activation_state_indices(self._model)
+        return self._data.act.copy() if idx is None else self._data.act[idx]
 
     def site_xpos(self, site_ids: Any) -> np.ndarray:
         return self._data.site_xpos[site_ids].copy()
@@ -556,15 +561,34 @@ class MyoGymnasiumEnv(gym.Env):
         import mujoco
 
         super().reset(seed=seed)
+        elastic = self._elastic_muscle_runtime()
         mujoco.mj_resetData(self.model, self.data)
         self._task_state = self.reset_task(self.np_random)
         self._project_joint_couplings()
         mujoco.mj_forward(self.model, self.data)
+        if elastic is not None:
+            elastic.reset(self.model, self.data)
         self._accessor = CpuEnvAccessor(self.model, self.data, self._ctrl_dt)
         obs_dict = self._get_obs_dict(self._accessor)
         obs = self._obs_dict_to_vec(obs_dict)
         obs = self._ensure_obs_gymnasium_compliant(obs)
         return obs, {}
+
+    def _elastic_muscle_runtime(self) -> Any:
+        """The CPU elastic-muscle callbacks of this env's model, installed on first use.
+
+        ``None`` for models without elastic muscles. Released by :meth:`close`.
+        """
+        from myosuite.physics.elastic_muscle import CpuElasticRuntime
+
+        cached = getattr(self, "_elastic_runtime", None)
+        if cached is not None and cached[0] is self.model:
+            return cached[1]
+        if cached is not None and cached[1] is not None:
+            cached[1].release()
+        runtime = CpuElasticRuntime.acquire(self.model)
+        self._elastic_runtime = (self.model, runtime)
+        return runtime
 
     def _project_joint_couplings(self) -> None:
         """Put the coupled joints (``mjEQ_JOINT``) of the current state on their polynomials.
@@ -816,6 +840,10 @@ class MyoGymnasiumEnv(gym.Env):
         if hasattr(self, "_mujoco_renderer") and self._mujoco_renderer is not None:
             self._mujoco_renderer.close()
             self._mujoco_renderer = None
+        elastic = getattr(self, "_elastic_runtime", None)
+        if elastic is not None and elastic[1] is not None:
+            elastic[1].release()
+            self._elastic_runtime = None
 
     def _upload_mesh_to_renderers(self, mesh_id: int) -> None:
         """Show an in-place edit of ``model.mesh_vert`` in the live renderers.
