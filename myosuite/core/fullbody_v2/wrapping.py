@@ -22,14 +22,14 @@ is mirrored exactly to the left side (body-frame ``z`` negated).
    cylindrical brim wraps) are continuous only on single-joint sweeps: the
    femoral insertion enters them in combined hip poses and the length jumps,
    so they are left to :func:`apply_opensim_hip_wraps`.
-4. **Side sites under the MuJoCo 4.0 rule.** ``SUP``, ``TMAJ`` and ``LAT2``
-   took a different path on 4.x than on MuJoCo 3 (the path their
-   ``lengthrange`` was calibrated on); ``LAT1``/``LAT3`` snapped off their
-   cylinder in combined shoulder motions. Each side site is turned about its
+4. **Side sites under the MuJoCo 4.0 rule.** ``SUP`` snaps off its cylinder
+   on 4.x but not on MuJoCo 3; ``LAT1``/``LAT3`` snapped off theirs in
+   combined shoulder motions. Each side site is turned about its
    geom axis to the middle of the angles that fix it (:data:`SIDE_SITES`).
 5. **Continuity.** ``rect_abd`` and (with fingers) ``RI2`` lose a wrap whose
    endpoint enters the geom, the only place it acts, which made their length
-   jump; ``FDS5`` (with fingers) gets back its metacarpal-head wrap.
+   jump (``rect_abd`` then matches Christophy 2012 to 0.7 mm in moment arm);
+   ``FDS5`` (with fingers) gets back its metacarpal-head wrap.
 """
 
 from __future__ import annotations
@@ -140,24 +140,6 @@ SIDE_SITES: tuple[SideSiteMove, ...] = (
         "mujoco3",
     ),
     SideSiteMove(
-        "TMAJ_LAThum_cylinder_TMAJ_1_sidesite_r",
-        "TMAJ_LAThum_cylinder",
-        (0.0707, 0.0257, 0.0645),
-        (-0.03975751, 0.03323625, 0.07847214),
-        36.5,
-        (-22.0, 95.0),
-        "mujoco3",
-    ),
-    SideSiteMove(
-        "TMAJ_LAThum_cylinder_LAT2_1_sidesite_r",
-        "TMAJ_LAThum_cylinder",
-        (0.0707, 0.0257, 0.0645),
-        (-0.03283645, 0.03290892, 0.08175875),
-        32.0,
-        (-31.0, 95.0),
-        "mujoco3",
-    ),
-    SideSiteMove(
         "LAT_TMAJ2hh_sphere_LAT3_2_sidesite_r",
         "delt2hum_cylinder",
         (-0.014069, -0.0219399, -0.00787017),
@@ -178,9 +160,11 @@ SIDE_SITES: tuple[SideSiteMove, ...] = (
 )
 """Side sites whose 4.0 path differed from the MuJoCo 3 path.
 
-SUP snapped off its cylinder at ``pro_sup`` 1.18 rad (28.5 mm); TMAJ and LAT2
-wrapped their humeral cylinder the other way, 14.8 / 12.8 mm shorter in every
-pose, below their ``lengthrange``. LAT3 and LAT1 snapped off ``delt2hum_cylinder``
+SUP snapped off its cylinder at ``pro_sup`` 1.18 rad (28.5 mm); the MuJoCo 3
+path is continuous and follows MoBL-ARMS below ``pro_sup`` 0, where MoBL's own
+path jumps (+41 mm) while its ``computeMomentArm`` stays at -9 to -11 mm.
+TMAJ and LAT2 also changed on 4.0 (14.8 / 12.8 mm shorter, constant), but
+MoBL-ARMS agrees with the 4.0 path, so they are left alone. LAT3 and LAT1 snapped off ``delt2hum_cylinder``
 in combined shoulder motions (their insertion crossed the ray opposite the side
 site), in 14 and 2 of 150 random segments.
 """

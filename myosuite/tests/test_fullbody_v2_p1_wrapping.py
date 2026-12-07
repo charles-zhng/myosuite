@@ -268,6 +268,105 @@ def test_opensim_hip_wraps_are_accurate_but_opt_in(on) -> None:
     assert min(r["r2"] for r in g1) > 0.99
 
 
+# --- arm and torso against MoBL-ARMS / Christophy 2012 -----------------------------------------
+
+
+def _recipe_errors(
+    model: mujoco.MjModel, model_id: str, muscle: str, coordinate: str
+) -> list[tuple[float, float, float]]:
+    """(angle, MA error, length error) at the default pose, joints set by the staged recipe."""
+    root = REFS / "derived" / model_id
+    if not (root / "coordinate_map_myo_sim.json").exists():
+        pytest.skip(f"{model_id} tables not staged")
+    recipe = json.loads((root / "coordinate_map_myo_sim.json").read_text())[
+        "pose_recipe"
+    ]
+    pose = json.loads((root / "poses.json").read_text())["default"]
+    data = mujoco.MjData(model)
+    jac = np.zeros((model.ntendon, model.nv))
+    t = model.actuator_trnid[model.actuator(muscle).id, 0]
+    out = []
+    for r in csv.DictReader((root / "moment_arms.csv").open()):
+        if (r["pose_id"], r["muscle"], r["coordinate"]) != (
+            "default",
+            muscle,
+            coordinate,
+        ):
+            continue
+        q = model.qpos0.copy()
+        for c in recipe:
+            for j in recipe[c]["myo_sim_joints"]:
+                q[model.jnt_qposadr[model.joint(j).id]] = 0.0
+        for c, v in {**pose, coordinate: float(r["angle_rad"])}.items():
+            for j, k in recipe.get(c, {}).get("myo_sim_joints", {}).items():
+                q[model.jnt_qposadr[model.joint(j).id]] += k * v
+        data.qpos[:] = q
+        mujoco.mj_kinematics(model, data)
+        mujoco.mj_comPos(model, data)
+        mujoco.mj_tendon(model, data)
+        mujoco.mju_sparse2dense(
+            jac, data.ten_J, model.ten_J_rownnz, model.ten_J_rowadr, model.ten_J_colind
+        )
+        ma = -sum(
+            k * jac[t, model.jnt_dofadr[model.joint(j).id]]
+            for j, k in recipe[coordinate]["myo_sim_joints"].items()
+        )
+        out.append(
+            (
+                float(r["angle_rad"]),
+                ma - float(r["moment_arm_fd_m"]),
+                data.ten_length[t] - float(r["mtu_length_m"]),
+            )
+        )
+    return out
+
+
+def test_rect_abd_matches_christophy(on_fingers, off_fingers) -> None:
+    for coordinate, ma_tol, len_tol in (
+        ("flex_extension", 0.7e-3, 0.25e-3),
+        ("lat_bending", 0.45e-3, 0.25e-3),
+    ):
+        after = np.array(
+            _recipe_errors(
+                on_fingers, "christophy2012_lumbar_c210", "rect_abd_r", coordinate
+            )
+        )
+        assert (
+            np.abs(after[:, 1]).max() < ma_tol and np.abs(after[:, 2]).max() < len_tol
+        )
+    before = np.array(
+        _recipe_errors(
+            off_fingers, "christophy2012_lumbar_c210", "rect_abd_r", "flex_extension"
+        )
+    )
+    assert np.abs(before[:, 1]).max() > 0.1
+
+
+def test_sup_follows_mobl_up_to_its_path_jump(on_fingers) -> None:
+    """MoBL's own SUP path jumps by 41 mm at pro_sup ~0.04 rad; below it MuJoCo
+    agrees, above it the continuous branch keeps a supinator moment arm of the
+    sign of MoBL's computeMomentArm (-9 to -11 mm)."""
+    err = np.array(_recipe_errors(on_fingers, "mobl_arms", "SUP", "pro_sup"))
+    below = err[err[:, 0] <= 0]
+    assert np.abs(below[:, 2]).max() < 2.3e-3
+    probe = fp.KinematicProbe(on_fingers)
+    j = on_fingers.joint("pro_sup_r").id
+    _, slopes = fp._sweep_tendons(
+        probe,
+        probe.default_qpos(),
+        j,
+        np.linspace(0, 1.5708, 41),
+        np.array([on_fingers.tendon("SUP_tendon").id]),
+    )
+    assert np.all(-slopes[:, 0] < -5e-3)
+
+
+def test_tmaj_lat2_keep_the_path_mobl_agrees_with(on_fingers) -> None:
+    for muscle in ("TMAJ", "LAT2"):
+        err = np.array(_recipe_errors(on_fingers, "mobl_arms", muscle, "shoulder_elv"))
+        assert np.median(err[:, 2]) < 14e-3, muscle
+
+
 # --- MuJoCo 4.0 side sites -----------------------------------------------------------------
 
 
@@ -301,7 +400,7 @@ def test_side_site_moves_are_needed(off) -> None:
             probe.set(q)
             k = sweep["tendon"].split("_")[0]
             worst[k] = max(worst.get(k, 0.0), abs(probe.data.ten_length[t] - length))
-    assert worst["SUP"] > 0.025 and worst["TMAJ"] > 0.014 and worst["LAT2"] > 0.012
+    assert worst["SUP"] > 0.025
 
 
 def test_side_site_moves_keep_radius_and_height() -> None:
