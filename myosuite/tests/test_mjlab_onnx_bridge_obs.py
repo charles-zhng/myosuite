@@ -166,11 +166,16 @@ def _builder_on_sim_arrays(setup: dict[str, Any], frames: np.ndarray) -> np.ndar
     """CPU ``FullbodyObsAdapter`` fed mjlab's own post-step arrays (same inputs)."""
     from types import SimpleNamespace
 
+    from myosuite.integrations.musclemimic.fullbody_obs_torch import _site_xmat
+
     sim = setup["env"].sim.data
+    # MuJoCo Warp 4.1 keeps site rotations only as site_xquat.
+    arrays = {f: getattr(sim, f) for f in _SIM_FIELDS if f != "site_xmat"}
+    arrays["site_xmat"] = _site_xmat(sim).reshape(*sim.site_xpos.shape[:2], 9)
     return np.stack(
         [
             setup["adapter"].build(
-                SimpleNamespace(**{f: getattr(sim, f)[e].numpy() for f in _SIM_FIELDS}),
+                SimpleNamespace(**{f: v[e].cpu().numpy() for f, v in arrays.items()}),
                 int(frame),
             )
             for e, frame in enumerate(frames)
