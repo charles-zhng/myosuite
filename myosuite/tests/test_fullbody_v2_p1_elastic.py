@@ -20,6 +20,7 @@ from myosuite.core.fullbody_v2.data.opensim_params import (
 from myosuite.core.muscle_conditions import apply_sarcopenia_to_model
 from myosuite.envs.gymnasium_env import CpuEnvAccessor, MyoGymnasiumEnv
 from myosuite.physics import elastic_muscle as em
+from myosuite.physics.joint_coupling import JointCouplings, project_joint_couplings
 from myosuite.tests.test_elastic_muscle_cpu import PAIR, build_spec, rajagopal_params
 
 pytestmark = pytest.mark.tier2
@@ -172,6 +173,45 @@ def test_parity_probe_force_is_the_isometric_equilibrium() -> None:
         state = em.isometric_state(p, probe.data.actuator_length[ids], act)
         np.testing.assert_allclose(probe.muscle_force(list(ids), act), state.tension)
     assert fullbody_parity.peak_isometric_force(model, int(ids[0])) == p.f_max[0]
+
+
+def test_forces_stay_plausible_over_random_poses() -> None:
+    """Static equilibrium over random poses within the joint ranges, a = 0 and 1.
+
+    No fiber-length cap: the passive curve keeps growing linearly, so a fiber stretched
+    past 1.8 (semimem reaches ~1.9 with the hip flexed and the knee straight, as in
+    OpenSim) gives a bounded force instead of loading the tendon alone.
+    """
+    _, model = _models()
+    data = mujoco.MjData(model)
+    rng = np.random.default_rng(0)
+    joints = [
+        j
+        for j in range(model.njnt)
+        if int(model.jnt_type[j]) == int(mujoco.mjtJoint.mjJNT_HINGE)
+        and bool(model.jnt_limited[j])
+    ]
+    ids = em.elastic_actuator_ids(model)
+    p = em.ElasticMuscleParams.from_model(model)
+    peak = np.zeros(len(p))
+    lm_max = 0.0
+    for _ in range(200):
+        q = model.qpos0.copy()
+        for j in joints:
+            q[model.jnt_qposadr[j]] = rng.uniform(*model.jnt_range[j])
+        project_joint_couplings(JointCouplings.from_model(model), q)
+        data.qpos[:] = q
+        mujoco.mj_fwdPosition(model, data)
+        for act in (0.0, 1.0):
+            s = em.isometric_state(p, data.actuator_length[ids], act)
+            peak = np.maximum(peak, s.tension / p.f_max)
+            lm_max = max(lm_max, float(s.fiber_length.max()))
+    worst = int(np.argmax(peak))
+    print(
+        f"\nmax tension {peak[worst]:.3f} F_max ({model.actuator(ids[worst]).name}), "
+        f"longest fiber {lm_max:.3f} l_opt"
+    )
+    assert np.all(np.isfinite(peak)) and peak.max() < 2.0
 
 
 def test_calibration_and_strength_on_elastic_muscles() -> None:
