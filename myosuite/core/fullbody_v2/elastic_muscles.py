@@ -89,7 +89,7 @@ def scaling_ratios(
 
 def elastic_params(
     spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig
-) -> tuple[list[str], em.ElasticMuscleParams]:
+) -> tuple[list[str], em.ElasticMuscleParams | None]:
     """Names and parameters of the muscles this pass converts.
 
     Args:
@@ -97,7 +97,7 @@ def elastic_params(
         cfg: Builder config.
 
     Returns:
-        Actuator names and their elastic-muscle parameters.
+        Actuator names and their elastic-muscle parameters (``None`` if there are none).
     """
     from myosuite.core.fullbody_v2.data.opensim_params import (  # noqa: PLC0415
         load_muscle_params,
@@ -107,6 +107,8 @@ def elastic_params(
     osim = load_muscle_params(model)
     ids = np.flatnonzero(osim.valid)
     names = [osim.names[i] for i in ids]
+    if not names:
+        return names, None
     length, force = scaling_ratios(model, cfg, names)
     params = em.ElasticMuscleParams.create(
         f_max=osim.f_max[ids] * force,
@@ -141,6 +143,6 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
         *spec*.
     """
     names, params = elastic_params(spec, cfg)
-    if names:
+    if params is not None:
         em.convert_spec_muscles(spec, names, params)
     return spec
