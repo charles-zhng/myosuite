@@ -8,8 +8,6 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import os
-from pathlib import Path
 
 import mujoco
 import numpy as np
@@ -19,6 +17,7 @@ from myosuite.biomechanics import hand_strength as hs
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
 from myosuite.core.fullbody_v2 import anatomy_fingers as af
 from myosuite.core.fullbody_v2.contacts import SIDES, mirror_asymmetries
+from myosuite.core.fullbody_v2.reference_data import biomech_refs_path
 from myosuite.core.fullbody_v2.symmetry import check_symmetry
 
 myo_sim = pytest.importorskip("myo_sim")
@@ -28,12 +27,7 @@ pytestmark = pytest.mark.tier2
 
 FINGERS = FullbodyV2SpecConfig(enable_fingers=True)
 UNFIXED = dataclasses.replace(FINGERS, fix_hands=False)
-REFS = Path(
-    os.environ.get(
-        "MYOSUITE_BIOMECH_REFS",
-        "$MYOSUITE_BIOMECH_REFS",
-    )
-)
+HAND_COORDINATE_MAP = "opensim_models/derived/second_hand/coordinate_map_myo_sim.json"
 PENETRATION_LIMIT = 0.002
 """Largest hand-hand penetration [m] allowed in the held scenario poses."""
 SCENARIOS = ("fist", "pinch", "grip", "floor")
@@ -109,12 +103,11 @@ def test_every_hand_joint_is_side_suffixed(
     assert sorted(bad) == sorted(af.renames())
 
 
+@pytest.mark.biomech_refs(HAND_COORDINATE_MAP)
 def test_parity_coordinate_maps_resolve_every_hand_joint(model: mujoco.MjModel) -> None:
     from myosuite.biomechanics.fullbody_parity import resolve_joint
 
-    cmap = REFS / "opensim_models/derived/second_hand/coordinate_map_myo_sim.json"
-    if not cmap.is_file():
-        pytest.skip("biomech_refs not available")
+    cmap = biomech_refs_path(HAND_COORDINATE_MAP)
     recipes = json.loads(cmap.read_text())["pose_recipe"]
     names = {j for r in recipes.values() for j in r["myo_sim_joints"]}
     assert set(af.renames()) <= names
