@@ -206,6 +206,116 @@ def calibrate_muscle_strength(
     )
 
 
+def scaled_lengthrange(
+    lengthrange: np.ndarray, gain_range: np.ndarray, factors: np.ndarray
+) -> np.ndarray:
+    """Native-muscle ``lengthrange`` with the optimal fiber length times *factors*.
+
+    A rigid-tendon MuJoCo muscle has optimal fiber length
+    ``L0 = Δlengthrange / Δrange`` and reaches it (normalised length 1) at the MTU
+    length ``c = lengthrange[0] + (1 - range[0]) L0``. The rule keeps ``c`` and
+    ``range`` fixed and scales ``lengthrange`` about ``c``:
+    ``lengthrange' = c + k (lengthrange - c)``, so ``L0' = k L0`` and the tendon slack
+    length ``c - L0`` becomes ``c - k L0``. The posture of peak active force stays
+    put; the force-length and passive curves widen or narrow around it.
+
+    Args:
+        lengthrange: ``(n, 2)`` actuator length ranges [m].
+        gain_range: ``(n, 2)`` normalised operating ranges (``gainprm[:, :2]``).
+        factors: ``(n,)`` positive optimal-length multipliers.
+
+    Returns:
+        ``(n, 2)`` new length ranges [m].
+    """
+    lr = np.asarray(lengthrange, dtype=float)
+    rng = np.asarray(gain_range, dtype=float)
+    k = np.asarray(factors, dtype=float)[:, None]
+    l0 = (lr[:, 1] - lr[:, 0]) / np.maximum(rng[:, 1] - rng[:, 0], mujoco.mjMINVAL)
+    c = (lr[:, 0] + (1.0 - rng[:, 0]) * l0)[:, None]
+    return c + k * (lr - c)
+
+
+def _check_length_factors(factors: np.ndarray, nu: int) -> np.ndarray:
+    f = np.broadcast_to(np.asarray(factors, dtype=float), (nu,))
+    if not np.all(np.isfinite(f) & (f > 0)):
+        raise ValueError("Optimal-length factors must be positive and finite")
+    return f
+
+
+def _elastic_length_rows(gainprm: np.ndarray, factors: np.ndarray) -> np.ndarray:
+    """Elastic ``gainprm`` rows with ``l_opt`` times *factors* and ``l_ts`` adjusted.
+
+    ``l_ts' = l_ts + (1 - k) l_opt cos(alpha_0)`` keeps the MTU length at which the
+    fiber is at its optimal length with a slack tendon.
+    """
+    g = np.array(gainprm, dtype=float)
+    k = np.asarray(factors, dtype=float)
+    g[:, 2] = g[:, 2] + (1.0 - k) * g[:, 1] * np.cos(g[:, 3])
+    g[:, 1] = g[:, 1] * k
+    return g
+
+
+def scale_optimal_fiber_length(
+    model: mujoco.MjModel, factors: float | np.ndarray
+) -> None:
+    """Multiply each muscle's optimal fiber length in place.
+
+    Native muscles change ``actuator_lengthrange`` by :func:`scaled_lengthrange`;
+    elastic muscles change ``l_opt`` and ``l_ts`` in ``gainprm`` (same rule, with
+    pennation). Non-muscle entries are ignored.
+
+    Args:
+        model: Compiled model.
+        factors: Positive finite scalar, or ``(nu,)`` per-actuator factors.
+
+    Raises:
+        ValueError: If a factor is not positive and finite.
+    """
+    from myosuite.physics import elastic_muscle as em  # noqa: PLC0415
+
+    f = _check_length_factors(factors, model.nu)
+    elastic = em.elastic_actuator_mask(model)
+    native = (model.actuator_gaintype == mujoco.mjtGain.mjGAIN_MUSCLE) & ~elastic
+    model.actuator_lengthrange[native] = scaled_lengthrange(
+        model.actuator_lengthrange[native],
+        model.actuator_gainprm[native, :2],
+        f[native],
+    )
+    model.actuator_gainprm[elastic] = _elastic_length_rows(
+        model.actuator_gainprm[elastic], f[elastic]
+    )
+
+
+def scale_optimal_fiber_length_spec(
+    spec: mujoco.MjSpec, factors: float | np.ndarray
+) -> mujoco.MjSpec:
+    """Write :func:`scale_optimal_fiber_length` into *spec* in place and return it.
+
+    A copy is compiled once to read the compiled length ranges; native muscles then
+    get explicit ``lengthrange`` values (kept by the compiler's ``useexisting``).
+
+    Args:
+        spec: Model specification (modified in place and returned).
+        factors: Positive finite scalar, or ``(nu,)`` per-actuator factors.
+
+    Returns:
+        ``spec``.
+    """
+    from myosuite.physics import elastic_muscle as em  # noqa: PLC0415
+
+    model = em.compile_spec(spec.copy())
+    f = _check_length_factors(factors, model.nu)
+    scale_optimal_fiber_length(model, f)
+    elastic = em.elastic_actuator_mask(model)
+    native = (model.actuator_gaintype == mujoco.mjtGain.mjGAIN_MUSCLE) & ~elastic
+    for i in np.flatnonzero(native & (f != 1.0)):
+        spec.actuators[int(i)].lengthrange = model.actuator_lengthrange[i].tolist()
+    for i in np.flatnonzero(elastic & (f != 1.0)):
+        spec.actuators[int(i)].gainprm[1] = float(model.actuator_gainprm[i, 1])
+        spec.actuators[int(i)].gainprm[2] = float(model.actuator_gainprm[i, 2])
+    return spec
+
+
 __all__ = [
     "MaxTorqueMeasurement",
     "StrengthCalibration",
@@ -213,5 +323,8 @@ __all__ = [
     "max_torque_terms",
     "scale_muscle_strength",
     "scale_muscle_strength_spec",
+    "scale_optimal_fiber_length",
+    "scale_optimal_fiber_length_spec",
+    "scaled_lengthrange",
     "strength_factor_from_body_mass",
 ]
