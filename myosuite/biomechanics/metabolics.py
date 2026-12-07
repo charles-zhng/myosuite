@@ -570,7 +570,8 @@ def mujoco_muscle_inputs(
         gain_prm[:, 1] - gain_prm[:, 0]
     )
     l_tendon = length_range[:, 0] - gain_prm[:, 0] * l_opt
-    f_max = np.where(gain_prm[:, 2] > 0, gain_prm[:, 2], gain_prm[:, 3] / acc0)
+    with np.errstate(divide="ignore", invalid="ignore"):  # unused branch of np.where
+        f_max = np.where(gain_prm[:, 2] > 0, gain_prm[:, 2], gain_prm[:, 3] / acc0)
 
     gain = np.empty(len(ids))
     gain_iso = np.empty(len(ids))
