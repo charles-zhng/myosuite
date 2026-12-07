@@ -35,18 +35,20 @@ Conventions used throughout:
 from __future__ import annotations
 
 import dataclasses
-import hashlib
 import importlib
+import json
 import math
 import re
 import time
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 import mujoco
 import numpy as np
 from myo_sim.physics.joint_coupling import JointCouplings, project_joint_couplings
+from myo_sim.scaling import model_digest as _myo_sim_digest
 
 from myosuite.physics import elastic_muscle as em
 from myosuite.biomechanics.parity_contracts import (
@@ -289,48 +291,13 @@ def load_named_spec(
 
 
 def model_digest(model: mujoco.MjModel) -> str:
-    """SHA-256 over the compiled arrays that define the model's mechanics."""
-    h = hashlib.sha256()
-    for attr in (
-        "body_parentid",
-        "body_pos",
-        "body_quat",
-        "body_ipos",
-        "body_iquat",
-        "body_mass",
-        "body_inertia",
-        "jnt_type",
-        "jnt_pos",
-        "jnt_axis",
-        "jnt_range",
-        "dof_damping",
-        "dof_armature",
-        "geom_type",
-        "geom_size",
-        "geom_pos",
-        "geom_quat",
-        "site_pos",
-        "wrap_type",
-        "wrap_objid",
-        "wrap_prm",
-        "tendon_stiffness",
-        "tendon_damping",
-        "tendon_lengthspring",
-        "actuator_gainprm",
-        "actuator_biasprm",
-        "actuator_dynprm",
-        "actuator_lengthrange",
-        "eq_type",
-        "eq_data",
-        "opt.timestep",
-        "opt.integrator",
-    ):
-        obj: Any = model
-        for part in attr.split("."):
-            obj = getattr(obj, part)
-        h.update(attr.encode())
-        h.update(np.ascontiguousarray(np.asarray(obj, dtype=float)).tobytes())
-    return h.hexdigest()
+    """SHA-256 over every path-free field of the compiled model (:func:`myo_sim.scaling.model_digest`).
+
+    Covers all arrays, names and options (solver references, contact parameters,
+    the friction cone, ...), so two models share a digest only when MuJoCo compiled
+    them identically.
+    """
+    return _myo_sim_digest(model)
 
 
 def model_summary(model: mujoco.MjModel) -> dict[str, Any]:
@@ -613,10 +580,11 @@ class KinematicProbe:
         project_joint_couplings(self.couplings, q)
         return q
 
-    def set(self, qpos: np.ndarray) -> None:
-        """Project *qpos* (copied) and run kinematics, tendons and transmission."""
+    def set(self, qpos: np.ndarray, project: bool = True) -> None:
+        """Project *qpos* (copied; unless not *project*) and run kinematics, tendons and transmission."""
         q = np.array(qpos, dtype=float)
-        project_joint_couplings(self.couplings, q)
+        if project:
+            project_joint_couplings(self.couplings, q)
         m, d = self.model, self.data
         d.qpos[:] = q
         d.qvel[:] = 0.0
@@ -1871,6 +1839,7 @@ def passive_energy(
     disable_actuation: bool = True,
     pin_root: bool = True,
     freeze_coupled: bool = True,
+    jump_tol: float = 1e-4,
     gate: bool = False,
 ) -> CheckResult:
     """Energy drift of a passive RK4 rollout (an integrator-and-model consistency check).
@@ -1888,6 +1857,13 @@ def passive_energy(
     The start pose perturbs every independent hinge by ``N(0, perturb_std)`` rad (seeded),
     clipped to its range, with couplings projected; velocities start at zero.
 
+    MuJoCo's potential covers the tendon springs exactly, including pull-only
+    ``springlength = (0, L)`` cables and polynomial stiffness, but a spring tendon whose
+    path length jumps (a wrap switching sides) changes it without work. The drift is
+    reported as measured; the details list each spring tendon whose length jumps
+    within a step (``|ΔL - ½ (L̇_k + L̇_{k+1}) Δt| >`` *jump_tol*) and the energy
+    change over those steps, so such a jump is not mistaken for integration error.
+
     Args:
         spec: Model spec (copied, not edited).
         duration: Simulated time (s).
@@ -1897,6 +1873,8 @@ def passive_energy(
         zero_damping: Zero joint/tendon damping (off: the damping drains energy).
         disable_actuation: Set ``mjDSBL_ACTUATION`` (off: ``act = ctrl = 0`` only).
         pin_root: Remove the free joint.
+        freeze_coupled: Remove the coupled joints (needs *pin_root*).
+        jump_tol: Spring-tendon length jump per step (m) attributed in the details.
         gate: Gate on the drift target.
 
     Returns:
@@ -1954,19 +1932,45 @@ def passive_energy(
         data.act[:] = 0.0
     mujoco.mj_forward(model, data)
     n = int(round(duration / model.opt.timestep))
+    springs = np.flatnonzero(
+        (model.tendon_stiffness != 0) | np.any(model.tendon_stiffnesspoly != 0, axis=1)
+    )
     energy = np.empty((n + 1, 2))
+    lengths = np.empty((n + 1, springs.size))
+    speeds = np.empty_like(lengths)
     finite = True
     for k in range(n):
         energy[k] = data.energy
+        lengths[k], speeds[k] = data.ten_length[springs], data.ten_velocity[springs]
         mujoco.mj_step(model, data)
         if not np.isfinite(data.qvel).all():
             finite = False
-            energy = energy[: k + 1]
+            energy, lengths, speeds = energy[: k + 1], lengths[: k + 1], speeds[: k + 1]
             break
     else:
         mujoco.mj_forward(model, data)
         energy[n] = data.energy
+        lengths[n], speeds[n] = data.ten_length[springs], data.ten_velocity[springs]
     total = energy.sum(axis=1)
+    # Records lag one step (data.energy is computed before integration), so
+    # consecutive rows are one step apart except the duplicated first row.
+    jump = np.abs(
+        np.diff(lengths, axis=0) - 0.5 * (speeds[1:] + speeds[:-1]) * model.opt.timestep
+    )
+    jumped = jump > jump_tol
+    jump_steps = np.flatnonzero(jumped.any(axis=1))
+    de = np.diff(total)
+    jump_rows = [
+        {
+            "tendon": model.tendon(int(springs[i])).name,
+            "n_steps": int(jumped[:, i].sum()),
+            "max_jump_m": float(jump[:, i].max()),
+            "energy_change_at_jumps_j": float(de[jumped[:, i]].sum()),
+            "first_time_s": float(np.flatnonzero(jumped[:, i])[0] * model.opt.timestep),
+        }
+        for i in np.flatnonzero(jumped.any(axis=0))
+    ]
+    jump_rows.sort(key=lambda r: -r["max_jump_m"])
     ke_max = float(energy[:, 1].max())
     drift = np.abs(total - total[0])
     scale = max(ke_max, 1e-12)
@@ -1979,6 +1983,10 @@ def passive_energy(
         "max_kinetic_j": ke_max,
         "potential_range_j": float(np.ptp(energy[:, 0])),
         "max_abs_qvel": float(np.abs(data.qvel).max()) if finite else None,
+        "n_spring_tendon_jumps": int(jumped.sum()),
+        "max_spring_tendon_jump_m": float(jump.max()) if jump.size else 0.0,
+        "abs_energy_change_at_jumps_j": float(np.abs(de[jump_steps]).sum()),
+        "abs_energy_change_elsewhere_j": float(np.abs(np.delete(de, jump_steps)).sum()),
     }
     forces = {
         "gravity": bool(np.any(model.opt.gravity != 0)),
@@ -2007,6 +2015,7 @@ def passive_energy(
         "duration": duration,
         "perturb_std_rad": perturb_std,
         "seed": seed,
+        "jump_tol_m": jump_tol,
         "forces": forces,
     }
     return _finish(
@@ -2014,6 +2023,7 @@ def passive_energy(
         metrics,
         [TARGETS["energy"]],
         gate=gate,
+        details={"spring_tendon_jumps": jump_rows},
         config=config,
         started=t0,
     )
@@ -2408,6 +2418,147 @@ def wrap_continuity(
     )
 
 
+def _segment_tendons(
+    probe: KinematicProbe,
+    q0: np.ndarray,
+    qa: np.ndarray,
+    qb: np.ndarray,
+    s: np.ndarray,
+    tendons: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Tendon lengths and ``dL/ds`` along ``q(s) = qa + s (qb - qa)`` (couplings followed).
+
+    *qa*/*qb* hold the independent hinge/slide values; *q0* the rest of the pose.
+    """
+    m = probe.model
+    ind = independent_joints(m, probe.couplings)
+    adr, dof = m.jnt_qposadr[ind], m.jnt_dofadr[ind]
+    lengths, slopes = [], []
+    for x in s:
+        q = q0.copy()
+        q[adr] = qa + x * (qb - qa)
+        probe.set(q)
+        v = np.zeros(m.nv)
+        v[dof] = qb - qa
+        project_joint_couplings(probe.couplings, probe.data.qpos.copy(), v)
+        jac = probe.tendon_jacobian()
+        length = probe.data.ten_length
+        if tendons is not None:
+            jac, length = jac[tendons], length[tendons]
+        lengths.append(np.array(length))
+        slopes.append(jac @ v)
+    return np.array(lengths), np.array(slopes)
+
+
+def wrap_continuity_combined(
+    model: mujoco.MjModel,
+    *,
+    n_segments: int = 256,
+    n_samples: int = 101,
+    jump_tol: float = 2e-4,
+    refine: int = 16,
+    seed: int = 0,
+    gate: bool = False,
+    max_rows: int = 1000,
+) -> CheckResult:
+    """Tendon-length jumps along random straight segments in joint space.
+
+    :func:`wrap_continuity` moves one joint at a time from the default pose; a path
+    can still jump when several joints move together. Each segment joins two
+    configurations whose independent hinge/slide joints (both sides, all limbs) are
+    drawn uniformly from their ranges (seeded), the couplings projected at every
+    sample. Between samples a smooth length satisfies
+    ``ΔL ≈ ½ (L'_k + L'_{k+1}) Δs``; a residual above *jump_tol* is re-sampled
+    *refine* times finer and kept only if it persists.
+
+    Returns:
+        ``wraps.continuity_combined``: jumps per tendon, with each tendon's mirror
+        partner's count so one-sided jumps stand out.
+    """
+    t0 = time.perf_counter()
+    probe = KinematicProbe(model)
+    q0 = probe.default_qpos()
+    ind = independent_joints(model, probe.couplings)
+    lo, hi = np.array([joint_sweep_range(model, j) for j in ind]).T
+    rng = np.random.default_rng(seed)
+    s = np.linspace(0.0, 1.0, n_samples)
+    ds = s[1] - s[0]
+    o = mujoco.mjtObj
+    events: list[dict[str, Any]] = []
+    for seg in range(n_segments):
+        qa, qb = rng.uniform(lo, hi), rng.uniform(lo, hi)
+        lengths, slopes = _segment_tendons(probe, q0, qa, qb, s)
+        resid = np.abs(np.diff(lengths, axis=0) - 0.5 * (slopes[1:] + slopes[:-1]) * ds)
+        for k, t in zip(*np.nonzero(resid > jump_tol)):
+            fine = np.linspace(s[k], s[k + 1], refine + 1)
+            fl, fg = _segment_tendons(probe, q0, qa, qb, fine, np.array([t]))
+            fres = np.abs(
+                np.diff(fl[:, 0]) - 0.5 * (fg[1:, 0] + fg[:-1, 0]) * (fine[1] - fine[0])
+            )
+            if fres.max() > jump_tol:
+                events.append(
+                    {
+                        "tendon": _name(model, o.mjOBJ_TENDON, t),
+                        "segment": seg,
+                        "s": float(fine[int(np.argmax(fres))]),
+                        "value_m": float(fres.max()),
+                    }
+                )
+    per: dict[str, dict[str, Any]] = {}
+    for e in events:
+        rec = per.setdefault(
+            e["tendon"], {"n_jumps": 0, "segments": set(), "max_jump_m": 0.0}
+        )
+        rec["n_jumps"] += 1
+        rec["segments"].add(e["segment"])
+        rec["max_jump_m"] = max(rec["max_jump_m"], e["value_m"])
+    partner = pair_names(_names(model, o.mjOBJ_TENDON, model.ntendon)).partner()
+    by_tendon = {
+        name: {
+            "n_jumps": rec["n_jumps"],
+            "n_segments": len(rec["segments"]),
+            "max_jump_m": rec["max_jump_m"],
+            "mirror": partner.get(name),
+            "mirror_n_jumps": per.get(partner.get(name, ""), {}).get("n_jumps", 0)
+            if name in partner
+            else None,
+        }
+        for name, rec in sorted(per.items(), key=lambda kv: -kv[1]["max_jump_m"])
+    }
+    events.sort(key=lambda e: -e["value_m"])
+    metrics = {
+        "n_c0_jumps": len(events),
+        "n_tendons_with_jumps": len(per),
+        "n_segments_with_jumps": len({e["segment"] for e in events}),
+        "max_c0_jump_m": max((e["value_m"] for e in events), default=0.0),
+        "n_one_sided_tendons": sum(
+            r["mirror_n_jumps"] == 0 for r in by_tendon.values()
+        ),
+    }
+    details = {
+        "by_tendon": by_tendon,
+        "tendons_with_c0_jumps": sorted(per),
+        "events": events[:max_rows],
+    }
+    config = {
+        "n_segments": n_segments,
+        "n_samples": n_samples,
+        "jump_tol_m": jump_tol,
+        "refine": refine,
+        "seed": seed,
+        "segments": "both ends uniform in the independent hinge/slide ranges (both sides), couplings projected, other joints at the default pose",
+    }
+    return _finish(
+        "wraps.continuity_combined",
+        metrics,
+        [TARGETS["c0"]],
+        gate=gate,
+        details=details,
+        config=config,
+        started=t0,
+    )
+
+
 # --- OpenSim parity -------------------------------------------------------------------
 
 
@@ -2422,36 +2573,106 @@ def _coordinate_base(coordinate: str) -> str:
     return "_".join(t for t in coordinate.split("_") if t not in _RIGHT | _LEFT)
 
 
+_RIGID_CAPABLE_CLASSES = ("Millard2012EquilibriumMuscle", "DeGrooteFregly2016Muscle")
+CoordinateMap = Mapping[str, "tuple[str, float] | Mapping[str, float]"]
+
+
+def _recipe(entry: tuple[str, float] | Mapping[str, float]) -> dict[str, float]:
+    """``{joint: coef}`` of a coordinate-map entry (``(joint, sign)`` or a recipe)."""
+    if isinstance(entry, tuple):
+        return {entry[0]: float(entry[1])}
+    return {str(j): float(c) for j, c in entry.items()}
+
+
+def _muscle_family(name: str) -> str:
+    """``DELT1`` -> ``DELT``, ``EO3_r`` -> ``EO``, ``addmagDist_l`` -> ``addmagDist``."""
+    return re.sub(r"\d+$", "", re.sub(r"_[rl]$", "", name)) or name
+
+
+def _reference_artifacts(rows: Sequence[Any], tol: float) -> set[tuple]:
+    """``(pose, muscle, coordinate, angle)`` of reference samples next to a length jump.
+
+    Along a smooth path ``ΔL ≈ -½ (r_k + r_{k+1}) Δq`` (OpenSim sign); a residual
+    above *tol* marks both samples (a jump in the reference's own path).
+    """
+    sweeps: dict[tuple[str, str, str], list[Any]] = defaultdict(list)
+    for r in rows:
+        sweeps[(r.pose_id, r.muscle, r.coordinate)].append(r)
+    out = set()
+    for key, rs in sweeps.items():
+        rs = sorted(rs, key=lambda r: r.angle_rad)
+        q = np.array([r.angle_rad for r in rs])
+        length = np.array([r.mtu_length_m for r in rs])
+        ma = np.array([r.reference_m for r in rs])
+        resid = np.abs(np.diff(length) + 0.5 * (ma[1:] + ma[:-1]) * np.diff(q))
+        for k in np.flatnonzero(resid > tol):
+            out.add((*key, float(q[k])))
+            out.add((*key, float(q[k + 1])))
+    return out
+
+
 def opensim_parity(
     model: mujoco.MjModel,
     bundle: OpenSimRefBundle | None,
     *,
-    coordinate_map: Mapping[str, tuple[str, float]] = RAJAGOPAL_COORDINATE_MAP,
+    coordinate_map: CoordinateMap = RAJAGOPAL_COORDINATE_MAP,
     ignored_coordinates: Iterable[str] = RAJAGOPAL_IGNORED_COORDINATES,
+    follow_couplings: bool = True,
+    name_map: Mapping[str, str] | None = None,
+    muscle_filter: str | None = None,
+    coordinate_groups: Mapping[str, str] = COORDINATE_GROUPS,
+    placeholder_force: Mapping[str, str] | None = None,
+    artifact_tol: float = 2e-4,
+    notes: Sequence[str] = (),
+    name: str = "opensim.parity",
+    gated_targets: Sequence[str] = (
+        "hinge_median",
+        "hinge_max",
+        "multi_max",
+        "multi_r2",
+        "torque",
+    ),
     gate: bool = False,
 ) -> CheckResult:
     """Moment arms, MTU lengths, muscle parameters and isometric torque against OpenSim tables.
 
     For every ``(pose_id, coordinate, angle)`` in ``moment_arms.csv``: start from the
-    default pose, write the pose's mapped coordinates (unmapped ones are listed and
-    ignored), set the swept coordinate, project the couplings and evaluate
-    ``r = -dL/dq`` along the coordinate and the MTU length. Isometric torque sums
-    ``r F`` over the reference muscles at full and zero activation (zero velocity,
-    rigid tendon). MuJoCo's optimal fiber and tendon slack lengths are the rigid-tendon
-    ``L0 = Δlengthrange / Δrange`` and ``LT = lengthrange_0 - range_0 L0``.
+    default pose (couplings projected) and write the pose's mapped coordinates
+    (unmapped ones are listed and ignored), then evaluate ``r = -dL/dq_OpenSim`` and
+    the MTU length. A coordinate maps to MuJoCo joints as ``(joint, sign)`` or as a
+    recipe ``{joint: coef}`` with ``q_joint = coef q_OpenSim``. With
+    *follow_couplings* the mapped joints are set and the couplings projected, and
+    ``r`` follows the coupled joints; otherwise every recipe joint is set directly
+    (the recipe lists the dependents) and ``r = Σ coef r_joint``. Isometric torque
+    sums ``r F`` over the reference muscles at full and zero activation (zero
+    velocity, rigid tendon). MuJoCo's optimal fiber and tendon slack lengths are the
+    rigid-tendon ``L0 = Δlengthrange / Δrange`` and ``LT = lengthrange_0 - range_0 L0``.
+
+    Reference samples next to a jump in the reference's own path length are
+    excluded from the errors and counted (``reference_artifacts``); everything that
+    cannot be compared is listed with its reason under ``not_comparable``.
 
     Args:
         model: Compiled model.
         bundle: Reference tables; ``None`` or missing files give ``not_run``.
-        coordinate_map: OpenSim coordinate -> (MuJoCo joint, sign).
+        coordinate_map: OpenSim coordinate -> ``(joint, sign)`` or ``{joint: coef}``.
         ignored_coordinates: Coordinates that do not change muscle paths.
-        gate: Gate on the per-group targets.
+        follow_couplings: Project the couplings after setting the mapped joints.
+        name_map: OpenSim muscle name -> MuJoCo actuator name (default: equal).
+        muscle_filter: Regex on the MuJoCo name of the muscles to compare.
+        coordinate_groups: Side-free coordinate -> reporting group.
+        placeholder_force: MuJoCo muscle -> why its reference force parameters are
+            placeholders (paths still compared; parameters and torque not).
+        artifact_tol: Reference length-jump residual (m) that marks an artifact.
+        notes: Caveats of the reference, recorded in the config.
+        name: Check id.
+        gated_targets: Keys of :data:`TARGETS` this check is gated on.
+        gate: Gate on the targets.
 
     Returns:
-        ``opensim.parity`` with per-muscle, per-coordinate and per-group errors.
+        The check, with per-muscle, per-coordinate, per-group and per-muscle-family errors.
     """
     t0 = time.perf_counter()
-    name = "opensim.parity"
     if bundle is None:
         return not_run(name, "no OpenSim reference bundle given")
     missing = bundle.missing()
@@ -2461,6 +2682,9 @@ def opensim_parity(
             f"reference tables missing in {bundle.root}: {', '.join(missing)}",
             config={"root": str(bundle.root)},
         )
+    name_map = dict(name_map or {})
+    placeholder_force = dict(placeholder_force or {})
+    keep = re.compile(muscle_filter) if muscle_filter else None
     poses = bundle.poses()
     ma_rows = bundle.moment_arms()
     params = {p.muscle: p for p in bundle.muscle_params()}
@@ -2469,24 +2693,71 @@ def opensim_parity(
     probe = KinematicProbe(model)
     q_default = probe.default_qpos()
     act_id = {model.actuator(a).name: a for a in range(model.nu)}
+
+    def actuator(ref_muscle: str) -> int | None:
+        mj = name_map.get(ref_muscle, ref_muscle)
+        if keep is not None and not keep.search(mj):
+            return None
+        return act_id.get(mj)
+
+    compared = {
+        r.muscle
+        for r in ma_rows
+        if keep is None or keep.search(name_map.get(r.muscle, r.muscle))
+    }
+    not_comparable: list[dict[str, Any]] = [
+        {
+            "item": f"muscle {m} ({name_map.get(m, m)})",
+            "reason": "no MuJoCo actuator of that name",
+        }
+        for m in sorted(compared)
+        if actuator(m) is None
+    ]
+    recipes = {c: _recipe(e) for c, e in coordinate_map.items()}
+    joint_id: dict[str, dict[int, float]] = {}
+    for coord, recipe in recipes.items():
+        ids = {
+            j: mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, j) for j in recipe
+        }
+        absent = sorted(j for j, i in ids.items() if i < 0)
+        if absent:
+            if any(r.coordinate == coord for r in ma_rows):
+                not_comparable.append(
+                    {
+                        "item": f"coordinate {coord}",
+                        "reason": f"MuJoCo joints {absent} not in the model",
+                    }
+                )
+            continue
+        joint_id[coord] = {ids[j]: coef for j, coef in recipe.items()}
+    recipe_adr = np.array(
+        sorted({int(model.jnt_qposadr[j]) for r in joint_id.values() for j in r}),
+        dtype=int,
+    )
     unmapped: set[str] = set()
-    missing_muscles = sorted({r.muscle for r in ma_rows} - set(act_id))
-    joint_id = {}
-    for coord, (jname, _) in coordinate_map.items():
-        jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, jname)
-        if jid >= 0:
-            joint_id[coord] = jid
 
     def configure(pose_id: str, coordinate: str, angle: float) -> np.ndarray:
         q = q_default.copy()
+        if not follow_couplings:
+            q[recipe_adr] = 0.0
         for c, v in {**poses.get(pose_id, {}), coordinate: angle}.items():
             if c in joint_id:
-                q[model.jnt_qposadr[joint_id[c]]] = coordinate_map[c][1] * v
+                for j, coef in joint_id[c].items():
+                    adr = model.jnt_qposadr[j]
+                    q[adr] = coef * v + (0.0 if follow_couplings else q[adr])
             elif c not in ignored:
                 unmapped.add(c)
-        probe.set(q)
-        return probe.direction(joint_id[coordinate])
+        probe.set(q, project=follow_couplings)
+        v = np.zeros(model.nv)
+        for j, coef in joint_id[coordinate].items():
+            if follow_couplings:
+                v += coef * probe.direction(j)
+            else:
+                v[model.jnt_dofadr[j]] += coef
+        return v
 
+    artifacts = _reference_artifacts(ma_rows, artifact_tol)
+    n_artifact: Counter[tuple[str, str]] = Counter()
     samples: dict[tuple[str, str, float], list[Any]] = defaultdict(list)
     for r in ma_rows:
         samples[(r.pose_id, r.coordinate, r.angle_rad)].append(r)
@@ -2499,16 +2770,18 @@ def opensim_parity(
             skipped_coords.add(coord)
             continue
         v = configure(pose_id, coord, angle)
-        sign = coordinate_map[coord][1]
         mom = probe.moment()
         for r in rows:
-            a = act_id.get(r.muscle)
+            a = actuator(r.muscle)
             if a is None:
+                continue
+            if (pose_id, r.muscle, coord, angle) in artifacts:
+                n_artifact[(r.muscle, coord)] += 1
                 continue
             rec = per[(r.muscle, coord)]
             rec["ref_ma"].append(r.reference_m)
             rec["osim_ma"].append(r.moment_arm_m)
-            rec["mj_ma"].append(float(-(mom[a] @ v)) * sign)
+            rec["mj_ma"].append(float(-(mom[a] @ v)))
             rec["ref_len"].append(r.mtu_length_m)
             rec["mj_len"].append(float(probe.data.actuator_length[a]))
 
@@ -2519,7 +2792,7 @@ def opensim_parity(
         ref, mj = np.array(rec["ref_ma"]), np.array(rec["mj_ma"])
         err = np.abs(mj - ref)
         lerr = np.abs(np.array(rec["mj_len"]) - np.array(rec["ref_len"]))
-        group = COORDINATE_GROUPS.get(_coordinate_base(coord), "other")
+        group = coordinate_groups.get(_coordinate_base(coord), "other")
         r2 = _r2(ref, mj)
         oerr = np.abs(mj - np.array(rec["osim_ma"]))
         muscle_rows.append(
@@ -2528,6 +2801,7 @@ def opensim_parity(
                 "coordinate": coord,
                 "group": group,
                 "n": int(ref.size),
+                "n_reference_artifacts": n_artifact[(muscle, coord)],
                 "median_abs_err_m": float(np.median(err)),
                 "max_abs_err_m": float(err.max()),
                 "r2": r2,
@@ -2536,17 +2810,23 @@ def opensim_parity(
                 "max_abs_err_vs_computeMomentArm_m": float(oerr.max()),
             }
         )
-        for key, val in (
-            ("err", err),
-            ("lerr", lerr),
-            ("ref", ref),
-            ("mj", mj),
-            ("oerr", oerr),
+        for g in (
+            group,
+            f"coord:{coord}",
+            f"muscle:{_muscle_family(name_map.get(muscle, muscle))}",
+            "all",
         ):
-            groups[group][key].extend(val.tolist())
-            groups[f"coord:{coord}"][key].extend(val.tolist())
-        if r2 is not None:
-            groups[group]["r2s"].append(r2)
+            for key, val in (
+                ("err", err),
+                ("lerr", lerr),
+                ("ref", ref),
+                ("mj", mj),
+                ("oerr", oerr),
+            ):
+                groups[g][key].extend(val.tolist())
+            if r2 is not None:
+                groups[g]["r2s"].append(r2)
+            groups[g]["pairs"].append(1.0)
         corr[coord].extend(zip(ref.tolist(), mj.tolist()))
     sign_warnings = []
     for coord, pairs in corr.items():
@@ -2565,11 +2845,16 @@ def opensim_parity(
     for g, rec in groups.items():
         err, ref, mj = np.array(rec["err"]), np.array(rec["ref"]), np.array(rec["mj"])
         group_rows[g] = {
+            "n_pairs": len(rec["pairs"]),
             "n": int(err.size),
             "median_abs_err_m": float(np.median(err)),
+            "p90_abs_err_m": float(np.percentile(err, 90)),
             "max_abs_err_m": float(err.max()),
             "pooled_r2": _r2(ref, mj),
             "min_muscle_r2": min(rec["r2s"]) if rec.get("r2s") else None,
+            "median_muscle_r2": float(np.median(rec["r2s"]))
+            if rec.get("r2s")
+            else None,
             "median_abs_len_err_m": float(np.median(rec["lerr"])),
             "median_abs_err_vs_computeMomentArm_m": float(np.median(rec["oerr"])),
             "max_abs_err_vs_computeMomentArm_m": float(np.max(rec["oerr"])),
@@ -2579,8 +2864,17 @@ def opensim_parity(
     is_muscle = set(muscle_actuators(model))
     elastic = em.elastic_actuator_mask(model)
     for muscle, p in params.items():
-        a = act_id.get(muscle)
+        a = actuator(muscle)
         if a is None or a not in is_muscle:
+            continue
+        mj_name = model.actuator(a).name
+        if mj_name in placeholder_force:
+            not_comparable.append(
+                {
+                    "item": f"muscle parameters and torque of {mj_name}",
+                    "reason": placeholder_force[mj_name],
+                }
+            )
             continue
         if elastic[a]:
             f0, l0, lt = (float(x) for x in model.actuator_gainprm[a, :3])
@@ -2617,14 +2911,33 @@ def opensim_parity(
         )
 
     # Reference torque per sample: rigid tendons and exact (FD) moment arms when the
-    # per-muscle forces exist, else the rigid columns of isometric_torque.csv, else its
-    # base columns. Passive torque is fiber-only (no Millard minimum activation).
+    # per-muscle forces exist, else the rigid columns of isometric_torque.csv. A model
+    # with elastic muscles compares with the file's own tendon models. Passive torque
+    # is fiber-only (no Millard minimum activation).
     ref_torque: dict[tuple[str, str, float], dict[str, Any]] = {}
-    # A model with elastic muscles compares with the file's own tendon models: compliant
-    # where the elastic muscles are, rigid where the source ignores compliance.
     tendon_model = "model" if elastic.any() else "rigid"
     forces = bundle.isometric_muscle_force(tendon_model)
-    if forces:
+    rigid_columns = bool(torque_rows) and all(
+        r.torque_max_activation_rigid_nm is not None for r in torque_rows
+    )
+    # Thelen2003 / Schutte1993 muscles cannot ignore tendon compliance, so their
+    # tables have no rigid columns and only compliant-tendon torques.
+    compliant_only = bool(
+        {p.muscle_class for p in params.values()} - set(_RIGID_CAPABLE_CLASSES)
+    )
+    if placeholder_force and any(
+        actuator(m) is not None
+        and model.actuator(actuator(m)).name in placeholder_force
+        for m in params
+    ):
+        torque_source = None
+        not_comparable.append(
+            {
+                "item": "isometric torque",
+                "reason": "the reference sums muscles whose force parameters are placeholders",
+            }
+        )
+    elif forces:
         torque_source = f"isometric_muscle_force.csv, {tendon_model} tendons: sum F_along_tendon * moment_arm_fd_m (a=1), passive fiber force along tendon * moment_arm_fd_m (a=0)"
         for f in forces:
             rec = ref_torque.setdefault(
@@ -2632,33 +2945,56 @@ def opensim_parity(
                 {"max": 0.0, "passive": 0.0, "muscles": set()},
             )
             rec["muscles"].add(f.muscle)
+            if (f.pose_id, f.muscle, f.coordinate, f.angle_rad) in artifacts:
+                rec["artifact"] = True
             if f.activation_cmd >= 0.5:
                 rec["max"] += f.fiber_force_along_tendon_n * f.moment_arm_fd_m
             else:
                 rec["passive"] += (
                     f.passive_fiber_force_along_tendon_n * f.moment_arm_fd_m
                 )
-    else:
-        rigid = all(r.torque_max_activation_rigid_nm is not None for r in torque_rows)
+    elif rigid_columns or elastic.any() or not compliant_only:
         torque_source = (
             "isometric_torque.csv "
-            + ("rigid columns" if rigid else "base columns")
+            + ("rigid columns" if rigid_columns else "base columns")
             + " (OpenSim computeMomentArm)"
         )
         for r in torque_rows:
             passive = (
                 r.torque_passive_fiber_only_rigid_nm
-                if rigid
+                if rigid_columns
                 else r.torque_passive_fiber_only_nm
             )
             ref_torque[(r.pose_id, r.coordinate, r.angle_rad)] = {
                 "max": r.torque_max_activation_rigid_nm
-                if rigid
+                if rigid_columns
                 else r.torque_max_activation_nm,
                 "passive": r.torque_passive_nm if passive is None else passive,
                 "muscles": None,
             }
-    all_ref = [act_id[m] for m in params if m in act_id and act_id[m] in is_muscle]
+    else:
+        torque_source = None
+        not_comparable.append(
+            {
+                "item": "isometric torque",
+                "reason": "no rigid-tendon reference: its muscle classes cannot ignore tendon compliance ("
+                + ", ".join(
+                    sorted(
+                        {p.muscle_class for p in params.values()}
+                        - set(_RIGID_CAPABLE_CLASSES)
+                    )
+                )
+                + "), and the model's muscles are rigid-tendon",
+            }
+        )
+    all_ref = sorted(
+        {a for m in params if (a := actuator(m)) is not None and a in is_muscle}
+    )
+    # A sample whose reference sums a muscle at one of its own path jumps (e.g. a
+    # rigid-tendon fiber stretched to kN of passive force) is excluded and counted.
+    torque_artifacts = sorted(k for k, rec in ref_torque.items() if rec.get("artifact"))
+    for k in torque_artifacts:
+        del ref_torque[k]
     peak: dict[tuple[str, str], float] = defaultdict(float)
     for (pose_id, coord, _), rec in ref_torque.items():
         peak[(pose_id, coord)] = max(peak[(pose_id, coord)], abs(rec["max"]))
@@ -2670,10 +3006,10 @@ def opensim_parity(
         muscles = (
             all_ref
             if rec["muscles"] is None
-            else [act_id[m] for m in sorted(rec["muscles"]) if m in act_id]
+            else [a for m in sorted(rec["muscles"]) if (a := actuator(m)) is not None]
         )
         v = configure(pose_id, coord, angle)
-        ma = -(probe.moment()[muscles] @ v) * coordinate_map[coord][1]
+        ma = -(probe.moment()[muscles] @ v)
         t_max = float(ma @ probe.muscle_force(muscles, 1.0))
         t_pas = float(ma @ probe.muscle_force(muscles, 0.0))
         scale = max(peak[(pose_id, coord)], 1e-9)
@@ -2697,6 +3033,11 @@ def opensim_parity(
     rel_t = [t["rel_err"] for t in torque_out]
     metrics = {
         "n_muscle_coordinate_pairs": len(muscle_rows),
+        "median_abs_err_m": gmetric("all", "median_abs_err_m"),
+        "p90_abs_err_m": gmetric("all", "p90_abs_err_m"),
+        "max_abs_err_m": gmetric("all", "max_abs_err_m"),
+        "min_muscle_r2": gmetric("all", "min_muscle_r2"),
+        "median_muscle_r2": gmetric("all", "median_muscle_r2"),
         "hinge_median_abs_err_m": gmetric("hinge", "median_abs_err_m"),
         "hinge_max_abs_err_m": gmetric("hinge", "max_abs_err_m"),
         "multi_median_abs_err_m": gmetric("multi", "median_abs_err_m"),
@@ -2725,6 +3066,9 @@ def opensim_parity(
         if param_rows
         else None,
         "n_sign_warnings": len(sign_warnings),
+        "n_reference_artifact_samples": sum(n_artifact.values()),
+        "n_torque_samples_at_reference_artifacts": len(torque_artifacts),
+        "n_not_comparable": len(not_comparable),
         "hinge_max_abs_err_vs_computeMomentArm_m": gmetric(
             "hinge", "max_abs_err_vs_computeMomentArm_m"
         ),
@@ -2752,10 +3096,6 @@ def opensim_parity(
         }
         for c, ts in sorted(by_coord.items())
     }
-    thresholds = [
-        TARGETS[k]
-        for k in ("hinge_median", "hinge_max", "multi_max", "multi_r2", "torque")
-    ]
     details = {
         "groups": group_rows,
         "torque_by_coordinate": torque_summary,
@@ -2763,23 +3103,164 @@ def opensim_parity(
         "muscle_params": param_rows,
         "isometric_torque": torque_out,
         "sign_warnings": sign_warnings,
-        "missing_muscles": missing_muscles,
+        "not_comparable": not_comparable,
+        "reference_artifacts": [
+            {"muscle": m, "coordinate": c, "n_samples": n}
+            for (m, c), n in sorted(n_artifact.items())
+        ],
+        "torque_samples_at_reference_artifacts": [list(k) for k in torque_artifacts],
+        "missing_muscles": sorted(
+            name_map.get(m, m) for m in compared if actuator(m) is None
+        ),
         "unmapped_pose_coordinates_ignored": sorted(unmapped),
         "swept_coordinates_not_mapped": sorted(skipped_coords),
     }
     config = {
         "root": str(bundle.root),
         "reference_model": bundle.model_id,
-        "coordinate_map": {k: list(v) for k, v in coordinate_map.items()},
+        "coordinate_map": {k: v for k, v in recipes.items()},
+        "follow_couplings": follow_couplings,
+        "name_map": name_map,
+        "muscle_filter": muscle_filter,
         "ignored_coordinates": sorted(ignored),
-        "moment_arm_convention": "OpenSim, r = -dL/dq along the coordinate with couplings followed",
+        "artifact_tol_m": artifact_tol,
+        "reference_notes": list(notes),
+        "moment_arm_convention": "OpenSim, r = -dL/dq along the coordinate (couplings followed, or the recipe's joints with their coefficients)",
         "moment_arm_reference": "moment_arm_fd_m (exact -dL/dq) where present, else moment_arm_m; *_vs_computeMomentArm_* compare to moment_arm_m",
         "torque": "MuJoCo: sum over the reference's muscles of r * F(act) at zero velocity (rigid tendon; elastic muscles at static fiber equilibrium)",
         "torque_reference": torque_source,
     }
     return _finish(
-        name, metrics, thresholds, gate=gate, details=details, config=config, started=t0
+        name,
+        metrics,
+        [TARGETS[k] for k in gated_targets],
+        gate=gate,
+        details=details,
+        config=config,
+        started=t0,
     )
+
+
+@dataclasses.dataclass(frozen=True)
+class OpenSimReferenceSet:
+    """One OpenSim reference model and how to compare a myo_sim body with it.
+
+    Attributes:
+        check: Check id of its result.
+        bundle: The reference tables.
+        kwargs: Keyword arguments of :func:`opensim_parity`.
+    """
+
+    check: str
+    bundle: OpenSimRefBundle
+    kwargs: Mapping[str, Any] = dataclasses.field(default_factory=dict)
+
+    def run(self, model: mujoco.MjModel, gate: bool = False) -> CheckResult:
+        """:func:`opensim_parity` of *model* against this set."""
+        return opensim_parity(
+            model, self.bundle, name=self.check, gate=gate, **self.kwargs
+        )
+
+
+# Reporting groups of the arm, hand and lumbar coordinates.
+ARM_COORDINATE_GROUPS: dict[str, str] = {
+    "elv_angle": "shoulder",
+    "shoulder_elv": "shoulder",
+    "shoulder_rot": "shoulder",
+    "elbow_flexion": "elbow",
+    "pro_sup": "forearm",
+    "deviation": "wrist",
+    "flexion": "wrist",
+    "cmc_flexion": "thumb",
+    "cmc_abduction": "thumb",
+    "mp_flexion": "thumb",
+    "ip_flexion": "thumb",
+    **{
+        f"{j}{d}_{k}": "fingers"
+        for d in range(2, 6)
+        for j, k in (
+            ("mcp", "flexion"),
+            ("mcp", "abduction"),
+            ("pm", "flexion"),
+            ("md", "flexion"),
+        )
+    },
+    "flex_extension": "lumbar_flex_extension",
+    "lat_bending": "lumbar_lat_bending",
+    "axial_rotation": "lumbar_axial_rotation",
+}
+# Reference sets whose muscles' force parameters are placeholders (paths are real).
+PLACEHOLDER_FORCE_SOURCES = frozenset({"second_hand"})
+DEFAULT_OPENSIM_REFS = (
+    "rajagopal2016",
+    "mobl_arms",
+    "christophy2012_lumbar_c210",
+    "second_hand",
+)
+
+
+def opensim_reference_sets(
+    derived_root: Path | str, model_ids: Sequence[str] = DEFAULT_OPENSIM_REFS
+) -> list[OpenSimReferenceSet]:
+    """Reference sets of *model_ids* under *derived_root* (``biomech_refs/.../derived``).
+
+    ``rajagopal2016`` keeps its fixed map (:data:`RAJAGOPAL_COORDINATE_MAP`, couplings
+    followed) and check id ``opensim.parity``. The others read the right-side
+    ``pose_recipe`` of their ``coordinate_map_myo_sim.json`` (joints set directly) and
+    the name map and muscle filter of ``opensim_sources.json``; their check id is
+    ``opensim.parity.<model_id>``. The left side is covered by the symmetry checks.
+    """
+    from myosuite.core.fullbody_v2.data.opensim_params import (  # noqa: PLC0415
+        load_sources,
+    )
+
+    sources = load_sources()
+    out = []
+    for mid in model_ids:
+        root = Path(derived_root) / mid
+        bundle = OpenSimRefBundle(root, model_id=mid)
+        if mid == "rajagopal2016":
+            out.append(OpenSimReferenceSet("opensim.parity", bundle))
+            continue
+        src = sources.get(mid, {})
+        cmap_path = root / "coordinate_map_myo_sim.json"
+        if not cmap_path.is_file():
+            out.append(OpenSimReferenceSet(f"opensim.parity.{mid}", bundle))
+            continue
+        cmap = json.loads(cmap_path.read_text())
+        recipes = {c: dict(r["myo_sim_joints"]) for c, r in cmap["pose_recipe"].items()}
+        notes = list(cmap.get("open_questions", []))
+        for c, r in cmap["pose_recipe"].items():
+            dep = r.get("opensim_dependents_without_myo_sim_joint") or []
+            if dep:
+                notes.append(
+                    f"{c}: OpenSim dependents without a myo_sim joint, so the MuJoCo pose is approximate: "
+                    + ", ".join(d["opensim_coordinate"] for d in dep)
+                )
+        if src.get("caveat"):
+            notes.append(src["caveat"])
+        owned = [m for m in src.get("myo_sim_muscles", [])]
+        dependents = [
+            c
+            for c, e in cmap.get("coordinates", {}).items()
+            if c not in recipes and (e.get("opensim") or {}).get("coupled_to")
+        ]
+        kwargs: dict[str, Any] = {
+            "coordinate_map": recipes,
+            "ignored_coordinates": dependents,
+            "follow_couplings": False,
+            "name_map": {v: k for k, v in src.get("name_map", {}).items()},
+            "muscle_filter": src.get("muscle_filter"),
+            "coordinate_groups": ARM_COORDINATE_GROUPS,
+            "notes": notes,
+            "gated_targets": (),
+        }
+        if mid in PLACEHOLDER_FORCE_SOURCES:
+            kwargs["placeholder_force"] = {
+                m: src.get("caveat", "placeholder force parameters") for m in owned
+            }
+        out.append(OpenSimReferenceSet(f"opensim.parity.{mid}", bundle, kwargs))
+    return out
 
 
 def passive_moment_reference() -> CheckResult:
@@ -2815,12 +3296,10 @@ def apply_solver(
 def training_solver(model_name: str) -> Mapping[str, Any] | None:
     """Solver settings the Mimic env trains *model_name* with.
 
-    ``v1``: :data:`MIMIC_SOLVER`; ``v2``: ``None`` (the builder's own options);
-    others: :data:`NATIVE_SOLVER`.
+    ``native``: :data:`NATIVE_SOLVER`; ``v1``: :data:`MIMIC_SOLVER`; anything else
+    (``v2``, ``package.module:callable``): ``None``, i.e. the model's own options.
     """
-    if model_name == "v2":
-        return None
-    return MIMIC_SOLVER if model_name == "v1" else NATIVE_SOLVER
+    return {"native": NATIVE_SOLVER, "v1": MIMIC_SOLVER}.get(model_name)
 
 
 def _overflow_names(bits: int) -> list[str]:
@@ -3084,7 +3563,7 @@ CHECK_GROUPS: dict[str, tuple[str, ...]] = {
     "functional": ("functional.symmetry",),
     "energy": ("energy.passive",),
     "integrators": ("integrators.benchmark",),
-    "wraps": ("wraps.continuity",),
+    "wraps": ("wraps.continuity", "wraps.continuity_combined"),
     "opensim": ("opensim.parity", "opensim.passive_moment"),
     "warp": ("warp.parity", "warp.throughput"),
 }
@@ -3094,12 +3573,15 @@ def run_cpu_checks(
     spec: mujoco.MjSpec,
     groups: Iterable[str],
     *,
-    bundle: OpenSimRefBundle | None = None,
+    reference_sets: Sequence[OpenSimReferenceSet] = (),
     gate: bool = False,
     integrator_kwargs: Mapping[str, Any] | None = None,
     log: Callable[[str], None] = print,
 ) -> list[CheckResult]:
     """Run the CPU check *groups* on *spec* (compiled once), each guarded so one error does not stop the rest.
+
+    The ``opensim`` group runs one check per entry of *reference_sets* (none given:
+    ``opensim.parity`` is ``not_run``), then ``opensim.passive_moment``.
 
     Returns:
         Results in run order; a check that raises becomes an ``error`` result.
@@ -3117,12 +3599,19 @@ def run_cpu_checks(
             spec, gate=gate, **(integrator_kwargs or {})
         ),
         "wraps.continuity": lambda: wrap_continuity(model, gate=gate),
-        "opensim.parity": lambda: opensim_parity(model, bundle, gate=gate),
+        "wraps.continuity_combined": lambda: wrap_continuity_combined(model, gate=gate),
         "opensim.passive_moment": passive_moment_reference,
     }
+    for ref in reference_sets:
+        runners[ref.check] = lambda ref=ref: ref.run(model, gate=gate)
+    if not reference_sets:
+        runners["opensim.parity"] = lambda: opensim_parity(model, None)
     out = []
     for group in groups:
-        for name in CHECK_GROUPS[group]:
+        names = CHECK_GROUPS[group]
+        if group == "opensim":
+            names = (*(r.check for r in reference_sets), *names)
+        for name in dict.fromkeys(names):
             if name not in runners:
                 continue
             log(f"[check] {name} ...")
@@ -3170,6 +3659,8 @@ __all__ = [
     "name_side",
     "not_run",
     "opensim_parity",
+    "opensim_reference_sets",
+    "OpenSimReferenceSet",
     "pair_names",
     "passive_energy",
     "passive_moment_reference",
@@ -3183,4 +3674,5 @@ __all__ = [
     "warp_parity",
     "warp_throughput",
     "wrap_continuity",
+    "wrap_continuity_combined",
 ]

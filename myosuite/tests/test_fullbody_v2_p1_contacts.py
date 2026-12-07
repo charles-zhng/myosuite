@@ -16,6 +16,7 @@ import pytest
 
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
 from myosuite.core.fullbody_v2 import contacts
+from myosuite.physics.joint_coupling import JointCouplings, project_joint_couplings
 
 myo_sim = pytest.importorskip("myo_sim")
 scaling = pytest.importorskip("myo_sim.scaling")
@@ -581,12 +582,28 @@ POSES = (
 )
 
 
+def _at_floor(model: mujoco.MjModel, qpos: np.ndarray) -> np.ndarray:
+    """*qpos* with the couplings projected and the lowest collision geom 1 cm up."""
+    project_joint_couplings(JointCouplings.from_model(model), qpos)
+    data = mujoco.MjData(model)
+    data.qpos[:] = qpos
+    mujoco.mj_kinematics(model, data)
+    body_geoms = np.flatnonzero((model.geom_bodyid > 0) & (model.geom_contype > 0))
+    lowest = float(
+        (data.geom_xpos[body_geoms, 2] - model.geom_rbound[body_geoms]).min()
+    )
+    qpos[2] += 0.01 - lowest
+    return qpos
+
+
 def pose_qpos(model: mujoco.MjModel, pose: str) -> np.ndarray:
     """A worst-case contact pose, 1 cm above the floor (dropped onto it).
 
     ``supine``/``prone``/``side`` lie down; ``supine_arms_folded`` crosses the
     forearms over the chest (arm-thorax and arm-arm pairs); ``kneeling`` rests
     on knees and toes; ``all_fours`` adds the hands; ``sitting`` is long sitting.
+    Coupled joints follow their masters (unprojected, the shoulder rhythm starts
+    up to 1.6 rad off and the 0.5 ms coupling equalities snap it shut).
     """
     qpos = model.qpos0.copy()
     root = np.array([1.0, 0, 0, 0])
@@ -613,34 +630,21 @@ def pose_qpos(model: mujoco.MjModel, pose: str) -> np.ndarray:
             _set(model, qpos, f"shoulder_rot_{side}", 1.0)
             _set(model, qpos, f"elbow_flexion_{side}", 2.2)
     qpos[3:7] = root
-    data = mujoco.MjData(model)
-    data.qpos[:] = qpos
-    mujoco.mj_kinematics(model, data)
-    body_geoms = np.flatnonzero((model.geom_bodyid > 0) & (model.geom_contype > 0))
-    lowest = float(
-        (data.geom_xpos[body_geoms, 2] - model.geom_rbound[body_geoms]).min()
-    )
-    qpos[2] += 0.01 - lowest
-    return qpos
+    return _at_floor(model, qpos)
 
 
 def random_qpos(model: mujoco.MjModel, rng: np.random.Generator) -> np.ndarray:
-    """Uniform joint angles within range and a uniform root orientation, at the floor."""
+    """Uniform joint angles within range and a uniform root orientation, at the floor.
+
+    Coupled joints are then projected onto their masters.
+    """
     qpos = model.qpos0.copy()
     for j in range(1, model.njnt):
         if model.jnt_limited[j]:
             qpos[model.jnt_qposadr[j]] = rng.uniform(*model.jnt_range[j])
     quat = rng.normal(size=4)
     qpos[3:7] = quat / np.linalg.norm(quat)
-    data = mujoco.MjData(model)
-    data.qpos[:] = qpos
-    mujoco.mj_kinematics(model, data)
-    body_geoms = np.flatnonzero((model.geom_bodyid > 0) & (model.geom_contype > 0))
-    lowest = float(
-        (data.geom_xpos[body_geoms, 2] - model.geom_rbound[body_geoms]).min()
-    )
-    qpos[2] += 0.01 - lowest
-    return qpos
+    return _at_floor(model, qpos)
 
 
 def rollout_peaks(

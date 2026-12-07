@@ -57,6 +57,8 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
+from myosuite.physics.elastic_muscle import muscle_actuator_mask
+
 DATA_DIR = Path(__file__).resolve().parent
 SOURCES_FILE = DATA_DIR / "opensim_sources.json"
 SLOW_TWITCH_FILE = DATA_DIR / "slow_twitch_fractions.csv"
@@ -428,6 +430,7 @@ def load_muscle_params(
     """OpenSim Hill parameters for each actuator of a compiled ``myofullbody``.
 
     Works with or without fingers: rows follow ``model``'s actuator order.
+    Native MuJoCo muscles and elastic (user-actuator) muscles both count.
 
     Args:
         model: Compiled model.
@@ -438,7 +441,7 @@ def load_muscle_params(
         The aligned arrays and validity masks.
     """
     names = tuple(model.actuator(i).name for i in range(model.nu))
-    is_muscle = _is_muscle(model)
+    is_muscle = muscle_actuator_mask(model)
     sources = load_sources()
     tables = {
         sid: load_source_table(sid)[1]

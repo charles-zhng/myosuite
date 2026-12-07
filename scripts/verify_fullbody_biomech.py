@@ -29,14 +29,10 @@ from pathlib import Path
 import mujoco
 
 from myosuite.biomechanics import fullbody_parity as fp
-from myosuite.biomechanics.parity_contracts import (
-    CheckResult,
-    OpenSimRefBundle,
-    ParityScorecard,
-)
+from myosuite.biomechanics.parity_contracts import CheckResult, ParityScorecard
 
 DEFAULT_OPENSIM_ROOT = Path(
-    "$MYOSUITE_BIOMECH_REFS/opensim_models/derived/rajagopal2016"
+    "$MYOSUITE_BIOMECH_REFS/opensim_models/derived"
 )
 PACKAGES = (
     "mujoco",
@@ -115,12 +111,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--opensim-root",
         type=Path,
         default=DEFAULT_OPENSIM_ROOT,
-        help="directory of the OpenSim reference tables",
+        help="directory holding one folder of OpenSim reference tables per model id",
+    )
+    p.add_argument(
+        "--opensim-refs",
+        default=",".join(fp.DEFAULT_OPENSIM_REFS),
+        help="comma list of reference model ids under --opensim-root",
     )
     p.add_argument(
         "--solver-iters",
         default="4:8:1,100:50:0",
         help="integrator benchmark budgets iterations:ls_iterations:euler_no_eulerdamp, e.g. 4:8:1,100:50:0",
+    )
+    p.add_argument(
+        "--solver",
+        choices=("auto", *SOLVERS),
+        default="auto",
+        help="solver of the warp checks: auto (native/v1: their Mimic training "
+        "solver; others: the model's own), own, native (Euler 100/50) or mimic (Euler 4/8)",
     )
     p.add_argument(
         "--num-envs",
@@ -136,13 +144,26 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
+SOLVERS = {"native": fp.NATIVE_SOLVER, "mimic": fp.MIMIC_SOLVER, "own": None}
+
+
+def warp_solver(args: argparse.Namespace) -> dict | None:
+    """Solver of the warp checks: ``--solver``, or for ``auto`` the Mimic training one.
+
+    ``auto`` keeps a ``v2`` or ``package.module:callable`` model's own options.
+    """
+    if args.solver == "auto":
+        return fp.training_solver(args.model)
+    return SOLVERS[args.solver]
+
+
 def warp_checks(args: argparse.Namespace, spec: mujoco.MjSpec) -> list[CheckResult]:
     """CPU vs Warp parity and the throughput curve (model as given and without fingers)."""
     names = fp.CHECK_GROUPS["warp"]
     if args.device != "cuda":
         return [fp.not_run(n, "needs --device cuda") for n in names]
     results = []
-    solver = fp.training_solver(args.model)
+    solver = warp_solver(args)
     model = spec.compile()
     if solver is not None:
         model = fp.apply_solver(model, solver)
@@ -162,7 +183,9 @@ def warp_checks(args: argparse.Namespace, spec: mujoco.MjSpec) -> list[CheckResu
         variants = {"as_given": model}
         if args.model in ("native", "v1"):
             nofinger, _ = fp.load_named_spec(args.model, disable_fingers=True)
-            variants["no_fingers"] = fp.apply_solver(nofinger.compile(), solver)
+            variants["no_fingers"] = nofinger.compile()
+            if solver is not None:
+                fp.apply_solver(variants["no_fingers"], solver)
         envs = tuple(int(x) for x in args.num_envs.split(","))
         results.append(fp.warp_throughput(variants, num_envs=envs, device="cuda:0"))
     except Exception as err:  # noqa: BLE001 - recorded in the scorecard
@@ -230,7 +253,10 @@ def main(argv: list[str] | None = None) -> int:
     results = fp.run_cpu_checks(
         spec,
         cpu_groups,
-        bundle=OpenSimRefBundle(args.opensim_root),
+        reference_sets=fp.opensim_reference_sets(
+            args.opensim_root,
+            [m.strip() for m in args.opensim_refs.split(",") if m.strip()],
+        ),
         gate=args.gate,
         integrator_kwargs={"solver_iterations": iters},
         log=lambda s: print(s, flush=True),

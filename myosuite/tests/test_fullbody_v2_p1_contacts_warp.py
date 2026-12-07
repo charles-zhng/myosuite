@@ -143,12 +143,26 @@ def test_worst_case_contacts_fit_the_buffers(fingers: bool) -> None:
     assert usage.pool_fraction <= 0.5
 
 
+CONTACT_OVERFLOWS = frozenset({"BROADPHASE", "NARROWPHASE"})
+
+
 def test_mutation_small_buffers_report_overflow() -> None:
+    """An undersized contact pool or constraint buffer is reported by its own flags.
+
+    A contact pool smaller than the broadphase candidate pairs sets BROADPHASE;
+    MuJoCo Warp then runs narrowphase only on the pairs that fit (in atomic
+    order), so NARROWPHASE is set only when those alone yield more contacts
+    than the pool holds. Either flag is a contact-pool overflow.
+    """
     model = cpu.full_model(ON)
     qpos = worst_case_qpos(model, 0)
-    usage, _, _ = run(model, qpos, 50, nconmax=4, njmax=64, warn=False)
-    assert not usage.ok
-    assert set(usage.overflow) >= {"NEFC", "NARROWPHASE"}
+    contact, _, _ = run(model, qpos, 50, nconmax=4, njmax=ON.njmax, warn=False)
+    rows, _, _ = run(model, qpos, 50, nconmax=ON.nconmax, njmax=64, warn=False)
+    print("small contact pool:", contact, "small njmax:", rows)
+    assert set(contact.overflow) & CONTACT_OVERFLOWS
+    assert "NEFC" not in contact.overflow
+    assert "NEFC" in rows.overflow
+    assert not set(rows.overflow) & CONTACT_OVERFLOWS
 
 
 @pytest.mark.parametrize("shear", [0.0, 0.2])
