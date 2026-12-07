@@ -86,6 +86,24 @@ def test_leg_muscles_and_everything_else_are_untouched() -> None:
         np.testing.assert_array_equal(getattr(a, f), getattr(b, f))
 
 
+def test_neck_muscles_are_left_alone() -> None:
+    """The neck pass's Mortensen muscles keep their own parameters."""
+    neck = dataclasses.replace(ON, enable_neck=True)
+    a = model(neck)
+    b = model(dataclasses.replace(neck, enable_muscle_params=False))
+    base = {model(ON).actuator(i).name for i in range(model(ON).nu)}
+    added = [a.actuator(i).name for i in range(a.nu) if a.actuator(i).name not in base]
+    assert added
+    assert not set(added) & set(mp.owned_muscles(added))
+    ids = [a.actuator(n).id for n in added]
+    for f in ("actuator_gainprm", "actuator_biasprm", "actuator_lengthrange"):
+        np.testing.assert_array_equal(getattr(a, f)[ids], getattr(b, f)[ids])
+
+
+def test_default_build_runs_the_pass() -> None:
+    assert FullbodyV2SpecConfig().enable_muscle_params
+
+
 def test_left_mirrors_right_exactly() -> None:
     _, rows = mp.load_table()
     for name, row in rows.items():

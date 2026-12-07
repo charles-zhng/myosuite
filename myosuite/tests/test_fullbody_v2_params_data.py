@@ -340,10 +340,25 @@ def test_compare_with_mujoco_covers_all_sourced(
     assert diffs["ECRL"].f_max_ratio == pytest.approx(1.0, abs=1e-6)
 
 
-def test_supsp_gain_bias_mismatch_is_reported(model: mujoco.MjModel) -> None:
-    eq = op.mujoco_equivalent_params(model)
+def test_supsp_gain_bias_mismatch_is_reported() -> None:
+    """myo_sim's own parameters (muscle_params pass off): SUPSP's passive force
+    comes from a different F, L0 and tendon length than its active force."""
+    m = build_fullbody_v2_spec(FullbodyV2SpecConfig(enable_muscle_params=False))
+    eq = op.mujoco_equivalent_params(m.compile())
     bad = {eq.names[i] for i in np.flatnonzero(eq.is_muscle & ~eq.gain_bias_consistent)}
     assert bad == {"SUPSP", "SUPSP_l"}
+
+
+def test_gain_and_bias_are_consistent_on_the_default_build(
+    model: mujoco.MjModel,
+) -> None:
+    """With the muscle_params pass every muscle's active and passive terms share
+    F, L0 and tendon length; only the passive curve's own ``lmax`` differs."""
+    eq = op.mujoco_equivalent_params(model)
+    assert FullbodyV2SpecConfig().enable_muscle_params
+    assert np.all(eq.gain_bias_consistent[eq.is_muscle])
+    supsp = model.actuator("SUPSP").id
+    assert eq.lmax[supsp] != eq.passive_lmax[supsp]
 
 
 # ---------------------------------------------------------------- ligaments

@@ -20,6 +20,10 @@ pytestmark = pytest.mark.tier2
 
 FIXED = FullbodyV2SpecConfig()
 DEFECT = dataclasses.replace(FIXED, fix_symmetry=False)
+MYO_SIM_PARAMS = dataclasses.replace(FIXED, enable_muscle_params=False)
+"""The before/after audits pin myo_sim's muscle parameters (``LTpT_T12``'s stored
+``lengthrange``, the defect's force values); the default build is checked by
+:func:`test_default_build_is_symmetric_with_the_muscle_params_pass`."""
 FINGERS = dataclasses.replace(FIXED, enable_fingers=True)
 
 # Audit of the unmodified base (Job 0 scorecard): |left - mirror(right)| = 2|z| [m].
@@ -29,9 +33,9 @@ LUMBAR = ("flex_extension", "lat_bending", "axial_rotation")
 
 @pytest.fixture(scope="module")
 def models() -> tuple[mujoco.MjModel, mujoco.MjModel]:
-    return build_fullbody_v2_spec(DEFECT).compile(), build_fullbody_v2_spec(
-        FIXED
-    ).compile()
+    return build_fullbody_v2_spec(
+        dataclasses.replace(DEFECT, enable_muscle_params=False)
+    ).compile(), build_fullbody_v2_spec(MYO_SIM_PARAMS).compile()
 
 
 @pytest.fixture(scope="module")
@@ -219,6 +223,33 @@ def test_pass_raises_without_the_defect() -> None:
     spec.site("LTpT_T12_LTpT_t12_R-P1_l").name = "renamed"
     with pytest.raises(ValueError, match="LTpT_T12_l_tendon"):
         symmetry.apply(spec, FIXED)
+
+
+MIRROR_F_TARGET = fp.TARGETS["mirror_f"].target
+"""Phase 1 gate |dF_iso| < 1 mN (``fullbody_parity.TARGETS["mirror_f"]``)."""
+
+
+def test_default_build_is_symmetric_with_the_muscle_params_pass() -> None:
+    """Left rows of the muscle_params table are exact copies of the right ones,
+    so the parameters are bitwise equal; the residual |dF| is IL_R10's
+    0.8 um L/R path-length difference over the lumbar sweeps (present without
+    the pass: 0.12 mN), amplified by OpenSim's shorter optimal length (131 vs
+    212 mm) to 0.38 mN."""
+    m = build_fullbody_v2_spec(FIXED).compile()
+    assert FIXED.enable_muscle_params
+    violations, static, func = symmetry.symmetry_violations(m)
+    assert violations == []
+    maps, _ = fp.symmetry_maps(m)
+    for rn, ln in maps.actuators.pairs:
+        r, le = m.actuator(rn).id, m.actuator(ln).id
+        np.testing.assert_array_equal(m.actuator_gainprm[r], m.actuator_gainprm[le])
+        np.testing.assert_array_equal(m.actuator_biasprm[r], m.actuator_biasprm[le])
+        np.testing.assert_array_equal(
+            m.actuator_lengthrange[r], m.actuator_lengthrange[le]
+        )
+    assert func.metrics["max_abs_dma_m"] < 2e-6
+    assert func.metrics["max_abs_dF_n"] < MIRROR_F_TARGET
+    assert func.metrics["n_pairs_dF_over_target"] == 0
 
 
 @pytest.mark.parametrize("cfg", [FIXED, FINGERS], ids=["default", "fingers"])
