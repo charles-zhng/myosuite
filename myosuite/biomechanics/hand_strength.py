@@ -5,23 +5,29 @@
 """Hand self-contact scenarios and grip / key-pinch strength of ``myofullbody_v2`` (CPU MuJoCo).
 
 Each scenario runs the full body without gravity, both wrists locked at neutral
-(joint equalities on ``deviation``/``flexion``) and, except ``floor``, both
-hands welded to the world in their ``qpos0`` pose, from ``qpos0`` with a fixed
+(joint equalities on ``deviation``/``flexion``) and both hands welded to the
+world at their ``lunate`` in its ``qpos0`` pose, from ``qpos0`` with a fixed
 excitation:
 
 * ``fist``: finger flexors (FDS, FDP), intrinsics (interossei, lumbricals) and
   the thumb flexor and opponens (FPL, OP) at 1;
 * ``pinch``: the index muscles of ``fist`` and the thumb's at 1, the other
-  fingers relaxed; the key-pinch force is the normal force of the thumb on the
-  index (no gauge between them);
+  fingers relaxed; the force is the normal force of the thumb (metacarpal
+  included) on the index;
+* ``key_pinch``: ``pinch`` with the index held at the key-pinch posture
+  (:data:`KEY_PINCH_INDEX_DEG`); the key-pinch force is the normal force of
+  the thumb phalanges on the index (no gauge between them);
 * ``grip``: ``fist`` around a fixed cylinder of :data:`GRIP_DIAMETER` lying
   across each palm along the MCP heads; the grip force is the force of the
   fingers (index to little) on the cylinder toward the palm, as a dynamometer
   handle measures it;
-* ``floor``: muscles off, each palm pushed with :data:`FLOOR_PUSH` onto a fixed
-  box (the hand welds are dropped; the arm and body follow).
+* ``floor``: muscles off, a box on a slide along the palm normal pressed onto
+  each palm with :data:`FLOOR_PUSH` (the floor's reaction to a hand pressed
+  on it; the box face is flat, so palm and fingers bear it together).
 
-The hand-hand penetration, contact count and constraint rows of every step
+Rig geoms touch only their own hand, through explicit pairs with the
+:mod:`~myosuite.core.fullbody_v2.contacts` hand parameters, so the base and the
+P2.9 hand see the same objects. The hand-hand penetration, contact count and constraint rows of every step
 are recorded. Muscle names: the right arm's carry no suffix in myo_sim (``FDS2``),
 the left ``_l``.
 """
@@ -37,7 +43,13 @@ import numpy as np
 
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
 from myosuite.core.fullbody_v2.anatomy_fingers import hand_geom_ids, palm_frame
-from myosuite.core.fullbody_v2.contacts import HAND_GEOMS, SIDES
+from myosuite.core.fullbody_v2.contacts import (
+    CONTACT_SOLIMP,
+    CONTACT_SOLREF,
+    HAND_FRICTION,
+    HAND_GEOMS,
+    SIDES,
+)
 
 LB_TO_N = 4.4482216152605
 """Pound-force to newton."""
@@ -62,8 +74,18 @@ GRIP_DIAMETER = 0.040
 (1 7/8 in) between the handles."""
 
 FLOOR_PUSH = 350.0
-"""Force [N] pushing each palm onto the floor box: about half the weight of a
+"""Force [N] pressing the floor box onto each palm: about half the weight of a
 70 kg body, a push-up's load per hand."""
+
+FLOOR_MASS = 1.0
+"""Mass [kg] of each floor box (rig only)."""
+
+FLOOR_HALF_EXTENT = (0.12, 0.08)
+"""Half extents [m] of each floor box along the palm's distal and radial axes:
+covers the hand (about 19 x 9 cm) and nothing else of the body."""
+
+FLOOR_DAMPING = 50.0
+"""Damping [N s/m] of each floor box's slide (rig only; settles the box on the palm)."""
 
 FINGER_FLEXORS = tuple(f"{m}{d}" for m in ("FDS", "FDP") for d in range(2, 6))
 INTRINSICS = tuple(f"{m}{d}" for m in ("RI", "LU_RB", "UI_UB") for d in range(2, 6))
@@ -79,7 +101,14 @@ GRIP_OPEN_THUMB = ("cmc_flexion",)
 """Thumb joints started at their upper limit (CMC extension, radially) in ``grip``,
 so the thumb starts clear of the cylinder."""
 
-SCENARIOS = ("fist", "pinch", "grip", "floor")
+KEY_PINCH_INDEX_DEG = {"mcp2_flexion": 20.0, "pm2_flexion": 35.0, "md2_flexion": 20.0}
+"""Index joint angles [deg] held in ``pinch``: the key-pinch posture of Chao EY,
+An KN, Cooney WP, Linscheid RL (1989) Biomechanics of the Hand, World
+Scientific, as tabulated by Lee KS, Jung MC (2015) Saf Health Work 6:9-17,
+Table 4. Holding the index makes it the gauge's fixed jaw, so the reading is
+the thumb's force."""
+
+SCENARIOS = ("fist", "pinch", "grip", "floor", "key_pinch")
 
 
 def muscle(model: mujoco.MjModel, stem: str, side: str) -> int:
@@ -103,6 +132,7 @@ def scenario_ctrl(model: mujoco.MjModel, scenario: str) -> np.ndarray:
         "fist": FINGER_FLEXORS + INTRINSICS + THUMB_FLEXORS,
         "grip": FINGER_FLEXORS + INTRINSICS + THUMB_FLEXORS,
         "pinch": INDEX_MUSCLES + THUMB_FLEXORS,
+        "key_pinch": INDEX_MUSCLES + THUMB_FLEXORS,
         "floor": (),
     }[scenario]
     ctrl = np.zeros(model.nu)
@@ -162,22 +192,35 @@ def rig_spec(cfg: FullbodyV2SpecConfig, scenario: str) -> mujoco.MjSpec:
     model = spec.compile()
     data = _kinematics(model)
     for side in SIDES:
-        for joint in WRIST_JOINTS:
+        for wrist in WRIST_JOINTS:
             eq = spec.add_equality(
-                type=mujoco.mjtEq.mjEQ_JOINT, name1=f"{joint}_{side}"
+                type=mujoco.mjtEq.mjEQ_JOINT, name1=f"{wrist}_{side}"
             )
-            eq.name = f"rig_lock_{joint}_{side}"
+            eq.name = f"rig_lock_{wrist}_{side}"
             eq.data = np.zeros(mujoco.mjNEQDATA)
-        if scenario != "floor":
-            eq = spec.add_equality(
-                type=mujoco.mjtEq.mjEQ_WELD,
-                objtype=mujoco.mjtObj.mjOBJ_BODY,
-                name1=f"lunate_{side}",
-            )
-            eq.name = f"rig_weld_{side}"
-            data_w = np.zeros(mujoco.mjNEQDATA)
-            data_w[10] = 1.0  # torquescale; zero relpose quat = qpos0 pose
-            eq.data = data_w
+        eq = spec.add_equality(
+            type=mujoco.mjtEq.mjEQ_WELD,
+            objtype=mujoco.mjtObj.mjOBJ_BODY,
+            name1=f"lunate_{side}",
+        )
+        eq.name = f"rig_weld_{side}"
+        data_w = np.zeros(mujoco.mjNEQDATA)
+        # anchor in body2 (world) frame at the lunate; zero relpose quat = qpos0 pose
+        data_w[:3] = data.xpos[model.body(f"lunate_{side}").id]
+        data_w[10] = 1.0
+        eq.data = data_w
+        eq.solref = list(CONTACT_SOLREF)
+        if scenario == "key_pinch":
+            for stem, deg in KEY_PINCH_INDEX_DEG.items():
+                eq = spec.add_equality(
+                    type=mujoco.mjtEq.mjEQ_JOINT,
+                    name1=model.joint(joint(model, stem, side)).name,
+                )
+                eq.name = f"rig_lock_{stem}_{side}"
+                lock = np.zeros(mujoco.mjNEQDATA)
+                lock[0] = np.radians(deg)
+                eq.data = lock
+                eq.solref = list(CONTACT_SOLREF)
         frame = palm_frame(data, model, side)
         distal, radial, palmar = frame
         if scenario == "grip":
@@ -194,8 +237,10 @@ def rig_spec(cfg: FullbodyV2SpecConfig, scenario: str) -> mujoco.MjSpec:
             r = GRIP_DIAMETER / 2
             centre = mcp - 0.01 * distal
             centre = centre + (surface + r + 0.001 - centre @ palmar) * palmar
-            _add_world_geom(
+            _add_rig_geom(
                 spec,
+                spec.worldbody,
+                side,
                 f"rig_grip_{side}",
                 mujoco.mjtGeom.mjGEOM_CYLINDER,
                 [r, GRIP_HALF_LENGTH, 0.0],
@@ -208,13 +253,23 @@ def rig_spec(cfg: FullbodyV2SpecConfig, scenario: str) -> mujoco.MjSpec:
             centre = np.mean([data.geom_xpos[g] for g in ids], axis=0)
             half = 0.02
             centre = centre + (surface + 0.002 + half - centre @ palmar) * palmar
-            _add_world_geom(
+            box = spec.worldbody.add_body(name=f"rig_floor_{side}")
+            box.add_joint(
+                type=mujoco.mjtJoint.mjJNT_SLIDE,
+                name=f"rig_floor_{side}",
+                axis=list(palmar),
+                damping=FLOOR_DAMPING,
+            )
+            _add_rig_geom(
                 spec,
+                box,
+                side,
                 f"rig_floor_{side}",
                 mujoco.mjtGeom.mjGEOM_BOX,
-                [0.15, 0.15, half],
+                [*FLOOR_HALF_EXTENT, half],
                 centre,
                 _frame(palmar, distal),
+                mass=FLOOR_MASS,
             )
     return spec
 
@@ -227,26 +282,44 @@ def _frame(z: np.ndarray, x: np.ndarray) -> np.ndarray:
     return np.stack([x, np.cross(z, x), z], axis=1)
 
 
-def _add_world_geom(
+def _add_rig_geom(
     spec: mujoco.MjSpec,
+    body: mujoco.MjsBody,
+    side: str,
     name: str,
     kind: mujoco.mjtGeom,
     size: Sequence[float],
     pos: np.ndarray,
     rot: np.ndarray,
+    mass: float = 0.0,
 ) -> None:
     quat = np.zeros(4)
     mujoco.mju_mat2Quat(quat, np.ascontiguousarray(rot).ravel())
-    spec.worldbody.add_geom(
+    geom = body.add_geom(
         name=name,
         type=kind,
         size=list(size),
         pos=list(pos),
         quat=list(quat),
-        contype=1,
-        conaffinity=1,
+        contype=0,
+        conaffinity=0,
         group=3,
     )
+    if mass:
+        geom.mass = mass
+    slide, torsion, roll = HAND_FRICTION
+    for stem in HAND_GEOMS:
+        hand = f"{stem}_{side}"
+        spec.add_pair(
+            name=f"{name}_{hand}",
+            geomname1=name,
+            geomname2=hand,
+            condim=3,
+            friction=[slide, slide, torsion, roll, roll],
+            solref=list(CONTACT_SOLREF),
+            solimp=list(CONTACT_SOLIMP),
+            margin=spec.geom(hand).margin,
+        )
 
 
 @dataclasses.dataclass(frozen=True)
@@ -258,14 +331,18 @@ class ScenarioResult:
         max_contacts: Largest ``ncon``.
         max_constraints: Largest ``nefc``.
         max_hand_contacts: Largest number of hand-hand contacts.
-        max_self_penetration: Deepest hand-hand penetration [m] (0 if none).
+        max_self_penetration: Deepest hand-hand penetration [m] over the run,
+            including the closing transient (0 if none).
+        pose_self_penetration: Deepest hand-hand penetration [m] over the last
+            :data:`AVERAGE_S`, in the held pose.
         max_object_penetration: Deepest hand-object (rig geom) penetration [m].
         force: Scenario force over the last :data:`AVERAGE_S` [N]: grip
-            (fingers on the cylinders), key pinch (thumb on index) or floor
-            (hands on the boxes); mean of the two hands; ``nan`` for ``fist``.
+            (split-handle reading, see :func:`run_scenario`), key pinch (thumb
+            on index) or floor (hands on the boxes); mean of the two hands;
+            ``nan`` for ``fist``.
         force_per_side: ``{side: force}``.
-        thumb_force_per_side: Grip only: the thumb's force on the cylinder toward
-            the palm.
+        grip_halves_per_side: Grip only: ``{side: (finger half, palm half)}``
+            loads [N] of the split handle.
         finite: The state stayed finite.
         overflow: CPU arena warnings raised (``CONTACTFULL``, ``CNSTRFULL``).
     """
@@ -275,10 +352,11 @@ class ScenarioResult:
     max_constraints: int
     max_hand_contacts: int
     max_self_penetration: float
+    pose_self_penetration: float
     max_object_penetration: float
     force: float
     force_per_side: dict[str, float]
-    thumb_force_per_side: dict[str, float]
+    grip_halves_per_side: dict[str, tuple[float, float]]
     finite: bool
     overflow: tuple[str, ...]
 
@@ -304,6 +382,10 @@ def scenario_data(model: mujoco.MjModel, scenario: str) -> mujoco.MjData:
     ``lunate`` toward its palm; ``mj_forward`` done.
     """
     data = mujoco.MjData(model)
+    if scenario == "key_pinch":
+        for s in SIDES:
+            for stem, deg in KEY_PINCH_INDEX_DEG.items():
+                data.qpos[model.jnt_qposadr[joint(model, stem, s)]] = np.radians(deg)
     if scenario == "grip":
         for s in SIDES:
             for stem in GRIP_OPEN_THUMB:
@@ -313,8 +395,8 @@ def scenario_data(model: mujoco.MjModel, scenario: str) -> mujoco.MjData:
     data.ctrl[:] = scenario_ctrl(model, scenario)
     if scenario == "floor":
         for s in SIDES:
-            push = FLOOR_PUSH * palm_frame(data, model, s)[2]
-            data.xfrc_applied[model.body(f"lunate_{s}").id, :3] = push
+            push = -FLOOR_PUSH * palm_frame(data, model, s)[2]
+            data.xfrc_applied[model.body(f"rig_floor_{s}").id, :3] = push
     return data
 
 
@@ -325,6 +407,12 @@ def run_scenario(
     spec: mujoco.MjSpec | None = None,
 ) -> ScenarioResult:
     """Run *scenario* on CPU MuJoCo for *duration* s and record its peaks and forces.
+
+    The grip cylinder is read as a dynamometer handle split by the plane through
+    its axis normal to the palm: the finger half's load is the hand's force on
+    it toward the palm, the palm half's the force away from the palm, each
+    summed over the contacts whose point lies on that half. A free dynamometer
+    balances the two; the rig's cylinder is fixed, so the reading is their mean.
 
     Args:
         cfg: Builder config (needs ``enable_fingers``).
@@ -341,7 +429,7 @@ def run_scenario(
         s: {
             model.geom(f"{n}_{s}").id
             for n in HAND_GEOMS
-            if "thumb" in n or n == "1mcskin"
+            if "thumb" in n or (n == "1mcskin" and scenario == "pinch")
         }
         for s in SIDES
     }
@@ -354,14 +442,6 @@ def run_scenario(
         }
         for s in SIDES
     }
-    fingers = {
-        s: {
-            g
-            for g in hand[s]
-            if "ph" in model.body(int(model.geom_bodyid[g])).name and g not in thumb[s]
-        }
-        for s in SIDES
-    }
     rig = {
         s: mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, f"rig_{k}_{s}")
         for s in SIDES
@@ -370,9 +450,9 @@ def run_scenario(
     }
     steps = int(round(duration / model.opt.timestep))
     avg_from = steps - int(round(AVERAGE_S / model.opt.timestep))
-    peaks = dict(con=0, efc=0, hand=0, self_pen=0.0, obj_pen=0.0)
+    peaks = dict(con=0, efc=0, hand=0, self_pen=0.0, pose_pen=0.0, obj_pen=0.0)
     force_sum = {s: 0.0 for s in SIDES}
-    thumb_sum = {s: 0.0 for s in SIDES}
+    half_sum = {s: np.zeros(2) for s in SIDES}
     finite = True
     for k in range(steps):
         mujoco.mj_step(model, data)
@@ -383,7 +463,7 @@ def run_scenario(
         peaks["efc"] = max(peaks["efc"], int(data.nefc))
         n_hand = 0
         step_force = {s: 0.0 for s in SIDES}
-        step_thumb = {s: 0.0 for s in SIDES}
+        step_half = {s: np.zeros(2) for s in SIDES}
         for i in range(data.ncon):
             c = data.contact[i]
             g1, g2 = int(c.geom1), int(c.geom2)
@@ -391,24 +471,24 @@ def run_scenario(
             if g1 in all_hand and g2 in all_hand:
                 n_hand += 1
                 peaks["self_pen"] = max(peaks["self_pen"], pen)
+                if k >= avg_from:
+                    peaks["pose_pen"] = max(peaks["pose_pen"], pen)
             for s in SIDES:
                 obj = rig.get(s, -2)
                 if obj in (g1, g2) and (g1 in hand[s] or g2 in hand[s]):
                     peaks["obj_pen"] = max(peaks["obj_pen"], pen)
                     if k < avg_from:
                         continue
-                    other = g2 if g1 == obj else g1
                     f2 = _contact_world_force(model, data, i)
                     on_obj = f2 if g2 == obj else -f2
                     if scenario == "grip":
-                        toward_palm = float(-on_obj @ frames[s][2])
-                        if other in fingers[s]:
-                            step_force[s] += toward_palm
-                        elif other in thumb[s]:
-                            step_thumb[s] += toward_palm
+                        palmar = frames[s][2]
+                        far = (c.pos - data.geom_xpos[obj]) @ palmar > 0
+                        load = float(on_obj @ palmar)
+                        step_half[s] += (-load, 0.0) if far else (0.0, load)
                     else:
                         step_force[s] += float(on_obj @ frames[s][2])
-                if scenario == "pinch" and k >= avg_from:
+                if scenario in ("pinch", "key_pinch") and k >= avg_from:
                     if (g1 in thumb[s] and g2 in index[s]) or (
                         g2 in thumb[s] and g1 in index[s]
                     ):
@@ -419,8 +499,11 @@ def run_scenario(
         if k >= avg_from:
             for s in SIDES:
                 force_sum[s] += step_force[s]
-                thumb_sum[s] += step_thumb[s]
+                half_sum[s] += step_half[s]
     n_avg = max(steps - avg_from, 1)
+    halves = {s: tuple(float(h) for h in half_sum[s] / n_avg) for s in SIDES}
+    if scenario == "grip":
+        force_sum = {s: float(np.mean(half_sum[s])) for s in SIDES}
     per_side = {s: force_sum[s] / n_avg for s in SIDES}
     overflow = tuple(
         name
@@ -436,12 +519,13 @@ def run_scenario(
         max_constraints=peaks["efc"],
         max_hand_contacts=peaks["hand"],
         max_self_penetration=peaks["self_pen"],
+        pose_self_penetration=peaks["pose_pen"],
         max_object_penetration=peaks["obj_pen"],
         force=float(np.mean(list(per_side.values())))
         if scenario != "fist"
         else float("nan"),
         force_per_side=per_side,
-        thumb_force_per_side={s: thumb_sum[s] / n_avg for s in SIDES},
+        grip_halves_per_side=halves,
         finite=finite,
         overflow=overflow,
     )
@@ -451,11 +535,11 @@ def strength_report(cfg: FullbodyV2SpecConfig | None = None) -> dict[str, Any]:
     """Grip and key-pinch force of *cfg* (default: fingers on) against Mathiowetz 1985."""
     cfg = cfg or FullbodyV2SpecConfig(enable_fingers=True)
     grip = run_scenario(cfg, "grip", duration=1.0)
-    pinch = run_scenario(cfg, "pinch", duration=1.0)
+    pinch = run_scenario(cfg, "key_pinch", duration=1.0)
     return {
         "grip_n": grip.force,
         "grip_per_side_n": grip.force_per_side,
-        "grip_thumb_n": grip.thumb_force_per_side,
+        "grip_halves_n": grip.grip_halves_per_side,
         "grip_norm_n": GRIP_NORM_N,
         "grip_ratio": grip.force / GRIP_NORM_N,
         "key_pinch_n": pinch.force,

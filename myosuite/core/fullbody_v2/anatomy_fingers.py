@@ -27,9 +27,10 @@ unchanged. Values and sources are in ``data/finger_params.json``.
   and thumb (and the two hands) collide with each other with the hand geoms'
   own parameters (those of :mod:`~myosuite.core.fullbody_v2.contacts` when that
   pass is on), and still with the floor; the rest of the body keeps colliding
-  with the floor only. Three proximal-phalanx capsules are thinned so that no
-  pair of colliding hand geoms is within the 1 mm contact margin at the neutral
-  pose.
+  with the floor only. myo_sim's excludes between neighbouring proximal
+  phalanges (2-3, 3-4, 4-5) are deleted, and three proximal-phalanx capsules
+  are thinned so that no pair of colliding hand geoms is within its 2 mm
+  contact margin (the sum of the geoms' 1 mm margins) at the neutral pose.
 """
 
 from __future__ import annotations
@@ -151,6 +152,11 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
             raise ValueError(f"Hand collision geom {name!r} not found")
         geom.contype = int(geom.contype) | bit
         geom.conaffinity = int(geom.conaffinity) | bit
+    hand = set(side_names(HAND_GEOMS))
+    hand_bodies = {b.name for b in spec.bodies if any(g.name in hand for g in b.geoms)}
+    for ex in list(spec.excludes):
+        if ex.bodyname1 in hand_bodies and ex.bodyname2 in hand_bodies:
+            spec.delete(ex)
     return spec
 
 

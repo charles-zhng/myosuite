@@ -63,9 +63,9 @@
   }
  },
  "proxy_radii": {
-  "proxph3_coll": {"value": 0.0075, "citation": "this work; myo_sim 0.3.0 hand skeleton", "status": "estimated", "note": "myo_sim 0.009. At the neutral pose the long-finger axes are 16.0 mm (middle-ring) and 16.3 mm (ring-little) apart over the proximal phalanges, so the myo_sim capsules overlapped by 1.5 mm (proxph3/proxph4) and 0.2 mm (proxph4/5proxph) and middle-index came within 0.5 mm, inside the 1 mm contact margin. Radii are reduced to leave >= 1 mm clearance (the geom margin) at neutral: middle-index 2.0 mm, middle-ring 1.0 mm, ring-little 1.3 mm. The model hand's metacarpal-head spacing (14.8-17.6 mm) is narrower than adult finger breadths (about 20 mm), so the proxies are thinner than the fingers."},
-  "proxph4_coll": {"value": 0.0075, "citation": "this work (see proxph3_coll)", "status": "estimated", "note": "myo_sim 0.0085"},
-  "5proxph_coll": {"value": 0.0075, "citation": "this work (see proxph3_coll)", "status": "estimated", "note": "myo_sim 0.008"}
+  "proxph3_coll": {"value": 0.0069, "citation": "this work; myo_sim 0.3.0 hand skeleton", "status": "estimated", "note": "myo_sim 0.009. At the neutral pose the long-finger axes are 16.0 mm (middle-ring) and 16.3 mm (ring-little) apart over the proximal phalanges, so the myo_sim capsules overlapped by 1.5 mm (proxph3/proxph4) and 0.2 mm (proxph4/5proxph) and middle-index came within 0.5 mm; myo_sim excluded these pairs (the excludes are deleted by this pass). MuJoCo 4.1 includes a contact below the sum of the two geom margins (1 mm each, 2 mm per pair), so the radii leave more than 2 mm at neutral: middle-index 2.6 mm, middle-ring 2.2 mm, ring-little 2.5 mm. The model hand's metacarpal-head spacing (14.8-17.6 mm) is narrower than adult finger breadths (about 20 mm), so the proxies are thinner than the fingers."},
+  "proxph4_coll": {"value": 0.0069, "citation": "this work (see proxph3_coll)", "status": "estimated", "note": "myo_sim 0.0085"},
+  "5proxph_coll": {"value": 0.0069, "citation": "this work (see proxph3_coll)", "status": "estimated", "note": "myo_sim 0.008"}
  },
  "hand_contact_bit": {
   "value": 2,

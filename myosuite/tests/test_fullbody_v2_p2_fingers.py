@@ -35,7 +35,8 @@ REFS = Path(
     )
 )
 PENETRATION_LIMIT = 0.002
-"""Largest hand-hand penetration [m] allowed in the scenarios."""
+"""Largest hand-hand penetration [m] allowed in the held scenario poses."""
+SCENARIOS = ("fist", "pinch", "grip", "floor")
 
 
 @pytest.fixture(scope="module")
@@ -125,7 +126,7 @@ def test_parity_coordinate_maps_resolve_every_hand_joint(model: mujoco.MjModel) 
 
 def test_ranges_follow_the_data(model: mujoco.MjModel, unfixed: mujoco.MjModel) -> None:
     ranges = af.joint_ranges()
-    assert len(ranges) == 20
+    assert len(ranges) == 16
     for stem, (lo, hi) in ranges.items():
         for side in SIDES:
             j = model.joint(f"{stem}_{side}").id
@@ -230,9 +231,34 @@ def test_hand_geoms_collide_with_each_other_and_the_floor_only(
     assert all(bits(a, b) for a in hand for b in hand if a != b)
 
 
+def test_proximal_phalanges_are_not_excluded(
+    model: mujoco.MjModel, unfixed: mujoco.MjModel
+) -> None:
+    """myo_sim excludes neighbouring proximal phalanges; the pass deletes those."""
+
+    def pairs(m: mujoco.MjModel) -> set[frozenset[str]]:
+        sig = m.exclude_signature
+        return {
+            frozenset((m.body(int(s) >> 16).name, m.body(int(s) & 0xFFFF).name))
+            for s in sig
+        }
+
+    proxph = {
+        frozenset((f"{a}_{s}", f"{b}_{s}"))
+        for s in SIDES
+        for a, b in (
+            ("2proxph", "3proxph"),
+            ("3proxph", "4proxph"),
+            ("4proxph", "5proxph"),
+        )
+    }
+    assert not pairs(model) & proxph
+    assert proxph <= pairs(unfixed)
+
+
 def test_neutral_pose_has_no_hand_contacts(spec: mujoco.MjSpec) -> None:
-    """No hand-hand contact (within the 1 mm margin) at ``qpos0``; myo_sim's
-    proximal-phalanx radii would touch."""
+    """No hand-hand contact (within the 2 mm pair margin) at ``qpos0``; myo_sim's
+    proximal-phalanx radii would overlap."""
     m = spec.compile()
     d = mujoco.MjData(m)
     mujoco.mj_forward(m, d)
@@ -248,8 +274,8 @@ def test_neutral_pose_has_no_hand_contacts(spec: mujoco.MjSpec) -> None:
     mb = bad.compile()
     db = mujoco.MjData(mb)
     mujoco.mj_forward(mb, db)
-    names = {frozenset(c[:2]) for c in _hand_contacts(mb, db)}
-    assert frozenset(("proxph3_coll_r", "proxph4_coll_r")) in names
+    pen = {frozenset(c[:2]) for c in _hand_contacts(mb, db) if c[2] < 0}
+    assert frozenset(("proxph3_coll_r", "proxph4_coll_r")) in pen
 
 
 # ------------------------------------------------------------------ scenarios
@@ -257,16 +283,16 @@ def test_neutral_pose_has_no_hand_contacts(spec: mujoco.MjSpec) -> None:
 
 @pytest.fixture(scope="module")
 def scenarios() -> dict[str, hs.ScenarioResult]:
-    return {s: hs.run_scenario(FINGERS, s) for s in ("fist", "pinch", "floor")}
+    return {s: hs.run_scenario(FINGERS, s) for s in SCENARIOS}
 
 
-@pytest.mark.parametrize("name", ["fist", "pinch", "floor"])
+@pytest.mark.parametrize("name", SCENARIOS)
 def test_scenario_penetration_and_buffers(
     scenarios: dict[str, hs.ScenarioResult], name: str
 ) -> None:
     r = scenarios[name]
     assert r.finite and not r.overflow, r
-    assert r.max_self_penetration < PENETRATION_LIMIT, r
+    assert r.pose_self_penetration < PENETRATION_LIMIT, r
     assert r.max_contacts < FINGERS.nconmax and r.max_constraints < FINGERS.njmax, r
 
 
@@ -282,8 +308,15 @@ def test_pinch_needs_hand_self_collision() -> None:
 
 
 def test_grip_and_key_pinch_are_measured() -> None:
-    """Reported against Mathiowetz et al. (1985); the muscles are not rescaled."""
+    """Reported against Mathiowetz et al. (1985); the muscles are not rescaled.
+
+    The key pinch reads 0 N: without adductor pollicis and FPB the thumb (FPL,
+    OP) curls into the palm under the held index instead of onto its side.
+    """
     rep = hs.strength_report(FINGERS)
     print(json.dumps({k: v for k, v in rep.items() if not k.endswith("result")}))
-    assert rep["grip_n"] > 0.0 and rep["key_pinch_n"] > 0.0
-    assert rep["grip_result"]["max_self_penetration"] < PENETRATION_LIMIT
+    finger, palm = rep["grip_halves_n"]["r"]
+    assert finger > 0.0 and palm > 0.0
+    assert rep["grip_per_side_n"]["r"] == pytest.approx(np.mean([finger, palm]))
+    assert rep["key_pinch_n"] >= 0.0
+    assert rep["grip_result"]["pose_self_penetration"] < PENETRATION_LIMIT

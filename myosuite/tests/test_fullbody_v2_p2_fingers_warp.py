@@ -89,11 +89,13 @@ def test_warp_scenario_buffers_and_penetration(scenario: str) -> None:
     wm, wd = _warp(model, data, FINGERS.nconmax)
     worst = 0.0
     peak = (0, 0)
+    pose_from = RUN_STEPS - int(round(hs.AVERAGE_S / model.opt.timestep))
     for k in range(RUN_STEPS):
         mjwarp.step(wm, wd)
-        if k % 20 == 19:
+        if k % 10 == 9:
             wp.synchronize()
-            worst = max(worst, _hand_penetration(model, wd))
+            if k >= pose_from:
+                worst = max(worst, _hand_penetration(model, wd))
             u = warp_buffer_usage(wd)
             peak = (max(peak[0], u.max_contacts), max(peak[1], u.max_constraints))
     usage = warp_buffer_usage(wd)

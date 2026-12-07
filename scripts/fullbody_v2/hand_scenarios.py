@@ -60,7 +60,7 @@ def main(argv: list[str] | None = None) -> int:
             continue
         if r["scenario"] == "grip":
             r["ratio_to_norm"] = r["force"] / hs.GRIP_NORM_N
-        if r["scenario"] == "pinch":
+        if r["scenario"] == "key_pinch":
             r["ratio_to_norm"] = r["force"] / hs.KEY_PINCH_NORM_N
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps({"norms": norms, "runs": rows}, indent=1))
@@ -72,9 +72,10 @@ def main(argv: list[str] | None = None) -> int:
             f"{r['config']:10s} {r['scenario']:6s} con {r['max_contacts']:4d} "
             f"efc {r['max_constraints']:4d} hand {r['max_hand_contacts']:3d} "
             f"selfpen {1e3 * r['max_self_penetration']:6.2f} mm "
+            f"posepen {1e3 * r['pose_self_penetration']:6.2f} mm "
             f"objpen {1e3 * r['max_object_penetration']:6.2f} mm "
             f"force {r['force']:8.2f} N {r['force_per_side']} "
-            f"thumb {r['thumb_force_per_side']} ratio {r.get('ratio_to_norm', '')} "
+            f"halves {r['grip_halves_per_side']} ratio {r.get('ratio_to_norm', '')} "
             f"finite {r['finite']} overflow {r['overflow']}"
         )
     return 0
