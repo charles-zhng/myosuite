@@ -1,0 +1,256 @@
+# Copyright (c) MyoSuite Authors. All rights reserved.
+#
+# This source code is licensed under the Apache 2 license found in the
+# LICENSE file in the root directory of this source tree.
+"""``myoMimicFullbodyV2-v0``: registration, CPU contract and the mjlab twin.
+
+The task is ``myoMimic-v0``'s on a ``myofullbody_v2`` body picked by a
+``FullbodyV2SpecConfig``. Runs on a synthetic clip fitted to each body
+(:func:`write_synthetic_clip`, 1.5 s at 100 Hz). The twin parity follows
+``test_mimic_track.py::test_mjlab_twin_parity`` with its tolerances.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+
+import numpy as np
+import pytest
+
+from myosuite import make_env
+from myosuite.core.config import EnvConfig
+from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig
+from myosuite.envs.myo.tasks.mimic.tracking import MIMIC_ENV_ID, MIMIC_V2_ENV_ID
+from myosuite.envs.myo.tasks.mimic.tracking.config import PRESETS
+from myosuite.envs.myo.tasks.mimic.tracking.models import (
+    V2_MODEL,
+    V2_NATIVE_MODEL,
+    compiled_body,
+    compiled_scene,
+    kinematic_fingerprint,
+    model_cfg,
+    native_v2_config,
+    resolve_model,
+)
+from myosuite.envs.myo.tasks.mimic.tracking.motion import write_synthetic_clip
+
+pytestmark = pytest.mark.tier2
+
+POLICY_DIM = 1079
+GOAL_DIM = 277
+NU = 354
+MODELS = (V2_MODEL, V2_NATIVE_MODEL)
+
+
+@pytest.fixture(scope="module")
+def clips(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
+    out = {}
+    for model in MODELS:
+        name = resolve_model(model)
+        path = tmp_path_factory.mktemp("clips") / f"{model}.npz"
+        write_synthetic_clip(
+            path, compiled_body(name), 1.5, 1.0, 0.3, 0, model_name=name
+        )
+        out[model] = str(path)
+    return out
+
+
+def _task_kwargs(clip: str, **overrides) -> dict:
+    return {"overrides": {"motion.clips": clip, **overrides}}
+
+
+# --------------------------------------------------------------------------- registry
+
+
+def test_body_configs_name_models() -> None:
+    """Default config = v2 core, every pass off = native, others are hashed variants
+    of the same clip family; the kinematics decide which clips fit."""
+    assert resolve_model(V2_MODEL) == V2_MODEL
+    assert resolve_model(V2_MODEL, native_v2_config()) == V2_NATIVE_MODEL
+    elastic = FullbodyV2SpecConfig(enable_elastic_muscles=True)
+    name = resolve_model(V2_MODEL, elastic)
+    assert name.startswith(f"{V2_MODEL}@") and name == resolve_model(V2_MODEL, elastic)
+    for n in (V2_MODEL, V2_NATIVE_MODEL, name):
+        assert model_cfg(n).clip_family == V2_MODEL
+    assert model_cfg(name).body_cfg == elastic
+    with pytest.raises(ValueError, match="body config"):
+        resolve_model("myofullbody", elastic)
+    # the knee-centre fix moves the shank: v2 core needs its own clips
+    assert kinematic_fingerprint(V2_MODEL) != kinematic_fingerprint(V2_NATIVE_MODEL)
+
+
+def test_effort_preset_leaves_mimic_v0_alone() -> None:
+    v2, sm = PRESETS["fullbody_v2"], PRESETS["supermimic"]
+    assert dataclasses.replace(v2, effort=sm.effort) == sm
+    assert v2.effort.activation > 0 and v2.effort.wasted_torque > 0
+    # fingerprint of the SuperMimic preset before EffortCfg existed (6eb94b71)
+    assert sm.fingerprint() == "99f34245c0ea5cab"
+    assert v2.fingerprint() != sm.fingerprint()
+
+
+@pytest.mark.parametrize("model", MODELS)
+def test_cpu_physics_options(model: str) -> None:
+    """The v2 solver (discrete, 2 ms, Newton 8/12) on both arms; elliptic cones on v2
+    core only (a pass)."""
+    m = compiled_scene(resolve_model(model))
+    assert int(m.opt.integrator) == 4 and m.opt.timestep == pytest.approx(0.002)
+    assert (m.opt.iterations, m.opt.ls_iterations) == (8, 12)
+    assert int(m.opt.cone) == (1 if model == V2_MODEL else 0)
+    assert m.nu == NU and m.nv == 88
+
+
+# --------------------------------------------------------------------------- CPU
+
+
+@pytest.mark.parametrize("model", MODELS)
+def test_cpu_env_contract(clips: dict[str, str], model: str) -> None:
+    cfg = EnvConfig(MIMIC_V2_ENV_ID, task_kwargs=_task_kwargs(clips[model]))
+    env = make_env(cfg, model=model)
+    u = env.unwrapped
+    assert u.model_name == resolve_model(model)
+    assert u.observation_space.shape == (POLICY_DIM + GOAL_DIM,)
+    assert u.action_space.shape == (NU,) and u._ctrl_dt == pytest.approx(0.01)
+    obs, _ = env.reset(seed=3)
+    assert obs.dtype == np.float32 and np.isfinite(obs).all()
+    obs2, _ = make_env(cfg, model=model).reset(seed=3)
+    np.testing.assert_array_equal(obs, obs2)
+    out = env.step(np.full(NU, 0.1))
+    assert len(out) == 5
+    info = out[4]
+    assert {"effort_activation", "effort_wasted_torque"} <= set(info)
+    w = u.task.effort.step_weights(0.01, u.task.reward.ref_dt)
+    tracking = sum(u._step_weights[k[2:]] * v for k, v in info.items() if k[:2] == "r_")
+    penalty = w["activation"] * info["effort_activation"] + (
+        w["wasted_torque"] * info["effort_wasted_torque"]
+    )
+    assert out[1] == pytest.approx(tracking - penalty)
+    assert out[1] <= u.max_step_reward
+
+
+def test_elastic_variant_observes_activation_only(clips: dict[str, str]) -> None:
+    """Elastic leg muscles carry a fiber length in ``act``; observations hold only
+    the activation element of each muscle."""
+    body = FullbodyV2SpecConfig(enable_elastic_muscles=True)
+    tk = {**_task_kwargs(clips[V2_MODEL]), "body": body}
+    env = make_env(EnvConfig(MIMIC_V2_ENV_ID, task_kwargs=tk))
+    u = env.unwrapped
+    assert u.model.na > NU and len(u.info.act_adr) == NU
+    assert kinematic_fingerprint(u.model_name) == kinematic_fingerprint(V2_MODEL)
+    obs, _ = env.reset(seed=0)
+    obs, *_ = env.step(np.full(NU, 0.2))
+    assert obs.shape == (POLICY_DIM + GOAL_DIM,) and np.isfinite(obs).all()
+    act = u.track_state().act
+    assert act.shape == (NU,) and (act >= 0).all() and (act <= 1).all()
+
+
+# --------------------------------------------------------------------------- mjlab twin
+
+
+@pytest.mark.parametrize("model", MODELS)
+def test_mjlab_cfg_from_body(clips: dict[str, str], model: str) -> None:
+    """The twin reads the solver options from the compiled body and the Warp buffers
+    from its config; the effort penalties are the CPU's."""
+    pytest.importorskip("mjlab")
+    from myosuite.envs.myo.backends.mjlab.tasks.registration import rebuild_twin_cfg
+
+    tk = {**_task_kwargs(clips[model]), "model": model}
+    cfg = rebuild_twin_cfg(MIMIC_V2_ENV_ID, task_kwargs=tk)
+    body = model_cfg(resolve_model(model)).body_cfg
+    assert (cfg.sim.njmax, cfg.sim.nconmax) == (body.njmax, body.nconmax)
+    mj = cfg.sim.mujoco
+    assert (mj.integrator, mj.iterations, mj.ls_iterations) == ("discrete", 8, 12)
+    assert mj.cone == ("elliptic" if model == V2_MODEL else "pyramidal")
+    assert cfg.decimation == 5 and mj.timestep == pytest.approx(0.002)
+    ref_dt = PRESETS["fullbody_v2"].reward.ref_dt
+    effort = PRESETS["fullbody_v2"].effort
+    assert cfg.rewards["effort_activation"].weight == pytest.approx(
+        -effort.activation / ref_dt
+    )
+    assert cfg.rewards["effort_wasted_torque"].weight == pytest.approx(
+        -effort.wasted_torque / ref_dt
+    )
+    sensors = FullbodyV2SpecConfig(enable_jrf_sensors=True)
+    cfg = rebuild_twin_cfg(
+        MIMIC_V2_ENV_ID, task_kwargs={**tk, "model": V2_MODEL, "body": sensors}
+    )
+    assert cfg.sim.contact_sensor_maxmatch == 32
+    # the existing task keeps MuscleMimic's buffers
+    cfg = rebuild_twin_cfg(
+        MIMIC_ENV_ID, task_kwargs={"overrides": {"motion.clips": clips[model]}}
+    )
+    assert (cfg.sim.njmax, cfg.sim.nconmax) == (768, 96)
+
+
+def _parity(clip: str, model: str, device: str, body=None) -> dict[str, float]:
+    torch = pytest.importorskip("torch")
+    tk = {
+        **_task_kwargs(clip, **{"reset.mode": "start"}),
+        **({"body": body} if body else {}),
+    }
+    mj = make_env(
+        EnvConfig(MIMIC_V2_ENV_ID, backend="mjlab", num_envs=1, task_kwargs=tk),
+        model=model,
+        device=device,
+    )
+    cpu = make_env(EnvConfig(MIMIC_V2_ENV_ID, task_kwargs=tk), model=model).unwrapped
+    obs_mj, _ = mj.reset()
+    obs_cpu, _ = cpu.reset(seed=0, options={"clip": 0})
+    o_mj = torch.cat((obs_mj["policy"][0], obs_mj["goal"][0])).cpu().numpy()
+    measured = {"obs0": float(np.abs(o_mj - obs_cpu).max())}
+    mj.unwrapped.termination_manager.compute()
+    r0_mj = float(mj.unwrapped.reward_manager.compute(dt=mj.unwrapped.step_dt)[0])
+    r0_cpu = cpu.get_reward_dict({})["task_reward"]
+    measured["reward0_rel"] = abs(r0_mj - r0_cpu) / abs(r0_cpu)
+    keys = np.concatenate([[k] * n for k, n in cpu.obs_dims.items()])
+    a = np.full(NU, 0.1, np.float32)
+    for _ in range(5):
+        obs_cpu, r_cpu, term_cpu, _, _ = cpu.step(a)
+        obs_mj, r_mj, term_mj, _, _ = mj.step(torch.tensor(a, device=device)[None])
+        o_mj = torch.cat((obs_mj["policy"][0], obs_mj["goal"][0])).cpu().numpy()
+        rel = abs(float(r_mj[0]) - r_cpu) / abs(r_cpu)
+        measured["reward_rel"] = max(measured.get("reward_rel", 0.0), rel)
+        assert bool(term_mj[0]) == term_cpu
+        for k in cpu.obs_dims:
+            d = float(np.abs(o_mj - obs_cpu)[keys == k].max())
+            measured[k] = max(measured.get(k, 0.0), d)
+    mj.close()
+    print(
+        f"\n[parity {model} {device}] "
+        + " ".join(f"{k}={v:.3g}" for k, v in measured.items())
+    )
+    return measured
+
+
+TOL = {"touch": 0.5, "joint_vel": 0.1, "root_vel": 0.1, "site_rvel": 0.1}
+"""``test_mimic_track.py::test_mjlab_twin_parity``'s open-loop bounds (others 2e-3)."""
+
+
+@pytest.mark.mjlab
+@pytest.mark.parametrize("model", MODELS)
+def test_mjlab_twin_parity(clips: dict[str, str], model: str) -> None:
+    """From the same reference start the twin observes and scores like the CPU env:
+    the reset obs to 1e-5 and the first reward to 1e-5 rel (no physics), then 5 open-loop
+    control steps (25 physics steps) within the myoMimic-v0 bounds."""
+    pytest.importorskip("mjlab")
+    torch = pytest.importorskip("torch")
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    m = _parity(clips[model], model, device)
+    assert m["obs0"] <= 1e-5 and m["reward0_rel"] <= 1e-5
+    assert m["reward_rel"] <= 3e-3
+    for k, v in m.items():
+        if k not in ("obs0", "reward0_rel", "reward_rel"):
+            assert v <= TOL.get(k, 2e-3), (k, v)
+
+
+@pytest.mark.mjlab
+@pytest.mark.slow
+def test_mjlab_twin_parity_elastic(clips: dict[str, str]) -> None:
+    """The elastic variant: Warp callbacks against the CPU runtime (reported; the
+    Warp kernel's float32 torque drifts ~5e-4 N·m over 200 steps)."""
+    pytest.importorskip("mjlab")
+    torch = pytest.importorskip("torch")
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    body = FullbodyV2SpecConfig(enable_elastic_muscles=True)
+    m = _parity(clips[V2_MODEL], V2_MODEL, device, body=body)
+    assert m["obs0"] <= 1e-5 and m["reward0_rel"] <= 1e-5
+    assert m["reward_rel"] <= 3e-3
