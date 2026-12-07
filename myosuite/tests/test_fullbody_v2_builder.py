@@ -31,6 +31,7 @@ PLAIN = FullbodyV2SpecConfig(
     enable_elliptic_contacts=False,
     enable_ligaments=False,
     segment_passive_params=False,
+    enable_muscle_params=False,
 )
 _EULERDAMP = int(mujoco.mjtDisableBit.mjDSBL_EULERDAMP)
 
