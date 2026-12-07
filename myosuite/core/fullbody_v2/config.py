@@ -66,7 +66,23 @@ class FullbodyV2SpecConfig:
             removes the finger joints, muscles and tendons as the mimic task does.
         enable_midfoot: P2.10, Chopart midfoot joint.
         enable_neck: P2.10, muscled cervical spine.
-        enable_flexible_spine: P2.11, compliant thoracolumbar spine.
+        enable_flexible_spine: P2.11, the lumbar spine pass
+            (:mod:`~myosuite.core.fullbody_v2.anatomy_spine`); its stages are
+            the ``spine_*`` fields, which have no effect while this is off.
+        spine_reconcile_kinematics: Distribute each lumbar rotation over the
+            levels as Christophy et al. 2012 do, with physiological ranges; the
+            ``flex_extension``/``lat_bending``/``axial_rotation`` hinges become
+            the L5/S1 segmental angles.
+        spine_wrap_body: Add Christophy's ``LB_wrap`` body, which moves the
+            erector wrap cylinder with the total flexion (needs
+            ``spine_reconcile_kinematics``).
+        spine_compliant_axes: Axes (``"FE"``, ``"LB"``, ``"AR"``) on which the
+            five levels are independent spring-damper hinges instead of coupled
+            (needs ``spine_reconcile_kinematics``).
+        spine_ligaments: Add the lumbar ligament strands listed in
+            ``data/spine_params.json``. Only with coupled flexion: the
+            compliant ``FE`` springs are fitted to osteoligamentous specimens,
+            so they already contain the ligaments.
         enable_jrf_sensors: P2.12, joint-reaction-force and plantar sensors.
         enable_flex_pads: P3.13, deformable pads.
         enable_scapula_glide: P3.14, scapulothoracic gliding.
@@ -103,6 +119,10 @@ class FullbodyV2SpecConfig:
     enable_midfoot: bool = False
     enable_neck: bool = False
     enable_flexible_spine: bool = False
+    spine_reconcile_kinematics: bool = True
+    spine_wrap_body: bool = False
+    spine_compliant_axes: tuple[str, ...] = ("FE", "LB", "AR")
+    spine_ligaments: bool = False
     enable_jrf_sensors: bool = False
 
     enable_flex_pads: bool = False
@@ -121,6 +141,21 @@ class FullbodyV2SpecConfig:
         if not self.coupling_timeconst > 0:
             raise ValueError(
                 f"coupling_timeconst must be positive, got {self.coupling_timeconst}"
+            )
+        axes = self.spine_compliant_axes
+        if set(axes) - {"FE", "LB", "AR"} or len(set(axes)) != len(axes):
+            raise ValueError(f"spine_compliant_axes must be distinct FE/LB/AR: {axes}")
+        if not self.spine_reconcile_kinematics and (axes or self.spine_wrap_body):
+            raise ValueError(
+                "spine_compliant_axes and spine_wrap_body need "
+                "spine_reconcile_kinematics=True"
+            )
+        if self.spine_ligaments and (
+            "FE" in axes or not self.spine_reconcile_kinematics
+        ):
+            raise ValueError(
+                "spine_ligaments needs reconciled kinematics with coupled FE: "
+                "the compliant FE springs already contain the ligaments"
             )
         if self.variant == "v2_flex" and not self.enable_flex_pads:
             raise ValueError("variant 'v2_flex' requires enable_flex_pads=True")

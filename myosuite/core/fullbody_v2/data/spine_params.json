@@ -1,0 +1,905 @@
+{
+ "meta": {
+  "conventions": "Angles in rad, + is extension (FE), as myo_sim's hinges. Spring moment on a level hinge: -(k1 q + k2 q^2) with q the level angle (MuJoCo polynomial joint stiffness).",
+  "stiffness_cross_checks": "Secant L4-5 flexion stiffness from Yamamoto 1989: 64 N m/rad; Senteler et al. 2016 bushings (via Byrne, Aiyangar & Zhang 2020 J Biomech 102:109659 Table 1, secondary): FE 65, LB 94, AR 293 N m/rad at L4-5; Meng et al. 2015 (J Biomech Eng 137:101008 Table 2, from Markolf 1972): FE 92, LB 69, AR 613 N m/rad at L4-5. Gardner-Morse & Stokes 2004: stiffness x2.11 under 500 N preload (not modelled).",
+  "rhythm_note": "Christophy 2012 Table 3 lists the L5 axial-rotation slope as 0.0355556 (Fujii et al. 2007: 1.6 deg at 45 deg trunk rotation) and the flexion-extension range as -70 to 20 deg; the released Lumbar_C_210.osim, which myo_sim and the OpenSim tables use, has 0.03033 and -70 to 26 deg. The .osim values are used here.",
+  "source_rhythm_origin": "Christophy 2012 p. 26: FE from Wong et al. 2006 (in vivo), LB from Rozumalski et al. 2008 normalised to 25 deg (Troke et al. 2001), AR from Fujii et al. 2007 (segmental rotation at 45 deg whole-trunk rotation; the lumbar spine carries 17%)."
+ },
+ "rhythm": {
+  "FE": {
+   "L1_L2": {
+    "value": 0.255,
+    "citation": "Christophy et al. (2012) Biomech Model Mechanobiol 11:19, model Lumbar_C_210.osim (SimTK lumbarspine)",
+    "status": "verified",
+    "note": "slope 0.255 (L1_L2_FE_con CoordinateCouplerConstraint LinearFunction) / 1"
+   },
+   "L2_L3": {
+    "value": 0.231,
+    "citation": "Christophy et al. (2012) Biomech Model Mechanobiol 11:19, model Lumbar_C_210.osim (SimTK lumbarspine)",
+    "status": "verified",
+    "note": "slope 0.231 (L2_L3_FE_con CoordinateCouplerConstraint LinearFunction) / 1"
+   },
+   "L3_L4": {
+    "value": 0.204,
+    "citation": "Christophy et al. (2012) Biomech Model Mechanobiol 11:19, model Lumbar_C_210.osim (SimTK lumbarspine)",
+    "status": "verified",
+    "note": "slope 0.204 (L3_L4_FE_con CoordinateCouplerConstraint LinearFunction) / 1"
+   },
+   "L4_L5": {
+    "value": 0.185,
+    "citation": "Christophy et al. (2012) Biomech Model Mechanobiol 11:19, model Lumbar_C_210.osim (SimTK lumbarspine)",
+    "status": "verified",
+    "note": "slope 0.185 (L4_L5_FE_con CoordinateCouplerConstraint LinearFunction) / 1"
+   },
+   "L5_S1": {
+    "value": 0.125,
+    "citation": "Christophy et al. (2012) Biomech Model Mechanobiol 11:19, model Lumbar_C_210.osim (SimTK lumbarspine)",
+    "status": "verified",
+    "note": "slope 0.125 (L5_S1_IVDjnt TransformAxis LinearFunction coefficient on the coordinate) / 1"
+   }
+  },
+  "LB": {
+   "L1_L2": {
+    "value": 0.187972556006823,
+    "citation": "Christophy et al. (2012) Biomech Model Mechanobiol 11:19, model Lumbar_C_210.osim (SimTK lumbarspine)",
+    "status": "verified",
+    "note": "slope 0.188 (L1_L2_LB_con CoordinateCouplerConstraint LinearFunction) / 1.000146"
+   },
+   "L2_L3": {
+    "value": 0.25009148664295017,
+    "citation": "Christophy et al. (2012) Biomech Model Mechanobiol 11:19, model Lumbar_C_210.osim (SimTK lumbarspine)",
+    "status": "verified",
+    "note": "slope 0.250128 (L2_L3_LB_con CoordinateCouplerConstraint LinearFunction) / 1.000146"
+   },
+   "L3_L4": {
+    "value": 0.2452961867567335,
+    "citation": "Christophy et al. (2012) Biomech Model Mechanobiol 11:19, model Lumbar_C_210.osim (SimTK lumbarspine)",
+    "status": "verified",
+    "note": "slope 0.245332 (L3_L4_LB_con CoordinateCouplerConstraint LinearFunction) / 1.000146"
+   },
+   "L4_L5": {
+    "value": 0.1810595653034657,
+    "citation": "Christophy et al. (2012) Biomech Model Mechanobiol 11:19, model Lumbar_C_210.osim (SimTK lumbarspine)",
+    "status": "verified",
+    "note": "slope 0.181086 (L4_L5_LB_con CoordinateCouplerConstraint LinearFunction) / 1.000146"
+   },
+   "L5_S1": {
+    "value": 0.13558020529002765,
+    "citation": "Christophy et al. (2012) Biomech Model Mechanobiol 11:19, model Lumbar_C_210.osim (SimTK lumbarspine)",
+    "status": "verified",
+    "note": "slope 0.1356 (L5_S1_IVDjnt TransformAxis LinearFunction coefficient on the coordinate) / 1.000146"
+   }
+  },
+  "AR": {
+   "L1_L2": {
+    "value": 0.17414953437790862,
+    "citation": "Christophy et al. (2012) Biomech Model Mechanobiol 11:19, model Lumbar_C_210.osim (SimTK lumbarspine)",
+    "status": "verified",
+    "note": "slope 0.0288889 (L1_L2_AR_con CoordinateCouplerConstraint LinearFunction) / 0.1658856"
+   },
+   "L2_L3": {
+    "value": 0.18754551329349867,
+    "citation": "Christophy et al. (2012) Biomech Model Mechanobiol 11:19, model Lumbar_C_210.osim (SimTK lumbarspine)",
+    "status": "verified",
+    "note": "slope 0.0311111 (L2_L3_AR_con CoordinateCouplerConstraint LinearFunction) / 0.1658856"
+   },
+   "L3_L4": {
+    "value": 0.22773405286534817,
+    "citation": "Christophy et al. (2012) Biomech Model Mechanobiol 11:19, model Lumbar_C_210.osim (SimTK lumbarspine)",
+    "status": "verified",
+    "note": "slope 0.0377778 (L3_L4_AR_con CoordinateCouplerConstraint LinearFunction) / 0.1658856"
+   },
+   "L4_L5": {
+    "value": 0.22773405286534817,
+    "citation": "Christophy et al. (2012) Biomech Model Mechanobiol 11:19, model Lumbar_C_210.osim (SimTK lumbarspine)",
+    "status": "verified",
+    "note": "slope 0.0377778 (L4_L5_AR_con CoordinateCouplerConstraint LinearFunction) / 0.1658856"
+   },
+   "L5_S1": {
+    "value": 0.1828368465978964,
+    "citation": "Christophy et al. (2012) Biomech Model Mechanobiol 11:19, model Lumbar_C_210.osim (SimTK lumbarspine)",
+    "status": "verified",
+    "note": "slope 0.03033 (L5_S1_IVDjnt TransformAxis LinearFunction coefficient on the coordinate) / 0.1658856"
+   }
+  }
+ },
+ "source_coordinate_scale": {
+  "FE": {
+   "value": 1.0,
+   "citation": "Christophy et al. (2012) Biomech Model Mechanobiol 11:19, model Lumbar_C_210.osim (SimTK lumbarspine)",
+   "status": "verified",
+   "note": "sum of the five per-level slopes on the FE coordinate; the source coordinate is total / 1"
+  },
+  "LB": {
+   "value": 1.000146,
+   "citation": "Christophy et al. (2012) Biomech Model Mechanobiol 11:19, model Lumbar_C_210.osim (SimTK lumbarspine)",
+   "status": "verified",
+   "note": "sum of the five per-level slopes on the LB coordinate; the source coordinate is total / 1.000146"
+  },
+  "AR": {
+   "value": 0.1658856,
+   "citation": "Christophy et al. (2012) Biomech Model Mechanobiol 11:19, model Lumbar_C_210.osim (SimTK lumbarspine)",
+   "status": "verified",
+   "note": "sum of the five per-level slopes on the AR coordinate; the source coordinate is total / 0.1658856"
+  }
+ },
+ "total_range": {
+  "FE": {
+   "low": {
+    "value": -1.2566370614359172,
+    "citation": "Troke M, Moore AP, Maillardet FJ, Hough A, Cheek E (2001) Clin Rehabil 15:371, abstract",
+    "status": "verified",
+    "note": "flexion 72 deg, extension 29 deg: the youngest group's ranges (ranges decline 72->40 and 29->6 deg with age); CA6000 skin-surface measurement, so an upper bound of the radiographic segmental sums (Pearcy et al. 1984: about 14 deg flexion+extension per level)"
+   },
+   "high": {
+    "value": 0.5061454830783556,
+    "citation": "Troke M, Moore AP, Maillardet FJ, Hough A, Cheek E (2001) Clin Rehabil 15:371, abstract",
+    "status": "verified",
+    "note": "flexion 72 deg, extension 29 deg: the youngest group's ranges (ranges decline 72->40 and 29->6 deg with age); CA6000 skin-surface measurement, so an upper bound of the radiographic segmental sums (Pearcy et al. 1984: about 14 deg flexion+extension per level)"
+   }
+  },
+  "LB": {
+   "low": {
+    "value": -0.5061454830783556,
+    "citation": "Troke M, Moore AP, Maillardet FJ, Hough A, Cheek E (2001) Clin Rehabil 15:371, abstract",
+    "status": "verified",
+    "note": "29 deg each direction (youngest group; declines to 15 deg)"
+   },
+   "high": {
+    "value": 0.5061454830783556,
+    "citation": "Troke M, Moore AP, Maillardet FJ, Hough A, Cheek E (2001) Clin Rehabil 15:371, abstract",
+    "status": "verified",
+    "note": "29 deg each direction (youngest group; declines to 15 deg)"
+   }
+  },
+  "AR": {
+   "low": {
+    "value": -0.12217304763960307,
+    "citation": "Troke M, Moore AP, Maillardet FJ, Hough A, Cheek E (2001) Clin Rehabil 15:371, abstract",
+    "status": "verified",
+    "note": "about 7 deg each direction at all ages; matches Christophy's AR coordinate +/-45 deg x 0.166 = +/-7.5 deg of lumbar rotation"
+   },
+   "high": {
+    "value": 0.12217304763960307,
+    "citation": "Troke M, Moore AP, Maillardet FJ, Hough A, Cheek E (2001) Clin Rehabil 15:371, abstract",
+    "status": "verified",
+    "note": "about 7 deg each direction at all ages; matches Christophy's AR coordinate +/-45 deg x 0.166 = +/-7.5 deg of lumbar rotation"
+   }
+  }
+ },
+ "segment_range_margin": {
+  "value": 1.05,
+  "citation": "this work",
+  "status": "estimated",
+  "note": "coupled levels' limits are 5% beyond their share of the total range, so the L5/S1 driver's limit engages first and a level limit never fights its coupling"
+ },
+ "compliant_range": {
+  "FE": {
+   "L1_L2": {
+    "low": {
+     "value": -0.40055306333269863,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.2550) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    },
+    "high": {
+     "value": 0.16133387273122585,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.2550) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    }
+   },
+   "L2_L3": {
+    "low": {
+     "value": -0.36285395148962113,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.2310) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    },
+    "high": {
+     "value": 0.14614950823887518,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.2310) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    }
+   },
+   "L3_L4": {
+    "low": {
+     "value": -0.32044245066615884,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.2040) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    },
+    "high": {
+     "value": 0.12906709818498066,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.2040) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    }
+   },
+   "L4_L5": {
+    "low": {
+     "value": -0.2905973204570559,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.1850) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    },
+    "high": {
+     "value": 0.1265363707695889,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.1850) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    }
+   },
+   "L5_S1": {
+    "low": {
+     "value": -0.2181661564992912,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.1250) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    },
+    "high": {
+     "value": 0.17016960206944712,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.1250) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    }
+   }
+  },
+  "LB": {
+   "L1_L2": {
+    "low": {
+     "value": -0.11892682520693336,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.1880) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    },
+    "high": {
+     "value": 0.11892682520693336,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.1880) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    }
+   },
+   "L2_L3": {
+    "low": {
+     "value": -0.15822834540085015,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.2501) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    },
+    "high": {
+     "value": 0.15822834540085015,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.2501) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    }
+   },
+   "L3_L4": {
+    "low": {
+     "value": -0.15519444617908176,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.2453) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    },
+    "high": {
+     "value": 0.15519444617908176,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.2453) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    }
+   },
+   "L4_L5": {
+    "low": {
+     "value": -0.12435470920459599,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.1811) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    },
+    "high": {
+     "value": 0.12435470920459599,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.1811) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    }
+   },
+   "L5_S1": {
+    "low": {
+     "value": -0.11999138607461016,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.1356) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    },
+    "high": {
+     "value": 0.11999138607461016,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.1356) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    }
+   }
+  },
+  "AR": {
+   "L1_L2": {
+    "low": {
+     "value": -0.050178215994836975,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.1741) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    },
+    "high": {
+     "value": 0.050178215994836975,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.1741) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    }
+   },
+   "L2_L3": {
+    "low": {
+     "value": -0.05672320068981571,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.1875) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    },
+    "high": {
+     "value": 0.05672320068981571,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.1875) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    }
+   },
+   "L3_L4": {
+    "low": {
+     "value": -0.05672320068981571,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.2277) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    },
+    "high": {
+     "value": 0.05672320068981571,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.2277) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    }
+   },
+   "L4_L5": {
+    "low": {
+     "value": -0.04799655442984407,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.2277) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    },
+    "high": {
+     "value": 0.04799655442984407,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.2277) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    }
+   },
+   "L5_S1": {
+    "low": {
+     "value": -0.030543261909900768,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.1828) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    },
+    "high": {
+     "value": 0.030543261909900768,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "end stop 1.25 x the larger of the rhythm share (0.1828) of the total range and Yamamoto 1989's ROM at 10 N m, so that the springs, not the stops, set the distribution inside both"
+    }
+   }
+  }
+ },
+ "stiffness": {
+  "FE": {
+   "L1_L2": {
+    "k1": {
+     "value": 117.5509305206345,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "M = k1 q + k2 q^2 + k3 q^3 through M(+4.3 deg ext) = +10 N m and M(-5.8 deg flex) = -10 N m (ROM at 10 N m, osteoligamentous specimens; neutral zone not modelled), with k3 = 1.2 k2^2/(3 k1) so dM/dq > 0 at every angle"
+    },
+    "k2": {
+     "value": 199.01576625332004,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "k2 [N m/rad^2] of the same fit; positive: stiffer in extension"
+    },
+    "k3": {
+     "value": 134.77485900613468,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "k3 [N m/rad^3]: smallest (x1.2) cubic that keeps the fitted spring monotonic beyond the measured points"
+    }
+   },
+   "L2_L3": {
+    "k1": {
+     "value": 113.45045612205163,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "M = k1 q + k2 q^2 + k3 q^3 through M(+4.3 deg ext) = +10 N m and M(-6.5 deg flex) = -10 N m (ROM at 10 N m, osteoligamentous specimens; neutral zone not modelled), with k3 = 1.2 k2^2/(3 k1) so dM/dq > 0 at every angle"
+    },
+    "k2": {
+     "value": 247.55209560115745,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "k2 [N m/rad^2] of the same fit; positive: stiffer in extension"
+    },
+    "k3": {
+     "value": 216.06626233603325,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "k3 [N m/rad^3]: smallest (x1.2) cubic that keeps the fitted spring monotonic beyond the measured points"
+    }
+   },
+   "L3_L4": {
+    "k1": {
+     "value": 123.54762780057438,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "M = k1 q + k2 q^2 + k3 q^3 through M(+3.7 deg ext) = +10 N m and M(-7.5 deg flex) = -10 N m (ROM at 10 N m, osteoligamentous specimens; neutral zone not modelled), with k3 = 1.2 k2^2/(3 k1) so dM/dq > 0 at every angle"
+    },
+    "k2": {
+     "value": 443.63322357164117,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "k2 [N m/rad^2] of the same fit; positive: stiffer in extension"
+    },
+    "k3": {
+     "value": 637.19697596865,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "k3 [N m/rad^3]: smallest (x1.2) cubic that keeps the fitted spring monotonic beyond the measured points"
+    }
+   },
+   "L4_L5": {
+    "k1": {
+     "value": 83.75636481254386,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "M = k1 q + k2 q^2 + k3 q^3 through M(+5.8 deg ext) = +10 N m and M(-8.9 deg flex) = -10 N m (ROM at 10 N m, osteoligamentous specimens; neutral zone not modelled), with k3 = 1.2 k2^2/(3 k1) so dM/dq > 0 at every angle"
+    },
+    "k2": {
+     "value": 139.1138271518709,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "k2 [N m/rad^2] of the same fit; positive: stiffer in extension"
+    },
+    "k3": {
+     "value": 92.4235761576044,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "k3 [N m/rad^3]: smallest (x1.2) cubic that keeps the fitted spring monotonic beyond the measured points"
+    }
+   },
+   "L5_S1": {
+    "k1": {
+     "value": 65.97509553664787,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "M = k1 q + k2 q^2 + k3 q^3 through M(+7.8 deg ext) = +10 N m and M(-10.0 deg flex) = -10 N m (ROM at 10 N m, osteoligamentous specimens; neutral zone not modelled), with k3 = 1.2 k2^2/(3 k1) so dM/dq > 0 at every angle"
+    },
+    "k2": {
+     "value": 52.66361924166247,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "k2 [N m/rad^2] of the same fit; positive: stiffer in extension"
+    },
+    "k3": {
+     "value": 16.815174083925047,
+     "citation": "this work",
+     "status": "estimated",
+     "note": "k3 [N m/rad^3]: smallest (x1.2) cubic that keeps the fitted spring monotonic beyond the measured points"
+    }
+   }
+  },
+  "LB": {
+   "L1_L2": {
+    "k1": {
+     "value": 116.93016227159656,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "secant 10 N m / 4.9 deg (LB one side)"
+    },
+    "k2": {
+     "value": 0.0,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "symmetric"
+    },
+    "k3": {
+     "value": 0.0,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "linear"
+    }
+   },
+   "L2_L3": {
+    "k1": {
+     "value": 81.8511135901176,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "secant 10 N m / 7.0 deg (LB one side)"
+    },
+    "k2": {
+     "value": 0.0,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "symmetric"
+    },
+    "k3": {
+     "value": 0.0,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "linear"
+    }
+   },
+   "L3_L4": {
+    "k1": {
+     "value": 100.51891142646022,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "secant 10 N m / 5.7 deg (LB one side)"
+    },
+    "k2": {
+     "value": 0.0,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "symmetric"
+    },
+    "k3": {
+     "value": 0.0,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "linear"
+    }
+   },
+   "L4_L5": {
+    "k1": {
+     "value": 100.51891142646022,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "secant 10 N m / 5.7 deg (LB one side)"
+    },
+    "k2": {
+     "value": 0.0,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "symmetric"
+    },
+    "k3": {
+     "value": 0.0,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "linear"
+    }
+   },
+   "L5_S1": {
+    "k1": {
+     "value": 104.1741445692406,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "secant 10 N m / 5.5 deg (LB one side)"
+    },
+    "k2": {
+     "value": 0.0,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "symmetric"
+    },
+    "k3": {
+     "value": 0.0,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "linear"
+    }
+   }
+  },
+  "AR": {
+   "L1_L2": {
+    "k1": {
+     "value": 249.11208483948835,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "secant 10 N m / 2.3 deg (AR one side)"
+    },
+    "k2": {
+     "value": 0.0,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "symmetric"
+    },
+    "k3": {
+     "value": 0.0,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "linear"
+    }
+   },
+   "L2_L3": {
+    "k1": {
+     "value": 220.3683827426243,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "secant 10 N m / 2.6 deg (AR one side)"
+    },
+    "k2": {
+     "value": 0.0,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "symmetric"
+    },
+    "k3": {
+     "value": 0.0,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "linear"
+    }
+   },
+   "L3_L4": {
+    "k1": {
+     "value": 220.3683827426243,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "secant 10 N m / 2.6 deg (AR one side)"
+    },
+    "k2": {
+     "value": 0.0,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "symmetric"
+    },
+    "k3": {
+     "value": 0.0,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "linear"
+    }
+   },
+   "L4_L5": {
+    "k1": {
+     "value": 260.4353614231014,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "secant 10 N m / 2.2 deg (AR one side)"
+    },
+    "k2": {
+     "value": 0.0,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "symmetric"
+    },
+    "k3": {
+     "value": 0.0,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "linear"
+    }
+   },
+   "L5_S1": {
+    "k1": {
+     "value": 409.25556795058804,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "secant 10 N m / 1.4 deg (AR one side)"
+    },
+    "k2": {
+     "value": 0.0,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "symmetric"
+    },
+    "k3": {
+     "value": 0.0,
+     "citation": "Yamamoto I, Panjabi MM, Crisco T, Oxland T (1989) Spine 14:1256, abstract (PMID 2603060)",
+     "status": "verified",
+     "note": "linear"
+    }
+   }
+  }
+ },
+ "damping": {
+  "FE": {
+   "L1_L2": {
+    "value": 0.5,
+    "citation": "myo_sim myofullbody (myotorso default class)",
+    "status": "estimated",
+    "note": "myo_sim's damping on the lumbar hinges (0.5 N m s/rad), kept per level: no primary measurement of rotational intervertebral damping was found; Damm, Rockenfeller & Gruber 2019 (Biomech Model Mechanobiol 19:893) use an estimated 100 for L4-5 in their model"
+   },
+   "L2_L3": {
+    "value": 0.5,
+    "citation": "myo_sim myofullbody (myotorso default class)",
+    "status": "estimated",
+    "note": "myo_sim's damping on the lumbar hinges (0.5 N m s/rad), kept per level: no primary measurement of rotational intervertebral damping was found; Damm, Rockenfeller & Gruber 2019 (Biomech Model Mechanobiol 19:893) use an estimated 100 for L4-5 in their model"
+   },
+   "L3_L4": {
+    "value": 0.5,
+    "citation": "myo_sim myofullbody (myotorso default class)",
+    "status": "estimated",
+    "note": "myo_sim's damping on the lumbar hinges (0.5 N m s/rad), kept per level: no primary measurement of rotational intervertebral damping was found; Damm, Rockenfeller & Gruber 2019 (Biomech Model Mechanobiol 19:893) use an estimated 100 for L4-5 in their model"
+   },
+   "L4_L5": {
+    "value": 0.5,
+    "citation": "myo_sim myofullbody (myotorso default class)",
+    "status": "estimated",
+    "note": "myo_sim's damping on the lumbar hinges (0.5 N m s/rad), kept per level: no primary measurement of rotational intervertebral damping was found; Damm, Rockenfeller & Gruber 2019 (Biomech Model Mechanobiol 19:893) use an estimated 100 for L4-5 in their model"
+   },
+   "L5_S1": {
+    "value": 0.5,
+    "citation": "myo_sim myofullbody (myotorso default class)",
+    "status": "estimated",
+    "note": "myo_sim's damping on the lumbar hinges (0.5 N m s/rad), kept per level: no primary measurement of rotational intervertebral damping was found; Damm, Rockenfeller & Gruber 2019 (Biomech Model Mechanobiol 19:893) use an estimated 100 for L4-5 in their model"
+   }
+  },
+  "LB": {
+   "L1_L2": {
+    "value": 0.5,
+    "citation": "myo_sim myofullbody (myotorso default class)",
+    "status": "estimated",
+    "note": "myo_sim's damping on the lumbar hinges (0.5 N m s/rad), kept per level: no primary measurement of rotational intervertebral damping was found; Damm, Rockenfeller & Gruber 2019 (Biomech Model Mechanobiol 19:893) use an estimated 100 for L4-5 in their model"
+   },
+   "L2_L3": {
+    "value": 0.5,
+    "citation": "myo_sim myofullbody (myotorso default class)",
+    "status": "estimated",
+    "note": "myo_sim's damping on the lumbar hinges (0.5 N m s/rad), kept per level: no primary measurement of rotational intervertebral damping was found; Damm, Rockenfeller & Gruber 2019 (Biomech Model Mechanobiol 19:893) use an estimated 100 for L4-5 in their model"
+   },
+   "L3_L4": {
+    "value": 0.5,
+    "citation": "myo_sim myofullbody (myotorso default class)",
+    "status": "estimated",
+    "note": "myo_sim's damping on the lumbar hinges (0.5 N m s/rad), kept per level: no primary measurement of rotational intervertebral damping was found; Damm, Rockenfeller & Gruber 2019 (Biomech Model Mechanobiol 19:893) use an estimated 100 for L4-5 in their model"
+   },
+   "L4_L5": {
+    "value": 0.5,
+    "citation": "myo_sim myofullbody (myotorso default class)",
+    "status": "estimated",
+    "note": "myo_sim's damping on the lumbar hinges (0.5 N m s/rad), kept per level: no primary measurement of rotational intervertebral damping was found; Damm, Rockenfeller & Gruber 2019 (Biomech Model Mechanobiol 19:893) use an estimated 100 for L4-5 in their model"
+   },
+   "L5_S1": {
+    "value": 0.5,
+    "citation": "myo_sim myofullbody (myotorso default class)",
+    "status": "estimated",
+    "note": "myo_sim's damping on the lumbar hinges (0.5 N m s/rad), kept per level: no primary measurement of rotational intervertebral damping was found; Damm, Rockenfeller & Gruber 2019 (Biomech Model Mechanobiol 19:893) use an estimated 100 for L4-5 in their model"
+   }
+  },
+  "AR": {
+   "L1_L2": {
+    "value": 0.5,
+    "citation": "myo_sim myofullbody (myotorso default class)",
+    "status": "estimated",
+    "note": "myo_sim's damping on the lumbar hinges (0.5 N m s/rad), kept per level: no primary measurement of rotational intervertebral damping was found; Damm, Rockenfeller & Gruber 2019 (Biomech Model Mechanobiol 19:893) use an estimated 100 for L4-5 in their model"
+   },
+   "L2_L3": {
+    "value": 0.5,
+    "citation": "myo_sim myofullbody (myotorso default class)",
+    "status": "estimated",
+    "note": "myo_sim's damping on the lumbar hinges (0.5 N m s/rad), kept per level: no primary measurement of rotational intervertebral damping was found; Damm, Rockenfeller & Gruber 2019 (Biomech Model Mechanobiol 19:893) use an estimated 100 for L4-5 in their model"
+   },
+   "L3_L4": {
+    "value": 0.5,
+    "citation": "myo_sim myofullbody (myotorso default class)",
+    "status": "estimated",
+    "note": "myo_sim's damping on the lumbar hinges (0.5 N m s/rad), kept per level: no primary measurement of rotational intervertebral damping was found; Damm, Rockenfeller & Gruber 2019 (Biomech Model Mechanobiol 19:893) use an estimated 100 for L4-5 in their model"
+   },
+   "L4_L5": {
+    "value": 0.5,
+    "citation": "myo_sim myofullbody (myotorso default class)",
+    "status": "estimated",
+    "note": "myo_sim's damping on the lumbar hinges (0.5 N m s/rad), kept per level: no primary measurement of rotational intervertebral damping was found; Damm, Rockenfeller & Gruber 2019 (Biomech Model Mechanobiol 19:893) use an estimated 100 for L4-5 in their model"
+   },
+   "L5_S1": {
+    "value": 0.5,
+    "citation": "myo_sim myofullbody (myotorso default class)",
+    "status": "estimated",
+    "note": "myo_sim's damping on the lumbar hinges (0.5 N m s/rad), kept per level: no primary measurement of rotational intervertebral damping was found; Damm, Rockenfeller & Gruber 2019 (Biomech Model Mechanobiol 19:893) use an estimated 100 for L4-5 in their model"
+   }
+  }
+ },
+ "abdomen_ratio": {
+  "value": 0.6428572597873508,
+  "citation": "Christophy et al. (2012) Biomech Model Mechanobiol 11:19, model Lumbar_C_210.osim (SimTK lumbarspine)",
+  "status": "verified",
+  "note": "Abs_r3_con CoordinateCouplerConstraint (PiecewiseLinearFunction, linear) on flex_extension, whose total lumbar flexion is 1.0 x the coordinate"
+ },
+ "wrap_body": {
+  "r3": {
+   "value": 0.6,
+   "citation": "Christophy et al. (2012) Biomech Model Mechanobiol 11:19, model Lumbar_C_210.osim (SimTK lumbarspine)",
+   "status": "verified",
+   "note": "LB_wrapjnt_r3_con: PiecewiseLinearFunction (0,0)-(1,0.6) on flex_extension [rad/rad]"
+  },
+  "t1": {
+   "value": 0.03305525708494811,
+   "citation": "Christophy et al. (2012) Biomech Model Mechanobiol 11:19, model Lumbar_C_210.osim (SimTK lumbarspine)",
+   "status": "verified",
+   "note": "LB_wrapjnt_t1_con: (0,0)-(0.45378561,0.015) on flex_extension [m/rad]"
+  },
+  "t2": {
+   "value": 0.011018419028316037,
+   "citation": "Christophy et al. (2012) Biomech Model Mechanobiol 11:19, model Lumbar_C_210.osim (SimTK lumbarspine)",
+   "status": "verified",
+   "note": "LB_wrapjnt_t2_con: (0,0)-(0.45378561,0.005) on flex_extension [m/rad]"
+  }
+ },
+ "wrap_cylinder_pos": [
+  {
+   "value": -0.118,
+   "citation": "Christophy et al. (2012) Biomech Model Mechanobiol 11:19, model Lumbar_C_210.osim (SimTK lumbarspine)",
+   "status": "verified",
+   "note": "Cylinder2 translation in LB_wrap (myo_sim places back_cylinder_s at x = -0.144 on lumbar5)"
+  },
+  {
+   "value": 0.0768,
+   "citation": "Christophy et al. (2012) Biomech Model Mechanobiol 11:19, model Lumbar_C_210.osim (SimTK lumbarspine)",
+   "status": "verified",
+   "note": "Cylinder2 translation in LB_wrap"
+  },
+  {
+   "value": 0.0,
+   "citation": "Christophy et al. (2012) Biomech Model Mechanobiol 11:19, model Lumbar_C_210.osim (SimTK lumbarspine)",
+   "status": "verified",
+   "note": "Cylinder2 translation in LB_wrap"
+  }
+ ],
+ "ligaments": {
+  "slack_length": {
+   "ISL_L1L2": {
+    "value": 0.017654806,
+    "citation": "Pearcy MJ, Tibrewal SB (1984) Clin Orthop 191:281, abstract: the interspinous ligament 'could be active only in the extremes of flexion'",
+    "status": "estimated",
+    "note": "length at half the total flexion range (-36 deg) on the rhythm (same engagement_fraction 0.5 rule as the hip/ankle strands); neutral length 0.013934 m; strain at full flexion (-72 deg) 0.222"
+   },
+   "SSL_L1L2": {
+    "value": 0.034987368,
+    "citation": "Pearcy MJ, Tibrewal SB (1984) Clin Orthop 191:281, abstract: the interspinous ligament 'could be active only in the extremes of flexion'",
+    "status": "estimated",
+    "note": "length at half the total flexion range (-36 deg) on the rhythm (same engagement_fraction 0.5 rule as the hip/ankle strands); neutral length 0.028000 m; strain at full flexion (-72 deg) 0.194"
+   },
+   "ISL_L2L3": {
+    "value": 0.010695513,
+    "citation": "Pearcy MJ, Tibrewal SB (1984) Clin Orthop 191:281, abstract: the interspinous ligament 'could be active only in the extremes of flexion'",
+    "status": "estimated",
+    "note": "length at half the total flexion range (-36 deg) on the rhythm (same engagement_fraction 0.5 rule as the hip/ankle strands); neutral length 0.007137 m; strain at full flexion (-72 deg) 0.373"
+   },
+   "SSL_L2L3": {
+    "value": 0.024985757,
+    "citation": "Pearcy MJ, Tibrewal SB (1984) Clin Orthop 191:281, abstract: the interspinous ligament 'could be active only in the extremes of flexion'",
+    "status": "estimated",
+    "note": "length at half the total flexion range (-36 deg) on the rhythm (same engagement_fraction 0.5 rule as the hip/ankle strands); neutral length 0.018121 m; strain at full flexion (-72 deg) 0.269"
+   },
+   "ISL_L3L4": {
+    "value": 0.015242284,
+    "citation": "Pearcy MJ, Tibrewal SB (1984) Clin Orthop 191:281, abstract: the interspinous ligament 'could be active only in the extremes of flexion'",
+    "status": "estimated",
+    "note": "length at half the total flexion range (-36 deg) on the rhythm (same engagement_fraction 0.5 rule as the hip/ankle strands); neutral length 0.010791 m; strain at full flexion (-72 deg) 0.293"
+   },
+   "SSL_L3L4": {
+    "value": 0.031119862,
+    "citation": "Pearcy MJ, Tibrewal SB (1984) Clin Orthop 191:281, abstract: the interspinous ligament 'could be active only in the extremes of flexion'",
+    "status": "estimated",
+    "note": "length at half the total flexion range (-36 deg) on the rhythm (same engagement_fraction 0.5 rule as the hip/ankle strands); neutral length 0.024329 m; strain at full flexion (-72 deg) 0.216"
+   },
+   "ISL_L4L5": {
+    "value": 0.020350226,
+    "citation": "Pearcy MJ, Tibrewal SB (1984) Clin Orthop 191:281, abstract: the interspinous ligament 'could be active only in the extremes of flexion'",
+    "status": "estimated",
+    "note": "length at half the total flexion range (-36 deg) on the rhythm (same engagement_fraction 0.5 rule as the hip/ankle strands); neutral length 0.015658 m; strain at full flexion (-72 deg) 0.227"
+   },
+   "SSL_L4L5": {
+    "value": 0.034009785,
+    "citation": "Pearcy MJ, Tibrewal SB (1984) Clin Orthop 191:281, abstract: the interspinous ligament 'could be active only in the extremes of flexion'",
+    "status": "estimated",
+    "note": "length at half the total flexion range (-36 deg) on the rhythm (same engagement_fraction 0.5 rule as the hip/ankle strands); neutral length 0.027860 m; strain at full flexion (-72 deg) 0.180"
+   },
+   "ISL_L5S1": {
+    "value": 0.036615416,
+    "citation": "Pearcy MJ, Tibrewal SB (1984) Clin Orthop 191:281, abstract: the interspinous ligament 'could be active only in the extremes of flexion'",
+    "status": "estimated",
+    "note": "length at half the total flexion range (-36 deg) on the rhythm (same engagement_fraction 0.5 rule as the hip/ankle strands); neutral length 0.034293 m; strain at full flexion (-72 deg) 0.063"
+   }
+  },
+  "note": "Added by anatomy_spine with spine_ligaments (coupled FE only). Not added: LF (engages from neutral, up to 35% strain at full flexion, and its in vivo pre-tension is unquantified in the sources we have), ALL (extension; up to 24% strain at 29 deg, no verified failure strain), PLL (lies near the rotation axes: 1.5-8% strain, and tightens in extension at L1-L3)."
+ }
+}
