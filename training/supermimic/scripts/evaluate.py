@@ -17,6 +17,7 @@ joint-angle errors and the MPJPE (see ``supermimic.evaluate``).
 
 from __future__ import annotations
 
+import glob
 import json
 from dataclasses import dataclass
 
@@ -26,7 +27,8 @@ import tyro
 @dataclass
 class EvalArgs:
     motion_file: str = ""
-    """Evaluation clips (default: the benchmark's 108 held-out KIT clips, ``supermimic/data/kit_test.txt``)."""
+    """Evaluation clips (default, for ``myofullbody`` checkpoints only: the benchmark's 108 held-out KIT clips,
+    ``supermimic/data/kit_test.txt``). The body is the checkpoint's."""
     motion_root: str = ""
     checkpoint: str = ""
     run_dir: str = ""
@@ -59,6 +61,11 @@ def main(a: EvalArgs) -> None:
 
     from supermimic.env import held_out_clips
 
+    if not a.motion_file:
+        ck = a.checkpoint or sorted(glob.glob(f"{a.run_dir}/model_*.pt"))[0]
+        body = checkpoint_settings(ck).get("body") or "myofullbody"
+        if body != "myofullbody":
+            raise SystemExit(f"--motion-file is required: the held-out KIT list is myofullbody's, not {body}'s")
     motion, root = (a.motion_file, a.motion_root) if a.motion_file else held_out_clips()
     a.motion_root = a.motion_root or root
     if a.run_dir:

@@ -11,6 +11,7 @@ The run layout is mjlab's ``train`` command's: ``<log_root>/<experiment_name>/<d
 
 from __future__ import annotations
 
+import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -62,6 +63,7 @@ def train(args: TrainArgs) -> Path:
         if args.agent.resume
         else None
     )
+    t0 = time.time()
     env = make_task_env(args.env, device, seed=args.agent.seed)
     agent = asdict(args.agent)
     dump_yaml(
@@ -73,6 +75,7 @@ def train(args: TrainArgs) -> Path:
     if resume is not None:
         print(f"[INFO] resuming from {resume}")
         runner.load(str(resume))
+    print(f"[INFO] env and runner built in {time.time() - t0:.1f} s (body {args.env.body})", flush=True)
     runner.learn(
         num_learning_iterations=args.agent.max_iterations, init_at_random_ep_len=True
     )

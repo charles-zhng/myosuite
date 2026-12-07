@@ -1,0 +1,88 @@
+# Copyright (c) MyoSuite Authors. All rights reserved.
+#
+# This source code is licensed under the Apache 2 license found in the
+# LICENSE file in the root directory of this source tree.
+"""The method's differentiable kinematics against MuJoCo's on every supported body, couplings included."""
+
+from __future__ import annotations
+
+import pytest
+
+from tests.conftest import V2_BODIES, body_model
+
+torch = pytest.importorskip("torch")
+mujoco = pytest.importorskip("mujoco")
+np = pytest.importorskip("numpy")
+
+pytestmark = pytest.mark.tier1
+
+
+def _random_state(kin, batch: int, seed: int):
+    info = kin.info
+    rng = np.random.default_rng(seed)
+    q = rng.uniform(info.q_lo, info.q_hi, (batch, kin.num_q))
+    qd = rng.normal(0.0, 2.0, (batch, kin.num_q))
+    quat = rng.normal(size=(batch, 4))
+    quat /= np.linalg.norm(quat, axis=-1, keepdims=True)
+    p, v, w = (rng.normal(size=(batch, 3)) for _ in range(3))
+    return p, quat, v, w, q, qd
+
+
+@pytest.mark.parametrize("body", ["myofullbody", *V2_BODIES])
+def test_kinematics_match_mj_kinematics(body: str) -> None:
+    """Every evaluated body's position, rotation and link-origin velocities equal MuJoCo's (``mj_forward``,
+    ``mj_objectVelocity``) at random in-range coordinates, and the coupled joints the kinematics derives satisfy
+    every active joint equality (MuJoCo's constraint residual and the polynomial evaluated here)."""
+    from supermimic.kinematics import SkeletonKinematics
+
+    from myosuite.envs.myo.tasks.mimic.tracking.models import compiled_body, model_cfg
+
+    model = body_model(body)
+    m = compiled_body(model)
+    kin = SkeletonKinematics(model_cfg(model).tracked_bodies, "cpu", m, torch.float64)
+    info = kin.info
+    eq_joints = {
+        int(m.eq_obj1id[e])
+        for e in range(m.neq)
+        if int(m.eq_type[e]) == int(mujoco.mjtEq.mjEQ_JOINT) and m.eq_active0[e]
+    }
+    assert set(info.coupled) == eq_joints and eq_joints, "every joint coupling is derived"
+    p, quat, v, w, q, qd = _random_state(kin, 12, 0)
+    t = lambda x: torch.as_tensor(x, dtype=torch.float64)  # noqa: E731
+    R = kin.canonical_root(t(quat))
+    P, Rs, V, W = kin.forward(t(p), R, t(v), t(w), t(q), t(qd), all_bodies=True)
+    qj, qdj = kin.full_joint_state(t(q), t(qd))
+    d = mujoco.MjData(m)
+    res = np.zeros(6)
+    for b in range(len(q)):
+        d.qpos[:] = m.qpos0
+        d.qvel[:] = 0.0
+        d.qpos[info.root_qadr : info.root_qadr + 7] = (*p[b], *quat[b])
+        Rb = R[b].numpy() @ kin.R_off.T.numpy()
+        d.qvel[info.root_dadr : info.root_dadr + 6] = (*v[b], *(Rb.T @ w[b]))
+        d.qpos[info.joint_qadr] = qj[b].numpy()
+        d.qvel[info.joint_dadr] = qdj[b].numpy()
+        mujoco.mj_forward(m, d)
+        for e in eq_joints:
+            j2, c = info.coupled[e]
+            x = 0.0 if j2 is None else d.qpos[m.jnt_qposadr[j2]] - m.qpos0[m.jnt_qposadr[j2]]
+            xd = 0.0 if j2 is None else d.qvel[m.jnt_dofadr[j2]]
+            y = d.qpos[m.jnt_qposadr[e]] - m.qpos0[m.jnt_qposadr[e]]
+            yd = d.qvel[m.jnt_dofadr[e]]
+            assert abs(y - np.polyval(c[::-1], x)) < 1e-9, m.joint(e).name
+            assert abs(yd - np.polyval(np.polyder(c[::-1]), x) * xd) < 1e-8, m.joint(e).name
+        rows = (d.efc_type == int(mujoco.mjtConstraint.mjCNSTR_EQUALITY)) & np.isin(
+            d.efc_id, [i for i in range(m.neq) if int(m.eq_obj1id[i]) in eq_joints]
+        )
+        assert rows.sum() == len(eq_joints)
+        assert np.abs(d.efc_pos[rows]).max() < 1e-9
+        for i, name in enumerate(kin.body_names):
+            bid = m.body(name).id
+            np.testing.assert_allclose(P[b, i].numpy(), d.xpos[bid], atol=1e-9, err_msg=name)
+            np.testing.assert_allclose(
+                Rs[b, i].numpy(), d.xmat[bid].reshape(3, 3), atol=1e-9, err_msg=name
+            )
+            mujoco.mj_objectVelocity(m, d, mujoco.mjtObj.mjOBJ_XBODY, bid, res, 0)
+            np.testing.assert_allclose(W[b, i].numpy(), res[:3], atol=1e-8, err_msg=name)
+            np.testing.assert_allclose(V[b, i].numpy(), res[3:], atol=1e-8, err_msg=name)
+
