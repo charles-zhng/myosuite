@@ -1184,7 +1184,7 @@
     }
    ],
    "enabled": false,
-   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
+   "disposition": "Disabled in the ligament pass: the default build keeps myo_sim's lumbar kinematics (coupled flex_extension -77 to +43 deg = -145 to +81 deg of total lumbar flexion), over which this strand reaches 0% strain in flexion and 36% in extension with slack at neutral. On the reconciled spine (anatomy_spine, total -72 to +29 deg) it reaches 0% / 24%: the reconciliation mostly removes excess L5-S1 motion, so the upper levels keep 15-18 deg of segmental flexion at full flexion. Not added by anatomy_spine: it engages from neutral in extension with no verified failure strain to check against, and in the compliant spine the fitted springs already contain it."
   },
   {
    "name": "PLL_L1L2",
@@ -1247,7 +1247,7 @@
     }
    ],
    "enabled": false,
-   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
+   "disposition": "Disabled in the ligament pass: the default build keeps myo_sim's lumbar kinematics (coupled flex_extension -77 to +43 deg = -145 to +81 deg of total lumbar flexion), over which this strand reaches 0% strain in flexion and 12% in extension with slack at neutral. On the reconciled spine (anatomy_spine, total -72 to +29 deg) it reaches 0% / 8%: the reconciliation mostly removes excess L5-S1 motion, so the upper levels keep 15-18 deg of segmental flexion at full flexion. Not added by anatomy_spine: it lies near the level rotation axes (strain within a few percent) and at L1-L3 tightens in extension rather than flexion; in the compliant spine the fitted springs already contain it."
   },
   {
    "name": "LF_L1L2",
@@ -1310,7 +1310,7 @@
     }
    ],
    "enabled": false,
-   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
+   "disposition": "Disabled in the ligament pass: the default build keeps myo_sim's lumbar kinematics (coupled flex_extension -77 to +43 deg = -145 to +81 deg of total lumbar flexion), over which this strand reaches 20% strain in flexion and 0% in extension with slack at neutral. On the reconciled spine (anatomy_spine, total -72 to +29 deg) it reaches 19% / 0%: the reconciliation mostly removes excess L5-S1 motion, so the upper levels keep 15-18 deg of segmental flexion at full flexion. Not added by anatomy_spine: with slack at neutral it engages from the first degree of flexion, its in vivo pre-tension is unquantified in the sources we have, and in the compliant spine the fitted springs already contain it."
   },
   {
    "name": "ISL_L1L2",
@@ -1373,7 +1373,7 @@
     }
    ],
    "enabled": false,
-   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
+   "disposition": "Disabled in the ligament pass: the default build keeps myo_sim's lumbar kinematics (coupled flex_extension -77 to +43 deg = -145 to +81 deg of total lumbar flexion), over which this strand reaches 59% strain in flexion and 0% in extension with slack at neutral. On the reconciled spine (anatomy_spine, total -72 to +29 deg) it reaches 55% / 0%: the reconciliation mostly removes excess L5-S1 motion, so the upper levels keep 15-18 deg of segmental flexion at full flexion. Added by anatomy_spine when spine_ligaments (coupled FE only; the compliant FE springs are fitted to osteoligamentous specimens and already contain it) with the slack length in spine_params.json: its length at half the total flexion range, so it engages only in the outer half of flexion (Pearcy & Tibrewal 1984) and peaks at 22% strain."
   },
   {
    "name": "SSL_L1L2",
@@ -1436,7 +1436,7 @@
     }
    ],
    "enabled": false,
-   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
+   "disposition": "Disabled in the ligament pass: the default build keeps myo_sim's lumbar kinematics (coupled flex_extension -77 to +43 deg = -145 to +81 deg of total lumbar flexion), over which this strand reaches 53% strain in flexion and 0% in extension with slack at neutral. On the reconciled spine (anatomy_spine, total -72 to +29 deg) it reaches 49% / 0%: the reconciliation mostly removes excess L5-S1 motion, so the upper levels keep 15-18 deg of segmental flexion at full flexion. Added by anatomy_spine when spine_ligaments (coupled FE only; the compliant FE springs are fitted to osteoligamentous specimens and already contain it) with the slack length in spine_params.json: its length at half the total flexion range, so it engages only in the outer half of flexion and peaks at 19% strain, below the SSL's lowest reported failure strain (70%, Pintar et al. 1992 via a secondary source)."
   },
   {
    "name": "ALL_L2L3",
@@ -1499,7 +1499,7 @@
     }
    ],
    "enabled": false,
-   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
+   "disposition": "Disabled in the ligament pass: the default build keeps myo_sim's lumbar kinematics (coupled flex_extension -77 to +43 deg = -145 to +81 deg of total lumbar flexion), over which this strand reaches 0% strain in flexion and 20% in extension with slack at neutral. On the reconciled spine (anatomy_spine, total -72 to +29 deg) it reaches 0% / 13%: the reconciliation mostly removes excess L5-S1 motion, so the upper levels keep 15-18 deg of segmental flexion at full flexion. Not added by anatomy_spine: it engages from neutral in extension with no verified failure strain to check against, and in the compliant spine the fitted springs already contain it."
   },
   {
    "name": "PLL_L2L3",
@@ -1562,7 +1562,7 @@
     }
    ],
    "enabled": false,
-   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
+   "disposition": "Disabled in the ligament pass: the default build keeps myo_sim's lumbar kinematics (coupled flex_extension -77 to +43 deg = -145 to +81 deg of total lumbar flexion), over which this strand reaches 0% strain in flexion and 8% in extension with slack at neutral. On the reconciled spine (anatomy_spine, total -72 to +29 deg) it reaches 0% / 5%: the reconciliation mostly removes excess L5-S1 motion, so the upper levels keep 15-18 deg of segmental flexion at full flexion. Not added by anatomy_spine: it lies near the level rotation axes (strain within a few percent) and at L1-L3 tightens in extension rather than flexion; in the compliant spine the fitted springs already contain it."
   },
   {
    "name": "LF_L2L3",
@@ -1625,7 +1625,7 @@
     }
    ],
    "enabled": false,
-   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
+   "disposition": "Disabled in the ligament pass: the default build keeps myo_sim's lumbar kinematics (coupled flex_extension -77 to +43 deg = -145 to +81 deg of total lumbar flexion), over which this strand reaches 32% strain in flexion and 0% in extension with slack at neutral. On the reconciled spine (anatomy_spine, total -72 to +29 deg) it reaches 30% / 0%: the reconciliation mostly removes excess L5-S1 motion, so the upper levels keep 15-18 deg of segmental flexion at full flexion. Not added by anatomy_spine: with slack at neutral it engages from the first degree of flexion, its in vivo pre-tension is unquantified in the sources we have, and in the compliant spine the fitted springs already contain it."
   },
   {
    "name": "ISL_L2L3",
@@ -1688,7 +1688,7 @@
     }
    ],
    "enabled": false,
-   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
+   "disposition": "Disabled in the ligament pass: the default build keeps myo_sim's lumbar kinematics (coupled flex_extension -77 to +43 deg = -145 to +81 deg of total lumbar flexion), over which this strand reaches 114% strain in flexion and 0% in extension with slack at neutral. On the reconciled spine (anatomy_spine, total -72 to +29 deg) it reaches 106% / 0%: the reconciliation mostly removes excess L5-S1 motion, so the upper levels keep 15-18 deg of segmental flexion at full flexion. Added by anatomy_spine when spine_ligaments (coupled FE only; the compliant FE springs are fitted to osteoligamentous specimens and already contain it) with the slack length in spine_params.json: its length at half the total flexion range, so it engages only in the outer half of flexion (Pearcy & Tibrewal 1984) and peaks at 37% strain."
   },
   {
    "name": "SSL_L2L3",
@@ -1751,7 +1751,7 @@
     }
    ],
    "enabled": false,
-   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
+   "disposition": "Disabled in the ligament pass: the default build keeps myo_sim's lumbar kinematics (coupled flex_extension -77 to +43 deg = -145 to +81 deg of total lumbar flexion), over which this strand reaches 80% strain in flexion and 0% in extension with slack at neutral. On the reconciled spine (anatomy_spine, total -72 to +29 deg) it reaches 75% / 0%: the reconciliation mostly removes excess L5-S1 motion, so the upper levels keep 15-18 deg of segmental flexion at full flexion. Added by anatomy_spine when spine_ligaments (coupled FE only; the compliant FE springs are fitted to osteoligamentous specimens and already contain it) with the slack length in spine_params.json: its length at half the total flexion range, so it engages only in the outer half of flexion and peaks at 27% strain, below the SSL's lowest reported failure strain (70%, Pintar et al. 1992 via a secondary source)."
   },
   {
    "name": "ALL_L3L4",
@@ -1814,7 +1814,7 @@
     }
    ],
    "enabled": false,
-   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
+   "disposition": "Disabled in the ligament pass: the default build keeps myo_sim's lumbar kinematics (coupled flex_extension -77 to +43 deg = -145 to +81 deg of total lumbar flexion), over which this strand reaches 0% strain in flexion and 16% in extension with slack at neutral. On the reconciled spine (anatomy_spine, total -72 to +29 deg) it reaches 0% / 10%: the reconciliation mostly removes excess L5-S1 motion, so the upper levels keep 15-18 deg of segmental flexion at full flexion. Not added by anatomy_spine: it engages from neutral in extension with no verified failure strain to check against, and in the compliant spine the fitted springs already contain it."
   },
   {
    "name": "PLL_L3L4",
@@ -1877,7 +1877,7 @@
     }
    ],
    "enabled": false,
-   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
+   "disposition": "Disabled in the ligament pass: the default build keeps myo_sim's lumbar kinematics (coupled flex_extension -77 to +43 deg = -145 to +81 deg of total lumbar flexion), over which this strand reaches 1% strain in flexion and 0% in extension with slack at neutral. On the reconciled spine (anatomy_spine, total -72 to +29 deg) it reaches 1% / 0%: the reconciliation mostly removes excess L5-S1 motion, so the upper levels keep 15-18 deg of segmental flexion at full flexion. Not added by anatomy_spine: it lies near the level rotation axes (strain within a few percent) and at L1-L3 tightens in extension rather than flexion; in the compliant spine the fitted springs already contain it."
   },
   {
    "name": "LF_L3L4",
@@ -1940,7 +1940,7 @@
     }
    ],
    "enabled": false,
-   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
+   "disposition": "Disabled in the ligament pass: the default build keeps myo_sim's lumbar kinematics (coupled flex_extension -77 to +43 deg = -145 to +81 deg of total lumbar flexion), over which this strand reaches 37% strain in flexion and 0% in extension with slack at neutral. On the reconciled spine (anatomy_spine, total -72 to +29 deg) it reaches 35% / 0%: the reconciliation mostly removes excess L5-S1 motion, so the upper levels keep 15-18 deg of segmental flexion at full flexion. Not added by anatomy_spine: with slack at neutral it engages from the first degree of flexion, its in vivo pre-tension is unquantified in the sources we have, and in the compliant spine the fitted springs already contain it."
   },
   {
    "name": "ISL_L3L4",
@@ -2003,7 +2003,7 @@
     }
    ],
    "enabled": false,
-   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
+   "disposition": "Disabled in the ligament pass: the default build keeps myo_sim's lumbar kinematics (coupled flex_extension -77 to +43 deg = -145 to +81 deg of total lumbar flexion), over which this strand reaches 89% strain in flexion and 0% in extension with slack at neutral. On the reconciled spine (anatomy_spine, total -72 to +29 deg) it reaches 83% / 0%: the reconciliation mostly removes excess L5-S1 motion, so the upper levels keep 15-18 deg of segmental flexion at full flexion. Added by anatomy_spine when spine_ligaments (coupled FE only; the compliant FE springs are fitted to osteoligamentous specimens and already contain it) with the slack length in spine_params.json: its length at half the total flexion range, so it engages only in the outer half of flexion (Pearcy & Tibrewal 1984) and peaks at 29% strain."
   },
   {
    "name": "SSL_L3L4",
@@ -2066,7 +2066,7 @@
     }
    ],
    "enabled": false,
-   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
+   "disposition": "Disabled in the ligament pass: the default build keeps myo_sim's lumbar kinematics (coupled flex_extension -77 to +43 deg = -145 to +81 deg of total lumbar flexion), over which this strand reaches 60% strain in flexion and 0% in extension with slack at neutral. On the reconciled spine (anatomy_spine, total -72 to +29 deg) it reaches 56% / 0%: the reconciliation mostly removes excess L5-S1 motion, so the upper levels keep 15-18 deg of segmental flexion at full flexion. Added by anatomy_spine when spine_ligaments (coupled FE only; the compliant FE springs are fitted to osteoligamentous specimens and already contain it) with the slack length in spine_params.json: its length at half the total flexion range, so it engages only in the outer half of flexion and peaks at 22% strain, below the SSL's lowest reported failure strain (70%, Pintar et al. 1992 via a secondary source)."
   },
   {
    "name": "ALL_L4L5",
@@ -2129,7 +2129,7 @@
     }
    ],
    "enabled": false,
-   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
+   "disposition": "Disabled in the ligament pass: the default build keeps myo_sim's lumbar kinematics (coupled flex_extension -77 to +43 deg = -145 to +81 deg of total lumbar flexion), over which this strand reaches 0% strain in flexion and 9% in extension with slack at neutral. On the reconciled spine (anatomy_spine, total -72 to +29 deg) it reaches 0% / 6%: the reconciliation mostly removes excess L5-S1 motion, so the upper levels keep 15-18 deg of segmental flexion at full flexion. Not added by anatomy_spine: it engages from neutral in extension with no verified failure strain to check against, and in the compliant spine the fitted springs already contain it."
   },
   {
    "name": "PLL_L4L5",
@@ -2192,7 +2192,7 @@
     }
    ],
    "enabled": false,
-   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
+   "disposition": "Disabled in the ligament pass: the default build keeps myo_sim's lumbar kinematics (coupled flex_extension -77 to +43 deg = -145 to +81 deg of total lumbar flexion), over which this strand reaches 6% strain in flexion and 0% in extension with slack at neutral. On the reconciled spine (anatomy_spine, total -72 to +29 deg) it reaches 5% / 0%: the reconciliation mostly removes excess L5-S1 motion, so the upper levels keep 15-18 deg of segmental flexion at full flexion. Not added by anatomy_spine: it lies near the level rotation axes (strain within a few percent) and at L1-L3 tightens in extension rather than flexion; in the compliant spine the fitted springs already contain it."
   },
   {
    "name": "LF_L4L5",
@@ -2255,7 +2255,7 @@
     }
    ],
    "enabled": false,
-   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
+   "disposition": "Disabled in the ligament pass: the default build keeps myo_sim's lumbar kinematics (coupled flex_extension -77 to +43 deg = -145 to +81 deg of total lumbar flexion), over which this strand reaches 29% strain in flexion and 0% in extension with slack at neutral. On the reconciled spine (anatomy_spine, total -72 to +29 deg) it reaches 27% / 0%: the reconciliation mostly removes excess L5-S1 motion, so the upper levels keep 15-18 deg of segmental flexion at full flexion. Not added by anatomy_spine: with slack at neutral it engages from the first degree of flexion, its in vivo pre-tension is unquantified in the sources we have, and in the compliant spine the fitted springs already contain it."
   },
   {
    "name": "ISL_L4L5",
@@ -2318,7 +2318,7 @@
     }
    ],
    "enabled": false,
-   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
+   "disposition": "Disabled in the ligament pass: the default build keeps myo_sim's lumbar kinematics (coupled flex_extension -77 to +43 deg = -145 to +81 deg of total lumbar flexion), over which this strand reaches 64% strain in flexion and 0% in extension with slack at neutral. On the reconciled spine (anatomy_spine, total -72 to +29 deg) it reaches 59% / 0%: the reconciliation mostly removes excess L5-S1 motion, so the upper levels keep 15-18 deg of segmental flexion at full flexion. Added by anatomy_spine when spine_ligaments (coupled FE only; the compliant FE springs are fitted to osteoligamentous specimens and already contain it) with the slack length in spine_params.json: its length at half the total flexion range, so it engages only in the outer half of flexion (Pearcy & Tibrewal 1984) and peaks at 23% strain."
   },
   {
    "name": "SSL_L4L5",
@@ -2381,7 +2381,7 @@
     }
    ],
    "enabled": false,
-   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
+   "disposition": "Disabled in the ligament pass: the default build keeps myo_sim's lumbar kinematics (coupled flex_extension -77 to +43 deg = -145 to +81 deg of total lumbar flexion), over which this strand reaches 47% strain in flexion and 0% in extension with slack at neutral. On the reconciled spine (anatomy_spine, total -72 to +29 deg) it reaches 44% / 0%: the reconciliation mostly removes excess L5-S1 motion, so the upper levels keep 15-18 deg of segmental flexion at full flexion. Added by anatomy_spine when spine_ligaments (coupled FE only; the compliant FE springs are fitted to osteoligamentous specimens and already contain it) with the slack length in spine_params.json: its length at half the total flexion range, so it engages only in the outer half of flexion and peaks at 18% strain, below the SSL's lowest reported failure strain (70%, Pintar et al. 1992 via a secondary source)."
   },
   {
    "name": "ALL_L5S1",
@@ -2444,7 +2444,7 @@
     }
    ],
    "enabled": false,
-   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
+   "disposition": "Disabled in the ligament pass: the default build keeps myo_sim's lumbar kinematics (coupled flex_extension -77 to +43 deg = -145 to +81 deg of total lumbar flexion), over which this strand reaches 0% strain in flexion and 55% in extension with slack at neutral. On the reconciled spine (anatomy_spine, total -72 to +29 deg) it reaches 0% / 5%: the reconciliation mostly removes excess L5-S1 motion, so the upper levels keep 15-18 deg of segmental flexion at full flexion. Not added by anatomy_spine: it engages from neutral in extension with no verified failure strain to check against, and in the compliant spine the fitted springs already contain it."
   },
   {
    "name": "PLL_L5S1",
@@ -2507,7 +2507,7 @@
     }
    ],
    "enabled": false,
-   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
+   "disposition": "Disabled in the ligament pass: the default build keeps myo_sim's lumbar kinematics (coupled flex_extension -77 to +43 deg = -145 to +81 deg of total lumbar flexion), over which this strand reaches 7% strain in flexion and 23% in extension with slack at neutral. On the reconciled spine (anatomy_spine, total -72 to +29 deg) it reaches 0% / 1%: the reconciliation mostly removes excess L5-S1 motion, so the upper levels keep 15-18 deg of segmental flexion at full flexion. Not added by anatomy_spine: it lies near the level rotation axes (strain within a few percent) and at L1-L3 tightens in extension rather than flexion; in the compliant spine the fitted springs already contain it."
   },
   {
    "name": "LF_L5S1",
@@ -2570,7 +2570,7 @@
     }
    ],
    "enabled": false,
-   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
+   "disposition": "Disabled in the ligament pass: the default build keeps myo_sim's lumbar kinematics (coupled flex_extension -77 to +43 deg = -145 to +81 deg of total lumbar flexion), over which this strand reaches 81% strain in flexion and 0% in extension with slack at neutral. On the reconciled spine (anatomy_spine, total -72 to +29 deg) it reaches 11% / 0%: the reconciliation mostly removes excess L5-S1 motion, so the upper levels keep 15-18 deg of segmental flexion at full flexion. Not added by anatomy_spine: with slack at neutral it engages from the first degree of flexion, its in vivo pre-tension is unquantified in the sources we have, and in the compliant spine the fitted springs already contain it."
   },
   {
    "name": "ISL_L5S1",
@@ -2633,7 +2633,7 @@
     }
    ],
    "enabled": false,
-   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
+   "disposition": "Disabled in the ligament pass: the default build keeps myo_sim's lumbar kinematics (coupled flex_extension -77 to +43 deg = -145 to +81 deg of total lumbar flexion), over which this strand reaches 94% strain in flexion and 0% in extension with slack at neutral. On the reconciled spine (anatomy_spine, total -72 to +29 deg) it reaches 13% / 0%: the reconciliation mostly removes excess L5-S1 motion, so the upper levels keep 15-18 deg of segmental flexion at full flexion. Added by anatomy_spine when spine_ligaments (coupled FE only; the compliant FE springs are fitted to osteoligamentous specimens and already contain it) with the slack length in spine_params.json: its length at half the total flexion range, so it engages only in the outer half of flexion (Pearcy & Tibrewal 1984) and peaks at 6% strain."
   },
   {
    "name": "SGHL",
