@@ -15,6 +15,8 @@ from myosuite.core.fullbody_v2 import (
     PassNotImplementedError,
     build_fullbody_v2_spec,
 )
+from myosuite.core.fullbody_v2.builder import enabled_passes
+from myosuite.core.fullbody_v2.config import pass_toggles
 
 myo_sim = pytest.importorskip("myo_sim")
 scaling = pytest.importorskip("myo_sim.scaling")
@@ -22,17 +24,7 @@ scaling = pytest.importorskip("myo_sim.scaling")
 pytestmark = pytest.mark.tier2
 
 # Every DoF-free edit off and fingers kept: the builder must add nothing but options.
-PLAIN = FullbodyV2SpecConfig(
-    fix_phantom_inertia=False,
-    fix_symmetry=False,
-    fix_couplings=False,
-    enable_fingers=True,
-    enable_v4_wraps=False,
-    enable_elliptic_contacts=False,
-    enable_ligaments=False,
-    segment_passive_params=False,
-    enable_muscle_params=False,
-)
+PLAIN = FullbodyV2SpecConfig.all_passes_off(enable_fingers=True)
 _EULERDAMP = int(mujoco.mjtDisableBit.mjDSBL_EULERDAMP)
 
 
@@ -128,6 +120,22 @@ def test_registry_lists_every_toggle_once() -> None:
     assert len(toggles) == len(set(toggles))
     assert set(toggles) == fields - {"enable_fingers"} | {"segment_passive_params"}
     assert "enable_flex_pads" not in _UNIMPLEMENTED
+
+
+def test_all_passes_off_covers_every_registered_toggle() -> None:
+    off = FullbodyV2SpecConfig.all_passes_off()
+    for entry in PASSES:
+        for toggle in entry.toggles:
+            assert getattr(off, toggle) is False, (entry.module, toggle)
+    assert enabled_passes(off) == []
+    default = FullbodyV2SpecConfig()
+    changed = {
+        f.name
+        for f in dataclasses.fields(FullbodyV2SpecConfig)
+        if getattr(off, f.name) != getattr(default, f.name)
+    }
+    assert changed <= set(pass_toggles())
+    assert off.enable_fingers is default.enable_fingers
 
 
 def test_builds_are_private_copies() -> None:

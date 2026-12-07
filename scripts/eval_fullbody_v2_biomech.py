@@ -238,18 +238,17 @@ def reference_pd_policy(
     return policy
 
 
-def checkpoint_policy(path: str, kw: dict[str, Any], device: str) -> Policy:
+def checkpoint_policy(path: str, env: Any, device: str) -> Policy:
     """Deterministic RSL-RL policy of a checkpoint trained on the mjlab twin.
 
-    The runner is built on a one-env twin of the same task (its PPO config, or the
-    run's ``params/agent.yaml`` next to the checkpoint when present).
+    The runner is built on *env*, a one-env twin of the same task (its PPO config,
+    or the run's ``params/agent.yaml`` next to the checkpoint when present).
     """
     import torch  # noqa: PLC0415
     from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper  # noqa: PLC0415
     from mjlab.tasks.registry import load_rl_cfg  # noqa: PLC0415
     from tensordict import TensorDict  # noqa: PLC0415
 
-    env = make_mjlab_env(kw, device)
     agent = dataclasses.asdict(load_rl_cfg(ENV_ID))
     yaml_path = Path(path).parent / "params" / "agent.yaml"
     if yaml_path.is_file():
@@ -1130,10 +1129,16 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
     model, body = body_config(args.model, fields)
     kw = task_kwargs(str(args.clip), model, body, not args.no_termination)
     report = Report()
+    pd_only = args.baseline == "reference-pd" and not args.policy
+    # The mjlab twin is built before the CPU env: a CPU env with elastic muscles
+    # installs process-global mjcb_act_* callbacks that break later spec compiles.
+    mj_env = None
+    if args.policy or (args.backend in ("mjlab", "both") and not pd_only):
+        mj_env = make_mjlab_env(kw, args.device)
     cpu_env = make_cpu_env(kw)
     nu = cpu_env.unwrapped.model.nu
     if args.policy:
-        policy, label = checkpoint_policy(args.policy, kw, args.device), args.policy
+        policy, label = checkpoint_policy(args.policy, mj_env, args.device), args.policy
     elif args.baseline == "reference-pd":
         policy, label = (
             reference_pd_policy(),
@@ -1154,14 +1159,12 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
     if args.backend in ("cpu", "both"):
         rollouts["cpu"] = rollout_cpu(cpu_env, policy, steps)
     if args.backend in ("mjlab", "both"):
-        if args.baseline == "reference-pd" and not args.policy:
+        if pd_only:
             report.missing(
                 "mjlab", "mjlab", "the reference-pd baseline runs on the CPU only"
             )
         else:
-            rollouts["mjlab"] = rollout_mjlab(
-                make_mjlab_env(kw, args.device), policy, steps
-            )
+            rollouts["mjlab"] = rollout_mjlab(mj_env, policy, steps)
     backends = {b: analyse(cpu_env, ro, report, cam, t0, args.basal, args.standing)
                 for b, ro in rollouts.items()}  # fmt: skip
     body_dict = dataclasses.asdict(body) if body is not None else None
@@ -1182,6 +1185,10 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
         out["agreement"] = agreement(rollouts["cpu"], rollouts["mjlab"], cpu_env)
     out["not_computable"] = report.not_computable
     out["limitations"] = LIMITATIONS
+    # Closing the CPU env releases its share of the elastic-muscle callbacks.
+    cpu_env.close()
+    if mj_env is not None:
+        mj_env.close()
     return _jsonable(out)
 
 

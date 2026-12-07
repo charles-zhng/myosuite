@@ -8,11 +8,22 @@ from __future__ import annotations
 
 import dataclasses
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from myosuite.core.body_scaling import Scales
 
 Integrator = Literal["discrete", "implicitfast", "euler"]
+
+
+def pass_toggles() -> tuple[str, ...]:
+    """Config fields that enable a registered pass, in build order.
+
+    Every toggle of :data:`~myosuite.core.fullbody_v2.builder.PASSES`; the
+    optional passes (``enable_fingers``) are not included.
+    """
+    from myosuite.core.fullbody_v2.builder import PASSES  # noqa: PLC0415
+
+    return tuple(t for entry in PASSES for t in entry.toggles)
 
 
 @dataclass(frozen=True)
@@ -206,6 +217,23 @@ class FullbodyV2SpecConfig:
             raise ValueError("flex pad counts must be at least 2 per axis")
         if self.variant == "v2_flex" and not self.enable_flex_pads:
             raise ValueError("variant 'v2_flex' requires enable_flex_pads=True")
+
+    @classmethod
+    def all_passes_off(cls, **changes: Any) -> FullbodyV2SpecConfig:
+        """The config with every toggle of a registered pass off.
+
+        Derived from :data:`~myosuite.core.fullbody_v2.builder.PASSES`, so a pass
+        added there is switched off too. The solver options, buffers and
+        ``enable_fingers`` keep their defaults (fingers removed as the mimic task
+        does), so the result differs from the defaults in the passes alone.
+
+        Args:
+            **changes: Other fields to set (e.g. ``enable_fingers``); they
+                override the toggles.
+        """
+        return dataclasses.replace(
+            cls(), **{**dict.fromkeys(pass_toggles(), False), **changes}
+        )
 
     def with_legacy_solver(self) -> FullbodyV2SpecConfig:
         """This config with the MuscleMimic full-body solver options.

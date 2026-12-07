@@ -510,6 +510,41 @@ def test_opensim_name_map_and_reference_jumps(tmp_path):
     assert result.details["not_comparable"] == []
 
 
+def test_opensim_reference_window_scores_against_compute_moment_arm(tmp_path):
+    # In the window the reference length is not a path length: moment arms are
+    # scored on moment_arm_m (5 mm off here) and lengths are dropped.
+    bundle = write_tables(tmp_path, muscle="mus_r", len_offset=0.003)
+
+    def run(hi: float) -> CheckResult:
+        return fp.opensim_parity(
+            mujoco.MjModel.from_xml_string(COUPLED),
+            bundle,
+            coordinate_map=COORD_MAP,
+            name_map={"mus_r": "mus"},
+            reference_windows=(
+                fp.ReferenceWindow(r"^mus_r$", "knee_angle_{side}", -np.pi, hi, "t"),
+            ),
+        )
+
+    result = run(-0.05)
+    n_in = int((ANGLES < -0.05).sum())
+    assert n_in == 5
+    assert result.metrics["n_reference_window_samples"] == n_in
+    assert result.metrics["n_reference_window_moment_arm_samples"] == n_in
+    row = result.details["muscles"][0]
+    assert row["n_reference_window"] == n_in
+    assert row["max_abs_err_m"] == pytest.approx(0.005, abs=1e-12)
+    assert row["median_abs_err_m"] < 1e-12  # the 6 samples outside are exact
+    assert result.details["groups"]["hinge"]["n"] == len(ANGLES)
+    assert result.metrics["median_abs_len_err_m"] == pytest.approx(0.003, abs=1e-12)
+    assert result.metrics["max_rel_torque_err"] < 1e-9
+    assert result.config["reference_windows"][0]["reason"] == "t"
+    # The summed reference torque at q = 0 cannot leave a windowed muscle out.
+    result = run(0.05)
+    assert result.metrics["n_torque_samples_at_reference_artifacts"] == 1
+    assert result.metrics["max_rel_torque_err"] is None
+
+
 def test_opensim_recipe_sets_joints_without_following_couplings(tmp_path):
     # A recipe moves only q: dep stays at 0, so r = -0.02 instead of -(0.02 + 0.04 q).
     result = fp.opensim_parity(
