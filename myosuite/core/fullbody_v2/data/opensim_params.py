@@ -51,7 +51,7 @@ import json
 import math
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import mujoco
@@ -74,6 +74,37 @@ _DERIVED_COLUMNS: dict[str, str] = {
     "ignore_tendon_compliance": "rigid_tendon",
 }
 _NAMES_FILE = "opensim_models/myo_sim_muscle_names.json"
+# Millard curve properties of the derived table -> shipped column, written for sources
+# whose registry entry sets ``millard_curves`` (names follow
+# ``myosuite.physics.elastic_muscle.ElasticMuscleParams``).
+_CURVE_COLUMNS: dict[str, str] = {
+    "ActiveForceLengthCurve.min_norm_active_fiber_length": "afl_min_length",
+    "ActiveForceLengthCurve.transition_norm_fiber_length": "afl_transition_length",
+    "ActiveForceLengthCurve.max_norm_active_fiber_length": "afl_max_length",
+    "ActiveForceLengthCurve.shallow_ascending_slope": "afl_shallow_slope",
+    "ActiveForceLengthCurve.minimum_value": "afl_min_value",
+    "FiberForceLengthCurve.strain_at_zero_force": "passive_fiber_strain_at_zero",
+    "FiberForceLengthCurve.strain_at_one_norm_force": "passive_fiber_strain",
+    "TendonForceLengthCurve.strain_at_one_norm_force": "tendon_strain",
+    "ForceVelocityCurve.concentric_slope_at_vmax": "fv_concentric_slope_at_vmax",
+    "ForceVelocityCurve.concentric_slope_near_vmax": "fv_concentric_slope_near_vmax",
+    "ForceVelocityCurve.isometric_slope": "fv_isometric_slope",
+    "ForceVelocityCurve.eccentric_slope_at_vmax": "fv_eccentric_slope_at_vmax",
+    "ForceVelocityCurve.eccentric_slope_near_vmax": "fv_eccentric_slope_near_vmax",
+    "ForceVelocityCurve.max_eccentric_velocity_force_multiplier": "fv_max_eccentric_multiplier",
+    "ForceVelocityCurve.concentric_curviness": "fv_concentric_curviness",
+    "ForceVelocityCurve.eccentric_curviness": "fv_eccentric_curviness",
+}
+# Optional curve properties OpenSim fills from the strains when empty ("()"); the
+# elastic muscle reproduces only that default, so a set value is refused.
+_UNSET_CURVE_COLUMNS = (
+    "FiberForceLengthCurve.stiffness_at_low_force",
+    "FiberForceLengthCurve.stiffness_at_one_norm_force",
+    "FiberForceLengthCurve.curviness",
+    "TendonForceLengthCurve.stiffness_at_one_norm_force",
+    "TendonForceLengthCurve.norm_force_at_toe_end",
+    "TendonForceLengthCurve.curviness",
+)
 
 
 @dataclass(frozen=True)
@@ -119,6 +150,8 @@ class OpenSimMuscleRow:
         fiber_damping: Millard fibre damping [-]; NaN for muscle classes
             without the property (Thelen, Schutte).
         rigid_tendon: ``ignore_tendon_compliance`` in the source model.
+        curve: Millard curve parameters by shipped column name (``_CURVE_COLUMNS``);
+            empty for sources without curve columns.
     """
 
     muscle: str
@@ -132,6 +165,7 @@ class OpenSimMuscleRow:
     tau_deact: float
     fiber_damping: float
     rigid_tendon: bool
+    curve: Mapping[str, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -369,10 +403,32 @@ def load_source_table(
             tau_deact=_float(r["tau_deact_s"]),
             fiber_damping=_float(r["fiber_damping"]),
             rigid_tendon=r["rigid_tendon"] == "true",
+            curve={c: _float(r[c]) for c in _CURVE_COLUMNS.values() if c in r},
         )
         for r in raw
     }
     return meta, rows
+
+
+def load_curve_params(sources: Sequence[str]) -> dict[str, np.ndarray]:
+    """Millard curve parameters of muscles named ``"<source id>:<OpenSim muscle>"``.
+
+    Args:
+        sources: Entries of :attr:`MuscleParamArrays.source`.
+
+    Returns:
+        One ``(len(sources),)`` array per curve column of ``_CURVE_COLUMNS``; NaN where
+        the source table has no curve columns.
+    """
+    tables: dict[str, dict[str, OpenSimMuscleRow]] = {}
+    out = {c: np.full(len(sources), np.nan) for c in _CURVE_COLUMNS.values()}
+    for i, s in enumerate(sources):
+        sid, muscle = s.split(":", 1)
+        if sid not in tables:
+            tables[sid] = load_source_table(sid)[1]
+        for c, v in tables[sid][muscle].curve.items():
+            out[c][i] = v
+    return out
 
 
 def load_slow_twitch() -> dict[str, SlowTwitchRow]:
@@ -717,6 +773,13 @@ def regenerate_tables(
 
     with (refs_dir / derived_rel).open() as f:
         rows = list(csv.DictReader(f))
+    columns = dict(_DERIVED_COLUMNS)
+    if entry.get("millard_curves"):
+        columns.update(_CURVE_COLUMNS)
+        for r in rows:
+            set_ = [c for c in _UNSET_CURVE_COLUMNS if r.get(c, "()") not in ("", "()")]
+            if set_:
+                raise ValueError(f"{r['muscle']}: unsupported curve properties {set_}")
     out = Path(out_dir) / f"opensim_muscle_params_{source}.csv"
     header = [
         f"# source: {source}",
@@ -731,10 +794,10 @@ def regenerate_tables(
     with out.open("w", newline="") as f:
         f.write("\n".join(header) + "\n")
         writer = csv.writer(f, lineterminator="\n")
-        writer.writerow(["muscle", *_DERIVED_COLUMNS.values()])
+        writer.writerow(["muscle", *columns.values()])
         for r in rows:
             # Columns a muscle class lacks (Thelen: fiber_damping) are left empty.
-            writer.writerow([r["muscle"], *(r.get(c, "") for c in _DERIVED_COLUMNS)])
+            writer.writerow([r["muscle"], *(r.get(c, "") for c in columns)])
 
     registry = json.loads(SOURCES_FILE.read_text())
     names = json.loads((refs_dir / _NAMES_FILE).read_text())["files"]

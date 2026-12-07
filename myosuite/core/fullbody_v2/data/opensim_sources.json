@@ -8,6 +8,7 @@
       "reason": "",
       "osim_path": "opensim_models/rajagopal2016/Rajagopal2016.osim",
       "table": "opensim_muscle_params_rajagopal2016.csv",
+      "millard_curves": true,
       "myo_sim_component": "myolegs_muscle.xml",
       "myo_sim_muscles": [
         "addbrev_r",
