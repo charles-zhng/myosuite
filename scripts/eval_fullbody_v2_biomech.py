@@ -16,6 +16,13 @@ writes a JSON report (plus a short Markdown summary)::
 mapped to excitations through the moment arms; CPU only) replace the policy for smoke
 tests; reports from them are labelled as not a trained policy.
 
+``--policy`` is an RSL-RL checkpoint of the twin's PPO by default. A training project
+outside the package loads its own checkpoints with ``--policy-loader MODULE:FUNCTION``
+(importable from ``PYTHONPATH``, e.g. ``supermimic.deploy:biomech_policy`` with
+``training/supermimic`` on it): ``FUNCTION(path, device)`` returns the task options the
+policy was trained with (``preset``, observation ``overrides``, ``ctrl_dt``), the task
+``model`` it was trained on (checked against the env) and ``policy(obs, env)``.
+
 Every backend's rollout is recorded as states ``(qpos, qvel, act, ctrl)`` and replayed
 through ``mj_forward`` on the CPU model, so both backends are scored by the same code:
 
@@ -169,21 +176,22 @@ def task_kwargs(clip: str, model: str, body: Any, terminate: bool) -> dict[str, 
     return kw
 
 
-def make_cpu_env(kw: dict[str, Any]) -> Any:
-    """The CPU env of *kw* (``make_env``)."""
+def make_cpu_env(kw: dict[str, Any], ctrl_dt: float | None = None) -> Any:
+    """The CPU env of *kw* (``make_env``; ``ctrl_dt`` ``None``: the registered one)."""
     from myosuite import make_env  # noqa: PLC0415
     from myosuite.core.config import EnvConfig  # noqa: PLC0415
 
-    return make_env(EnvConfig(ENV_ID, task_kwargs=kw))
+    return make_env(EnvConfig(ENV_ID, task_kwargs=kw, ctrl_dt=ctrl_dt))
 
 
-def make_mjlab_env(kw: dict[str, Any], device: str) -> Any:
+def make_mjlab_env(kw: dict[str, Any], device: str, ctrl_dt: float | None = None) -> Any:
     """The one-env mjlab twin of *kw*, overflow warnings off (flags are counted)."""
     from myosuite import make_env  # noqa: PLC0415
     from myosuite.core.config import EnvConfig  # noqa: PLC0415
 
     env = make_env(
-        EnvConfig(ENV_ID, backend="mjlab", num_envs=1, task_kwargs=kw), device=device
+        EnvConfig(ENV_ID, backend="mjlab", num_envs=1, task_kwargs=kw, ctrl_dt=ctrl_dt),
+        device=device,
     )
     sim = env.unwrapped.sim
     sim.wp_model.opt.warn_overflow = 0
@@ -270,6 +278,24 @@ def checkpoint_policy(path: str, env: Any, device: str) -> Policy:
             return pol(td)[0].cpu().numpy().astype(float)
 
     return policy
+
+
+def external_policy(spec: str, path: str, device: str) -> dict[str, Any]:
+    """The checkpoint *path* loaded by ``MODULE:FUNCTION`` *spec* (see the module docstring).
+
+    Raises:
+        ValueError: If *spec* is not ``MODULE:FUNCTION`` or the loader omits a key.
+    """
+    import importlib  # noqa: PLC0415
+
+    module, _, name = spec.partition(":")
+    if not module or not name:
+        raise ValueError(f"--policy-loader must be MODULE:FUNCTION, got {spec!r}")
+    loaded = getattr(importlib.import_module(module), name)(path, device)
+    missing = {"preset", "overrides", "ctrl_dt", "model", "policy"} - set(loaded)
+    if missing:
+        raise ValueError(f"{spec} returned no {sorted(missing)}")
+    return loaded
 
 
 # --------------------------------------------------------------------------- rollouts
@@ -1130,16 +1156,29 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
     fields = json.loads(args.body_json) if args.body_json else None
     model, body = body_config(args.model, fields)
     kw = task_kwargs(str(args.clip), model, body, not args.no_termination)
+    loaded, ctrl_dt = None, None
+    if args.policy_loader:
+        loaded = external_policy(args.policy_loader, args.policy, args.device)
+        kw["preset"] = loaded["preset"]
+        kw["overrides"] = {**kw["overrides"], **loaded["overrides"]}
+        ctrl_dt = loaded["ctrl_dt"]
     report = Report()
     pd_only = args.baseline == "reference-pd" and not args.policy
     # The mjlab twin is built before the CPU env: a CPU env with elastic muscles
     # installs process-global mjcb_act_* callbacks that break later spec compiles.
     mj_env = None
     if args.policy or (args.backend in ("mjlab", "both") and not pd_only):
-        mj_env = make_mjlab_env(kw, args.device)
-    cpu_env = make_cpu_env(kw)
+        mj_env = make_mjlab_env(kw, args.device, ctrl_dt)
+    cpu_env = make_cpu_env(kw, ctrl_dt)
     nu = cpu_env.unwrapped.model.nu
-    if args.policy:
+    if loaded is not None:
+        if loaded["model"] != cpu_env.unwrapped.model_name:
+            raise ValueError(
+                f"{args.policy} was trained on {loaded['model']!r}, the env is "
+                f"{cpu_env.unwrapped.model_name!r} (--model / --body-json)"
+            )
+        policy, label = loaded["policy"], args.policy
+    elif args.policy:
         policy, label = checkpoint_policy(args.policy, mj_env, args.device), args.policy
     elif args.baseline == "reference-pd":
         policy, label = (
@@ -1171,7 +1210,8 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
                 for b, ro in rollouts.items()}  # fmt: skip
     body_dict = dataclasses.asdict(body) if body is not None else None
     out: dict[str, Any] = {
-        "policy": {"label": label, "trained": bool(args.policy)},
+        "policy": {"label": label, "trained": bool(args.policy),
+                   "loader": args.policy_loader},
         "config": {"env_id": ENV_ID, "model": args.model, "env_model": cpu_env.unwrapped.model_name,
                    "body": body_dict, "clip": str(args.clip), "ctrl_dt_s": cpu_env.unwrapped._ctrl_dt,
                    "steps_requested": steps, "early_termination": not args.no_termination,
@@ -1202,6 +1242,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--policy", help="RSL-RL checkpoint (.pt) trained on the mjlab twin"
     )
     src.add_argument("--baseline", choices=("zero", "reference-pd"))
+    p.add_argument(
+        "--policy-loader",
+        default=None,
+        help="MODULE:FUNCTION loading --policy (another training project's checkpoints)",
+    )
     p.add_argument(
         "--model",
         default="myofullbody_v2",
