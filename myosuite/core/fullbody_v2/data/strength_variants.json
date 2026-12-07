@@ -20,7 +20,7 @@
   "64",
   "--check",
   "--out-dir",
-  "$MYOSUITE_FULLBODY_V2_OUT/calibration/g6_variants/job_66879518"
+  "$SCRATCH/myofullbody_v2/calibration/g6_variants/job_66879518"
  ],
  "versions": {
   "mujoco": "4.1.0",

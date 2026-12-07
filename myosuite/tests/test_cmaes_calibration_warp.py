@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import dataclasses
 import importlib.util
-import os
 import sys
 from pathlib import Path
 
@@ -26,12 +25,6 @@ from myosuite.tests.test_cmaes_calibration import _leg_protocol  # noqa: E402
 pytestmark = pytest.mark.tier2
 
 REPO = Path(__file__).resolve().parents[2]
-REFS = Path(
-    os.environ.get(
-        "MYOSUITE_BIOMECH_REFS",
-        "$MYOSUITE_BIOMECH_REFS",
-    )
-)
 FLOAT32_FORCE_EPS = 5e-5
 """Float32 error of one muscle's force on Warp, as a fraction of its peak force.
 
@@ -313,9 +306,7 @@ def _script():
     return mod
 
 
-@pytest.mark.skipif(
-    not (REFS / "joint_strength").is_dir(), reason="needs the staged biomech_refs"
-)
+@pytest.mark.biomech_refs("joint_strength", "manifest.json")
 def test_warp_matches_tensor_on_the_elastic_preset_fit() -> None:
     """The ref_male_elastic fit (its samples and regional force parameterisation),
     multipliers at and inside the bounds: Warp within the float32 bound."""

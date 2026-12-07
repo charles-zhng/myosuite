@@ -220,6 +220,8 @@ class FullbodyV2SpecConfig:
                 "spine_ligaments needs reconciled kinematics with coupled FE: "
                 "the compliant FE springs already contain the ligaments"
             )
+        if self.spine_thoracic and not self.enable_flexible_spine:
+            raise ValueError("spine_thoracic needs enable_flexible_spine=True")
         if set(self.flex_pad_regions) - {"heel", "fingertip"}:
             raise ValueError(f"Unknown flex_pad_regions {self.flex_pad_regions}")
         if min(*self.flex_heel_counts, *self.flex_fingertip_counts) < 2:

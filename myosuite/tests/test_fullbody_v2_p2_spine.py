@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import dataclasses
 import json
+from pathlib import Path
 
 import mujoco
 import numpy as np
@@ -99,6 +100,12 @@ def test_default_build_does_not_run_the_pass() -> None:
 def test_invalid_spine_configs_raise(kwargs: dict) -> None:
     with pytest.raises(ValueError):
         FullbodyV2SpecConfig(enable_flexible_spine=True, **kwargs)
+
+
+def test_thoracic_needs_flexible_spine() -> None:
+    with pytest.raises(ValueError, match="enable_flexible_spine"):
+        FullbodyV2SpecConfig(spine_thoracic=True)
+    assert FullbodyV2SpecConfig(enable_flexible_spine=True, spine_thoracic=True)
 
 
 # ----------------------------------------------------------------------- data
@@ -458,10 +465,8 @@ THORACIC = dataclasses.replace(SPINE, spine_thoracic=True)
 THORACIC_COUPLED = dataclasses.replace(COUPLED, spine_thoracic=True)
 T = P.thoracic
 
-BRUNO = Path(
-    "$MYOSUITE_BIOMECH_REFS/opensim_models/"
-    "derived/bruno2015_thoracolumbar"
-)
+BRUNO_REL = "opensim_models/derived/bruno2015_thoracolumbar"
+BRUNO = biomech_refs_root() / BRUNO_REL
 
 LIEBSCH_ROM_2NM = {"FE": 10.5, "LB": 14.9, "AR": 20.4}
 """Liebsch et al. 2017 (PLoS ONE 12:e0178733, Table 1): T1-T12 range of motion
@@ -602,13 +607,12 @@ def _bruno_half(body: str) -> str | None:
     return "upper" if int(match.group(2)) <= 7 else "lower"
 
 
+@pytest.mark.biomech_refs(f"{BRUNO_REL}/path_points.csv")
 def test_thoracic_attachments_match_bruno(thoracic: mujoco.MjModel) -> None:
     """Thorax path points of muscles both models share lie on the half of Bruno
     et al. 2015's vertebra/rib (path order when the counts match, else the
     insertion)."""
     path = BRUNO / "path_points.csv"
-    if not path.exists():
-        pytest.skip("Bruno 2015 reference tables not available")
     bruno: dict[str, list[str]] = {}
     with path.open() as f:
         for r in csv.DictReader(f):
@@ -637,14 +641,13 @@ def test_thoracic_attachments_match_bruno(thoracic: mujoco.MjModel) -> None:
     assert checked >= 20
 
 
+@pytest.mark.biomech_refs(f"{BRUNO_REL}/moment_arms.csv")
 def test_thoracic_moment_arms_against_bruno(thoracic: mujoco.MjModel) -> None:
     """``-dL/dq`` about ``T7_T8_*`` at 0 against Bruno et al. 2015's OpenSim moment
     arms. FE: same sign for every shared muscle, correlation > 0.99, ours 40-90%
     of Bruno's (measured median ~0.6). LB: correlation > 0.7 (myo_sim's
     rect_abd_r insertion lies across the midline)."""
     path = BRUNO / "moment_arms.csv"
-    if not path.exists():
-        pytest.skip("Bruno 2015 reference tables not available")
     ref = {}
     with path.open() as f:
         for r in csv.DictReader(f):
