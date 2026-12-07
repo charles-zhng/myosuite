@@ -42,6 +42,16 @@ FULLBODY_OBS_DATA_FIELDS = (
 )
 
 
+def _site_xmat(data: Any) -> Any:
+    """``(B, nsite, 9 | 3, 3)`` site rotations; MuJoCo Warp >= 4.1 stores only ``site_xquat``."""
+    xmat = getattr(data, "site_xmat", None)
+    if xmat is not None:
+        return xmat
+    from mjlab.utils.lab_api.math import matrix_from_quat
+
+    return matrix_from_quat(data.site_xquat[:])
+
+
 def _relative_site_quantities(
     *,
     site_ids: torch.Tensor,
@@ -234,7 +244,7 @@ class TorchFullbodyObsAdapter:
         site_rpos, site_rangles, site_rvel = _relative_site_quantities(
             site_ids=self._site_ids,
             site_xpos=data.site_xpos,
-            site_xmat=data.site_xmat,
+            site_xmat=_site_xmat(data),
             cvel_parent=data.cvel,
             subtree_com_root=data.subtree_com,
             site_bodyid=self._sim_site_bodyid,
