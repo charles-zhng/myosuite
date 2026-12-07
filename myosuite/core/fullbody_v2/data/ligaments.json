@@ -84,7 +84,9 @@
      "joint": "knee_angle_r",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": true,
+   "disposition": "myo_sim's knee is one coupled DoF, so knee strands only add flexion-extension torque. Geometry on the P1.4 knee (hinges at Rajagopal's tibia centre; same pose at extension, so the Lenhart slack lengths are unchanged). Taut from extension (+1.6%, Lenhart reference strain) to ~45 deg flexion (peak +3.2% at 20 deg), slack beyond; toe region by polynomial stiffness"
   },
   {
    "name": "MCL_s",
@@ -173,7 +175,9 @@
      "joint": "knee_angle_r",
      "tightens": "-"
     }
-   ]
+   ],
+   "enabled": true,
+   "disposition": "myo_sim's knee is one coupled DoF, so knee strands only add flexion-extension torque. Geometry on the P1.4 knee (hinges at Rajagopal's tibia centre; same pose at extension, so the Lenhart slack lengths are unchanged). Taut from extension (+6.1%) to ~55 deg flexion, slack beyond: the sMCL's extension tightening (Girgis 1975, Amis 1991)"
   },
   {
    "name": "ACL_pl",
@@ -247,7 +251,9 @@
      "joint": "knee_angle_r",
      "tightens": "-"
     }
-   ]
+   ],
+   "enabled": false,
+   "disposition": "myo_sim's knee is one coupled DoF, so knee strands only add flexion-extension torque. Geometry on the P1.4 knee (hinges at Rajagopal's tibia centre; same pose at extension, so the Lenhart slack lengths are unchanged). Slack at extension (-3%) but taut from ~5 deg flexion (up to +10% at 50-60 deg), the opposite of the posterolateral bundle's extension tightening (Girgis 1975), so it would add a flexion-range torque the bundle does not provide"
   },
   {
    "name": "ACL_am",
@@ -321,7 +327,9 @@
      "joint": "knee_angle_r",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": true,
+   "disposition": "myo_sim's knee is one coupled DoF, so knee strands only add flexion-extension torque. Geometry on the P1.4 knee (hinges at Rajagopal's tibia centre; same pose at extension, so the Lenhart slack lengths are unchanged). Slack at extension (-11%), taut from ~30 to ~115 deg flexion (peak +5.5% at 60-70 deg): the anteromedial bundle's flexion tightening (Girgis 1975, Amis & Dawkins 1991). Re-enabled: it was off only because myo_sim's old knee centre never made it taut"
   },
   {
    "name": "PCL_al",
@@ -395,7 +403,9 @@
      "joint": "knee_angle_r",
      "tightens": "+"
     }
-   ]
+   ],
+   "enabled": false,
+   "disposition": "myo_sim's knee is one coupled DoF, so knee strands only add flexion-extension torque. Geometry on the P1.4 knee (hinges at Rajagopal's tibia centre; same pose at extension, so the Lenhart slack lengths are unchanged). Peaks at only +0.8% near 40 deg and is -5.5% at 120 deg, so it does not tighten in deep flexion as the anterolateral bundle does (Girgis 1975). Disabled on the corrected knee (it was enabled on myo_sim's old knee centre, where it reached +9.6% at 120 deg)"
   },
   {
    "name": "PCL_pm",
@@ -469,7 +479,9 @@
      "joint": "knee_angle_r",
      "tightens": "-"
     }
-   ]
+   ],
+   "enabled": false,
+   "disposition": "myo_sim's knee is one coupled DoF, so knee strands only add flexion-extension torque. Geometry on the P1.4 knee (hinges at Rajagopal's tibia centre; same pose at extension, so the Lenhart slack lengths are unchanged). Slack at extension (-9.4%) and lengthening with flexion (to +1.4% at 90 deg), opposite to the posteromedial bundle's extension tightening (Girgis 1975)"
   },
   {
    "name": "LCL",
@@ -543,7 +555,9 @@
      "joint": "knee_angle_r",
      "tightens": "-"
     }
-   ]
+   ],
+   "enabled": true,
+   "disposition": "myo_sim's knee is one coupled DoF, so knee strands only add flexion-extension torque. Geometry on the P1.4 knee (hinges at Rajagopal's tibia centre; same pose at extension, so the Lenhart slack lengths are unchanged). Taut from extension (+6%) to ~50 deg and shortening with flexion, as Girgis 1975 reports"
   },
   {
    "name": "IFL_sup",
@@ -579,10 +593,10 @@
     }
    },
    "slack_length": {
-    "value": 0.066079,
+    "value": 0.071744,
     "citation": "van Arkel et al. 2015 (qualitative)",
     "status": "estimated",
-    "note": "length at 50% of the range from neutral to the limit in the primary tightening direction (chosen; van Arkel RJ et al. 2015 Bone Joint J 97-B:484, PMC4655836: capsular ligaments are slack in mid-range and restrain only towards end range)"
+    "note": "length at reference_pose (was 0.066079, the length at half the extension range)"
    },
    "stiffness": {
     "value": 43000.0,
@@ -604,7 +618,18 @@
      "joint": "hip_adduction_r",
      "tightens": "+"
     }
-   ]
+   ],
+   "enabled": true,
+   "disposition": "Hip capsule, linear above slack. Slack in mid-range and taut towards the external-rotation, adduction and extension ends (van Arkel 2015); slack length moved to the external-rotation engagement pose (see reference_pose)",
+   "reference_strain": {
+    "value": 0.0,
+    "citation": "van Arkel RJ et al. 2015 Bone Joint J 97-B:484, PMC4655836 (capsular ligaments slack in mid-range); rule of ligament_meta()['engagement_fraction']",
+    "status": "estimated",
+    "note": "engaged at half the external-rotation range (-20 deg) instead of at half the extension range: on these estimated attachments external rotation lengthens the strand ~4x faster than extension, so the extension rule made it taut from 4 deg ER, inside mid-range"
+   },
+   "reference_pose": {
+    "hip_rotation_r": -0.3490658503988659
+   }
   },
   {
    "name": "IFL_inf",
@@ -665,7 +690,9 @@
      "joint": "hip_adduction_r",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": true,
+   "disposition": "Hip capsule, linear above slack. Slack in neutral, taut in extension and external rotation (van Arkel 2015), up to ~0.5 N m at the range ends"
   },
   {
    "name": "ISFL",
@@ -726,7 +753,9 @@
      "joint": "hip_adduction_r",
      "tightens": "+"
     }
-   ]
+   ],
+   "enabled": true,
+   "disposition": "Hip capsule, linear above slack. Restrains internal rotation, its primary role (Martin 2008), from 22 deg; the estimated attachments do not reproduce its adduction tightening (strict xfail kept)"
   },
   {
    "name": "PFL",
@@ -787,7 +816,9 @@
      "joint": "hip_rotation_r",
      "tightens": "-"
     }
-   ]
+   ],
+   "enabled": true,
+   "disposition": "Hip capsule, linear above slack. Restrains abduction, its primary role (Martin 2008), from 26 deg; the straight line ignores the femoral-head wrap, so its extension and external-rotation tightening are not reproduced (strict xfails kept)"
   },
   {
    "name": "ATFL",
@@ -840,7 +871,9 @@
      "joint": "ankle_angle_r",
      "tightens": "-"
     }
-   ]
+   ],
+   "enabled": true,
+   "disposition": "Ankle, linear above slack. Taut in plantarflexion from ~21 deg (Colville 1990)"
   },
   {
    "name": "CFL",
@@ -897,7 +930,9 @@
      "joint": "subtalar_angle_r",
      "tightens": "+"
     }
-   ]
+   ],
+   "enabled": true,
+   "disposition": "Ankle, linear above slack. Taut in dorsiflexion and inversion near the range ends (Colville 1990)"
   },
   {
    "name": "PTFL",
@@ -950,7 +985,9 @@
      "joint": "ankle_angle_r",
      "tightens": "+"
     }
-   ]
+   ],
+   "enabled": true,
+   "disposition": "Ankle, linear above slack. Taut in dorsiflexion from ~16 deg (Colville 1990)"
   },
   {
    "name": "TCL",
@@ -1007,7 +1044,9 @@
      "joint": "ankle_angle_r",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": true,
+   "disposition": "Ankle, linear above slack. Taut in subtalar eversion from ~11 deg"
   },
   {
    "name": "PF",
@@ -1080,7 +1119,9 @@
      "joint": "ankle_angle_r",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": true,
+   "disposition": "Plantar fascia, linear above slack. Slack length at neutral, so toe dorsiflexion tensions it (windlass, Hicks 1954): about 6 N m of MTP plantarflexor moment at 30 deg. Without a midfoot joint (P2.10) it acts on the MTP joint only"
   },
   {
    "name": "ALL_L1L2",
@@ -1141,7 +1182,9 @@
      "joint": "axial_rotation",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": false,
+   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
   },
   {
    "name": "PLL_L1L2",
@@ -1202,7 +1245,9 @@
      "joint": "axial_rotation",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": false,
+   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
   },
   {
    "name": "LF_L1L2",
@@ -1263,7 +1308,9 @@
      "joint": "axial_rotation",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": false,
+   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
   },
   {
    "name": "ISL_L1L2",
@@ -1324,7 +1371,9 @@
      "joint": "axial_rotation",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": false,
+   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
   },
   {
    "name": "SSL_L1L2",
@@ -1385,7 +1434,9 @@
      "joint": "axial_rotation",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": false,
+   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
   },
   {
    "name": "ALL_L2L3",
@@ -1446,7 +1497,9 @@
      "joint": "axial_rotation",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": false,
+   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
   },
   {
    "name": "PLL_L2L3",
@@ -1507,7 +1560,9 @@
      "joint": "axial_rotation",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": false,
+   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
   },
   {
    "name": "LF_L2L3",
@@ -1568,7 +1623,9 @@
      "joint": "axial_rotation",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": false,
+   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
   },
   {
    "name": "ISL_L2L3",
@@ -1629,7 +1686,9 @@
      "joint": "axial_rotation",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": false,
+   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
   },
   {
    "name": "SSL_L2L3",
@@ -1690,7 +1749,9 @@
      "joint": "axial_rotation",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": false,
+   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
   },
   {
    "name": "ALL_L3L4",
@@ -1751,7 +1812,9 @@
      "joint": "axial_rotation",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": false,
+   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
   },
   {
    "name": "PLL_L3L4",
@@ -1812,7 +1875,9 @@
      "joint": "axial_rotation",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": false,
+   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
   },
   {
    "name": "LF_L3L4",
@@ -1873,7 +1938,9 @@
      "joint": "axial_rotation",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": false,
+   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
   },
   {
    "name": "ISL_L3L4",
@@ -1934,7 +2001,9 @@
      "joint": "axial_rotation",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": false,
+   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
   },
   {
    "name": "SSL_L3L4",
@@ -1995,7 +2064,9 @@
      "joint": "axial_rotation",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": false,
+   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
   },
   {
    "name": "ALL_L4L5",
@@ -2056,7 +2127,9 @@
      "joint": "axial_rotation",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": false,
+   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
   },
   {
    "name": "PLL_L4L5",
@@ -2117,7 +2190,9 @@
      "joint": "axial_rotation",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": false,
+   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
   },
   {
    "name": "LF_L4L5",
@@ -2178,7 +2253,9 @@
      "joint": "axial_rotation",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": false,
+   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
   },
   {
    "name": "ISL_L4L5",
@@ -2239,7 +2316,9 @@
      "joint": "axial_rotation",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": false,
+   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
   },
   {
    "name": "SSL_L4L5",
@@ -2300,7 +2379,9 @@
      "joint": "axial_rotation",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": false,
+   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
   },
   {
    "name": "ALL_L5S1",
@@ -2361,7 +2442,9 @@
      "joint": "axial_rotation",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": false,
+   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
   },
   {
    "name": "PLL_L5S1",
@@ -2422,7 +2505,9 @@
      "joint": "axial_rotation",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": false,
+   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
   },
   {
    "name": "LF_L5S1",
@@ -2483,7 +2568,9 @@
      "joint": "axial_rotation",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": false,
+   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
   },
   {
    "name": "ISL_L5S1",
@@ -2544,7 +2631,9 @@
      "joint": "axial_rotation",
      "tightens": ""
     }
-   ]
+   ],
+   "enabled": false,
+   "disposition": "disabled until P2.11 revisits the lumbar range: the coupled flex_extension range (-77 to +43 deg) strains the posterior strands to 50-114% and ALL to 16-55% (w2c_sanity_v3.log), beyond ligament failure strains, with most axial rotation at L5-S1; no slack length removes failure-level strain inside that range without making the strand a pure end stop"
   },
   {
    "name": "SGHL",
@@ -2583,10 +2672,10 @@
     "site": "s_glenohum_s_glenohum-P2_r"
    },
    "slack_length": {
-    "value": 0.0448,
-    "citation": "myo_sim myoarm_r_tendon.xml / myoarm_r_chain.xml (MoBL-ARMS lineage; ligament source undocumented)",
-    "status": "unverified",
-    "note": "myo_sim springlength; origin of the value undocumented"
+    "value": 0.049134,
+    "citation": "Izumi T, Aoki M, et al. (2011) Sports Med Arthrosc Rehabil Ther Technol 3:2, doi:10.1186/1758-2555-3-2, Table 2 (CHL value); O'Connell PW, Nuber GW, Mileski RA, Lautenschlager E (1990) Am J Sports Med 18:579; Turkel SJ et al. (1981) J Bone Joint Surg Am 63:1208",
+    "status": "estimated",
+    "note": "L(reference_pose)/(1 + reference_strain) on the wrapped myo_sim tendon; myo_sim's own value 0.0448 left it 30-47% slack at rest"
    },
    "stiffness": {
     "value": 17400.0,
@@ -2606,9 +2695,22 @@
     },
     {
      "joint": "shoulder_rot_r",
-     "tightens": ""
+     "tightens": "-"
     }
-   ]
+   ],
+   "reference_strain": {
+    "value": 0.0787,
+    "citation": "Izumi T, Aoki M, et al. (2011) Sports Med Arthrosc Rehabil Ther Technol 3:2, doi:10.1186/1758-2555-3-2, Table 2 (CHL value); O'Connell PW, Nuber GW, Mileski RA, Lautenschlager E (1990) Am J Sports Med 18:579; Turkel SJ et al. (1981) J Bone Joint Surg Am 63:1208",
+    "status": "estimated",
+    "note": "no SGHL strain at maximum ER found; the CHL value is used because both are the rotator-interval restraints of ER with the arm at the side. Mapped onto the model's external-rotation limit (shoulder_rot = -90 deg): the myo_sim wrapped path lengthens about twice as fast with external rotation as the cadaveric strains imply (CHL: 13% at 40 deg ER if engaged at 20 deg, vs 5.7% measured), so the slack length is set by the end-range strain rather than the onset angle, which keeps the strand within its failure strain over the range"
+   },
+   "reference_pose": {
+    "elv_angle_r": 0.0,
+    "shoulder_elv_r": 0.0,
+    "shoulder_rot_r": -1.571
+   },
+   "enabled": true,
+   "disposition": "Restrains external rotation with the arm at the side (O'Connell 1990, Turkel 1981). Its myo_sim path lengthens with elevation, not adduction (strict xfail kept); there is no inferior-translation DoF"
   },
   {
    "name": "MGHL",
@@ -2647,10 +2749,10 @@
     "site": "m_glenohum_m_glenohum-P2_r"
    },
    "slack_length": {
-    "value": 0.0452,
-    "citation": "myo_sim myoarm_r_tendon.xml / myoarm_r_chain.xml (MoBL-ARMS lineage; ligament source undocumented)",
-    "status": "unverified",
-    "note": "myo_sim springlength; origin of the value undocumented"
+    "value": 0.049875,
+    "citation": "Kimura R, et al. (2025) Orthop J Sports Med 13(12):23259671251395317, doi:10.1177/23259671251395317 (IGHL value); O'Connell PW, Nuber GW, Mileski RA, Lautenschlager E (1990) Am J Sports Med 18:579; Turkel SJ et al. (1981) J Bone Joint Surg Am 63:1208",
+    "status": "estimated",
+    "note": "L(reference_pose)/(1 + reference_strain) on the wrapped myo_sim tendon; myo_sim's own value 0.0452 left it 30-47% slack at rest"
    },
    "stiffness": {
     "value": 8296.5,
@@ -2670,9 +2772,22 @@
     },
     {
      "joint": "shoulder_rot_r",
-     "tightens": ""
+     "tightens": "-"
     }
-   ]
+   ],
+   "reference_strain": {
+    "value": 0.047,
+    "citation": "Kimura R, et al. (2025) Orthop J Sports Med 13(12):23259671251395317, doi:10.1177/23259671251395317 (IGHL value); O'Connell PW, Nuber GW, Mileski RA, Lautenschlager E (1990) Am J Sports Med 18:579; Turkel SJ et al. (1981) J Bone Joint Surg Am 63:1208",
+    "status": "estimated",
+    "note": "no MGHL strain at maximum ER found; the IGHL value (peak 4.7 +- 4.8% at maximum ER) is used; 45 deg abduction is where O'Connell 1990 and Turkel 1981 find it a primary ER restraint. Mapped onto the model's external-rotation limit (shoulder_rot = -90 deg): the myo_sim wrapped path lengthens about twice as fast with external rotation as the cadaveric strains imply (CHL: 13% at 40 deg ER if engaged at 20 deg, vs 5.7% measured), so the slack length is set by the end-range strain rather than the onset angle, which keeps the strand within its failure strain over the range"
+   },
+   "reference_pose": {
+    "elv_angle_r": 0.0,
+    "shoulder_elv_r": 0.7853981633974483,
+    "shoulder_rot_r": -1.571
+   },
+   "enabled": true,
+   "disposition": "Restrains external rotation at mid abduction (O'Connell 1990, Turkel 1981). Stiffness unverified"
   },
   {
    "name": "IGHL",
@@ -2711,10 +2826,10 @@
     "site": "i_glenohum_i_glenohum-P2_r"
    },
    "slack_length": {
-    "value": 0.0421,
-    "citation": "myo_sim myoarm_r_tendon.xml / myoarm_r_chain.xml (MoBL-ARMS lineage; ligament source undocumented)",
-    "status": "unverified",
-    "note": "myo_sim springlength; origin of the value undocumented"
+    "value": 0.051167,
+    "citation": "Kimura R, et al. (2025) Orthop J Sports Med 13(12):23259671251395317, doi:10.1177/23259671251395317; O'Connell PW, Nuber GW, Mileski RA, Lautenschlager E (1990) Am J Sports Med 18:579; Turkel SJ et al. (1981) J Bone Joint Surg Am 63:1208",
+    "status": "estimated",
+    "note": "L(reference_pose)/(1 + reference_strain) on the wrapped myo_sim tendon; myo_sim's own value 0.0421 left it 30-47% slack at rest"
    },
    "stiffness": {
     "value": 13824.2,
@@ -2736,7 +2851,20 @@
      "joint": "shoulder_rot_r",
      "tightens": ""
     }
-   ]
+   ],
+   "reference_strain": {
+    "value": 0.047,
+    "citation": "Kimura R, et al. (2025) Orthop J Sports Med 13(12):23259671251395317, doi:10.1177/23259671251395317; O'Connell PW, Nuber GW, Mileski RA, Lautenschlager E (1990) Am J Sports Med 18:579; Turkel SJ et al. (1981) J Bone Joint Surg Am 63:1208",
+    "status": "estimated",
+    "note": "IGHL peak strain 4.7 +- 4.8% at maximum ER (69 deg at 60 deg abduction); 90 deg abduction is where O'Connell 1990 finds it the primary ER restraint. Mapped onto the model's external-rotation limit (shoulder_rot = -90 deg): the myo_sim wrapped path lengthens about twice as fast with external rotation as the cadaveric strains imply (CHL: 13% at 40 deg ER if engaged at 20 deg, vs 5.7% measured), so the slack length is set by the end-range strain rather than the onset angle, which keeps the strand within its failure strain over the range"
+   },
+   "reference_pose": {
+    "elv_angle_r": 0.0,
+    "shoulder_elv_r": 1.5707963267948966,
+    "shoulder_rot_r": -1.571
+   },
+   "enabled": true,
+   "disposition": "Restrains external rotation in abduction (O'Connell 1990; Kuhn 2000: +10 deg ER at 90 deg abduction when cut). Its myo_sim path is not taut at full elevation in neutral rotation (xfail added). Stiffness unverified"
   },
   {
    "name": "CHL",
@@ -2775,10 +2903,10 @@
     "site": "coracohum_coracohum-P2_r"
    },
    "slack_length": {
-    "value": 0.0501,
-    "citation": "myo_sim myoarm_r_tendon.xml / myoarm_r_chain.xml (MoBL-ARMS lineage; ligament source undocumented)",
-    "status": "unverified",
-    "note": "myo_sim springlength; origin of the value undocumented"
+    "value": 0.055334,
+    "citation": "Izumi T, Aoki M, et al. (2011) Sports Med Arthrosc Rehabil Ther Technol 3:2, doi:10.1186/1758-2555-3-2, Table 2",
+    "status": "estimated",
+    "note": "L(reference_pose)/(1 + reference_strain) on the wrapped myo_sim tendon; myo_sim's own value 0.0501 left it 30-47% slack at rest"
    },
    "stiffness": {
     "value": 36700.0,
@@ -2798,9 +2926,22 @@
     },
     {
      "joint": "shoulder_rot_r",
-     "tightens": ""
+     "tightens": "-"
     }
-   ]
+   ],
+   "reference_strain": {
+    "value": 0.0787,
+    "citation": "Izumi T, Aoki M, et al. (2011) Sports Med Arthrosc Rehabil Ther Technol 3:2, doi:10.1186/1758-2555-3-2, Table 2",
+    "status": "estimated",
+    "note": "CHL strain at maximum external rotation (53.8 +- 5.3 deg) with the arm at 0 deg elevation; no strain at 30-60 deg abduction. Mapped onto the model's external-rotation limit (shoulder_rot = -90 deg): the myo_sim wrapped path lengthens about twice as fast with external rotation as the cadaveric strains imply (CHL: 13% at 40 deg ER if engaged at 20 deg, vs 5.7% measured), so the slack length is set by the end-range strain rather than the onset angle, which keeps the strand within its failure strain over the range"
+   },
+   "reference_pose": {
+    "elv_angle_r": 0.0,
+    "shoulder_elv_r": 0.0,
+    "shoulder_rot_r": -1.571
+   },
+   "enabled": true,
+   "disposition": "Restrains external rotation with the arm at the side (Izumi 2011: strain from 30-40 deg ER at 0 deg elevation, none at 30-60 deg abduction). Engages near the end of the model's ER range"
   }
  ]
 }

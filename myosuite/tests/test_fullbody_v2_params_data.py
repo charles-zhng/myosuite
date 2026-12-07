@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import xml.etree.ElementTree as ET
@@ -347,6 +348,16 @@ def test_supsp_gain_bias_mismatch_is_reported(model: mujoco.MjModel) -> None:
 
 # ---------------------------------------------------------------- ligaments
 
+LIGAMENT_CFG = FullbodyV2SpecConfig(enable_v4_wraps=True, enable_ligaments=True)
+"""The ligament geometry is checked on the build with the P1.4 wrapping pass on:
+it moves the knee hinges to Rajagopal's tibia centre, and the knee strands are
+transferred onto that kinematics."""
+
+
+@pytest.fixture(scope="module")
+def lig_model() -> mujoco.MjModel:
+    return build_fullbody_v2_spec(LIGAMENT_CFG).compile()
+
 
 def _cited_fields(s: lp.LigamentStrand) -> list[lp.Cited]:
     out = [s.slack_length, s.stiffness, *(a.provenance for a in s.attachments)]
@@ -389,7 +400,7 @@ def test_ligament_entries_are_complete(models: dict[bool, mujoco.MjModel]) -> No
                 )
 
 
-def test_left_right_mirror(model: mujoco.MjModel) -> None:
+def test_left_right_mirror(lig_model: mujoco.MjModel) -> None:
     right = {s.name[:-2]: s for s in lp.LIGAMENTS if s.side == "r"}
     left = {s.name[:-2]: s for s in lp.LIGAMENTS if s.side == "l"}
     assert right.keys() == left.keys()
@@ -403,77 +414,81 @@ def test_left_right_mirror(model: mujoco.MjModel) -> None:
             assert b.pos == (a.pos[0], a.pos[1], -a.pos[2])
     # Unsided bodies (pelvis) are mirrored about their own z = 0 plane: the
     # left and right pelvis meshes are mirror images there.
-    pr = model.site_pos[model.site("ASI_r").id]
+    pr = lig_model.site_pos[lig_model.site("ASI_r").id]
     np.testing.assert_allclose(
-        model.site_pos[model.site("ASI_l").id], pr * [1, 1, -1], atol=1e-9
+        lig_model.site_pos[lig_model.site("ASI_l").id], pr * [1, 1, -1], atol=1e-9
     )
     # The convention matches myo_sim's own mirroring of left bodies and sites.
     for site in ("s_glenohum_s_glenohum-P1_r", "addbrev-P1_r", "soleus-P1_r", "LMAL_r"):
-        pr = model.site_pos[model.site(site).id]
-        pl = model.site_pos[model.site(site[:-2] + "_l").id]
+        pr = lig_model.site_pos[lig_model.site(site).id]
+        pl = lig_model.site_pos[lig_model.site(site[:-2] + "_l").id]
         np.testing.assert_allclose(pl, pr * [1, 1, -1], atol=1e-9)
 
 
-def test_left_right_lengths_match(model: mujoco.MjModel) -> None:
-    data = mujoco.MjData(model)
+def test_left_right_lengths_match(lig_model: mujoco.MjModel) -> None:
+    data = mujoco.MjData(lig_model)
     by_name = {s.name: s for s in lp.LIGAMENTS}
     for s in lp.LIGAMENTS:
         if s.side != "r":
             continue
         lft = by_name[s.name[:-2] + "_l"]
         for sw in s.sweeps:
-            lo, hi = model.jnt_range[model.joint(sw.joint).id]
+            lo, hi = lig_model.jnt_range[lig_model.joint(sw.joint).id]
             for q in (lo, 0.5 * (lo + hi), hi):
-                lr = lp.strand_length_at(model, data, s, {sw.joint: q})
-                ll = lp.strand_length_at(model, data, lft, {sw.joint[:-2] + "_l": q})
+                lr = lp.strand_length_at(lig_model, data, s, {sw.joint: q})
+                ll = lp.strand_length_at(
+                    lig_model, data, lft, {sw.joint[:-2] + "_l": q}
+                )
                 assert ll == pytest.approx(lr, abs=1e-6), (s.name, sw.joint, q)
 
 
-def test_attachments_lie_on_bone(model: mujoco.MjModel) -> None:
+def test_attachments_lie_on_bone(lig_model: mujoco.MjModel) -> None:
     """Every attachment is within 12 mm of a mesh vertex of its body.
 
     The bound is the vertex spacing of myo_sim's coarse bone meshes plus the
     transfer error of the knee attachments (median 6.3 mm).
     """
     verts: dict[int, list[np.ndarray]] = {}
-    for g in range(model.ngeom):
-        if int(model.geom_type[g]) != int(mujoco.mjtGeom.mjGEOM_MESH):
+    for g in range(lig_model.ngeom):
+        if int(lig_model.geom_type[g]) != int(mujoco.mjtGeom.mjGEOM_MESH):
             continue
-        mid = model.geom_dataid[g]
-        adr = model.mesh_vertadr[mid]
-        v = model.mesh_vert[adr : adr + model.mesh_vertnum[mid]]
+        mid = lig_model.geom_dataid[g]
+        adr = lig_model.mesh_vertadr[mid]
+        v = lig_model.mesh_vert[adr : adr + lig_model.mesh_vertnum[mid]]
         rot = np.zeros(9)
-        mujoco.mju_quat2Mat(rot, model.geom_quat[g])
-        verts.setdefault(int(model.geom_bodyid[g]), []).append(
-            v @ rot.reshape(3, 3).T + model.geom_pos[g]
+        mujoco.mju_quat2Mat(rot, lig_model.geom_quat[g])
+        verts.setdefault(int(lig_model.geom_bodyid[g]), []).append(
+            v @ rot.reshape(3, 3).T + lig_model.geom_pos[g]
         )
     for s in lp.LIGAMENTS:
         for a in s.attachments:
-            v = np.vstack(verts[model.body(a.body).id])
+            v = np.vstack(verts[lig_model.body(a.body).id])
             d = np.linalg.norm(v - np.asarray(a.pos), axis=1).min()
             assert d < 0.012, (s.name, a.body, d)
 
 
-def test_slack_lengths_follow_stated_rules(model: mujoco.MjModel) -> None:
-    data = mujoco.MjData(model)
+def test_slack_lengths_follow_stated_rules(lig_model: mujoco.MjModel) -> None:
+    data = mujoco.MjData(lig_model)
     frac = lp.ligament_meta()["engagement_fraction"]
     for s in lp.LIGAMENTS:
         if s.reference_strain is not None:
-            expected = lp.reference_slack_length(model, s)
+            expected = lp.reference_slack_length(lig_model, s)
         elif s.group in ("hip", "ankle"):
             sw = s.sweeps[0]
-            lo, hi = model.jnt_range[model.joint(sw.joint).id]
+            lo, hi = lig_model.jnt_range[lig_model.joint(sw.joint).id]
             limit = hi if sw.tightens == "+" else lo
-            expected = lp.strand_length_at(model, data, s, {sw.joint: frac * limit})
+            expected = lp.strand_length_at(lig_model, data, s, {sw.joint: frac * limit})
         elif s.group in ("lumbar", "foot"):
-            expected = lp.strand_length_at(model, data, s, {})
+            expected = lp.strand_length_at(lig_model, data, s, {})
         else:
             continue
         assert s.slack_length.value == pytest.approx(expected, abs=2e-6), s.name
 
 
 def test_ligament_tendons_match_mujoco() -> None:
-    spec = build_fullbody_v2_spec(FullbodyV2SpecConfig())
+    spec = build_fullbody_v2_spec(
+        dataclasses.replace(LIGAMENT_CFG, enable_ligaments=False)
+    )
     lp.add_ligament_tendons(spec)
     m = spec.compile()
     d = mujoco.MjData(m)
@@ -496,8 +511,10 @@ def test_ligament_tendons_match_mujoco() -> None:
 
 
 @pytest.fixture(scope="module")
-def sanity(model: mujoco.MjModel) -> dict[tuple[str, str], lp.SweepResult]:
-    return {(r.strand, r.joint): r for r in lp.ligament_geometry_sanity(model, n=31)}
+def sanity(lig_model: mujoco.MjModel) -> dict[tuple[str, str], lp.SweepResult]:
+    return {
+        (r.strand, r.joint): r for r in lp.ligament_geometry_sanity(lig_model, n=31)
+    }
 
 
 @pytest.mark.parametrize("group", ["hip", "ankle", "foot", "lumbar"])
@@ -516,8 +533,17 @@ KNOWN_FLAGGED = {
     (
         "ACL_pl",
         "knee_angle",
-    ): "reference strain -0.03 at extension; coupled 1-DoF knee shortens it",
-    ("PCL_pm", "knee_angle"): "lengthens with flexion in the coupled 1-DoF knee",
+    ): "-3% at extension (reference strain) and taut from ~5 deg flexion (to +10%): "
+    "tightens in flexion, opposite to the posterolateral bundle",
+    (
+        "PCL_pm",
+        "knee_angle",
+    ): "-9.4% at extension; lengthens with flexion (to +1.4% at 90 deg)",
+    (
+        "PCL_al",
+        "knee_angle",
+    ): "peaks at +0.8% near 40 deg and is -5.5% at 120 deg on the Rajagopal knee "
+    "centre (P1.4): does not tighten in deep flexion",
     (
         "ISFL",
         "hip_adduction",
@@ -532,8 +558,24 @@ KNOWN_FLAGGED = {
     ): "estimated attachments; straight line ignores the head wrap",
     ("PLL_L1L2", "flex_extension"): "PLL lies near myo_sim's vertebral rotation axis",
     ("PLL_L2L3", "flex_extension"): "PLL lies near myo_sim's vertebral rotation axis",
-    ("SGHL", "shoulder_elv"): "myo_sim slack length leaves it 34% slack at rest",
-    ("CHL", "shoulder_elv"): "myo_sim slack length leaves it 30% slack at rest",
+    (
+        "IFL_sup",
+        "hip_flexion",
+    ): "slack length set at the external-rotation engagement pose (P1.5); extension "
+    "lengthens it only 2.8% over the range on these estimated attachments",
+    (
+        "SGHL",
+        "shoulder_elv",
+    ): "myo_sim's path lengthens with elevation; slack length set by end-range ER",
+    (
+        "CHL",
+        "shoulder_elv",
+    ): "myo_sim's path lengthens with elevation; slack length set by end-range ER",
+    (
+        "IGHL",
+        "shoulder_elv",
+    ): "slack length set by end-range ER at 90 deg abduction (P1.5); not taut at full "
+    "elevation in neutral rotation",
 }
 
 
@@ -560,19 +602,30 @@ def test_taut_before_joint_limit(sanity: dict, strand: str, joint: str) -> None:
     Directions: hip from van Arkel et al. 2015 and Martin et al. 2008 (JBJS Am
     90:1); ankle from Colville et al. 1990 (Am J Sports Med 18:196); windlass
     from Hicks 1954; lumbar from Adams, Hutton & Stott 1980 (Spine 5:245); IGHL
-    from O'Brien et al. 1990 (Am J Sports Med 18:449); knee from Girgis et al.
+    from O'Brien et al. 1990 (Am J Sports Med 18:449); glenohumeral ligaments in
+    external rotation at the side from O'Connell et al. 1990 (Am J Sports Med
+    18:579) and Izumi et al. 2011; knee from Girgis et al.
     1975 and Amis & Dawkins 1991. For hip and ankle strands the first (primary)
     direction also sets the slack length, so that case checks the rule's
-    implementation rather than the anatomy.
+    implementation rather than the anatomy (IFL_sup: external rotation sets it).
     """
     assert sanity[(strand, joint)].taut_in_expected_direction
 
 
-def test_knee_bundle_length_trends(sanity: dict) -> None:
-    """The PCL anterolateral bundle lengthens and the LCL shortens with flexion
-    (Girgis et al. 1975)."""
+def test_lcl_shortens_with_flexion(sanity: dict) -> None:
+    """The LCL shortens with flexion (Girgis et al. 1975)."""
+    for side in ("r", "l"):
+        lcl = sanity[(f"LCL_{side}", f"knee_angle_{side}")]
+        assert lcl.lengths[-1] < lcl.lengths[0]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="on the Rajagopal knee centre (P1.4) PCL_al is 1.3 mm shorter at 120 deg "
+    "than at extension",
+)
+def test_pcl_anterolateral_lengthens_with_flexion(sanity: dict) -> None:
+    """The PCL anterolateral bundle lengthens with flexion (Girgis et al. 1975)."""
     for side in ("r", "l"):
         pcl = sanity[(f"PCL_al_{side}", f"knee_angle_{side}")]
-        lcl = sanity[(f"LCL_{side}", f"knee_angle_{side}")]
         assert pcl.lengths[-1] > pcl.lengths[0]
-        assert lcl.lengths[-1] < lcl.lengths[0]

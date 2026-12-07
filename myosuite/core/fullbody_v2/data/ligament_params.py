@@ -121,6 +121,9 @@ class LigamentStrand:
             slack_length``.
         toe: Description of the nonlinear toe region, if the source has one.
         sweeps: Joints over which the geometry is checked.
+        enabled: Added to the model by the ligament pass.
+        disposition: Why the strand is enabled or not, from its mechanics on
+            myo_sim's model.
     """
 
     name: str
@@ -138,6 +141,8 @@ class LigamentStrand:
     stiffness_per_strain: Cited | None = None
     toe: Cited | None = None
     sweeps: tuple[SweepSpec, ...] = ()
+    enabled: bool = False
+    disposition: str = ""
 
     @property
     def attachments(self) -> tuple[Attachment, ...]:
@@ -181,6 +186,8 @@ def _strand(d: Mapping, side: str) -> LigamentStrand:
         stiffness_per_strain=_cited(d.get("stiffness_per_strain")),
         toe=_cited(d.get("toe")),
         sweeps=tuple(SweepSpec(**s) for s in d.get("sweeps", ())),
+        enabled=bool(d.get("enabled", False)),
+        disposition=d.get("disposition", ""),
     )
 
 

@@ -29,6 +29,8 @@ PLAIN = FullbodyV2SpecConfig(
     enable_fingers=True,
     enable_v4_wraps=False,
     enable_elliptic_contacts=False,
+    enable_ligaments=False,
+    segment_passive_params=False,
 )
 _EULERDAMP = int(mujoco.mjtDisableBit.mjDSBL_EULERDAMP)
 
@@ -123,7 +125,7 @@ def test_registry_lists_every_toggle_once() -> None:
         if f.name.startswith(("enable_", "fix_"))
     }
     assert len(toggles) == len(set(toggles))
-    assert set(toggles) == fields - {"enable_fingers"}
+    assert set(toggles) == fields - {"enable_fingers"} | {"segment_passive_params"}
     assert "enable_midfoot" in _UNIMPLEMENTED
 
 

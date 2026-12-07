@@ -53,6 +53,8 @@ class FullbodyV2SpecConfig:
             equalities when ``fix_couplings`` (myo_sim: 0.02).
         enable_v4_wraps: P1.4, MuJoCo 4 tendon wrapping.
         enable_ligaments: P1.5, pull-only ligaments.
+        segment_passive_params: P1.5, segment-scaled joint damping/armature
+            (``passive_params`` pass).
         enable_elastic_muscles: P1.6, elastic-tendon muscles.
         elastic_muscle_substeps: Backward-Euler fibre-length substeps per physics
             step of the elastic muscles.
@@ -90,7 +92,8 @@ class FullbodyV2SpecConfig:
     coupling_timeconst: float = 0.0005
 
     enable_v4_wraps: bool = True
-    enable_ligaments: bool = False
+    enable_ligaments: bool = True
+    segment_passive_params: bool = False
     enable_elastic_muscles: bool = False
     elastic_muscle_substeps: int = 8
     elastic_muscle_sources: tuple[str, ...] = ("rajagopal2016",)
