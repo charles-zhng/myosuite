@@ -28,13 +28,54 @@ REFS = Path(
 OSIM = REFS / "opensim_models/rajagopal2016/Rajagopal2016.osim"
 needs_refs = pytest.mark.skipif(not OSIM.exists(), reason="biomech_refs not staged")
 
-# Millard2012EquilibriumMuscle class defaults (OpenSim 4.5 API docs) for
-# properties the .osim leaves unset.
-MILLARD_DEFAULTS = {
-    "activation_time_constant": 0.01,
-    "deactivation_time_constant": 0.04,
-    "fiber_damping": 0.0,
-    "ignore_tendon_compliance": "false",
+# Class defaults (OpenSim 4.5 API docs) for properties the .osim leaves unset.
+# Millard's fiber_damping defaults to 0.1 since OpenSim 4.0 (MoBL-ARMS 4.1
+# omits it and OpenSim 4.5.2 reports 0.1).
+CLASS_DEFAULTS = {
+    "Millard2012EquilibriumMuscle": {
+        "activation_time_constant": "0.01",
+        "deactivation_time_constant": "0.04",
+        "fiber_damping": "0.1",
+        "ignore_tendon_compliance": "false",
+    },
+    "Thelen2003Muscle": {
+        "activation_time_constant": "0.015",
+        "deactivation_time_constant": "0.05",
+        "max_contraction_velocity": "10",
+        "ignore_tendon_compliance": "false",
+    },
+}
+# Pre-4.0 tag names of the same properties.
+TAG_ALIASES = {
+    "pennation_angle": "pennation_angle_at_optimal",
+    "Vmax": "max_contraction_velocity",
+}
+PARAM_TAGS = {
+    "f_max": "max_isometric_force",
+    "l_opt": "optimal_fiber_length",
+    "l_ts": "tendon_slack_length",
+    "alpha_0": "pennation_angle_at_optimal",
+    "v_max": "max_contraction_velocity",
+    "tau_act": "activation_time_constant",
+    "tau_deact": "deactivation_time_constant",
+}
+# Arm and torso sources: (.osim in biomech_refs, muscle class, right-side muscles owned).
+ARM_TORSO = {
+    "mobl_arms": (
+        "opensim_models/mobl_arms/Model_4.1/MOBL_ARMS_fixed_41.osim",
+        "Millard2012EquilibriumMuscle",
+        50,
+    ),
+    "second_hand": (
+        "opensim_models/second_hand/2nd_Hand_Model_Mass.osim",
+        "Thelen2003Muscle",
+        12,
+    ),
+    "christophy2012_lumbar_c210": (
+        "opensim_models/christophy2012_lumbar/Lumbar_C_210.osim",
+        "Thelen2003Muscle",
+        210,
+    ),
 }
 
 
@@ -51,19 +92,32 @@ def model(models: dict[bool, mujoco.MjModel]) -> mujoco.MjModel:
     return models[False]
 
 
-def _osim_muscles(path: Path) -> dict[str, dict[str, str]]:
-    """Independent stdlib parse of every Millard muscle and the file's defaults."""
+def _props(elem: ET.Element) -> dict[str, str]:
+    """Direct child properties, with pre-4.0 tags renamed (the 4.x tag wins)."""
+    vals = {c.tag: (c.text or "").strip() for c in elem}
+    for old, new in TAG_ALIASES.items():
+        if old in vals:
+            vals.setdefault(new, vals.pop(old))
+    return vals
+
+
+def _osim_muscles(
+    path: Path, cls: str = "Millard2012EquilibriumMuscle"
+) -> dict[str, dict[str, str]]:
+    """Independent stdlib parse of every muscle of class ``cls``.
+
+    Precedence: the muscle's own element, then the file's ``<defaults>`` entry
+    for the class, then the class defaults.
+    """
     root = ET.parse(path).getroot()
     defaults: dict[str, str] = {}
     for d in root.iter("defaults"):
-        for m in d.iter("Millard2012EquilibriumMuscle"):
-            defaults = {c.tag: (c.text or "").strip() for c in m}
+        for m in d.iter(cls):
+            defaults = _props(m)
     out = {}
     for fs in root.iter("ForceSet"):
-        for m in fs.iter("Millard2012EquilibriumMuscle"):
-            vals = {**MILLARD_DEFAULTS, **defaults}
-            vals.update({c.tag: (c.text or "").strip() for c in m})
-            out[m.get("name")] = vals
+        for m in fs.iter(cls):
+            out[m.get("name")] = {**CLASS_DEFAULTS[cls], **defaults, **_props(m)}
     return out
 
 
@@ -71,16 +125,7 @@ def _osim_muscles(path: Path) -> dict[str, dict[str, str]]:
 def test_leg_params_equal_osim_xml(models: dict[bool, mujoco.MjModel]) -> None:
     osim = _osim_muscles(OSIM)
     assert len(osim) == 80
-    keys = {
-        "f_max": "max_isometric_force",
-        "l_opt": "optimal_fiber_length",
-        "l_ts": "tendon_slack_length",
-        "alpha_0": "pennation_angle_at_optimal",
-        "v_max": "max_contraction_velocity",
-        "tau_act": "activation_time_constant",
-        "tau_deact": "deactivation_time_constant",
-        "fiber_damping": "fiber_damping",
-    }
+    keys = {**PARAM_TAGS, "fiber_damping": "fiber_damping"}
     for fingers, m in models.items():
         p = op.load_muscle_params(m)
         legs = [i for i, n in enumerate(p.names) if n in osim]
@@ -100,41 +145,99 @@ def test_leg_params_equal_osim_xml(models: dict[bool, mujoco.MjModel]) -> None:
 
 
 @needs_refs
-def test_table_records_staged_sha256() -> None:
-    meta, _ = op.load_source_table("rajagopal2016")
+@pytest.mark.parametrize("sid", ["rajagopal2016", *ARM_TORSO])
+def test_table_records_staged_sha256(sid: str) -> None:
+    meta, _ = op.load_source_table(sid)
+    osim_rel = op.load_sources()[sid]["osim_path"]
     manifest = json.loads((REFS / "manifest.json").read_text())
     shas = {e["path"]: e["sha256"] for e in manifest["entries"]}
-    assert (
-        meta["osim_sha256"] == shas["opensim_models/rajagopal2016/Rajagopal2016.osim"]
-    )
-    assert meta["osim_sha256"] == op.sha256_file(OSIM)
+    assert meta["osim_sha256"] == shas[osim_rel] == op.sha256_file(REFS / osim_rel)
+    derived = REFS / f"opensim_models/derived/{sid}/muscle_params.csv"
     assert (
         meta["derived_table_sha256"]
-        == shas["opensim_models/derived/rajagopal2016/muscle_params.csv"]
+        == shas[str(derived.relative_to(REFS))]
+        == op.sha256_file(derived)
     )
 
 
 @needs_refs
-def test_regenerate_reproduces_shipped_table(tmp_path: Path) -> None:
-    out = op.regenerate_tables(REFS, tmp_path)
+@pytest.mark.parametrize("sid", ["rajagopal2016", *ARM_TORSO])
+def test_regenerate_reproduces_shipped_table(tmp_path: Path, sid: str) -> None:
+    out = op.regenerate_tables(REFS, tmp_path, source=sid)
     assert out.read_text() == (op.DATA_DIR / out.name).read_text()
     assert (tmp_path / op.SOURCES_FILE.name).read_text() == op.SOURCES_FILE.read_text()
 
 
-def test_arm_and_torso_masked_with_reason(models: dict[bool, mujoco.MjModel]) -> None:
-    sources = op.load_sources()
-    for m in models.values():
+def _digit_rule(name: str) -> str:
+    """MoBL-ARMS letters the digits of FDS/FDP/EDC (I, M, R, L); myo_sim numbers them."""
+    if name[:3] in ("FDS", "FDP", "EDC") and name[3:] in ("2", "3", "4", "5"):
+        return name[:3] + "IMRL"[int(name[3]) - 2]
+    return name
+
+
+@needs_refs
+@pytest.mark.parametrize("sid", list(ARM_TORSO))
+def test_arm_torso_params_equal_osim_xml(
+    models: dict[bool, mujoco.MjModel], sid: str
+) -> None:
+    rel, cls, n_right = ARM_TORSO[sid]
+    osim = _osim_muscles(REFS / rel, cls)
+    entry = op.load_sources()[sid]
+    owned = entry["myo_sim_muscles"]
+    assert len(owned) == n_right
+    rename = entry.get("name_map", {})
+    assert rename == {n: _digit_rule(n) for n in owned if _digit_rule(n) != n}
+    suffix = entry.get("mirror_suffix", "")
+    expected = {n: rename.get(n, n) for n in owned}
+    expected.update({n + suffix: v for n, v in expected.items() if suffix})
+    for fingers, m in models.items():
         p = op.load_muscle_params(m)
-        owners = op.assign_sources(p.names)
-        for i, (sid, _) in enumerate(owners):
-            if sid in ("mobl_arms", "christophy2012"):
-                assert not p.valid[i]
-                assert "not_staged" in p.reason[i]
-                assert np.isnan(p.f_max[i]) and np.isnan(p.slow_twitch_fraction[i])
+        rows = {n: i for i, n in enumerate(p.names)}
+        present = [n for n in expected if n in rows]
+        if fingers:
+            assert len(present) == len(expected) == n_right * (2 if suffix else 1)
+        for name in present:
+            i, ref = rows[name], osim[expected[name]]
+            assert p.valid[i] and p.source[i] == f"{sid}:{expected[name]}", name
+            for field, tag in PARAM_TAGS.items():
+                assert getattr(p, field)[i] == pytest.approx(
+                    float(ref[tag]), rel=1e-12
+                ), (name, field)
+            if cls == "Millard2012EquilibriumMuscle":
+                assert p.fiber_damping[i] == float(ref["fiber_damping"])
             else:
-                assert sid == "rajagopal2016" and p.valid[i], p.names[i]
-        assert sources["mobl_arms"]["status"] == "not_staged"
-        assert sources["christophy2012"]["status"] == "not_staged"
+                assert np.isnan(p.fiber_damping[i])
+            assert p.rigid_tendon[i] == (ref["ignore_tendon_compliance"] == "true")
+            assert np.isnan(p.slow_twitch_fraction[i])
+
+
+def test_left_arm_mirrors_right(models: dict[bool, mujoco.MjModel]) -> None:
+    p = op.load_muscle_params(models[True])
+    rows = {n: i for i, n in enumerate(p.names)}
+    for sid in ("mobl_arms", "second_hand"):
+        for name in op.load_sources()[sid]["myo_sim_muscles"]:
+            r, lft = rows[name], rows[name + "_l"]
+            assert p.source[r] == p.source[lft] and p.valid[lft]
+            assert p.f_max[r] == p.f_max[lft] and p.l_ts[r] == p.l_ts[lft]
+
+
+def test_unsourced_muscles_listed_with_reason(
+    models: dict[bool, mujoco.MjModel],
+) -> None:
+    """Every muscle except the opponens pollicis has an OpenSim source."""
+    unsourced = op.load_unsourced()
+    assert set(unsourced) == {"OP"}
+    for fingers, m in models.items():
+        p = op.load_muscle_params(m)
+        eq = op.mujoco_equivalent_params(m)
+        missing = {p.names[i] for i in np.flatnonzero(eq.is_muscle & ~p.valid)}
+        assert missing <= {"OP", "OP_l"}
+        if fingers:
+            assert missing == {"OP", "OP_l"}
+        for n in missing:
+            i = p.names.index(n)
+            assert p.reason[i] == unsourced["OP"] and np.isnan(p.f_max[i])
+    assert all(e["status"] == "available" for e in op.load_sources().values())
 
 
 def test_alignment_with_and_without_fingers(models: dict[bool, mujoco.MjModel]) -> None:
@@ -221,11 +324,19 @@ def test_mujoco_equivalent_matches_mj_forward(model: mujoco.MjModel) -> None:
     )
 
 
-def test_compare_with_mujoco_covers_legs(model: mujoco.MjModel) -> None:
-    diffs = op.compare_with_mujoco(model)
-    assert len(diffs) == 80
-    soleus = next(d for d in diffs if d.name == "soleus_r")
-    assert soleus.l_opt_ratio == pytest.approx(1.0, abs=1e-3)
+def test_compare_with_mujoco_covers_all_sourced(
+    models: dict[bool, mujoco.MjModel],
+) -> None:
+    # 80 leg + 2 x 50 MoBL-ARMS + 2 x 12 2nd-Hand + 210 torso; without fingers
+    # the finger muscles (including OP) are removed.
+    expected = {True: 414, False: 354}
+    for fingers, m in models.items():
+        diffs = op.compare_with_mujoco(m)
+        assert len(diffs) == expected[fingers]
+    diffs = {d.name: d for d in op.compare_with_mujoco(models[False])}
+    assert diffs["soleus_r"].l_opt_ratio == pytest.approx(1.0, abs=1e-3)
+    # myo_sim keeps MoBL-ARMS 4.1 (Saul 2015) forces for most forearm muscles.
+    assert diffs["ECRL"].f_max_ratio == pytest.approx(1.0, abs=1e-6)
 
 
 def test_supsp_gain_bias_mismatch_is_reported(model: mujoco.MjModel) -> None:
