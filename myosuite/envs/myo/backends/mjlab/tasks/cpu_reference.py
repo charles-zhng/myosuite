@@ -84,6 +84,7 @@ def feature_overrides(
 _INTEGRATORS = {
     int(mujoco.mjtIntegrator.mjINT_EULER): "euler",
     int(mujoco.mjtIntegrator.mjINT_IMPLICITFAST): "implicitfast",
+    int(mujoco.mjtIntegrator.mjINT_DISCRETE): "discrete",
 }
 _SOLVERS = {
     int(mujoco.mjtSolver.mjSOL_PGS): "pgs",
