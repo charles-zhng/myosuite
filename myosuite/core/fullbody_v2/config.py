@@ -69,6 +69,11 @@ class FullbodyV2SpecConfig:
         elastic_muscle_sources: OpenSim source models (keys of
             ``data/opensim_sources.json``) whose muscles become elastic; the
             others stay native. Default: the legs (Rajagopal 2016) only.
+        enable_muscle_params: Native arm, hand and torso muscle force
+            parameters re-derived from their OpenSim sources on the ``v2`` paths
+            (:mod:`~myosuite.core.fullbody_v2.muscle_params`); needs
+            ``enable_v4_wraps``. Off until the tests that pin myo_sim's own
+            muscle parameters (symmetry, wrapping, parameter-data) pin it too.
         enable_elliptic_contacts: P1.8, elliptic foot/hand contacts.
         enable_fingers: Keep the base model's articulated fingers; ``False``
             removes the finger joints, muscles and tendons as the mimic task does.
@@ -128,6 +133,7 @@ class FullbodyV2SpecConfig:
     enable_elastic_muscles: bool = False
     elastic_muscle_substeps: int = 8
     elastic_muscle_sources: tuple[str, ...] = ("rajagopal2016",)
+    enable_muscle_params: bool = False
     enable_elliptic_contacts: bool = True
 
     enable_fingers: bool = False

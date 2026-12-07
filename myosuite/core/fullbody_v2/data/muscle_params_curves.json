@@ -1,0 +1,49 @@
+{
+  "generator": "myosuite.core.fullbody_v2.muscle_params.regenerate_tables",
+  "fit_range": [
+    0.4,
+    1.7
+  ],
+  "families": {
+    "christophy2012_lumbar_c210": {
+      "lmin": 0.0,
+      "lmax": 2.14,
+      "passive_lmax": 2.4,
+      "fpmax": 2.5332,
+      "rms_active": 0.019698372104500133,
+      "rms_passive": 0.05486458433038039,
+      "n_active": 137208,
+      "n_passive": 137316,
+      "fvmax": 1.8,
+      "vmax": 10.0
+    },
+    "mobl_arms": {
+      "lmin": 0.14,
+      "lmax": 1.63,
+      "passive_lmax": 2.4,
+      "fpmax": 1.3537,
+      "rms_active": 0.046841840628754836,
+      "rms_passive": 0.025719526915790925,
+      "n_active": 42416,
+      "n_passive": 42416,
+      "fvmax": 1.4,
+      "vmax": 10.0
+    }
+  },
+  "sha256": {
+    "biomech_refs/opensim_models/derived/christophy2012_lumbar_c210/coordinate_map_myo_sim.json": "3f16ce7ec47430eb181a7d18e6153337adc0b9581b5c83064e44adc118c52b2a",
+    "biomech_refs/opensim_models/derived/christophy2012_lumbar_c210/isometric_muscle_force.csv": "6d341b73751a5217e53c8698fa8f96d14fb4765c1c3abc9da73ee30cdb624fd3",
+    "biomech_refs/opensim_models/derived/christophy2012_lumbar_c210/moment_arms.csv": "8ad681d1765d813ea73d047c67dbe1511541c1a3250f650bc29f2f8f8339b7e0",
+    "biomech_refs/opensim_models/derived/christophy2012_lumbar_c210/muscle_params.csv": "4d4bcb926353b494d3d97e8a997f97eda3a35c5b1b653de185102522ad0f034e",
+    "biomech_refs/opensim_models/derived/christophy2012_lumbar_c210/poses.json": "d49b9a243dd5c3d9d0c3d389bc54fa8ef7135d095f5a4bdb5b41319b64d12c3c",
+    "biomech_refs/opensim_models/derived/mobl_arms/coordinate_map_myo_sim.json": "65de9913e84eb02a7be1b06b73ebda68cfe9289fd3e6361f890ff3e8b6ec2639",
+    "biomech_refs/opensim_models/derived/mobl_arms/isometric_muscle_force.csv": "b2ce6f35f4b3fb62552a9526770b22789601113faa678807b5f6831d90c5922c",
+    "biomech_refs/opensim_models/derived/mobl_arms/moment_arms.csv": "6907a3c372f001febff1195bb767506fc5f34bdd26e6b2d4f6311875a3a10890",
+    "biomech_refs/opensim_models/derived/mobl_arms/muscle_params.csv": "3fec88ee175e0bf90dc91b249785665d1d25483c3d22b12a48f3431e3b8d00f1",
+    "biomech_refs/opensim_models/derived/mobl_arms/poses.json": "f8295f644f3bacb0c0f4802ad475efa298e736c8aa5f65312d366d194055021d",
+    "biomech_refs/opensim_models/derived/second_hand/coordinate_map_myo_sim.json": "d07a1d388742a3088531af92a37f386bd6348f612aef1b25cb93d19871f8f110",
+    "biomech_refs/opensim_models/derived/second_hand/moment_arms.csv": "7da8b4eeaae02ac4e35990b819f292e52ba74b5fdc9a25022f1552a54eba193a",
+    "biomech_refs/opensim_models/derived/second_hand/muscle_params.csv": "9a5d2c02132d63534a38f44bc52bf6fe59867dd76f4d13b7a8bd81f010b66ea3",
+    "biomech_refs/opensim_models/derived/second_hand/poses.json": "1c70c7ee832a082f0eecaf9e28145c7ebf03822ffb025393dd317c72bcfe3667"
+  }
+}
