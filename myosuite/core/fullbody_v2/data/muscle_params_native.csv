@@ -1,6 +1,6 @@
 # generator: myosuite.core.fullbody_v2.muscle_params.regenerate_tables
 # myo_sim: 0.3.0; mujoco: 4.1.0
-# builds: default=enable_fingers=True; reconciled_spine=enable_fingers=True,enable_flexible_spine=True,spine_compliant_axes=()
+# builds: default=enable_muscle_params=False,enable_fingers=True; reconciled_spine=enable_muscle_params=False,enable_fingers=True,enable_flexible_spine=True,spine_compliant_axes=()
 # n_random: 2000; range_margin: 0.02; rule_c_range: (0.6, 1.2)
 # sha256 biomech_refs/opensim_models/derived/christophy2012_lumbar_c210/coordinate_map_myo_sim.json: 3f16ce7ec47430eb181a7d18e6153337adc0b9581b5c83064e44adc118c52b2a
 # sha256 biomech_refs/opensim_models/derived/christophy2012_lumbar_c210/isometric_muscle_force.csv: 6d341b73751a5217e53c8698fa8f96d14fb4765c1c3abc9da73ee30cdb624fd3
