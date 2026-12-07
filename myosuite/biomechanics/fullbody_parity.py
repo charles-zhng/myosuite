@@ -208,6 +208,63 @@ RAJAGOPAL_IGNORED_COORDINATES = frozenset(
         "knee_angle_l_beta",
     }
 )
+
+
+@dataclasses.dataclass(frozen=True)
+class ReferenceWindow:
+    """Reference samples whose length (and exact moment arm) is not a path's.
+
+    A sample of a muscle matching *muscle* is in the window when coordinate
+    ``coordinate.format(side=<the muscle's side>)`` (the swept value, else the
+    pose's, else 0) lies in ``[lo_rad, hi_rad)``. In the window the length is not
+    compared, the moment arm about that coordinate is scored against OpenSim's
+    ``computeMomentArm`` (``moment_arm_m``), and the muscle is left out of the
+    isometric torque on both sides. The counts are reported.
+
+    Attributes:
+        muscle: Regex on the reference muscle name.
+        coordinate: Side-templated OpenSim coordinate (``"knee_angle_{side}"``).
+        lo_rad: Window start (inclusive).
+        hi_rad: Window end (exclusive).
+        reason: Why the reference is not a path length there.
+    """
+
+    muscle: str
+    coordinate: str
+    lo_rad: float
+    hi_rad: float
+    reason: str
+
+
+RAJAGOPAL_REFERENCE_WINDOWS: tuple[ReferenceWindow, ...] = (
+    ReferenceWindow(
+        muscle=r"^gas(med|lat)_[rl]$",
+        coordinate="knee_angle_{side}",
+        lo_rad=float(-np.pi),
+        hi_rad=float(np.radians(26.0)),
+        reason=(
+            "both gastrocnemius wrap cylinders active (knee flexion below ~26 deg): "
+            "OpenSim reports an MTU length shorter than any path around the shank "
+            "cylinder (gasmed at full extension 456.71 mm vs its own drawn path "
+            "462.96 mm), so moment_arm_fd_m is an artifact there; computeMomentArm "
+            "(moment_arm_m) is the consistent value "
+            "(test_fullbody_v2_p1_wrapping, data/wrapping_rajagopal_refs.json)"
+        ),
+    ),
+)
+"""Reference windows of Rajagopal 2016 (see :class:`ReferenceWindow`)."""
+
+RAJAGOPAL_REFERENCE_NOTES: tuple[str, ...] = (
+    "glmax1/glmax2: OpenSim's own path jumps inside the joint range where a femoral "
+    "point enters the Gmax*_at_pelvis cylinder and the wrap is dropped: glmax1 by "
+    "3.8 mm at hip flexion 30 deg between rotation -31 and -30 deg, and by "
+    "0.3-0.6 mm (glmax1, glmax2) at flexion 45 deg near rotation -40 deg; samples "
+    "near those poses see a reference that is not smooth. Recorded as a caveat, "
+    "not excluded (test_fullbody_v2_p1_wrapping."
+    "test_opensim_gluteus_cylinder_jumps_inside_the_joint_range).",
+)
+"""Documented caveats of the Rajagopal 2016 reference that are not excluded."""
+
 # Hinge/simple vs multi-DoF groups of the moment-arm targets.
 COORDINATE_GROUPS: dict[str, str] = {
     "hip_flexion": "multi",
@@ -2623,7 +2680,8 @@ def opensim_parity(
     coordinate_groups: Mapping[str, str] = COORDINATE_GROUPS,
     placeholder_force: Mapping[str, str] | None = None,
     artifact_tol: float = 2e-4,
-    notes: Sequence[str] = (),
+    reference_windows: Sequence[ReferenceWindow] = RAJAGOPAL_REFERENCE_WINDOWS,
+    notes: Sequence[str] = RAJAGOPAL_REFERENCE_NOTES,
     name: str = "opensim.parity",
     gated_targets: Sequence[str] = (
         "hinge_median",
@@ -2649,8 +2707,10 @@ def opensim_parity(
     rigid-tendon ``L0 = Δlengthrange / Δrange`` and ``LT = lengthrange_0 - range_0 L0``.
 
     Reference samples next to a jump in the reference's own path length are
-    excluded from the errors and counted (``reference_artifacts``); everything that
-    cannot be compared is listed with its reason under ``not_comparable``.
+    excluded from the errors and counted (``reference_artifacts``). Samples in a
+    *reference_windows* entry are scored as that window says and counted
+    (``reference_windows``). Everything that cannot be compared is listed with its
+    reason under ``not_comparable``.
 
     Args:
         model: Compiled model.
@@ -2664,6 +2724,7 @@ def opensim_parity(
         placeholder_force: MuJoCo muscle -> why its reference force parameters are
             placeholders (paths still compared; parameters and torque not).
         artifact_tol: Reference length-jump residual (m) that marks an artifact.
+        reference_windows: Samples whose reference length is not a path length.
         notes: Caveats of the reference, recorded in the config.
         name: Check id.
         gated_targets: Keys of :data:`TARGETS` this check is gated on.
@@ -2756,8 +2817,24 @@ def opensim_parity(
                 v[model.jnt_dofadr[j]] += coef
         return v
 
+    windows = [(re.compile(w.muscle), w) for w in reference_windows]
+
+    def window(muscle: str, pose_id: str, coord: str, angle: float) -> str | None:
+        """The coordinate of the reference window the sample is in, if any."""
+        side = re.search(r"_([rl])$", muscle)
+        for pattern, w in windows:
+            if not pattern.search(muscle):
+                continue
+            wc = w.coordinate.format(side=side.group(1) if side else "")
+            value = angle if coord == wc else poses.get(pose_id, {}).get(wc, 0.0)
+            if w.lo_rad <= value < w.hi_rad:
+                return wc
+        return None
+
     artifacts = _reference_artifacts(ma_rows, artifact_tol)
     n_artifact: Counter[tuple[str, str]] = Counter()
+    n_window: Counter[tuple[str, str]] = Counter()
+    n_window_ma: Counter[tuple[str, str]] = Counter()
     samples: dict[tuple[str, str, float], list[Any]] = defaultdict(list)
     for r in ma_rows:
         samples[(r.pose_id, r.coordinate, r.angle_rad)].append(r)
@@ -2779,11 +2856,19 @@ def opensim_parity(
                 n_artifact[(r.muscle, coord)] += 1
                 continue
             rec = per[(r.muscle, coord)]
-            rec["ref_ma"].append(r.reference_m)
+            wc = window(r.muscle, pose_id, coord, angle)
+            ref_ma = r.reference_m
+            if wc is not None:
+                n_window[(r.muscle, coord)] += 1
+                if coord == wc:
+                    ref_ma = r.moment_arm_m
+                    n_window_ma[(r.muscle, coord)] += 1
+            rec["ref_ma"].append(ref_ma)
             rec["osim_ma"].append(r.moment_arm_m)
             rec["mj_ma"].append(float(-(mom[a] @ v)))
-            rec["ref_len"].append(r.mtu_length_m)
-            rec["mj_len"].append(float(probe.data.actuator_length[a]))
+            if wc is None:
+                rec["ref_len"].append(r.mtu_length_m)
+                rec["mj_len"].append(float(probe.data.actuator_length[a]))
 
     muscle_rows = []
     groups: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
@@ -2802,11 +2887,12 @@ def opensim_parity(
                 "group": group,
                 "n": int(ref.size),
                 "n_reference_artifacts": n_artifact[(muscle, coord)],
+                "n_reference_window": n_window[(muscle, coord)],
                 "median_abs_err_m": float(np.median(err)),
                 "max_abs_err_m": float(err.max()),
                 "r2": r2,
-                "median_abs_len_err_m": float(np.median(lerr)),
-                "max_abs_len_err_m": float(lerr.max()),
+                "median_abs_len_err_m": float(np.median(lerr)) if lerr.size else None,
+                "max_abs_len_err_m": float(lerr.max()) if lerr.size else None,
                 "max_abs_err_vs_computeMomentArm_m": float(oerr.max()),
             }
         )
@@ -2855,7 +2941,9 @@ def opensim_parity(
             "median_muscle_r2": float(np.median(rec["r2s"]))
             if rec.get("r2s")
             else None,
-            "median_abs_len_err_m": float(np.median(rec["lerr"])),
+            "median_abs_len_err_m": float(np.median(rec["lerr"]))
+            if rec["lerr"]
+            else None,
             "median_abs_err_vs_computeMomentArm_m": float(np.median(rec["oerr"])),
             "max_abs_err_vs_computeMomentArm_m": float(np.max(rec["oerr"])),
         }
@@ -2944,6 +3032,9 @@ def opensim_parity(
                 (f.pose_id, f.coordinate, f.angle_rad),
                 {"max": 0.0, "passive": 0.0, "muscles": set()},
             )
+            if window(f.muscle, f.pose_id, f.coordinate, f.angle_rad) is not None:
+                rec["window"] = True
+                continue
             rec["muscles"].add(f.muscle)
             if (f.pose_id, f.muscle, f.coordinate, f.angle_rad) in artifacts:
                 rec["artifact"] = True
@@ -2971,6 +3062,11 @@ def opensim_parity(
                 else r.torque_max_activation_nm,
                 "passive": r.torque_passive_nm if passive is None else passive,
                 "muscles": None,
+                # The summed torque cannot leave a windowed muscle out: drop the sample.
+                "artifact": any(
+                    window(m, r.pose_id, r.coordinate, r.angle_rad) is not None
+                    for m in params
+                ),
             }
     else:
         torque_source = None
@@ -2995,6 +3091,8 @@ def opensim_parity(
     torque_artifacts = sorted(k for k, rec in ref_torque.items() if rec.get("artifact"))
     for k in torque_artifacts:
         del ref_torque[k]
+    # Samples summing a muscle in a reference window leave it out on both sides.
+    torque_windowed = sorted(k for k, rec in ref_torque.items() if rec.get("window"))
     peak: dict[tuple[str, str], float] = defaultdict(float)
     for (pose_id, coord, _), rec in ref_torque.items():
         peak[(pose_id, coord)] = max(peak[(pose_id, coord)], abs(rec["max"]))
@@ -3031,6 +3129,11 @@ def opensim_parity(
         return group_rows.get(g, {}).get(key)
 
     rel_t = [t["rel_err"] for t in torque_out]
+    len_errs = [
+        r["median_abs_len_err_m"]
+        for r in muscle_rows
+        if r["median_abs_len_err_m"] is not None
+    ]
     metrics = {
         "n_muscle_coordinate_pairs": len(muscle_rows),
         "median_abs_err_m": gmetric("all", "median_abs_err_m"),
@@ -3044,11 +3147,7 @@ def opensim_parity(
         "multi_max_abs_err_m": gmetric("multi", "max_abs_err_m"),
         "multi_min_r2": gmetric("multi", "min_muscle_r2"),
         "hinge_min_r2": gmetric("hinge", "min_muscle_r2"),
-        "median_abs_len_err_m": float(
-            np.median([r["median_abs_len_err_m"] for r in muscle_rows])
-        )
-        if muscle_rows
-        else None,
+        "median_abs_len_err_m": float(np.median(len_errs)) if len_errs else None,
         "max_rel_torque_err": max(rel_t) if rel_t else None,
         "median_rel_torque_err": float(np.median(rel_t)) if rel_t else None,
         "max_passive_torque_abs_err_nm": max(
@@ -3068,6 +3167,9 @@ def opensim_parity(
         "n_sign_warnings": len(sign_warnings),
         "n_reference_artifact_samples": sum(n_artifact.values()),
         "n_torque_samples_at_reference_artifacts": len(torque_artifacts),
+        "n_reference_window_samples": sum(n_window.values()),
+        "n_reference_window_moment_arm_samples": sum(n_window_ma.values()),
+        "n_torque_samples_at_reference_windows": len(torque_windowed),
         "n_not_comparable": len(not_comparable),
         "hinge_max_abs_err_vs_computeMomentArm_m": gmetric(
             "hinge", "max_abs_err_vs_computeMomentArm_m"
@@ -3109,6 +3211,16 @@ def opensim_parity(
             for (m, c), n in sorted(n_artifact.items())
         ],
         "torque_samples_at_reference_artifacts": [list(k) for k in torque_artifacts],
+        "reference_windows": [
+            {
+                "muscle": m,
+                "coordinate": c,
+                "n_samples": n,
+                "n_scored_against_computeMomentArm": n_window_ma[(m, c)],
+            }
+            for (m, c), n in sorted(n_window.items())
+        ],
+        "torque_samples_at_reference_windows": [list(k) for k in torque_windowed],
         "missing_muscles": sorted(
             name_map.get(m, m) for m in compared if actuator(m) is None
         ),
@@ -3125,8 +3237,9 @@ def opensim_parity(
         "ignored_coordinates": sorted(ignored),
         "artifact_tol_m": artifact_tol,
         "reference_notes": list(notes),
+        "reference_windows": [dataclasses.asdict(w) for w in reference_windows],
         "moment_arm_convention": "OpenSim, r = -dL/dq along the coordinate (couplings followed, or the recipe's joints with their coefficients)",
-        "moment_arm_reference": "moment_arm_fd_m (exact -dL/dq) where present, else moment_arm_m; *_vs_computeMomentArm_* compare to moment_arm_m",
+        "moment_arm_reference": "moment_arm_fd_m (exact -dL/dq) where present, else moment_arm_m (also about a reference window's coordinate inside the window); *_vs_computeMomentArm_* compare to moment_arm_m",
         "torque": "MuJoCo: sum over the reference's muscles of r * F(act) at zero velocity (rigid tendon; elastic muscles at static fiber equilibrium)",
         "torque_reference": torque_source,
     }
@@ -3253,6 +3366,7 @@ def opensim_reference_sets(
             "muscle_filter": src.get("muscle_filter"),
             "coordinate_groups": ARM_COORDINATE_GROUPS,
             "notes": notes,
+            "reference_windows": (),
             "gated_targets": (),
         }
         if mid in PLACEHOLDER_FORCE_SOURCES:
@@ -3638,6 +3752,9 @@ __all__ = [
     "SOLVER_BUDGETS",
     "training_solver",
     "RAJAGOPAL_COORDINATE_MAP",
+    "RAJAGOPAL_REFERENCE_NOTES",
+    "RAJAGOPAL_REFERENCE_WINDOWS",
+    "ReferenceWindow",
     "SEGMENT_MASS_FRACTIONS",
     "TARGETS",
     "KinematicProbe",
