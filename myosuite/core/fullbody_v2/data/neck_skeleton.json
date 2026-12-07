@@ -1,0 +1,489 @@
+{
+ "meta": {
+  "source": "Mortensen JD, Vasavada AN, Merryweather AS (2018) PLoS ONE 13:e0199912, doi:10.1371/journal.pone.0199912; HYOID_1.2_ScaledStrenght_UpdatedInertia.osim",
+  "osim_sha256": "4071466939c7bcde6fd7f100bf59427704e61e9add539dd9bd0b7194bd4f1469",
+  "muscle_params_sha256": "26b4d538913f965a432d27085628ffb6292147911bd0dc6cbd87b1631605e7e6",
+  "path_points_sha256": "a2049c3fb2551a40674fbb2a106f99c1f686cd9e486ee3f4b58360b4837a88c6",
+  "generator": "myosuite.core.fullbody_v2.data.neck_params.regenerate_neck_tables",
+  "source_mirror_max_deviation_m": 0.0012086900000000001,
+  "n_muscles": 72
+ },
+ "joints": {
+  "C7_T1": {
+   "source_joint": "auxt1jnt",
+   "child": "cerv7",
+   "parent_pos": [
+    -0.0475,
+    0.3613,
+    0.0
+   ],
+   "child_pos": [
+    0.00684,
+    -0.005655,
+    0.0
+   ],
+   "shares": {
+    "FE": 0.09900018907599135,
+    "LB": 0.07800014896896289,
+    "AR": 0.06300012032108541
+   },
+   "stiffness": {
+    "FE": 27.5,
+    "LB": 27.5,
+    "AR": 13.75
+   },
+   "damping": {
+    "FE": 2.75,
+    "LB": 2.75,
+    "AR": 1.375
+   }
+  },
+  "C6_C7": {
+   "source_joint": "aux7jnt",
+   "child": "cerv6",
+   "parent_pos": [
+    0.013256,
+    0.01238,
+    0.0
+   ],
+   "child_pos": [
+    0.009419,
+    -0.004065,
+    0.0
+   ],
+   "shares": {
+    "FE": 0.18700016615768936,
+    "LB": 0.13699987967891458,
+    "AR": 0.18799997708169802
+   },
+   "stiffness": {
+    "FE": 27.5,
+    "LB": 27.5,
+    "AR": 13.75
+   },
+   "damping": {
+    "FE": 2.75,
+    "LB": 2.75,
+    "AR": 1.375
+   }
+  },
+  "C5_C6": {
+   "source_joint": "aux6jnt",
+   "child": "cerv5",
+   "parent_pos": [
+    0.00985,
+    0.00975,
+    0.0
+   ],
+   "child_pos": [
+    0.00567,
+    -0.00815,
+    0.0
+   ],
+   "shares": {
+    "FE": 0.21999965622547024,
+    "LB": 0.1570001088619344,
+    "AR": 0.2189998453014616
+   },
+   "stiffness": {
+    "FE": 27.5,
+    "LB": 27.5,
+    "AR": 13.75
+   },
+   "damping": {
+    "FE": 2.75,
+    "LB": 2.75,
+    "AR": 1.375
+   }
+  },
+  "C4_C5": {
+   "source_joint": "aux5jnt",
+   "child": "cerv4",
+   "parent_pos": [
+    0.00843,
+    0.00745,
+    0.0
+   ],
+   "child_pos": [
+    0.00502,
+    -0.01172,
+    0.0
+   ],
+   "shares": {
+    "FE": 0.21999965622547024,
+    "LB": 0.21599983957188612,
+    "AR": 0.2189998453014616
+   },
+   "stiffness": {
+    "FE": 23.2,
+    "LB": 23.2,
+    "AR": 11.6
+   },
+   "damping": {
+    "FE": 2.32,
+    "LB": 2.32,
+    "AR": 1.16
+   }
+  },
+  "C3_C4": {
+   "source_joint": "aux4jnt",
+   "child": "cerv3",
+   "parent_pos": [
+    0.00732,
+    0.00638,
+    0.0
+   ],
+   "child_pos": [
+    0.00471,
+    -0.00902,
+    0.0
+   ],
+   "shares": {
+    "FE": 0.16499974216910268,
+    "LB": 0.21599983957188612,
+    "AR": 0.2189998453014616
+   },
+   "stiffness": {
+    "FE": 23.2,
+    "LB": 23.2,
+    "AR": 11.6
+   },
+   "damping": {
+    "FE": 2.32,
+    "LB": 2.32,
+    "AR": 1.16
+   }
+  },
+  "C2_C3": {
+   "source_joint": "aux3jnt",
+   "child": "cerv2",
+   "parent_pos": [
+    0.00525,
+    0.00506,
+    0.0
+   ],
+   "child_pos": [
+    0.00543,
+    -0.01123,
+    0.0
+   ],
+   "shares": {
+    "FE": 0.10999982811273512,
+    "LB": 0.19600018334641583,
+    "AR": 0.09399998854084901
+   },
+   "stiffness": {
+    "FE": 7.8,
+    "LB": 7.8,
+    "AR": 3.9
+   },
+   "damping": {
+    "FE": 0.78,
+    "LB": 0.78,
+    "AR": 0.39
+   }
+  },
+  "C1_C2": {
+   "source_joint": "aux2jnt",
+   "child": "cerv1",
+   "parent_pos": [
+    0.00689,
+    0.02128,
+    0.0
+   ],
+   "child_pos": [
+    0.04245,
+    0.00352,
+    0.0
+   ],
+   "shares": {
+    "FE": 0.44399970206207423,
+    "LB": 0.5,
+    "AR": 0.8890009339208058
+   },
+   "stiffness": {
+    "FE": 7.8,
+    "LB": 7.8,
+    "AR": 3.9
+   },
+   "damping": {
+    "FE": 0.78,
+    "LB": 0.78,
+    "AR": 0.39
+   }
+  },
+  "C0_C1": {
+   "source_joint": "aux1jnt",
+   "child": "skull",
+   "parent_pos": [
+    0.04335,
+    0.01492,
+    0.0
+   ],
+   "child_pos": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "shares": {
+    "FE": 0.5559997249803762,
+    "LB": 0.5,
+    "AR": 0.11100021199429333
+   },
+   "stiffness": {
+    "FE": 7.8,
+    "LB": 7.8,
+    "AR": 3.9
+   },
+   "damping": {
+    "FE": 0.78,
+    "LB": 0.78,
+    "AR": 0.39
+   }
+  }
+ },
+ "coordinates": {
+  "pitch2": [
+   -0.575958653158,
+   0.837758040957
+  ],
+  "roll2": [
+   -0.575958653158,
+   0.575958653158
+  ],
+  "yaw2": [
+   -0.471238898038,
+   0.471238898038
+  ],
+  "pitch1": [
+   -0.279252680319,
+   0.418879020479
+  ],
+  "roll1": [
+   -0.10471975512,
+   0.10471975512
+  ],
+  "yaw1": [
+   -0.663225115758,
+   0.663225115758
+  ]
+ },
+ "bodies": {
+  "cerv7": {
+   "mass": 0.584084674000695,
+   "com": [
+    -0.0002,
+    0.0071,
+    0.0
+   ],
+   "inertia": [
+    0.02,
+    0.08,
+    0.02
+   ]
+  },
+  "cerv6": {
+   "mass": 0.507748855220406,
+   "com": [
+    0.0002,
+    0.0064,
+    0.0
+   ],
+   "inertia": [
+    0.02,
+    0.08,
+    0.02
+   ]
+  },
+  "cerv5": {
+   "mass": 0.4291,
+   "com": [
+    0.0001,
+    0.0063,
+    0.0
+   ],
+   "inertia": [
+    0.02,
+    0.08,
+    0.02
+   ]
+  },
+  "cerv4": {
+   "mass": 0.423316813,
+   "com": [
+    -0.0003,
+    0.0067,
+    0.0
+   ],
+   "inertia": [
+    0.02,
+    0.08,
+    0.02
+   ]
+  },
+  "cerv3": {
+   "mass": 0.419847003,
+   "com": [
+    -0.0008,
+    0.0071,
+    0.0
+   ],
+   "inertia": [
+    0.02,
+    0.08,
+    0.02
+   ]
+  },
+  "cerv2": {
+   "mass": 0.587554484,
+   "com": [
+    -0.001,
+    0.0059,
+    0.0
+   ],
+   "inertia": [
+    0.02,
+    0.08,
+    0.02
+   ]
+  },
+  "cerv1": {
+   "mass": 0.467267739,
+   "com": [
+    0.0312,
+    0.0019,
+    0.0
+   ],
+   "inertia": [
+    0.02,
+    0.08,
+    0.02
+   ]
+  },
+  "skull": {
+   "mass": 4.3,
+   "com": [
+    0.0173,
+    0.063,
+    0.0
+   ],
+   "inertia": [
+    0.02073,
+    0.015,
+    0.022605
+   ]
+  }
+ },
+ "welds": {
+  "rscapula": {
+   "pos": [
+    -0.0366,
+    0.3623,
+    0.1837
+   ],
+   "euler": [
+    0.174533,
+    -0.296706,
+    -0.174533
+   ]
+  },
+  "rclavicle": {
+   "pos": [
+    -0.0118,
+    0.3353,
+    0.022
+   ],
+   "euler": [
+    0.0,
+    0.139626,
+    0.0
+   ]
+  },
+  "lscapula": {
+   "pos": [
+    -0.0366,
+    0.3623,
+    -0.1837
+   ],
+   "euler": [
+    -0.174533,
+    0.296706,
+    -0.174533
+   ]
+  },
+  "lclavicle": {
+   "pos": [
+    -0.0118,
+    0.3353,
+    -0.022
+   ],
+   "euler": [
+    0.0,
+    -0.139626,
+    0.0
+   ]
+  },
+  "ribcage": {
+   "pos": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "euler": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "jaw": {
+   "pos": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "euler": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "records": {
+  "anchor": {
+   "value": 0.0,
+   "citation": "this work; myo_sim torso_geom_12 (T1) mesh",
+   "status": "estimated",
+   "note": "The source's spine frame is translated (no rotation: both are upright OpenSim frames, x anterior, y up) so the C7-T1 joint centre lies on the superior endplate of myo_sim's T1 vertebral body (the mean of the anterior 30% of torso_geom_12's vertices in x, their top in y). The neck keeps the source geometry (no scaling): the skull lands about 3 cm above myo_sim's rigid head, whose cervical mesh (C7 to C1, 0.107 m) is shorter than the source's chain (T1 joint to C0-C1, 0.124 m)."
+  },
+  "skull_mass": {
+   "value": 4.3,
+   "citation": "Mortensen JD, Vasavada AN, Merryweather AS (2018) PLoS ONE 13:e0199912, doi:10.1371/journal.pone.0199912; HYOID_1.2_ScaledStrenght_UpdatedInertia.osim",
+   "status": "verified",
+   "note": "skull mass of the source (inertia 0.02073/0.015/0.022605 kg m^2)"
+  },
+  "neck_mass_budget": {
+   "value": 0.0,
+   "citation": "myo_sim myohead_rigid_chain.xml (head 5.848 kg + neck 0.251 kg)",
+   "status": "transferred",
+   "note": "The cervical bodies take their mass from myo_sim's head and neck (6.099 kg, de Leva's head+neck share), so the body mass is unchanged: the skull keeps the source's 4.3 kg and the seven vertebrae share the rest in proportion to the source's vertebral masses (which include the surrounding soft tissue)."
+  },
+  "vertebra_inertia": {
+   "value": 0.05,
+   "citation": "this work; myo_sim hat_cervical_coll capsule radius",
+   "status": "estimated",
+   "note": "The source's vertebral inertias (0.02/0.08/0.02 kg m^2 for 0.4-0.6 kg) are about 100x a solid neck slice; each vertebra is instead a solid cylinder of radius 0.05 m (myo_sim's neck collision capsule) and the height of its segment: I_xx = I_zz = m (3 r^2 + h^2) / 12, I_yy = m r^2 / 2."
+  },
+  "passive_stiffness": {
+   "value": 0.0,
+   "citation": "Mortensen JD, Vasavada AN, Merryweather AS (2018) PLoS ONE 13:e0199912, doi:10.1371/journal.pone.0199912; HYOID_1.2_ScaledStrenght_UpdatedInertia.osim",
+   "status": "transferred",
+   "note": "Each source BushingForce (rotational stiffness and damping between adjacent bodies, no translational terms) becomes the stiffness of the three hinges of its level (equal to the bushing's x-y-z deflection to first order). Damping is lumped onto the master hinge of each coordinate, sum(b_i s_i^2) / s_m^2, which dissipates the same power under the couplings (the passive_params pass zeroes dependent damping)."
+  },
+  "rigid_tendon": {
+   "value": 0.0,
+   "citation": "Mortensen JD, Vasavada AN, Merryweather AS (2018) PLoS ONE 13:e0199912, doi:10.1371/journal.pone.0199912; HYOID_1.2_ScaledStrenght_UpdatedInertia.osim",
+   "status": "estimated",
+   "note": "Native rigid-tendon MuJoCo muscles: F = F_max cos(alpha_0) along the tendon, L0 = l_opt cos(alpha_0), tendon length l_ts. The derived isometric-torque table gives both tendon models; see the neck tests for the measured rigid-vs-compliant difference."
+  }
+ }
+}

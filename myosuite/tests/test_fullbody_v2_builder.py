@@ -126,7 +126,7 @@ def test_registry_lists_every_toggle_once() -> None:
     }
     assert len(toggles) == len(set(toggles))
     assert set(toggles) == fields - {"enable_fingers"} | {"segment_passive_params"}
-    assert "enable_midfoot" in _UNIMPLEMENTED
+    assert "enable_flex_pads" in _UNIMPLEMENTED
 
 
 def test_builds_are_private_copies() -> None:
