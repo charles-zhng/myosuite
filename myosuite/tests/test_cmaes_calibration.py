@@ -310,6 +310,85 @@ def test_elastic_evaluator_matches_isometric_state() -> None:
         assert np.abs(t_t - t_np).max() <= 1e-9 * np.abs(t_np).max()
 
 
+def test_elastic_curve_torch_matches_tables() -> None:
+    """CurveTables.curve_torch == the NumPy tables, including the extrapolation cells."""
+    p = rajagopal_params(("soleus_r", "tibant_r", "glmax1_r"))
+    x = np.linspace(-1.5, 2.5, 4001)[:, None] + np.zeros(len(p))
+    for name in em.CURVES:
+        y, dy = p.curves.curve(name, x)
+        yt, dyt = p.curves.curve_torch(name, torch.as_tensor(x))
+        np.testing.assert_array_equal(yt.numpy(), y)
+        np.testing.assert_array_equal(dyt.numpy(), dy)
+
+
+def test_elastic_tension_gradient_is_the_equilibrium_gradient() -> None:
+    """Autograd through the bisection == central differences of the tension."""
+    model, g = _elastic_setup()
+    p = cc.group_parameterisation(list(g.names), grouping="muscle")
+    ev = cc.TorqueEvaluator(g, p)
+    th = torch.as_tensor(np.random.default_rng(6).normal(0.0, 0.2, p.size))
+    J = torch.autograd.functional.jacobian(lambda x: ev.torque(x[None])[0], th)
+    h = 1e-6
+    with torch.no_grad():
+        fd = torch.stack(
+            [
+                (ev.torque((th + h * e)[None])[0] - ev.torque((th - h * e)[None])[0])
+                / (2 * h)
+                for e in torch.eye(p.size, dtype=th.dtype)
+            ],
+            dim=1,
+        )
+    assert torch.abs(J - fd).max() <= 1e-5 * torch.abs(fd).max()
+
+
+def test_native_evaluator_does_not_touch_elastic_params(
+    model: mujoco.MjModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*args, **kwargs):
+        raise AssertionError("elastic parameters built for a native-only geometry")
+
+    monkeypatch.setattr(em.ElasticMuscleParams, "from_prm", fail)
+    g = cc.probe_protocol(model, _leg_protocol())
+    assert not g.elastic.any()
+    p = cc.group_parameterisation(list(g.names))
+    cc.TorqueEvaluator(g, p).torque(torch.zeros(1, p.size, dtype=torch.float64))
+
+
+def test_calibration_uses_no_private_names_of_other_modules() -> None:
+    """``module._name`` accesses on imported modules break silently on refactors."""
+    import ast  # noqa: PLC0415
+    import inspect  # noqa: PLC0415
+
+    from myosuite.biomechanics import cmaes  # noqa: PLC0415
+    from myosuite.biomechanics import cmaes_calibration_warp as ccw  # noqa: PLC0415
+
+    for mod in (cc, cmaes, refs, ccw):
+        tree = ast.parse(inspect.getsource(mod))
+        aliases = {
+            a.asname or a.name.split(".")[0]
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.Import, ast.ImportFrom))
+            for a in node.names
+        }
+        bad = [
+            f"{node.value.id}.{node.attr}"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id in aliases
+            and node.attr.startswith("_")
+            and not node.attr.startswith("__")
+        ]
+        names = [
+            a.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom)
+            for a in node.names
+            if a.name.startswith("_")
+        ]
+        assert not bad and not names, (mod.__name__, bad, names)
+
+
 def test_elastic_multipliers_match_model_physics(callbacks) -> None:  # noqa: F811
     """apply_multipliers on an elastic model + fiber equilibrium + mj_forward == evaluator."""
     model, g = _elastic_setup()

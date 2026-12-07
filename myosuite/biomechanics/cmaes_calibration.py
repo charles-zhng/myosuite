@@ -597,9 +597,6 @@ def group_parameterisation(
 
 # ------------------------------------------------------------------- torch evaluator
 
-# De Groote 2016 constants, shared with :mod:`myosuite.physics.elastic_muscle`.
-_EM_CONST = (em._B1, em._B2, em._B3, em._B4)
-
 
 def _mj_gain_length(
     L: torch.Tensor, lmin: torch.Tensor, lmax: torch.Tensor
@@ -683,56 +680,50 @@ def native_tension(
     return k_force * (activation * active + passive)
 
 
-def _em_fl(lm: torch.Tensor) -> torch.Tensor:
-    b1, b2, b3, b4 = (
-        torch.as_tensor(c, dtype=lm.dtype, device=lm.device) for c in _EM_CONST
-    )
-    x = lm[..., None]
-    return (b1 * torch.exp(-0.5 * (x - b2) ** 2 / (b3 + b4 * x) ** 2)).sum(-1)
-
-
-def _em_fp(lm: torch.Tensor, e0: torch.Tensor) -> torch.Tensor:
-    off = torch.exp(em.KPE * (em.MIN_NORM_FIBER_LENGTH - 1.0) / e0)
-    return (torch.exp(em.KPE * (lm - 1.0) / e0) - off) / (math.exp(em.KPE) - off)
-
-
 def elastic_tension(
     lmt: torch.Tensor,
     activation: torch.Tensor,
-    gainprm: torch.Tensor,
+    params: em.ElasticMuscleParams,
     k_force: torch.Tensor,
     k_length: torch.Tensor,
     *,
-    iterations: int = 60,
+    iterations: int = 64,
 ) -> torch.Tensor:
     """Tendon force of elastic muscles at static fiber equilibrium [N].
 
-    The torch counterpart of :func:`myosuite.physics.elastic_muscle.isometric_state`
-    (same curves, bisection with the same bounds and iteration count) with ``f_max``
+    The torch counterpart of :func:`myosuite.physics.elastic_muscle.isometric_state`:
+    the same curve tables (:meth:`~myosuite.physics.elastic_muscle.CurveTables.curve_torch`)
+    and bisection between the same bounds with the same iteration count, with ``f_max``
     times ``k_F``, ``l_opt`` times ``k_L`` and ``l_ts`` moved by
-    ``(1 - k_L) l_opt cos(alpha_0)``. Zero fiber velocity (isometric only).
+    ``(1 - k_L) l_opt cos(alpha_0)``. Zero fiber velocity (isometric only). The curves
+    are normalised, so the multipliers do not change them. Gradients of the fiber
+    length follow the implicit function theorem (a Newton step that changes no value).
 
     Args:
         lmt: ``(B, S, M)`` MTU lengths [m] (broadcastable).
         activation: ``(B, S, M)`` activations (broadcastable).
-        gainprm: ``(M, 10)`` elastic ``gainprm`` rows (:data:`~myosuite.physics.elastic_muscle.GAINPRM_LAYOUT`).
+        params: The ``M`` muscles' unscaled parameters.
         k_force: ``(B, 1, M)`` force multipliers.
         k_length: ``(B, 1, M)`` length multipliers.
         iterations: Bisection iterations.
     """
-    f_max = gainprm[..., 0] * k_force
-    l_opt0 = gainprm[..., 1]
-    alpha0 = gainprm[..., 3]
+
+    def t(a: np.ndarray) -> torch.Tensor:
+        return torch.as_tensor(a, dtype=k_force.dtype, device=k_force.device)
+
+    curves = params.curves
+
+    def curve(name: str, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        return curves.curve_torch(name, x)
+
+    f_max = t(params.f_max) * k_force
+    l_opt0 = t(params.l_opt)
     l_opt = l_opt0 * k_length
-    l_ts = gainprm[..., 2] + (1.0 - k_length) * l_opt0 * torch.cos(alpha0)
-    max_pen = gainprm[..., 6]
-    cutoff = gainprm[..., 7]
-    k_t = math.log((1.0 + em.C3) / em.C1) / gainprm[..., 8]
-    e0 = gainprm[..., 9]
-    sin_a0 = torch.sin(alpha0)
-    lo_b = torch.maximum(
-        torch.full_like(sin_a0, em.MIN_NORM_FIBER_LENGTH), sin_a0 / torch.sin(max_pen)
-    )
+    l_ts = t(params.l_ts) + (1.0 - k_length) * l_opt0 * torch.cos(t(params.alpha_0))
+    sin_a0 = t(params.sin_alpha_0)
+    s0_sq = sin_a0 * sin_a0
+    lo_b = t(params.min_fiber_length)
+    rigid = (l_ts / l_opt) < t(params.rigid_tendon_ratio_cutoff)
     shape = torch.broadcast_shapes(lmt.shape, activation.shape, l_opt.shape)
     lmt = lmt.expand(shape)
     act = activation.expand(shape)
@@ -741,32 +732,48 @@ def elastic_tension(
         s = sin_a0 / lm
         return (1.0 - s * s).clamp_min(0.0).sqrt()
 
-    def f_tendon(lm: torch.Tensor) -> torch.Tensor:
-        lt = (lmt - lm * cos_pen(lm) * l_opt) / l_ts
-        return (
-            em.C1 * torch.exp((k_t * (lt - em.C2)).clamp_max(em.MAX_TENDON_EXPONENT))
-            - em.C3
-        ).clamp_min(0.0)
+    def tendon_length(lm: torch.Tensor) -> torch.Tensor:
+        return (lmt - lm * cos_pen(lm) * l_opt) / l_ts
 
-    lo = lo_b.expand(shape).clone()
-    hi = torch.full(shape, em.MAX_NORM_FIBER_LENGTH, dtype=lmt.dtype, device=lmt.device)
-    for _ in range(iterations):
-        mid = 0.5 * (lo + hi)
-        r = cos_pen(mid) * (act * _em_fl(mid) + _em_fp(mid, e0)) - f_tendon(mid)
-        neg = r < 0
-        lo = torch.where(neg, mid, lo)
-        hi = torch.where(neg, hi, mid)
-    lm = 0.5 * (lo + hi)
-    compliant = f_max * f_tendon(lm)
+    def fiber(lm: torch.Tensor) -> torch.Tensor:
+        return (
+            act * curve("active_force_length", lm)[0]
+            + curve("passive_force_length", lm)[0]
+        )
+
+    with torch.no_grad():
+        along = lmt.clamp_min(0.0) / l_opt
+        hi = torch.maximum(torch.sqrt(along * along + s0_sq), lo_b)
+        lo = lo_b.expand(shape)
+        for _ in range(iterations):
+            mid = 0.5 * (lo + hi)
+            r = cos_pen(mid) * fiber(mid) - curve("tendon", tendon_length(mid))[0]
+            neg = r < 0
+            lo = torch.where(neg, mid, lo)
+            hi = torch.where(neg, hi, mid)
+        lm = 0.5 * (lo + hi)
+    if torch.is_grad_enabled():
+        with torch.no_grad():
+            fl, dfl = curve("active_force_length", lm)
+            fp, dfp = curve("passive_force_length", lm)
+            dft = curve("tendon", tendon_length(lm))[1]
+            cos = cos_pen(lm).clamp_min(1e-6)
+            dr = (
+                s0_sq / (lm**3 * cos) * (act * fl + fp)
+                + cos * (act * dfl + dfp)
+                + dft * l_opt / (l_ts * cos)
+            )
+            inv = torch.where(
+                (lm > lo_b * (1.0 + 1e-9)) & (dr.abs() > 1e-12),
+                1.0 / torch.where(dr.abs() > 1e-12, dr, torch.ones_like(dr)),
+                torch.zeros_like(dr),
+            )
+        r = cos_pen(lm) * fiber(lm) - curve("tendon", tendon_length(lm))[0]
+        lm = lm - (r - r.detach()) * inv
+    compliant = f_max * curve("tendon", tendon_length(lm))[0]
     along = (lmt - l_ts) / l_opt
-    lm_r = torch.sqrt(along * along + sin_a0**2)
-    lm_r = torch.minimum(
-        torch.maximum(lm_r, lo_b), torch.full_like(lm_r, em.MAX_NORM_FIBER_LENGTH)
-    )
-    rigid_t = f_max * (
-        cos_pen(lm_r) * (act * _em_fl(lm_r) + _em_fp(lm_r, e0))
-    ).clamp_min(0.0)
-    rigid = (l_ts / l_opt) < cutoff
+    lm_r = torch.maximum(torch.sqrt(along * along + s0_sq), lo_b)
+    rigid_t = f_max * (cos_pen(lm_r) * fiber(lm_r)).clamp_min(0.0)
     return torch.where(rigid, rigid_t, compliant)
 
 
@@ -825,6 +832,13 @@ class TorqueEvaluator:
         self.target, self.scale = t(target), t(g.scale)
         self.weight = t(np.where(np.isfinite(g.target), g.weight, 0.0))
         self.prior_sigma = t(param.prior_sigma)
+        self._ela_params = (
+            em.ElasticMuscleParams.from_prm(
+                g.dynprm[ela], g.gainprm[ela], g.biasprm[ela]
+            )
+            if ela.any()
+            else None
+        )
 
     def multipliers(self, theta: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Per-muscle ``(k_F, k_L)``, ``(B, M)``."""
@@ -863,7 +877,7 @@ class TorqueEvaluator:
             out[:, :, i] = elastic_tension(
                 self.length[:, i][None],
                 act[:, i][None],
-                self.gainprm[i],
+                self._ela_params,
                 kf[..., i],
                 kl[..., i],
             )
@@ -909,9 +923,13 @@ class TorqueEvaluator:
 
 
 def _elastic_params(
-    dynprm: np.ndarray, gainprm: np.ndarray, k_force: np.ndarray, k_length: np.ndarray
+    dynprm: np.ndarray,
+    gainprm: np.ndarray,
+    biasprm: np.ndarray,
+    k_force: np.ndarray,
+    k_length: np.ndarray,
 ) -> em.ElasticMuscleParams:
-    p = em.ElasticMuscleParams.from_prm(dynprm, gainprm)
+    p = em.ElasticMuscleParams.from_prm(dynprm, gainprm, biasprm)
     return p.replace(
         f_max=p.f_max * k_force,
         l_opt=p.l_opt * k_length,
@@ -953,7 +971,9 @@ def torque_numpy(
             tension[s, m] = -(gain * g.activation[s, m] + bias)
     ela = np.flatnonzero(g.elastic)
     if ela.size:
-        p = _elastic_params(g.dynprm[ela], g.gainprm[ela], kf[ela], kl[ela])
+        p = _elastic_params(
+            g.dynprm[ela], g.gainprm[ela], g.biasprm[ela], kf[ela], kl[ela]
+        )
         for s in range(g.n_samples):
             tension[s, ela] = em.isometric_state(
                 p, g.length[s, ela], g.activation[s, ela]
