@@ -59,9 +59,13 @@ class FullbodyV2SpecConfig:
         enable_ligaments: P1.5, pull-only ligaments.
         segment_passive_params: P1.5, segment-scaled joint damping/armature
             and joint-limit parameters (``passive_params`` pass).
-        enable_elastic_muscles: P1.6, elastic-tendon muscles.
+        enable_elastic_muscles: P1.6, elastic-tendon muscles (OpenSim's damped
+            Millard 2012 muscle with Rajagopal's curves).
         elastic_muscle_substeps: Backward-Euler fibre-length substeps per physics
-            step of the elastic muscles.
+            step of the elastic muscles. At 2 ms, vs a Radau solve of the same ODE
+            (soleus, gasmed, tibant, vaslat, semimem; isometric twitch and 5 Hz
+            stretch): 3 substeps stay within 1 % of F_max (0.80 %), 4 within
+            0.61 %, 8 within 0.31 %; CPU cost grows about linearly with them.
         elastic_muscle_sources: OpenSim source models (keys of
             ``data/opensim_sources.json``) whose muscles become elastic; the
             others stay native. Default: the legs (Rajagopal 2016) only.

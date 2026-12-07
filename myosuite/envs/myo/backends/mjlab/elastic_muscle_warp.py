@@ -6,7 +6,11 @@
 """MuJoCo Warp callbacks for the elastic-tendon muscle of :mod:`myosuite.physics.elastic_muscle`.
 
 The kernels are a float32 port of the NumPy model and read the muscle parameters from the
-actuators' ``dynprm`` / ``gainprm`` (per-world batched arrays are supported).
+actuators' ``dynprm`` / ``gainprm`` / ``biasprm`` (per-world batched arrays are supported).
+They evaluate Millard's quintic Bezier curves directly: each call builds the control
+points of the one segment that holds ``x`` from the curve parameters and solves
+``x(u) = x`` by Newton, warm-started from the previous fiber Newton iterate (the CPU path
+uses tables of the same curves).
 
 mujoco-warp 4.1 calling convention (``forward.fwd_actuation``): the built-in actuator kernel
 runs first and, for a user actuator, writes ``act_dot[act_last] = 0`` (the other elements of
@@ -40,84 +44,205 @@ from mujoco_warp._src.types import vec10
 
 from myosuite.physics import elastic_muscle as em
 
-_B1 = wp.constant(wp.vec3(*em._B1.tolist()))
-_B2 = wp.constant(wp.vec3(*em._B2.tolist()))
-_B3 = wp.constant(wp.vec3(*em._B3.tolist()))
-_B4 = wp.constant(wp.vec3(*em._B4.tolist()))
-_KPE = wp.constant(em.KPE)
-_C1 = wp.constant(em.C1)
-_C2 = wp.constant(em.C2)
-_C3 = wp.constant(em.C3)
-_D1 = wp.constant(em.D1)
-_D2 = wp.constant(em.D2)
-_D3 = wp.constant(em.D3)
-_D4 = wp.constant(em.D4)
-_LM_MIN = wp.constant(em.MIN_NORM_FIBER_LENGTH)
-_LM_MAX = wp.constant(em.MAX_NORM_FIBER_LENGTH)
-_MAX_EXP = wp.constant(em.MAX_TENDON_EXPONENT)
+U_NEWTON_ITERS = 8
+"""Most Newton steps for ``u(x)`` on a Bezier segment. From the linear guess float32
+converges in at most 6 on Rajagopal's curves; warm-started from the previous fiber Newton
+iterate it usually takes one or two."""
+U_TOL = 2.0e-7
+"""Stop the ``u(x)`` iteration once ``|x(u) - x|`` is below this fraction of the segment."""
+
 _NEWTON_ITERS = wp.constant(em.NEWTON_ITERS)
+_U_ITERS = wp.constant(U_NEWTON_ITERS)
+_U_TOL = wp.constant(U_TOL)
+_SQRT_EPS = wp.constant(float(np.sqrt(np.finfo(np.float64).eps)))
+_FPL_K_LOW = wp.constant(em.FPL_STIFFNESS_AT_LOW_FORCE)
+_FPL_K_NUM = wp.constant(em.FPL_STIFFNESS_NUMERATOR)
+_FPL_C = wp.constant(0.1 + 0.8 * em.FPL_CURVINESS)
+_TFL_K_NUM = wp.constant(em.TFL_STIFFNESS_NUMERATOR)
+_TFL_Y_TOE = wp.constant(em.TFL_NORM_FORCE_AT_TOE_END)
+_TFL_C = wp.constant(0.1 + 0.8 * em.TFL_CURVINESS)
+_AFL_C = wp.constant(0.1 + 0.8 * em.AFL_CURVINESS)
+
+vec6 = wp.types.vector(length=6, dtype=float)
 
 ActuationCallback = Callable[[Any, Any], None]
 
 
 @wp.func
-def _fl(x: float) -> float:
-    out = float(0.0)
-    for i in range(3):
-        den = _B3[i] + _B4[i] * x
-        out += _B1[i] * wp.exp(-0.5 * (x - _B2[i]) * (x - _B2[i]) / (den * den))
-    return out
+def _corner(
+    x0: float, y0: float, d0: float, x1: float, y1: float, d1: float, c: float
+) -> wp.vec4:
+    """Inner control points ``(xa, ya, xb, yb)`` of a corner segment (``x0 xa xa xb xb x1``).
+
+    ``SegmentedQuinticBezierToolkit::calcQuinticBezierCornerControlPoints``.
+    """
+    diff = d0 - d1
+    xc = 0.5 * (x0 + x1)
+    if wp.abs(diff) > _SQRT_EPS:
+        xc = (y1 - y0 - x1 * d1 + x0 * d0) / diff
+    yc = (xc - x1) * d1 + y1
+    return wp.vec4(
+        x0 + c * (xc - x0), y0 + c * (yc - y0), x1 + c * (xc - x1), y1 + c * (yc - y1)
+    )
 
 
 @wp.func
-def _fl_deriv(x: float) -> float:
-    out = float(0.0)
-    for i in range(3):
-        den = _B3[i] + _B4[i] * x
-        g = _B1[i] * wp.exp(-0.5 * (x - _B2[i]) * (x - _B2[i]) / (den * den))
-        out += g * (_B2[i] - x) * (_B3[i] + _B2[i] * _B4[i]) / (den * den * den)
-    return out
+def _bez(u: float, p0: float, pa: float, pb: float, p1: float) -> float:
+    """Quintic Bezier with control points ``p0 pa pa pb pb p1``."""
+    v = 1.0 - u
+    u2 = u * u
+    v2 = v * v
+    return (
+        p0 * v2 * v2 * v
+        + pa * (5.0 * u * v2 * v2 + 10.0 * u2 * v2 * v)
+        + pb * (10.0 * u2 * u * v2 + 5.0 * u2 * u2 * v)
+        + p1 * u2 * u2 * u
+    )
 
 
 @wp.func
-def _fp(lm: float, e0: float) -> float:
-    offset = wp.exp(_KPE * (_LM_MIN - 1.0) / e0)
-    return (wp.exp(_KPE * (lm - 1.0) / e0) - offset) / (wp.exp(_KPE) - offset)
+def _bez_du(u: float, p0: float, pa: float, pb: float, p1: float) -> float:
+    v = 1.0 - u
+    u2 = u * u
+    v2 = v * v
+    return 5.0 * ((pa - p0) * v2 * v2 + 6.0 * (pb - pa) * u2 * v2 + (p1 - pb) * u2 * u2)
 
 
 @wp.func
-def _fp_deriv(lm: float, e0: float) -> float:
-    offset = wp.exp(_KPE * (_LM_MIN - 1.0) / e0)
-    return _KPE / e0 * wp.exp(_KPE * (lm - 1.0) / e0) / (wp.exp(_KPE) - offset)
+def _segment(
+    x: float,
+    x0: float,
+    y0: float,
+    d0: float,
+    x1: float,
+    y1: float,
+    d1: float,
+    c: float,
+    seg: int,
+    t0: float,
+) -> wp.vec3:
+    """Value, slope and curve parameter ``seg + u`` of corner segment ``seg`` at ``x``.
+
+    Solves ``x(u) = x`` by Newton (at most :data:`U_NEWTON_ITERS` steps, stopping at
+    :data:`U_TOL`), in coordinates relative to ``x0`` (float32 keeps the tendon's small
+    strains). Starts from ``t0 - seg`` when ``t0`` lies on this segment, else from the
+    linear guess.
+    """
+    q = _corner(x0, y0, d0, x1, y1, d1, c)
+    xa = q[0] - x0
+    xb = q[2] - x0
+    xe = x1 - x0
+    xr = x - x0
+    u = wp.clamp(xr / xe, 0.0, 1.0)
+    if t0 >= float(seg) and t0 <= float(seg + 1):
+        u = t0 - float(seg)
+    tol = _U_TOL * xe
+    for _ in range(_U_ITERS):
+        f = _bez(u, 0.0, xa, xb, xe) - xr
+        if wp.abs(f) <= tol:
+            break
+        df = wp.max(_bez_du(u, 0.0, xa, xb, xe), 1.0e-12)
+        u = wp.clamp(u - f / df, 0.0, 1.0)
+    dx = wp.max(_bez_du(u, 0.0, xa, xb, xe), 1.0e-12)
+    return wp.vec3(
+        _bez(u, y0, q[1], q[3], y1),
+        _bez_du(u, y0, q[1], q[3], y1) / dx,
+        float(seg) + u,
+    )
 
 
 @wp.func
-def _asinh(x: float) -> float:
-    ax = wp.abs(x)
-    return wp.sign(x) * wp.log(ax + wp.sqrt(ax * ax + 1.0))
+def _afl(lm: float, dp: vec10, t0: float) -> wp.vec3:
+    """Active force-length ``createFiberActiveForceLengthCurve(x0, x1, 1, x3, ylow, s, 1)``."""
+    x0 = dp[4]
+    x1 = dp[5]
+    x3 = dp[6]
+    dydx = dp[7]
+    ylow = dp[8]
+    if lm <= x0 or lm >= x3:
+        return wp.vec3(ylow, 0.0, -1.0)
+    xs = 0.95
+    y1 = 1.0 - dydx * (xs - x1)
+    dydx01 = 1.25 * y1 / (x1 - x0)
+    x01 = x0 + 0.5 * (x1 - x0)
+    y01 = 0.5 * y1
+    x1s = x1 + 0.5 * (xs - x1)
+    y1s = y1 + 0.5 * (1.0 - y1)
+    x23 = 1.05 + 0.5 * (x3 - 1.05)
+    dydx23 = -1.0 / ((x3 - 0.05) - 1.05)
+    if lm < x01:
+        return _segment(lm, x0, ylow, 0.0, x01, y01, dydx01, _AFL_C, 0, t0)
+    if lm < x1s:
+        return _segment(lm, x01, y01, dydx01, x1s, y1s, dydx, _AFL_C, 1, t0)
+    if lm < 1.0:
+        return _segment(lm, x1s, y1s, dydx, 1.0, 1.0, 0.0, _AFL_C, 2, t0)
+    if lm < x23:
+        return _segment(lm, 1.0, 1.0, 0.0, x23, 0.5, dydx23, _AFL_C, 3, t0)
+    return _segment(lm, x23, 0.5, dydx23, x3, ylow, 0.0, _AFL_C, 4, t0)
 
 
 @wp.func
-def _fv(v: float) -> float:
-    return _D1 * _asinh(_D2 * v + _D3) + _D4
+def _fpl(lm: float, e_zero: float, e_iso: float, t0: float) -> wp.vec3:
+    """Passive fiber force-length ``createFiberForceLengthCurve`` (default optional params)."""
+    x_zero = 1.0 + e_zero
+    x_iso = 1.0 + e_iso
+    k_iso = _FPL_K_NUM / (e_iso - e_zero)
+    if lm <= x_zero:
+        return wp.vec3(0.0, 0.0, -1.0)
+    if lm >= x_iso:
+        return wp.vec3(1.0 + k_iso * (lm - x_iso), k_iso, -1.0)
+    delta = wp.min(0.1 / k_iso, 0.1 * (x_iso - x_zero))
+    x_low = x_zero + delta
+    y_low = _FPL_K_LOW * 0.5 * delta
+    if lm < x_low:
+        return _segment(lm, x_zero, 0.0, 0.0, x_low, y_low, _FPL_K_LOW, _FPL_C, 0, t0)
+    return _segment(lm, x_low, y_low, _FPL_K_LOW, x_iso, 1.0, k_iso, _FPL_C, 1, t0)
 
 
 @wp.func
-def _fv_deriv(v: float) -> float:
-    x = _D2 * v + _D3
-    return _D1 * _D2 / wp.sqrt(x * x + 1.0)
-
-
-@wp.func
-def _ft(lt: float, kt: float) -> float:
-    return wp.max(0.0, _C1 * wp.exp(wp.min(kt * (lt - _C2), _MAX_EXP)) - _C3)
-
-
-@wp.func
-def _ft_deriv(lt: float, kt: float) -> float:
+def _tfl(lt: float, e_iso: float, t0: float) -> wp.vec3:
+    """Tendon force-length ``createTendonForceLengthCurve`` (default optional params)."""
+    k_iso = _TFL_K_NUM / e_iso
+    x_toe = (_TFL_Y_TOE - 1.0) / k_iso + 1.0 + e_iso
     if lt <= 1.0:
-        return 0.0
-    return _C1 * kt * wp.exp(wp.min(kt * (lt - _C2), _MAX_EXP))
+        return wp.vec3(0.0, 0.0, -1.0)
+    if lt >= x_toe:
+        return wp.vec3(_TFL_Y_TOE + k_iso * (lt - x_toe), k_iso, -1.0)
+    x_foot = 1.0 + (x_toe - 1.0) / 10.0
+    y_mid = 0.5 * _TFL_Y_TOE
+    x_mid = (y_mid - 1.0) / k_iso + 1.0 + e_iso
+    d_mid = y_mid / (x_mid - x_foot)
+    x_ctrl = x_foot + 0.5 * (x_mid - x_foot)
+    y_ctrl = d_mid * (x_ctrl - x_foot)
+    if lt < x_ctrl:
+        return _segment(lt, 1.0, 0.0, 0.0, x_ctrl, y_ctrl, d_mid, _TFL_C, 0, t0)
+    return _segment(lt, x_ctrl, y_ctrl, d_mid, x_toe, _TFL_Y_TOE, k_iso, _TFL_C, 1, t0)
+
+
+@wp.func
+def _fv(v: float, bp: vec10, t0: float) -> wp.vec3:
+    """Force-velocity ``createFiberForceVelocityCurve`` (``bp`` = ``biasprm``)."""
+    d_c = bp[1]
+    d_near_c = bp[2]
+    d_iso = bp[3]
+    d_e = bp[4]
+    d_near_e = bp[5]
+    fmax_e = bp[6]
+    c_c = 0.1 + 0.8 * bp[7]
+    c_e = 0.1 + 0.8 * bp[8]
+    if v <= -1.0:
+        return wp.vec3(d_c * (v + 1.0), d_c, -1.0)
+    if v >= 1.0:
+        return wp.vec3(fmax_e + d_e * (v - 1.0), d_e, -1.0)
+    y_near_c = 0.05 * d_near_c + 0.05 * d_c
+    y_near_e = fmax_e - 0.05 * d_near_e - 0.05 * d_e
+    if v < -0.9:
+        return _segment(v, -1.0, 0.0, d_c, -0.9, y_near_c, d_near_c, c_c, 0, t0)
+    if v < 0.0:
+        return _segment(v, -0.9, y_near_c, d_near_c, 0.0, 1.0, d_iso, c_c, 1, t0)
+    if v < 0.9:
+        return _segment(v, 0.0, 1.0, d_iso, 0.9, y_near_e, d_near_e, c_e, 2, t0)
+    return _segment(v, 0.9, y_near_e, d_near_e, 1.0, fmax_e, d_e, c_e, 3, t0)
 
 
 @wp.func
@@ -149,14 +274,21 @@ def _activation_rate(
 
 
 @wp.func
-def _rigid_lm(lmt: float, l_opt: float, l_ts: float, s0: float, lm_min: float) -> float:
-    along = (lmt - l_ts) / l_opt
-    return wp.clamp(wp.sqrt(along * along + s0 * s0), lm_min, _LM_MAX)
+def _lm_min(s0: float, max_penn: float, afl_min: float) -> float:
+    return wp.max(afl_min, s0 / wp.sin(max_penn))
 
 
 @wp.func
-def _lm_min(s0: float, max_penn: float) -> float:
-    return wp.max(_LM_MIN, s0 / wp.sin(max_penn))
+def _lm_max(lmt: float, l_opt: float, s0: float) -> float:
+    """Fiber length at zero tendon length (``em.max_fiber_length``)."""
+    along = wp.max(lmt, 0.0) / l_opt
+    return wp.sqrt(along * along + s0 * s0)
+
+
+@wp.func
+def _rigid_lm(lmt: float, l_opt: float, l_ts: float, s0: float, lm_min: float) -> float:
+    along = (lmt - l_ts) / l_opt
+    return wp.max(wp.sqrt(along * along + s0 * s0), lm_min)
 
 
 @wp.func
@@ -166,33 +298,35 @@ def _residual(
     lmt: float,
     act: float,
     h: float,
+    dp: vec10,
     gp: vec10,
-    kt: float,
+    bp: vec10,
     s0: float,
-) -> wp.vec2:
+    t: wp.vec4,
+) -> vec6:
+    """Backward-Euler residual, its slope, and the curve parameters for warm starts.
+
+    ``t`` holds the previous Bezier parameters of ``f_L, f_P, f_V, f_T``.
+    """
     l_opt = gp[1]
     l_ts = gp[2]
     vscale = 1.0 / (h * gp[4])
     beta = gp[5]
-    e0 = gp[9]
     v = (lm_new - lm_old) * vscale
     cos = _cos_penn(lm_new, s0)
     cos_safe = wp.max(cos, 1.0e-6)
-    fl = _fl(lm_new)
-    fv = _fv(v)
-    fiber = act * fl * fv + _fp(lm_new, e0) + beta * v
     lt = (lmt - lm_new * cos * l_opt) / l_ts
-    d_fiber = (
-        act * _fl_deriv(lm_new) * fv
-        + act * fl * _fv_deriv(v) * vscale
-        + _fp_deriv(lm_new, e0)
-        + beta * vscale
-    )
+    fl = _afl(lm_new, dp, t[0])
+    fp = _fpl(lm_new, bp[0], gp[9], t[1])
+    fv = _fv(v, bp, t[2])
+    ft = _tfl(lt, gp[8], t[3])
+    afl = act * fl[0]
+    fiber = afl * fv[0] + fp[0] + beta * v
+    d_fiber = act * fl[1] * fv[0] + afl * fv[1] * vscale + fp[1] + beta * vscale
     d_cos = s0 * s0 / (lm_new * lm_new * lm_new * cos_safe)
-    d_lt = -(l_opt / l_ts) / cos_safe
-    r = cos * fiber - _ft(lt, kt)
-    dr = d_cos * fiber + cos * d_fiber - _ft_deriv(lt, kt) * d_lt
-    return wp.vec2(r, dr)
+    r = cos * fiber - ft[0]
+    dr = d_cos * fiber + cos * d_fiber + ft[1] * (l_opt / l_ts) / cos_safe
+    return vec6(r, dr, fl[2], fp[2], fv[2], ft[2])
 
 
 @wp.kernel
@@ -202,16 +336,20 @@ def _dyn_kernel(
     actuator_actadr: wp.array[int],
     actuator_dynprm: wp.array2d[vec10],
     actuator_gainprm: wp.array2d[vec10],
+    actuator_biasprm: wp.array2d[vec10],
     act_in: wp.array2d[float],
     ctrl_in: wp.array2d[float],
     actuator_length_in: wp.array2d[float],
     actuator_velocity_in: wp.array2d[float],
     act_dot_out: wp.array2d[float],
 ):
-    worldid, k = wp.tid()
+    # Muscle-major launch: neighbouring threads are one muscle in neighbouring worlds,
+    # which take the same curve segments.
+    k, worldid = wp.tid()
     uid = ids[k]
     dp = actuator_dynprm[worldid % actuator_dynprm.shape[0], uid]
     gp = actuator_gainprm[worldid % actuator_gainprm.shape[0], uid]
+    bp = actuator_biasprm[worldid % actuator_biasprm.shape[0], uid]
     dt = opt_timestep[worldid % opt_timestep.shape[0]]
     adr = actuator_actadr[uid]
     lm = act_in[worldid, adr]
@@ -223,26 +361,28 @@ def _dyn_kernel(
     l_opt = gp[1]
     l_ts = gp[2]
     s0 = wp.sin(gp[3])
-    lm_min = _lm_min(s0, gp[6])
+    lm_min = _lm_min(s0, gp[6], dp[4])
     lm_next = float(0.0)
     if l_ts / l_opt < gp[7]:
         lm_next = _rigid_lm(lmt + dt * vmt, l_opt, l_ts, s0, lm_min)
     else:
-        kt = wp.log((1.0 + _C3) / _C1) / gp[8]
         nsub = int(dp[3])
         h = dt / float(nsub)
-        cur = lm
+        cur = wp.max(lm, lm_min)
+        t = wp.vec4(-1.0, -1.0, -1.0, -1.0)
         for i in range(nsub):
             s = float(i + 1) * h
             lmt_k = lmt + s * vmt
             a_k = a + s * a_dot
+            hi = wp.max(_lm_max(lmt_k, l_opt, s0), lm_min)
             guess = cur
             for _ in range(_NEWTON_ITERS):
-                rd = _residual(guess, cur, lmt_k, a_k, h, gp, kt, s0)
+                rd = _residual(guess, cur, lmt_k, a_k, h, dp, gp, bp, s0, t)
+                t = wp.vec4(rd[2], rd[3], rd[4], rd[5])
                 dr = rd[1]
                 if wp.abs(dr) < 1.0e-12:
                     dr = 1.0e-12
-                guess = wp.clamp(guess - rd[0] / dr, lm_min, _LM_MAX)
+                guess = wp.clamp(guess - rd[0] / dr, lm_min, hi)
             cur = guess
         lm_next = cur
     act_dot_out[worldid, adr] = (lm_next - lm) / dt
@@ -253,7 +393,9 @@ def _dyn_kernel(
 def _force_kernel(
     ids: wp.array[int],
     actuator_actadr: wp.array[int],
+    actuator_dynprm: wp.array2d[vec10],
     actuator_gainprm: wp.array2d[vec10],
+    actuator_biasprm: wp.array2d[vec10],
     act_in: wp.array2d[float],
     actuator_length_in: wp.array2d[float],
     actuator_velocity_in: wp.array2d[float],
@@ -261,13 +403,15 @@ def _force_kernel(
 ):
     worldid, k = wp.tid()
     uid = ids[k]
+    dp = actuator_dynprm[worldid % actuator_dynprm.shape[0], uid]
     gp = actuator_gainprm[worldid % actuator_gainprm.shape[0], uid]
+    bp = actuator_biasprm[worldid % actuator_biasprm.shape[0], uid]
     adr = actuator_actadr[uid]
     f_max = gp[0]
     l_opt = gp[1]
     l_ts = gp[2]
     s0 = wp.sin(gp[3])
-    lm_min = _lm_min(s0, gp[6])
+    lm_min = _lm_min(s0, gp[6], dp[4])
     lmt = actuator_length_in[worldid, uid]
     tension = float(0.0)
     if l_ts / l_opt < gp[7]:
@@ -275,14 +419,16 @@ def _force_kernel(
         cos = _cos_penn(lm, s0)
         v = actuator_velocity_in[worldid, uid] * cos / (l_opt * gp[4])
         a = act_in[worldid, adr + 1]
-        tension = f_max * wp.max(
-            0.0, cos * (a * _fl(lm) * _fv(v) + _fp(lm, gp[9]) + gp[5] * v)
+        fiber = (
+            a * _afl(lm, dp, -1.0)[0] * _fv(v, bp, -1.0)[0]
+            + _fpl(lm, bp[0], gp[9], -1.0)[0]
+            + gp[5] * v
         )
+        tension = f_max * wp.max(0.0, cos * fiber)
     else:
-        lm = act_in[worldid, adr]
-        kt = wp.log((1.0 + _C3) / _C1) / gp[8]
+        lm = wp.max(act_in[worldid, adr], lm_min)
         lt = (lmt - lm * _cos_penn(lm, s0) * l_opt) / l_ts
-        tension = f_max * _ft(lt, kt)
+        tension = f_max * _tfl(lt, gp[8], -1.0)[0]
     actuator_force_out[worldid, uid] = -tension
 
 
@@ -291,32 +437,36 @@ def _equilibrium_kernel(
     worlds: wp.array[int],
     ids: wp.array[int],
     actuator_actadr: wp.array[int],
+    actuator_dynprm: wp.array2d[vec10],
     actuator_gainprm: wp.array2d[vec10],
+    actuator_biasprm: wp.array2d[vec10],
     actuator_length_in: wp.array2d[float],
     act_out: wp.array2d[float],
 ):
     w, k = wp.tid()
     worldid = worlds[w]
     uid = ids[k]
+    dp = actuator_dynprm[worldid % actuator_dynprm.shape[0], uid]
     gp = actuator_gainprm[worldid % actuator_gainprm.shape[0], uid]
+    bp = actuator_biasprm[worldid % actuator_biasprm.shape[0], uid]
     adr = actuator_actadr[uid]
     l_opt = gp[1]
     l_ts = gp[2]
     s0 = wp.sin(gp[3])
-    lm_min = _lm_min(s0, gp[6])
+    lm_min = _lm_min(s0, gp[6], dp[4])
     lmt = actuator_length_in[worldid, uid]
     a = act_out[worldid, adr + 1]
     if l_ts / l_opt < gp[7]:
         act_out[worldid, adr] = _rigid_lm(lmt, l_opt, l_ts, s0, lm_min)
         return
-    kt = wp.log((1.0 + _C3) / _C1) / gp[8]
     lo = lm_min
-    hi = _LM_MAX
-    for _ in range(40):
+    hi = wp.max(_lm_max(lmt, l_opt, s0), lm_min)
+    for _ in range(48):
         mid = 0.5 * (lo + hi)
         cos = _cos_penn(mid, s0)
         lt = (lmt - mid * cos * l_opt) / l_ts
-        r = cos * (a * _fl(mid) + _fp(mid, gp[9])) - _ft(lt, kt)
+        fiber = a * _afl(mid, dp, -1.0)[0] + _fpl(mid, bp[0], gp[9], -1.0)[0]
+        r = cos * fiber - _tfl(lt, gp[8], -1.0)[0]
         if r < 0.0:
             lo = mid
         else:
@@ -367,13 +517,14 @@ def make_callbacks(
             return
         wp.launch(
             _dyn_kernel,
-            dim=(d.nworld, n),
+            dim=(n, d.nworld),
             inputs=[
                 ids,
                 m.opt.timestep,
                 m.actuator_actadr,
                 m.actuator_dynprm,
                 m.actuator_gainprm,
+                m.actuator_biasprm,
                 d.act,
                 d.ctrl,
                 d.actuator_length,
@@ -391,7 +542,9 @@ def make_callbacks(
             inputs=[
                 ids,
                 m.actuator_actadr,
+                m.actuator_dynprm,
                 m.actuator_gainprm,
+                m.actuator_biasprm,
                 d.act,
                 d.actuator_length,
                 d.actuator_velocity,
@@ -434,6 +587,14 @@ def initialize_fiber_lengths(
     wp.launch(
         _equilibrium_kernel,
         dim=(worlds.shape[0], ids.shape[0]),
-        inputs=[worlds, ids, m.actuator_actadr, m.actuator_gainprm, d.actuator_length],
+        inputs=[
+            worlds,
+            ids,
+            m.actuator_actadr,
+            m.actuator_dynprm,
+            m.actuator_gainprm,
+            m.actuator_biasprm,
+            d.actuator_length,
+        ],
         outputs=[d.act],
     )

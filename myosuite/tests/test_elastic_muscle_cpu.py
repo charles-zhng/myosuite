@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Iterator
 from pathlib import Path
 
 import mujoco
 import numpy as np
+import pandas as pd
 import pytest
 
 from myosuite.physics import elastic_muscle as em
@@ -22,6 +24,17 @@ VALIDATION = ("soleus_r", "gasmed_r", "tibant_r", "vaslat_r", "glmax1_r")
 SUBSTEPS = 8
 DT = 0.002
 
+REFS = OSIM.parents[1] / "derived" / "rajagopal2016"
+# Curve parameters every Rajagopal 2016 muscle sets (Rajagopal2016.osim), used with the
+# fallback values below when the OpenSim file is not available.
+RAJAGOPAL_CURVES = {
+    "afl_min_length": 0.25,
+    "afl_transition_length": 0.77,
+    "afl_max_length": 1.9,
+    "afl_shallow_slope": 0.75,
+    "afl_min_value": 0.0,
+    "passive_fiber_strain": 0.7,
+}
 # Rajagopal 2016 values (Rajagopal2016.osim), used when the OpenSim file is not available.
 _RAJAGOPAL = {
     #           F_max,   l_opt,  l_ts,   alpha_0
@@ -36,13 +49,13 @@ _RAJAGOPAL = {
 def rajagopal_params(
     names: tuple[str, ...], **overrides: float
 ) -> em.ElasticMuscleParams:
-    """Rajagopal 2016 parameters (fiber damping 0.1, passive strain 0.7, as in the .osim)."""
-    kw = {"passive_fiber_strain": 0.7, "substeps": SUBSTEPS, **overrides}
+    """Rajagopal 2016 parameters, curves included, as in the .osim."""
+    kw = {"substeps": SUBSTEPS, **overrides}
     if OSIM.exists():
         return em.params_from_opensim(OSIM, names, **kw)
     rows = np.array([_RAJAGOPAL[n] for n in names])
     return em.ElasticMuscleParams.create(
-        rows[:, 0], rows[:, 1], rows[:, 2], rows[:, 3], fiber_damping=0.1, **kw
+        rows[:, 0], rows[:, 1], rows[:, 2], rows[:, 3], **{**RAJAGOPAL_CURVES, **kw}
     )
 
 
@@ -149,6 +162,27 @@ def reset_equilibrium(
     mujoco.mj_forward(model, data)
 
 
+_PRIMITIVES: dict[tuple[str, bytes], tuple[np.ndarray, np.ndarray]] = {}
+
+
+def _primitive(name: str, p: em.ElasticMuscleParams, x: np.ndarray) -> np.ndarray:
+    """``int_lo^x f`` of a curve: cumulative trapezoid on 400k nodes over 2 (~1e-11)."""
+    key = (name, np.stack([getattr(p, f) for f in em.CURVE_FIELDS]).tobytes())
+    if key not in _PRIMITIVES:
+        lo = 1.0 if name == "tendon" else 1.0 + p.passive_fiber_strain_at_zero
+        grid = lo + np.linspace(0.0, 2.0, 400_001)[:, None] * np.ones(len(p))
+        f = p.curves.curve(name, grid)[0]
+        cum = np.concatenate(
+            [
+                np.zeros((1, len(p))),
+                np.cumsum(0.5 * (f[1:] + f[:-1]) * np.diff(grid, axis=0), 0),
+            ]
+        )
+        _PRIMITIVES[key] = (grid, cum)
+    grid, cum = _PRIMITIVES[key]
+    return np.array([np.interp(x[k], grid[:, k], cum[:, k]) for k in range(len(p))])
+
+
 def muscle_elastic_energy(model: mujoco.MjModel, data: mujoco.MjData) -> float:
     """Tendon plus passive-fiber strain energy of all elastic muscles [J]."""
     p = em.ElasticMuscleParams.from_model(model)
@@ -159,20 +193,8 @@ def muscle_elastic_energy(model: mujoco.MjModel, data: mujoco.MjData) -> float:
         data.act[model.actuator_actadr[ids]],
     )
     lt = em.normalized_tendon_length(lm, data.actuator_length[ids], p)
-    k = p.tendon_stiffness
-    strain = np.maximum(lt - 1.0, 0.0)
-    e_tendon = np.where(
-        p.rigid, 0.0, em.C1 / k * (np.exp(k * strain) - 1.0) - em.C3 * strain
-    )
-    e0 = p.passive_fiber_strain
-    offset = np.exp(em.KPE * (em.MIN_NORM_FIBER_LENGTH - 1.0) / e0)
-
-    def prim(x: np.ndarray) -> np.ndarray:
-        return (e0 / em.KPE * np.exp(em.KPE * (x - 1.0) / e0) - offset * x) / (
-            np.exp(em.KPE) - offset
-        )
-
-    e_fiber = prim(lm) - prim(np.full_like(lm, em.MIN_NORM_FIBER_LENGTH))
+    e_tendon = np.where(p.rigid, 0.0, _primitive("tendon", p, lt))
+    e_fiber = _primitive("passive_force_length", p, lm)
     return float(np.sum(p.f_max * (p.l_ts * e_tendon + p.l_opt * e_fiber)))
 
 
@@ -180,34 +202,177 @@ def muscle_elastic_energy(model: mujoco.MjModel, data: mujoco.MjData) -> float:
 
 
 def test_curves_pass_through_design_points() -> None:
-    """De Groote curve anchors documented in OpenSim's DeGrooteFregly2016Muscle."""
-    assert em.active_force_length(np.array(1.0)) == pytest.approx(1.0, abs=1e-12)
-    assert em.force_velocity(np.array(0.0)) == pytest.approx(1.0, abs=1e-12)
-    assert em.force_velocity(np.array(-1.0)) == pytest.approx(0.0, abs=1e-12)
-    assert em.passive_force_length(np.array(1.6), 0.6) == pytest.approx(1.0, abs=1e-12)
-    assert em.passive_force_length(np.array(0.2), 0.6) == pytest.approx(0.0, abs=1e-12)
-    k = em.ElasticMuscleParams.create(
-        1.0, 1.0, 1.0, tendon_strain=0.049
-    ).tendon_stiffness
-    assert em.tendon_force_length(np.array(1.049), k) == pytest.approx(1.0, abs=1e-12)
-    assert em.tendon_force_length(np.array(1.0), k) == pytest.approx(0.0, abs=1e-12)
-    assert em.tendon_force_length(np.array(0.9), k) == 0.0
-    x = np.linspace(0.3, 1.7, 41)
-    for f, df, args in [
-        (em.active_force_length, em.active_force_length_deriv, ()),
-        (em.passive_force_length, em.passive_force_length_deriv, (0.7,)),
-        (em.force_velocity, em.force_velocity_deriv, ()),
-    ]:
-        num = (f(x + 1e-6, *args) - f(x - 1e-6, *args)) / 2e-6
-        np.testing.assert_allclose(df(x, *args), num, rtol=1e-6, atol=1e-6)
+    """Millard curve anchors (SmoothSegmentedFunctionFactory, opensim-core 4.5.2)."""
+    p = rajagopal_params(("soleus_r",))
+    c = p.curves
+
+    def val(name: str, x: float) -> tuple[float, float]:
+        y, d = c.curve(name, np.array([x]))
+        return float(y[0]), float(d[0])
+
+    assert val("active_force_length", 1.0) == pytest.approx((1.0, 0.0), abs=1e-6)
+    assert val("active_force_length", 0.25)[0] == pytest.approx(0.0, abs=1e-12)
+    assert val("active_force_length", 1.9)[0] == pytest.approx(0.0, abs=1e-12)
+    assert val("active_force_length", 2.5) == (0.0, 0.0)
+    assert val("force_velocity", 0.0) == pytest.approx((1.0, 5.0), abs=1e-6)
+    assert val("force_velocity", -1.0)[0] == pytest.approx(0.0, abs=1e-12)
+    assert val("force_velocity", 1.0)[0] == pytest.approx(1.4, abs=1e-12)
+    assert val("force_velocity", 3.0) == pytest.approx((1.4, 0.0), abs=1e-12)
+    k_fp = em.FPL_STIFFNESS_NUMERATOR / 0.7
+    assert val("passive_force_length", 1.0) == pytest.approx((0.0, 0.0), abs=1e-12)
+    assert val("passive_force_length", 1.7) == pytest.approx((1.0, k_fp), abs=1e-6)
+    # Above strain 0.7 the passive curve continues linearly (no fiber-length cap).
+    assert val("passive_force_length", 2.0) == pytest.approx(
+        (1.0 + 0.3 * k_fp, k_fp), abs=1e-9
+    )
+    k_t = em.TFL_STIFFNESS_NUMERATOR / 0.049
+    assert val("tendon", 1.0) == pytest.approx((0.0, 0.0), abs=1e-12)
+    assert val("tendon", 1.049) == pytest.approx((1.0, k_t), abs=1e-6)
+    assert val("tendon", 1.1) == pytest.approx((1.0 + 0.051 * k_t, k_t), abs=1e-9)
+    # Table slopes are consistent with table values.
+    for name, (lo, hi) in {
+        "active_force_length": (0.3, 1.85),
+        "passive_force_length": (1.01, 1.9),
+        "force_velocity": (-0.95, 0.95),
+        "tendon": (1.001, 1.08),
+    }.items():
+        x = np.linspace(lo, hi, 301)[:, None]
+        num = (c.curve(name, x + 1e-7)[0] - c.curve(name, x - 1e-7)[0]) / 2e-7
+        np.testing.assert_allclose(c.curve(name, x)[1], num, rtol=1e-5, atol=1e-5)
 
 
-def test_tendon_curve_closed_form() -> None:
-    """f_T = c1 exp(k (l - 1)) - c3 with k = ln(6) / e_T: at half strain f_T = 0.2 (sqrt(6) - 1)."""
-    p = em.ElasticMuscleParams.create(1.0, 1.0, 1.0, tendon_strain=0.049)
-    assert p.tendon_stiffness[0] == pytest.approx(np.log(6.0) / 0.049, rel=1e-12)
-    half = em.tendon_force_length(np.array([1.0245]), p.tendon_stiffness)
-    assert half[0] == pytest.approx(0.2 * (np.sqrt(6.0) - 1.0), rel=1e-12)
+def _reference(name: str) -> pd.DataFrame:
+    path = REFS / name
+    if not path.exists():
+        pytest.skip(f"{path} not staged")
+    return pd.read_csv(path)
+
+
+def test_curves_match_opensim() -> None:
+    """Exact Bezier curves and CPU tables vs OpenSim's own SmoothSegmentedFunction samples."""
+    ref = _reference("millard_curves.csv")
+    assert set(ref.curve_set) == {0}
+    p = rajagopal_params((ref.sampled_from_muscle.iloc[0],))
+    exact = em.millard_curves(p)
+    name = {"tendon_force_length": "tendon"}
+    for curve, g in ref.groupby("curve"):
+        key = name.get(curve, curve)
+        x = g.x.to_numpy()[:, None]
+        y, d = exact[key].evaluate(x)
+        np.testing.assert_allclose(y[:, 0], g.y, rtol=0, atol=1e-12)
+        np.testing.assert_allclose(d[:, 0], g.dydx, rtol=1e-9, atol=1e-10)
+        ty, td = p.curves.curve(key, x)
+        np.testing.assert_allclose(ty[:, 0], g.y, rtol=0, atol=1e-9)
+        np.testing.assert_allclose(td[:, 0], g.dydx, rtol=0, atol=1e-5)
+
+
+def test_curve_parameters_are_opensims() -> None:
+    """Every curve parameter OpenSim uses for each Rajagopal muscle, optional ones included."""
+    ref = _reference("millard_curve_params.csv")
+    if not OSIM.exists():
+        pytest.skip("Rajagopal2016.osim not staged")
+    p = em.params_from_opensim(OSIM, list(ref.muscle))
+    cols = {
+        "afl_min_length": "afl_min_norm_active_fiber_length",
+        "afl_transition_length": "afl_transition_norm_fiber_length",
+        "afl_max_length": "afl_max_norm_active_fiber_length",
+        "afl_shallow_slope": "afl_shallow_ascending_slope",
+        "afl_min_value": "afl_minimum_value",
+        "passive_fiber_strain_at_zero": "fpl_strain_at_zero_force",
+        "passive_fiber_strain": "fpl_strain_at_one_norm_force",
+        "tendon_strain": "tfl_strain_at_one_norm_force",
+        "fv_concentric_slope_at_vmax": "fv_concentric_slope_at_vmax",
+        "fv_concentric_slope_near_vmax": "fv_concentric_slope_near_vmax",
+        "fv_isometric_slope": "fv_isometric_slope",
+        "fv_eccentric_slope_at_vmax": "fv_eccentric_slope_at_vmax",
+        "fv_eccentric_slope_near_vmax": "fv_eccentric_slope_near_vmax",
+        "fv_max_eccentric_multiplier": "fv_max_eccentric_velocity_force_multiplier",
+        "fv_concentric_curviness": "fv_concentric_curviness",
+        "fv_eccentric_curviness": "fv_eccentric_curviness",
+        "fiber_damping": "fiber_damping",
+        "max_pennation_rad": "maximum_pennation_angle_rad",
+    }
+    for field, col in cols.items():
+        np.testing.assert_array_equal(getattr(p, field), ref[col], err_msg=field)
+    np.testing.assert_allclose(
+        p.min_fiber_length * p.l_opt, ref.minimum_fiber_length_m, rtol=1e-12
+    )
+    # The optional curve properties are unset and resolve to the defaults the model uses.
+    assert (ref.fpl_optional_set == 0).all() and (ref.tfl_optional_set == 0).all()
+    np.testing.assert_allclose(
+        ref.fpl_stiffness_at_one_norm_force_in_use,
+        em.FPL_STIFFNESS_NUMERATOR
+        / (p.passive_fiber_strain - p.passive_fiber_strain_at_zero),
+        rtol=1e-15,
+    )
+    np.testing.assert_array_equal(
+        ref.fpl_stiffness_at_low_force_in_use, em.FPL_STIFFNESS_AT_LOW_FORCE
+    )
+    np.testing.assert_array_equal(ref.fpl_curviness_in_use, em.FPL_CURVINESS)
+    np.testing.assert_allclose(
+        ref.tfl_stiffness_at_one_norm_force_in_use,
+        em.TFL_STIFFNESS_NUMERATOR / p.tendon_strain,
+        rtol=1e-15,
+    )
+    np.testing.assert_allclose(
+        ref.tfl_norm_force_at_toe_end_in_use, em.TFL_NORM_FORCE_AT_TOE_END, rtol=1e-15
+    )
+    np.testing.assert_array_equal(ref.tfl_curviness_in_use, em.TFL_CURVINESS)
+
+
+def _isometric_reference() -> pd.DataFrame:
+    """OpenSim's equilibrium per muscle and pose (model tendons) with its MTU length."""
+    iso = _reference("isometric_muscle_force.csv")
+    ma = _reference("moment_arms.csv")
+    iso = iso[iso.tendon_model == "model"]
+    keys = ["pose_id", "muscle", "coordinate", "angle_rad"]
+    return iso.merge(ma[[*keys, "mtu_length_m"]], on=keys, how="left")
+
+
+def test_isometric_equilibrium_matches_opensim() -> None:
+    """At OpenSim's MTU lengths the static equilibrium is OpenSim's, for every muscle and pose.
+
+    All 80 Rajagopal muscles (rigid ones included), every staged pose, OpenSim's activation
+    (0.01 for the passive rows, 1 for the active ones). This also covers the fiber
+    stretched past the old 1.8 cap (semimem: 1.91 at 120 deg hip flexion, knee straight).
+    """
+    if not OSIM.exists():
+        pytest.skip("Rajagopal2016.osim not staged")
+    ref = _isometric_reference()
+    muscles = sorted(ref.muscle.unique())
+    p_all = em.params_from_opensim(OSIM, muscles)
+    col = {m: k for k, m in enumerate(muscles)}
+    idx = ref.muscle.map(col).to_numpy()
+    p = p_all.select(idx)
+    s = em.isometric_state(p, ref.mtu_length_m.to_numpy(), ref.activation.to_numpy())
+    force_err = (
+        np.abs(s.tension - ref.fiber_force_along_tendon_n) / p.f_max
+    ).to_numpy()
+    lm_err = np.abs(s.fiber_length - ref.norm_fiber_length).to_numpy()
+    strain_err = np.abs(s.tendon_strain - ref.tendon_strain).to_numpy()
+    # Where the tendon is slack the force is ~0 and the fiber length barely determined
+    # (fibers at the 0.25 minimum, f_L ~ 0): compare lengths where the tendon is loaded.
+    loaded = p.rigid | (ref.tendon_strain.to_numpy() > 1e-3)
+    print(
+        f"\n{len(ref)} rows: max |dF| / F_max {force_err.max():.2e}; loaded rows max |dlm| "
+        f"{lm_err[loaded].max():.2e} (all {lm_err.max():.2e}); compliant max |d strain| "
+        f"{strain_err[~p.rigid].max():.2e}; OpenSim lm up to {ref.norm_fiber_length.max():.3f}"
+    )
+    assert ref.norm_fiber_length.max() > 1.8
+    assert force_err.max() < 1e-6
+    assert lm_err[loaded].max() < 1e-6
+    assert strain_err[~p.rigid].max() < 1e-4
+
+
+def test_parameters_round_trip_through_the_model() -> None:
+    p = rajagopal_params(VALIDATION)
+    q = em.ElasticMuscleParams.from_prm(*p.prm_arrays())
+    for f in dataclasses.fields(p):
+        np.testing.assert_array_equal(getattr(q, f.name), getattr(p, f.name))
+    model = em.compile_spec(build_spec(p.select([0, 1, 2])))
+    r = em.ElasticMuscleParams.from_model(model)
+    for f in dataclasses.fields(p):
+        np.testing.assert_array_equal(getattr(r, f.name), getattr(p, f.name)[:3])
 
 
 def test_pennated_tendon_force_isometric() -> None:
@@ -226,7 +391,7 @@ def test_pennated_tendon_force_isometric() -> None:
         expected = (
             p.f_max
             * cos
-            * (em.active_force_length(lm_arr) + em.passive_force_length(lm_arr, 0.7))
+            * (em.active_force_length(lm_arr, p) + em.passive_force_length(lm_arr, p))
         )
         np.testing.assert_allclose(-res.force, expected, rtol=1e-10)
 
@@ -312,7 +477,9 @@ def _reference_force(
     )
 
 
-@pytest.mark.parametrize("name", ["soleus_r", "gasmed_r", "tibant_r", "vaslat_r"])
+@pytest.mark.parametrize(
+    "name", ["soleus_r", "gasmed_r", "tibant_r", "vaslat_r", "semimem_r"]
+)
 @pytest.mark.parametrize("scenario", ["isometric", "fast_sine"])
 def test_substepped_update_matches_stiff_reference(name: str, scenario: str) -> None:
     """Backward-Euler substeps at 2 ms vs a Radau solve of the same continuous model.
@@ -355,6 +522,41 @@ def test_substepped_update_matches_stiff_reference(name: str, scenario: str) -> 
     assert err < 0.01, f"{name} {scenario}: max force error {100 * err:.3f} % F_max"
 
 
+@pytest.mark.parametrize(
+    ("scenario", "dt"),
+    [("sine_a1", DT), ("sine_a0", DT), ("release_a1", DT), ("stretch_a1", DT / 4)],
+)
+def test_dynamics_match_opensim(scenario: str, dt: float) -> None:
+    """Substepped model vs OpenSim's Manager (accuracy 1e-9) at prescribed MTU length.
+
+    Five muscles, OpenSim's activation (no activation dynamics) and fiber length at t = 0;
+    each step sees OpenSim's MTU length and speed at its start, as MuJoCo would. Bound:
+    1 % of F_max. The 10 ms stretch reaches 2 v_max; at 2 ms the linear MTU extrapolation
+    inside each of its five steps alone costs up to 6 % F_max (vaslat), so it runs at 0.5 ms.
+    """
+    ref = _reference("millard_dynamics.csv")
+    ref = ref[ref.scenario == scenario]
+    worst = {}
+    for muscle, g in ref.groupby("muscle"):
+        p = rajagopal_params((muscle,))
+        stride = int(round(dt / (g.time_s.iloc[1] - g.time_s.iloc[0])))
+        s = g.iloc[::stride]
+        lmt = s.mtu_length_m.to_numpy()
+        vmt = s.mtu_lengthening_speed_m_s.to_numpy()
+        a = s.activation.to_numpy()[:1]
+        lm = s.norm_fiber_length.to_numpy()[:1]
+        force = []
+        for k in range(len(s)):
+            force.append(em.tendon_force(lm, lmt[k : k + 1], p)[0])
+            lm = em.step_fiber_length(
+                lm, lmt[k : k + 1], vmt[k : k + 1], a, 0 * a, dt, p
+            )
+        err = np.abs(np.array(force) - s.tendon_force_n.to_numpy()) / p.f_max[0]
+        worst[muscle] = float(err.max())
+    print(f"\n{scenario} at {1e3 * dt:g} ms: max |dF| / F_max {worst}")
+    assert max(worst.values()) < 0.01
+
+
 def test_stiff_tendon_converges_to_rigid_branch() -> None:
     """Elastic force approaches the rigid branch as the tendon strain at F_max goes to zero.
 
@@ -393,7 +595,7 @@ def test_stiff_tendon_converges_to_rigid_branch() -> None:
 
 
 def test_quantify_rigid_branch_vs_native_mujoco_curves() -> None:
-    """The rigid branch uses De Groote curves; MuJoCo's native muscle uses its bump curves.
+    """The rigid branch uses Millard curves; MuJoCo's native muscle uses its bump curves.
 
     With matched F_max, l_opt, l_ts, v_max and no pennation/damping both give F_max at
     optimal length and zero velocity; elsewhere they differ by the curve shapes. The
@@ -419,16 +621,18 @@ def test_quantify_rigid_branch_vs_native_mujoco_curves() -> None:
     native_fl = -hill.muscle_gain(lm, np.zeros_like(lm), params)
     native_fv = -hill.muscle_gain(np.ones_like(v), v * 10.0 * 1.0, params)
     native_fp = -hill.muscle_bias(lm, params)
-    d_fl = np.max(np.abs(native_fl - em.active_force_length(lm)))
-    d_fv = np.max(np.abs(native_fv - em.force_velocity(v)))
-    d_fp = np.max(np.abs(native_fp - em.passive_force_length(lm, 0.7)))
+    p = rajagopal_params(("soleus_r",))
+    ours_fl = em.active_force_length(lm[:, None], p)[:, 0]
+    d_fl = np.max(np.abs(native_fl - ours_fl))
+    d_fv = np.max(np.abs(native_fv - em.force_velocity(v[:, None], p)[:, 0]))
+    d_fp = np.max(np.abs(native_fp - em.passive_force_length(lm[:, None], p)[:, 0]))
     print(
-        f"\nmax |native - DeGroote| (normalized): f_L {d_fl:.3f}, f_V {d_fv:.3f}, f_P {d_fp:.3f}"
+        f"\nmax |native - Millard| (normalized): f_L {d_fl:.3f}, f_V {d_fv:.3f}, f_P {d_fp:.3f}"
     )
-    assert native_fl[50] == pytest.approx(1.0) and em.active_force_length(
-        lm[50]
-    ) == pytest.approx(1.0)
-    assert d_fl < 0.4 and d_fv < 0.6 and d_fp < 1.5
+    assert native_fl[50] == pytest.approx(1.0) and ours_fl[50] == pytest.approx(1.0)
+    # Measured family differences (Rajagopal's wide 0.25-1.9 f_L vs MuJoCo's 0.75-1.05
+    # range here): f_L 0.545, f_V 0.195, f_P 1.056.
+    assert d_fl < 0.6 and d_fv < 0.3 and d_fp < 1.1
 
 
 # ---------------------------------------------------------------- MuJoCo calling conventions
@@ -456,7 +660,7 @@ def test_actdim2_callback_convention_and_force_composition(
     ids = em.elastic_actuator_ids(model)
     adr = model.actuator_actadr[ids]
     # MuJoCo composes force = gain * act[last] + bias with the cached gain/bias.
-    gain, bias = np.asarray(callbacks.engine.cache[data][:2])
+    gain, bias = np.asarray(callbacks.engine.cached(data)[:2])
     np.testing.assert_allclose(
         data.actuator_force[ids], gain[ids] * data.act[adr + 1] + bias[ids], rtol=1e-12
     )
@@ -566,9 +770,8 @@ def test_random_excitation_and_drop_are_stable(
         mujoco.mj_step(model, data)
         assert np.all(np.isfinite(data.qpos)) and np.all(np.isfinite(data.act))
     lm = data.act[adr]
-    assert np.all(
-        (lm >= p.min_fiber_length - 1e-9) & (lm <= em.MAX_NORM_FIBER_LENGTH + 1e-9)
-    )
+    assert np.all(lm >= p.min_fiber_length - 1e-9)
+    assert np.all(lm <= em.max_fiber_length(data.actuator_length[ids], p) + 1e-9)
     assert abs(data.qvel[0]) < 100.0
     reset_equilibrium(model, data, 0.01, qpos=0.6)
     data.ctrl[:] = 0.01
@@ -621,7 +824,7 @@ def test_achilles_strain_at_max_isometric_activation() -> None:
     strains = []
     for k in range(2):
         q = p.select([k])
-        target = em.tendon_force_length(np.array([1.049]), q.tendon_stiffness)
+        target = em.tendon_force_length(np.array([1.049]), q)
         lmt = q.l_opt * np.cos(q.alpha_0) + q.l_ts * (1 + 0.049)
         lm = em.equilibrium_fiber_length(lmt, 1.0, q)
         strain = em.normalized_tendon_length(lm, lmt, q) - 1.0
