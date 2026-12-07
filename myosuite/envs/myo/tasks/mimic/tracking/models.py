@@ -166,19 +166,15 @@ def native_v2_config(**changes: Any) -> Any:
     """The ``FullbodyV2SpecConfig`` of the unmodified body: no fix or upgrade pass.
 
     Only the fingers are removed and the solver options set (``discrete``, 2 ms, the
-    v2 buffers), so the native arm differs from ``v2 core`` in the passes alone.
+    v2 buffers), so the native arm differs from ``v2 core`` in the passes alone
+    (:meth:`~myosuite.core.fullbody_v2.FullbodyV2SpecConfig.all_passes_off`).
 
     Args:
         **changes: Other fields to set (e.g. ``strength_factors``).
     """
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
 
-    off = dict(
-        fix_phantom_inertia=False, fix_symmetry=False, fix_couplings=False,
-        enable_v4_wraps=False, enable_ligaments=False, segment_passive_params=False,
-        enable_elliptic_contacts=False, enable_muscle_params=False,
-    )  # fmt: skip
-    return FullbodyV2SpecConfig(**{**off, **changes})
+    return FullbodyV2SpecConfig.all_passes_off(**changes)
 
 
 def _fullbody_v2_spec(body: Any, self_collisions: bool = True) -> mujoco.MjSpec:
