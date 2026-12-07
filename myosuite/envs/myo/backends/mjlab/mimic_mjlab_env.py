@@ -2675,20 +2675,27 @@ def _dir_vel_reward(
     entity_name: str,
     *,
     target_vel: float,
-    forward_xy: tuple[float, float],
+    forward_xy: tuple[float, float] | None = None,
 ) -> Callable[[Any], Any]:
     """exp(−(target_vel − v_fwd)²), v_fwd the root speed along its heading. Shape (N,).
 
     Args:
         entity_name: Scene entity name.
         target_vel: Target forward speed in m/s.
-        forward_xy: Anterior axis in the free-root frame (:func:`_anterior_axis_xy`).
+        forward_xy: Anterior axis in the free-root frame (:func:`_anterior_axis_xy`);
+            ``None`` reads it from the env's compiled model on the first call.
     """
     from myosuite.physics.quat import quat_yaw  # noqa: PLC0415
+
+    axis = forward_xy
 
     def _fn(env: Any) -> Any:
         import torch  # noqa: PLC0415
 
+        nonlocal axis
+        if axis is None:
+            axis = _anterior_axis_xy(env.sim.mj_model, f"{entity_name}/pelvis")
+        forward_xy = axis
         index = env.scene[entity_name].indexing
         # Free-joint state: the root_link_* API lags one substep until forward().
         quat = env.sim.data.qpos[:, index.free_joint_q_adr[3:7].long()]
@@ -2727,13 +2734,13 @@ def _dir_alive_reward(
 
 
 def _dir_act_reg(entity_name: str) -> Callable[[Any], Any]:
-    """Mean squared activation regularisation. Shape (N,)."""
+    """Mean squared activation regularisation (no elastic fiber lengths). Shape (N,)."""
+    activation = _mimic_obs_act(entity_name)
 
     def _fn(env: Any) -> Any:
         import torch  # noqa: PLC0415
 
-        act = env.scene[entity_name].data.data.act
-        return torch.mean(torch.square(act), dim=1)
+        return torch.mean(torch.square(activation(env)), dim=1)
 
     return _fn
 
@@ -2846,9 +2853,7 @@ def _make_directional_sar_env_cfg(
             func=_dir_vel_reward(
                 entity_name,
                 target_vel=target_vel,
-                forward_xy=_anterior_axis_xy(
-                    mj_model if mj_model is not None else spec_fn().compile()
-                ),
+                forward_xy=None if mj_model is None else _anterior_axis_xy(mj_model),
             ),
             weight=5.0,
         ),
