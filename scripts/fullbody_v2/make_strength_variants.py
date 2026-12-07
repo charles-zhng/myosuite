@@ -24,7 +24,7 @@ Design (see the variants file's ``design`` block):
 Example::
 
     python scripts/fullbody_v2/make_strength_variants.py --device cuda \
-        --out-dir /n/SCRATCH/.../calibration/g6_variants
+        --out-dir $SCRATCH/myofullbody_v2/calibration/g6_variants
 """
 
 from __future__ import annotations
@@ -55,9 +55,11 @@ from myosuite.biomechanics.cmaes import CMAESConfig
 from myosuite.biomechanics.parity_contracts import jsonable
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
 from myosuite.core.fullbody_v2 import strength_variants as sv
+from myosuite.core.fullbody_v2.reference_data import biomech_refs_root
 from myosuite.physics import elastic_muscle as em
 
-STRENGTH = refs.BIOMECH_REFS / "joint_strength"
+REFS = biomech_refs_root()
+STRENGTH = REFS / "joint_strength"
 RAJAGOPAL_SPECIFIC_TENSION = 60.0
 """N/cm², Rajagopal et al. 2016 Sec. II.B (read in PMC5507211)."""
 SPECIFIC_TENSION_RANGE = (15.0, 100.0)
@@ -533,11 +535,11 @@ def compile_cfg(cfg: FullbodyV2SpecConfig) -> mujoco.MjModel:
 
 def manifest_entries(paths: Sequence[Path]) -> list[dict[str, Any]]:
     """Manifest id, path and sha256 of each staged file used."""
-    man = json.loads((refs.BIOMECH_REFS / "manifest.json").read_text())
+    man = json.loads((REFS / "manifest.json").read_text())
     by_path = {e["path"]: e for e in man["entries"]}
     out = []
     for p in sorted(set(paths)):
-        rel = str(p.relative_to(refs.BIOMECH_REFS))
+        rel = str(p.relative_to(REFS))
         e = by_path.get(rel, {})
         out.append(
             {
@@ -735,6 +737,7 @@ def fit_variant(
     max_evals: int,
     popsize: int,
     seed: int,
+    evaluator: str = "tensor",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Fit one variant; returns ``(record for the variants file, full report)``."""
     t0 = time.perf_counter()
@@ -757,6 +760,7 @@ def fit_variant(
         torque_noise=0.05,
         device=device,
         dtype=torch.float64,
+        evaluator=evaluator,
     )
     res = cc.calibrate(model, protocol, param, config, geometry=geom)
     theta, floored = floor_leg_groups(param, res.theta)
@@ -869,10 +873,7 @@ def check_variant(name: str, record: dict[str, Any], path: Path) -> dict[str, An
     geom = cc.probe_protocol(model, protocol)
     ones = np.ones(geom.n_muscles)
     torque = cc.torque_numpy(geom, ones, ones)
-    if not geom.elastic.any():
-        mjf = cc.torque_mj_forward(model, geom)
-    else:
-        mjf = torque
+    mjf = cc.torque_mj_forward(model, geom)
     peak: dict[str, float] = defaultdict(float)
     for it in fit:
         peak[it.target.label] = max(peak[it.target.label], it.target.torque_nm)
@@ -1166,6 +1167,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-evals", type=int, default=60_000)
     ap.add_argument("--popsize", type=int, default=64)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument(
+        "--evaluator",
+        default="tensor",
+        choices=("tensor", "warp"),
+        help="torques inside the CMA-ES loop (warp: MuJoCo Warp, needs CUDA)",
+    )
     ap.add_argument("--out", type=Path, default=sv.VARIANTS_JSON)
     ap.add_argument("--out-dir", type=Path, required=True, help="full reports")
     ap.add_argument("--check", action="store_true", help="rebuild through the loader")
@@ -1192,6 +1199,7 @@ def main(argv: list[str] | None = None) -> int:
                 max_evals=args.max_evals,
                 popsize=args.popsize,
                 seed=args.seed,
+                evaluator=args.evaluator,
             )
             if args.check:
                 report["loader_check"] = check_variant(name, record, args.out)

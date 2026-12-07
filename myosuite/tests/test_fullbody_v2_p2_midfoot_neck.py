@@ -17,6 +17,7 @@ from myosuite.core.fullbody_v2.contacts import mirror_asymmetries
 from myosuite.core.fullbody_v2.data import ligament_params as lp
 from myosuite.core.fullbody_v2.data import neck_params as npar
 from myosuite.core.fullbody_v2.data.midfoot_params import load_midfoot_params
+from myosuite.core.fullbody_v2.reference_data import biomech_refs_root, data_file
 from myosuite.core.fullbody_v2.symmetry import check_symmetry
 
 pytest.importorskip("myo_sim")
@@ -177,12 +178,11 @@ def test_midfoot_with_plantar_sensors_builds() -> None:
 # ----------------------------------------------------------------------- neck
 
 
+@pytest.mark.biomech_refs(npar.OSIM, npar.DERIVED)
 def test_neck_data_regenerates_identically(tmp_path) -> None:
-    if not npar.OSIM.exists():
-        pytest.skip("staged neck model not available")
     npar.regenerate_neck_tables(out=tmp_path)
     for f in (npar.SKELETON_FILE, npar.MUSCLES_FILE, npar.POINTS_FILE):
-        assert (tmp_path / f.name).read_text() == f.read_text()
+        assert (tmp_path / f).read_text() == data_file(f).read_text()
 
 
 def test_neck_shares_sum_to_one() -> None:
@@ -208,11 +208,10 @@ def test_neck_coordinate_round_trip(neck: mujoco.MjModel) -> None:
         assert amn.neck_coordinate(neck, q, c) == pytest.approx(v, abs=1e-12)
 
 
+@pytest.mark.biomech_refs(npar.DERIVED)
 def test_neck_curves_match_the_source_defaults() -> None:
     """Every neck muscle uses the curve parameters the MuJoCo fit assumes."""
-    if not npar.DERIVED.exists():
-        pytest.skip("derived tables not available")
-    with (npar.DERIVED / "muscle_params.csv").open() as f:
+    with (biomech_refs_root() / npar.DERIVED / "muscle_params.csv").open() as f:
         rows = list(csv.DictReader(f))
     for r in rows:
         assert float(r["ActiveForceLengthCurve.minimum_value"]) == 0.0
@@ -224,7 +223,7 @@ def test_neck_curves_match_the_source_defaults() -> None:
 
 def _moment_arm_rows() -> dict:
     rows = defaultdict(list)
-    with (npar.DERIVED / "moment_arms.csv").open() as f:
+    with (biomech_refs_root() / npar.DERIVED / "moment_arms.csv").open() as f:
         for r in csv.DictReader(f):
             rows[(r["coordinate"], float(r["angle_rad"]))].append(r)
     return rows
@@ -238,11 +237,10 @@ def _act(src: str) -> str:
     )
 
 
+@pytest.mark.biomech_refs(npar.DERIVED)
 def test_neck_moment_arms_match_opensim(neck: mujoco.MjModel) -> None:
     """Every muscle about every coordinate, at five angles: the left side is the
     exact mirror of the right, which the source is only to 1.2 mm."""
-    if not npar.DERIVED.exists():
-        pytest.skip("derived tables not available")
     rows = _moment_arm_rows()
     d = mujoco.MjData(neck)
     errs = []

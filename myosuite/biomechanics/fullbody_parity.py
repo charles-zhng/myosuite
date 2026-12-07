@@ -248,7 +248,8 @@ RAJAGOPAL_REFERENCE_WINDOWS: tuple[ReferenceWindow, ...] = (
             "cylinder (gasmed at full extension 456.71 mm vs its own drawn path "
             "462.96 mm), so moment_arm_fd_m is an artifact there; computeMomentArm "
             "(moment_arm_m) is the consistent value "
-            "(test_fullbody_v2_p1_wrapping, data/wrapping_rajagopal_refs.json)"
+            "(test_fullbody_v2_p1_wrapping, "
+            "<biomech_refs>/myosuite_fullbody_v2/wrapping_rajagopal_refs.json)"
         ),
     ),
 )
@@ -2691,6 +2692,19 @@ def _reference_artifacts(rows: Sequence[Any], tol: float) -> set[tuple]:
     return out
 
 
+def resolve_joint(model: mujoco.MjModel, name: str) -> int:
+    """Joint id of *name*, else of ``name + "_r"``; -1 if neither exists.
+
+    The OpenSim coordinate maps name four right-hand joints without a side
+    suffix (``cmc_flexion``, ``cmc_abduction``, ``md3_flexion``,
+    ``pm4_flexion``), as myo_sim does; ``myofullbody_v2``'s hand pass adds it.
+    """
+    jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
+    if jid < 0:
+        jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, f"{name}_r")
+    return int(jid)
+
+
 def opensim_parity(
     model: mujoco.MjModel,
     bundle: OpenSimRefBundle | None,
@@ -2800,9 +2814,7 @@ def opensim_parity(
     recipes = {c: _recipe(e) for c, e in coordinate_map.items()}
     joint_id: dict[str, dict[int, float]] = {}
     for coord, recipe in recipes.items():
-        ids = {
-            j: mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, j) for j in recipe
-        }
+        ids = {j: resolve_joint(model, j) for j in recipe}
         absent = sorted(j for j, i in ids.items() if i < 0)
         if absent:
             if any(r.coordinate == coord for r in ma_rows):

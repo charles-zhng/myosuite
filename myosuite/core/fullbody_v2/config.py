@@ -87,6 +87,9 @@ class FullbodyV2SpecConfig:
         enable_elliptic_contacts: P1.8, elliptic foot/hand contacts.
         enable_fingers: Keep the base model's articulated fingers; ``False``
             removes the finger joints, muscles and tendons as the mimic task does.
+        fix_hands: P2.9, the hand pass (:mod:`~myosuite.core.fullbody_v2.anatomy_fingers`):
+            side suffixes, goniometric joint ranges and hand self-collision; no
+            effect while ``enable_fingers`` is off.
         enable_midfoot: P2.10, Chopart midfoot joint.
         enable_neck: P2.10, muscled cervical spine.
         enable_flexible_spine: P2.11, the lumbar spine pass
@@ -106,6 +109,10 @@ class FullbodyV2SpecConfig:
             ``data/spine_params.json``. Only with coupled flexion: the
             compliant ``FE`` springs are fitted to osteoligamentous specimens,
             so they already contain the ligaments.
+        spine_thoracic: Split the rigid thorax at T7/T8 into ``thorax_lower``
+            and ``torso`` with one lumped T1-T12 spring-damper joint
+            (``T7_T8_FE``/``_LB``/``_AR``), stiffness from the intact rib cage
+            (``spine_params.json`` ``thoracic``).
         enable_jrf_sensors: P2.12, joint-contact-force and plantar sensors
             (:mod:`~myosuite.core.fullbody_v2.sensors`).
         jrf_sensor_groups: Sensor groups of P2.12: ``"joint_loads"`` (force and
@@ -163,6 +170,7 @@ class FullbodyV2SpecConfig:
     enable_elliptic_contacts: bool = True
 
     enable_fingers: bool = False
+    fix_hands: bool = True
     enable_midfoot: bool = False
     enable_neck: bool = False
     enable_flexible_spine: bool = False
@@ -170,6 +178,7 @@ class FullbodyV2SpecConfig:
     spine_wrap_body: bool = False
     spine_compliant_axes: tuple[str, ...] = ("FE", "LB", "AR")
     spine_ligaments: bool = False
+    spine_thoracic: bool = False
     enable_jrf_sensors: bool = False
     jrf_sensor_groups: tuple[str, ...] = ("joint_loads", "plantar")
 
@@ -211,6 +220,8 @@ class FullbodyV2SpecConfig:
                 "spine_ligaments needs reconciled kinematics with coupled FE: "
                 "the compliant FE springs already contain the ligaments"
             )
+        if self.spine_thoracic and not self.enable_flexible_spine:
+            raise ValueError("spine_thoracic needs enable_flexible_spine=True")
         if set(self.flex_pad_regions) - {"heel", "fingertip"}:
             raise ValueError(f"Unknown flex_pad_regions {self.flex_pad_regions}")
         if min(*self.flex_heel_counts, *self.flex_fingertip_counts) < 2:

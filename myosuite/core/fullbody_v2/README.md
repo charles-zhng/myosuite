@@ -1,0 +1,136 @@
+# myofullbody_v2 reference data
+
+The default body, the elastic leg muscles (`enable_elastic_muscles`) and the neck
+(`enable_neck`) build from the repository alone. The tests, the OpenSim comparison suite
+(`scripts/verify_fullbody_biomech.py`), the strength calibration
+(`scripts/fullbody_v2/make_strength_variants.py`, `calibrate_strength.py`) and the
+evaluation (`scripts/eval_fullbody_v2_biomech.py`) need reference data that is not
+distributed with the repository: the OpenSim source models, the tables derived from them,
+and gait, strength and joint-load data.
+
+## Pointing at the data
+
+Set `MYOSUITE_BIOMECH_REFS` to the reference-data folder. Without it, MyoSuite looks for a
+folder `biomech_refs` next to the repository root. `myosuite.core.fullbody_v2.reference_data`
+resolves the folder; a missing file raises `MissingReferenceDataError`, which names the file,
+the variable and this note. Tests that need the data carry the `biomech_refs` marker and are
+skipped, with the variable named in the reason, when it is absent.
+
+```bash
+export MYOSUITE_BIOMECH_REFS=/path/to/biomech_refs
+pytest myosuite/tests/test_fullbody_v2_*.py
+```
+
+Expected layout (paths relative to `$MYOSUITE_BIOMECH_REFS`; `manifest.json` lists every file
+with its source, licence and sha256, and `python3 -I validate_manifest.py` checks them):
+
+| Path | Contents |
+|---|---|
+| `manifest.json`, `validate_manifest.py` | Index and checker |
+| `opensim_models/<model>/` | Source `.osim` files (table below) |
+| `opensim_models/derived/<model id>/` | Tables OpenSim computes from each model: `muscle_params.csv`, `path_points.csv`, `moment_arms.csv`, `isometric_muscle_force.csv`, `poses.json`, `coordinate_map_myo_sim.json`, Millard curve samples, `joint_reaction/` |
+| `opensim_models/myo_sim_muscle_names.json` | myo_sim muscle names per component |
+| `myosuite_fullbody_v2/` | Tables extracted for the tests (see "Data files") |
+| `joint_strength/`, `joint_loads/`, `passive/`, `gait/`, `tendon/`, `pads/`, `clips/` | Literature tables and datasets used by calibration and evaluation |
+
+## Source models
+
+| Model id | Model | Citation | Download | Licence (manifest) | Licence text staged |
+|---|---|---|---|---|---|
+| `rajagopal2016` | `Rajagopal2016.osim` (opensim-models @ d9b05d47) | Rajagopal A, Dembia CL, DeMers MS, Delp DD, Hicks JL, Delp SL (2016) IEEE Trans Biomed Eng 63(10):2068-2079, doi:10.1109/TBME.2016.2586891 | https://github.com/opensim-org/opensim-models (`Models/Rajagopal/`); original release https://simtk.org/projects/full_body | MIT (SimTK full_body project licence, Copyright (c) 2015 Stanford University) | None. Neither the opensim-models copy (`README.txt`, no LICENSE file in that repository) nor the SimTK archive (`FullBodyModel-4.0.zip`) contains a licence text; the SimTK project page names an "MIT Use Agreement" without its text |
+| `mortensen2018_neck` | `HYOID_1.2_ScaledStrenght_UpdatedInertia.osim` | Mortensen JD, Vasavada AN, Merryweather AS (2018) PLoS ONE 13(6):e0199912, doi:10.1371/journal.pone.0199912 | https://simtk.org/projects/neckdynamics; staged copy from https://github.com/MyoHub/myoconverter @ cadf3805 (`models/osim/Neck6D/`) | MIT | `opensim_models/neck_mortensen2018_hyoid/license` (reproduced below) |
+| `mobl_arms` | `MOBL_ARMS_fixed_41.osim` (MoBL-ARMS, OpenSim 4.1 release) | Saul KR et al. (2015) Comput Methods Biomech Biomed Engin 18(13):1445-1458, doi:10.1080/10255842.2014.916698; Holzbaur KRS, Murray WM, Delp SL (2005) Ann Biomed Eng 33(6):829-840; McFarland DC et al. (2019) J Biomech Eng 141(5):051006 | https://simtk.org/frs/?group_id=657 (`MobL_ARMS_OpenSim41_unimanual_tutorial.zip`) | BSD-3-Clause, non-commercial use only, citation required | None |
+| `second_hand` | `2nd_Hand_Model_Mass.osim` | SimTK project `hand_muscle`; the model files name no publication | https://simtk.org/projects/hand_muscle | Unknown | None |
+| `christophy2012_lumbar_c210` | `Lumbar_C_210.osim` | Christophy M, Faruk Senan NA, Lotz JC, O'Reilly OM (2012) Biomech Model Mechanobiol 11(1-2):19-34, doi:10.1007/s10237-011-0290-6 | https://simtk.org/frs/?group_id=567 (`Lumbar_C_210.osim`) | MIT (Copyright (c) 2010 University of California at Berkeley) | None |
+
+## Data files
+
+`reference_data.DATA_FILE_LOCATIONS` records where each table extracted from an OpenSim
+model lives; moving one is a change of its entry plus moving the file. "Build" names the
+pass that reads a file when the model is built.
+
+| File | Where | Derived from | Read by |
+|---|---|---|---|
+| `opensim_muscle_params_rajagopal2016.csv` | package | `rajagopal2016` | build: elastic muscles (opt-in); tests |
+| `neck_skeleton.json`, `neck_muscles.csv`, `neck_path_points.csv` | package | `mortensen2018_neck` | build: neck (opt-in); `strength_variants.strength_group`; tests |
+| `opensim_muscle_params_mobl_arms.csv` | external | `mobl_arms` | tests and `opensim_params.load_muscle_params` (all sources) |
+| `opensim_muscle_params_second_hand.csv` | external | `second_hand` | as above |
+| `opensim_muscle_params_christophy2012_lumbar_c210.csv` | external | `christophy2012_lumbar_c210` | as above |
+| `wrapping_rajagopal_refs.json`, `wrapping_rajagopal_knee_pose.json` | external | `rajagopal2016` (OpenSim 4.5.2 sweeps) | tests |
+| `muscle_params_native.csv`, `muscle_params_curves.json` | package | fitted by `muscle_params.regenerate_tables` from `mobl_arms`, `second_hand` and `christophy2012_lumbar_c210` | build: native muscle parameters (default-on) |
+| `opensim_sources.json` | package | model names, citations, myo_sim muscle names | build: native muscle parameters (default-on), elastic muscles |
+| `ligaments.json` | package | literature; the seven knee strands are placed from Lenhart et al. 2015 (opensim-jam `lenhart2015.osim`) | build: ligaments (default-on) |
+| `spine_params.json` | package | literature; level rhythm and wrap values from `Lumbar_C_210.osim` | build: flexible spine (opt-in) |
+| `scapula_params.json`, `midfoot_params.json`, `flex_pads_params.json` | package | literature and this project's fits | build: scapula glide, midfoot, flex pads (opt-in) |
+| `slow_twitch_fractions.csv` | package | Uchida et al. 2016 compilation | build: elastic muscles (opt-in, through `load_muscle_params`); tests |
+| `strength_variants.json` | package | fitted by `scripts/fullbody_v2/make_strength_variants.py` | `strength_variants.strength_variant` |
+| `wrapping_mujoco3_lengths.json` | package | myo_sim on MuJoCo 3.11 | tests |
+
+## Regenerating the tables
+
+The derived OpenSim tables are written in an OpenSim 4.5 environment (not the project venv):
+
+```bash
+python scripts/fullbody_v2/opensim_reference_tables.py --osim <model>.osim \
+    --model-id <model id> --out-dir "$MYOSUITE_BIOMECH_REFS/opensim_models/derived"
+```
+
+The v2 tables are then rewritten from them, each to its location in `DATA_FILE_LOCATIONS`
+(the inputs' sha256 are checked against `manifest.json`):
+
+```bash
+python -c "
+from myosuite.core.fullbody_v2.data import neck_params, opensim_params
+from myosuite.core.fullbody_v2.reference_data import biomech_refs_root
+for s in ('rajagopal2016', 'mobl_arms', 'second_hand', 'christophy2012_lumbar_c210'):
+    opensim_params.regenerate_tables(biomech_refs_root(), source=s)
+neck_params.regenerate_neck_tables()
+"
+python -c "
+from myosuite.core.fullbody_v2 import muscle_params
+from myosuite.core.fullbody_v2.reference_data import biomech_refs_root
+muscle_params.regenerate_tables(biomech_refs_root())
+"
+```
+
+After rewriting an external table, update its `sha256` and `size_bytes` in `manifest.json`.
+The two `wrapping_rajagopal_*.json` files have no generator in the repository: each records
+the OpenSim 4.5.2 settings it was computed with.
+
+## Third-party notices
+
+### Mortensen et al. (2018) head and neck model
+
+`neck_skeleton.json`, `neck_muscles.csv` and `neck_path_points.csv` are derived from
+`HYOID_1.2_ScaledStrenght_UpdatedInertia.osim`, "Musculoskeletal Model of Head and Neck
+Suitable for Dynamic Simulations" by Jonathan Mortensen (University of Utah, Department of
+Mechanical Engineering), described in Mortensen JD, Vasavada AN, Merryweather AS (2018) "The
+inclusion of hyoid muscles improve moment generating capacity and dynamic simulations in
+musculoskeletal models of the head and neck", PLoS ONE 13(6):e0199912,
+doi:10.1371/journal.pone.0199912. Downloaded from https://simtk.org/projects/neckdynamics
+(the copy used is the one in https://github.com/MyoHub/myoconverter at commit cadf3805,
+`models/osim/Neck6D/`). Its licence file reads:
+
+> MIT Use Agreement
+>
+> Copyright (c) 2018 Permission is hereby granted, free of charge, to any person obtaining a
+> copy of this software and associated documentation files (the "Software"), to deal in the
+> Software without restriction, including without limitation the rights to use, copy, modify,
+> merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+> persons to whom the Software is furnished to do so, subject to the following conditions: The
+> above copyright notice and this permission notice shall be included in all copies or
+> substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+> ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+> COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
+> CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE
+> OR OTHER DEALINGS IN THE SOFTWARE.
+
+### Rajagopal et al. (2016) full-body model
+
+`opensim_muscle_params_rajagopal2016.csv` is derived from `Rajagopal2016.osim`
+(opensim-models @ d9b05d47), Rajagopal A, Dembia CL, DeMers MS, Delp DD, Hicks JL, Delp SL
+(2016) "Full-body musculoskeletal model for muscle-driven simulation of human gait", IEEE Trans
+Biomed Eng 63(10):2068-2079, doi:10.1109/TBME.2016.2586891. The SimTK project
+(https://simtk.org/projects/full_body) lists an "MIT Use Agreement"; its text and copyright
+line have not been located, so this notice is incomplete.

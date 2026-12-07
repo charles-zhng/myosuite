@@ -77,8 +77,12 @@ _TRUNK = (
 
 @functools.cache
 def _neck_muscles() -> frozenset[str]:
-    path = Path(__file__).with_name("data") / "neck_muscles.csv"
-    rows = path.read_text().splitlines()[1:]
+    from myosuite.core.fullbody_v2.data.neck_params import (  # noqa: PLC0415
+        MUSCLES_FILE,
+    )
+    from myosuite.core.fullbody_v2.reference_data import data_file  # noqa: PLC0415
+
+    rows = data_file(MUSCLES_FILE).read_text().splitlines()[1:]
     return frozenset(r.split(",", 1)[0].lower() for r in rows if r)
 
 

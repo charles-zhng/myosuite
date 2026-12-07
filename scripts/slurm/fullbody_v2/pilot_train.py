@@ -1,11 +1,14 @@
-"""Pilot PPO run of ``myoMimicFullbodyV2-v0`` on one clip: throughput, memory, stability.
+"""Pilot PPO run of a ``myofullbody_v2`` task: throughput, memory, stability.
 
-A measurement, not a training recipe: the task's default PPO config (``mimic_ppo_runner_cfg``)
-and the ``fullbody_v2`` preset (identical effort and co-contraction penalties for every
-body), on one GPU, for a fixed wall-clock budget::
+A measurement, not a training recipe: the task's default PPO config and the
+``fullbody_v2`` preset (identical effort and co-contraction penalties for every body), on
+one GPU, for a fixed wall-clock budget. ``myoMimicFullbodyV2-v0`` (the default) tracks one
+clip; ``myoFullBodyDirectionalV2-v0`` takes none::
 
     python scripts/slurm/fullbody_v2/pilot_train.py --model myofullbody_v2 \
         --clip AB06_treadmill_speed125.npz --num-envs 4096 --minutes 30 --out DIR
+    python scripts/slurm/fullbody_v2/pilot_train.py --env-id myoFullBodyDirectionalV2-v0 \
+        --model myofullbody_v2 --num-envs 4096 --minutes 30 --out DIR
 
 Writes to ``DIR``: ``run_info.json`` (git commit, package versions, hyperparameters,
 GPU), ``throughput.json`` (random-action env-steps/s and GPU memory per ``num_envs``),
@@ -85,16 +88,17 @@ def _jsonable(x: Any) -> Any:
     return json.loads(json.dumps(x, default=str))
 
 
-def build_env_cfg(model: str, clip: str, num_envs: int, seed: int) -> Any:
+def build_env_cfg(
+    env_id: str, model: str, clip: str | None, num_envs: int, seed: int
+) -> Any:
     from myosuite.envs.myo.backends.mjlab.tasks.registration import (  # noqa: PLC0415
         rebuild_twin_cfg,
     )
-    from myosuite.envs.myo.tasks.mimic.tracking import MIMIC_V2_ENV_ID  # noqa: PLC0415
 
-    cfg = rebuild_twin_cfg(
-        MIMIC_V2_ENV_ID,
-        task_kwargs={"model": model, "overrides": {"motion.clips": clip}},
-    )
+    task_kwargs: dict[str, Any] = {"model": model}
+    if clip is not None:
+        task_kwargs["overrides"] = {"motion.clips": clip}
+    cfg = rebuild_twin_cfg(env_id, task_kwargs=task_kwargs)
     cfg.scene.num_envs = num_envs
     cfg.seed = seed
     return cfg
@@ -167,7 +171,12 @@ def make_env(cfg: Any, device: str) -> Any:
 
 
 def throughput(
-    model: str, clip: str, sizes: list[int], steps: int, device: str
+    env_id: str,
+    model: str,
+    clip: str | None,
+    sizes: list[int],
+    steps: int,
+    device: str,
 ) -> list[dict]:
     """Random-action env-steps/s and GPU memory of the bare env per ``num_envs``."""
     out = []
@@ -175,7 +184,7 @@ def throughput(
         torch.cuda.empty_cache()
         torch.cuda.reset_peak_memory_stats()
         t0 = time.perf_counter()
-        env = make_env(build_env_cfg(model, clip, n, 0), device)
+        env = make_env(build_env_cfg(env_id, model, clip, n, 0), device)
         build_s = time.perf_counter() - t0
         mon = WarpMonitor(env.sim)
         env.reset()
@@ -212,10 +221,10 @@ def train(args: argparse.Namespace, out: Path, device: str) -> None:
     from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper  # noqa: PLC0415
     from mjlab.tasks.registry import load_rl_cfg  # noqa: PLC0415
 
-    from myosuite.envs.myo.tasks.mimic.tracking import MIMIC_V2_ENV_ID  # noqa: PLC0415
-
-    env_cfg = build_env_cfg(args.model, args.clip, args.num_envs, args.seed)
-    agent_cfg = load_rl_cfg(MIMIC_V2_ENV_ID)
+    env_cfg = build_env_cfg(
+        args.env_id, args.model, args.clip, args.num_envs, args.seed
+    )
+    agent_cfg = load_rl_cfg(args.env_id)
     agent_cfg.seed = args.seed
     agent_cfg.logger = "tensorboard"
     agent_cfg.max_iterations = 10**6
@@ -301,8 +310,9 @@ def _mean_extras(extras: list[dict[str, Any]]) -> dict[str, float]:
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--env-id", default="myoMimicFullbodyV2-v0")
     p.add_argument("--model", default="myofullbody_v2")
-    p.add_argument("--clip", required=True)
+    p.add_argument("--clip", default=None, help="reference clip (tracking tasks)")
     p.add_argument("--num-envs", type=int, default=4096)
     p.add_argument("--minutes", type=float, default=30.0)
     p.add_argument("--chunk", type=int, default=10, help="PPO iterations per log line")
@@ -319,7 +329,9 @@ def main() -> None:
 
     sizes = [int(s) for s in args.throughput_sizes.split(",") if s]
     if sizes:
-        rows = throughput(args.model, args.clip, sizes, args.throughput_steps, device)
+        rows = throughput(
+            args.env_id, args.model, args.clip, sizes, args.throughput_steps, device
+        )
         (out / "throughput.json").write_text(json.dumps(rows, indent=1))
     if args.minutes > 0:
         train(args, out, device)

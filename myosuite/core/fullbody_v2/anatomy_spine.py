@@ -37,6 +37,16 @@ config field, so they can be ablated:
    strands that ``spine_params.json`` lists under ``ligaments``, with the slack
    lengths given there (pull-only tendons, as the ligament pass adds its own).
 
+5. ``spine_thoracic``: myo_sim's rigid T1-T12 ``torso`` is split at T7/T8. A new
+   body :data:`LOWER_BODY` (T8-T12, ribs 8-12), welded to ``lumbar1`` in the
+   torso's frame, takes the sites and geoms below the joint centre (see
+   ``thoracic`` in ``data/spine_params.json``); ``torso`` keeps the rest, its
+   children (head, shoulder girdle) and its name, and turns about the centre on
+   three spring-damper hinges (:data:`THORACIC_JOINTS`) that lump the T1-T12
+   motion with the stiffness of a spine with intact rib cage. Everything keeps
+   its world pose at ``qpos0``, and mass, COM and inertia of the pair equal the
+   old torso's (:func:`split_inertia`).
+
 With ``enable_flexible_spine=False`` none of this runs.
 """
 
@@ -98,7 +108,29 @@ WRAP_BODY_INERTIA = (1e-4, 1e-4, 1e-4)
 FE_TOTAL_TENDON = "spine_fe_total"
 """Fixed tendon summing every level's flexion (used when FE is compliant)."""
 
+UPPER_BODY = "torso"
+LOWER_BODY = "thorax_lower"
+"""The two halves of the split thorax (``spine_thoracic``)."""
+
+THORACIC_JOINTS: dict[str, str] = {
+    "FE": "T7_T8_FE",
+    "LB": "T7_T8_LB",
+    "AR": "T7_T8_AR",
+}
+"""Lumped thoracic hinges on :data:`UPPER_BODY`, in kinematic order (as the lumbar)."""
+
+AXIS_VECTORS: dict[str, tuple[float, float, float]] = {
+    "FE": (0.0, 0.0, 1.0),
+    "LB": (1.0, 0.0, 0.0),
+    "AR": (0.0, 1.0, 0.0),
+}
+"""Hinge axes in the torso frame, as myo_sim's lumbar hinges (+FE is extension)."""
+
+THORACIC_ARMATURE = 0.01
+"""myo_sim's torso joint armature; ``passive_params`` raises it with the inertia."""
+
 _EQ_JOINT = int(mujoco.mjtEq.mjEQ_JOINT)
+_MESH = int(mujoco.mjtGeom.mjGEOM_MESH)
 
 
 def level_joint(level: str, axis: str) -> str:
@@ -394,6 +426,260 @@ def _add_ligaments(spec: mujoco.MjSpec, p: SpineParams) -> None:
         t.springlength = [0.0, s.slack_length.value]
 
 
+BodyInertia = tuple[float, np.ndarray, np.ndarray]
+"""``(mass, COM, 3x3 inertia about the COM)`` in one body frame."""
+
+
+def split_inertia(
+    mass: float,
+    com: np.ndarray,
+    inertia: np.ndarray,
+    lower_fraction: float,
+    axis: np.ndarray = np.array([0.0, 1.0, 0.0]),
+) -> tuple[BodyInertia, BodyInertia]:
+    """Split a rigid body into a lower and an upper part with the same total inertia.
+
+    The body's second moment along *axis* (``Sigma_yy``) is read as a uniform
+    column of height ``H = sqrt(12 Sigma_yy / M)``, cut at the mass fraction
+    *lower_fraction*: the parts' COMs lie ``H/2`` apart along *axis* and keep
+    the column pieces' own spread (``m_i h_i^2 / 12``). The rest of the second
+    moment is shared in proportion to mass. Mass, COM and inertia about the COM
+    of the pair equal the input exactly.
+
+    Args:
+        mass: Total mass [kg].
+        com: Total COM (3,) in the body frame [m].
+        inertia: Total 3x3 inertia about the COM in the body frame [kg m^2].
+        lower_fraction: Mass share of the lower part (0, 1).
+        axis: Unit split axis in the body frame (lower part along ``-axis``).
+
+    Returns:
+        ``(lower, upper)``, each ``(mass, com, inertia)`` in the body frame.
+
+    Raises:
+        ValueError: If a part's inertia would not be positive definite.
+    """
+    u = np.asarray(axis, dtype=float) / np.linalg.norm(axis)
+    inertia = np.asarray(inertia, dtype=float)
+    sigma = 0.5 * np.trace(inertia) * np.eye(3) - inertia
+    f = float(lower_fraction)
+    m_lo, m_hi = f * mass, (1.0 - f) * mass
+    height = float(np.sqrt(12.0 * (u @ sigma @ u) / mass))
+    c_lo = np.asarray(com, dtype=float) - (1.0 - f) * height / 2 * u
+    c_hi = np.asarray(com, dtype=float) + f * height / 2 * u
+    uu = np.outer(u, u)
+    rest = sigma - f * (1.0 - f) * mass * height**2 / 4 * uu
+    own_axis = rest - (u @ rest @ u) * uu
+    parts = []
+    for m, c, h in ((m_lo, c_lo, f * height), (m_hi, c_hi, (1.0 - f) * height)):
+        s = (m / mass) * own_axis + m * h**2 / 12 * uu
+        i = np.trace(s) * np.eye(3) - s
+        if np.linalg.eigvalsh(s).min() < -1e-12:
+            raise ValueError("split_inertia: a part's second moment is not PSD")
+        parts.append((m, c, i))
+    return parts[0], parts[1]
+
+
+def _set_inertia(body: mujoco.MjsBody, part: BodyInertia) -> None:
+    mass, com, inertia = part
+    vals, vecs = np.linalg.eigh(inertia)
+    if np.linalg.det(vecs) < 0:
+        vecs[:, 0] *= -1
+    quat = np.zeros(4)
+    mujoco.mju_mat2Quat(quat, vecs.flatten())
+    body.mass = float(mass)
+    body.ipos = [float(x) for x in com]
+    body.iquat = quat.tolist()
+    body.inertia = vals.tolist()
+    body.fullinertia = [np.nan, 0.0, 0.0, 0.0, 0.0, 0.0]
+    body.explicitinertial = True
+
+
+def _body_inertia(model: mujoco.MjModel, body: int) -> BodyInertia:
+    rot = np.zeros(9)
+    mujoco.mju_quat2Mat(rot, model.body_iquat[body])
+    rot = rot.reshape(3, 3)
+    return (
+        float(model.body_mass[body]),
+        model.body_ipos[body].copy(),
+        rot @ np.diag(model.body_inertia[body]) @ rot.T,
+    )
+
+
+def _welded(model: mujoco.MjModel, root: int) -> list[int]:
+    """*root* and its descendants attached to it without joints."""
+    out = [root]
+    for b in range(root + 1, model.nbody):
+        if model.body_parentid[b] in out and model.body_jntnum[b] == 0:
+            out.append(b)
+    return out
+
+
+def _in_frame(
+    data: mujoco.MjData, body: int, xpos: np.ndarray, xmat: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Pose ``(pos, quat)`` of a world frame in *body*'s frame."""
+    rot = data.xmat[body].reshape(3, 3)
+    quat = np.zeros(4)
+    mujoco.mju_mat2Quat(quat, (rot.T @ xmat.reshape(3, 3)).flatten())
+    return rot.T @ (xpos - data.xpos[body]), quat
+
+
+def _move(
+    spec: mujoco.MjSpec,
+    element,
+    body: mujoco.MjsBody,
+    pose: tuple[np.ndarray, np.ndarray] | None,
+) -> None:
+    """Re-create *element* (geom or site) on *body*, same name and attributes.
+
+    With *pose* (the element's ``(pos, quat)`` in *body*'s frame) the local pose
+    is replaced; without (mesh geoms, whose compiled pose includes the mesh
+    offset), it is copied: the old parent must share *body*'s frame.
+    """
+    from myosuite.core.fullbody_v2.anatomy_midfoot_neck import (  # noqa: PLC0415
+        _copy_attrs,
+    )
+
+    is_geom = isinstance(element, mujoco.MjsGeom)
+    if pose is not None and is_geom and int(element.type) == _MESH:
+        raise ValueError(f"mesh geom {element.name!r} must move between equal frames")
+    copy = body.add_geom() if is_geom else body.add_site()
+    _copy_attrs(element, copy)
+    if pose is not None:
+        copy.alt.type = mujoco.mjtOrientation.mjORIENTATION_QUAT
+        copy.pos, copy.quat = pose[0].tolist(), pose[1].tolist()
+    name = element.name
+    spec.delete(element)
+    copy.name = name
+
+
+def thoracic_lower_elements(
+    spec: mujoco.MjSpec, model: mujoco.MjModel, p: SpineParams | None = None
+) -> tuple[list[str], list[tuple[str, int]]]:
+    """Sites and geoms of the welded torso group that belong on :data:`LOWER_BODY`.
+
+    Below the joint centre in the torso frame, unless a name matches an
+    ``upper_patterns`` regex; side sites of a wrap geom go with the geom.
+
+    Returns:
+        ``(site names, [(geom body name, index in that body's geoms)])`` (geoms
+        by index: some are unnamed).
+    """
+    import re  # noqa: PLC0415
+
+    t = (load_spine_params() if p is None else p).thoracic
+    upper = [re.compile(r) for r in t.upper_patterns]
+    split = t.center()[1]
+    data = mujoco.MjData(model)
+    mujoco.mj_kinematics(model, data)
+    torso = model.body(UPPER_BODY).id
+    group = _welded(model, torso)
+    rot, origin = data.xmat[torso].reshape(3, 3), data.xpos[torso]
+
+    def lower(name: str, xpos: np.ndarray) -> bool:
+        if any(r.search(name) for r in upper):
+            return False
+        return float((rot.T @ (xpos - origin))[1]) < split
+
+    geoms, geom_lower = [], {}
+    for b in group:
+        sb = spec.body(model.body(b).name)
+        for i, g in enumerate(sb.geoms):
+            gid = int(model.body_geomadr[b]) + i
+            if model.geom(gid).name != g.name:
+                raise ValueError(f"geom order of {sb.name!r} differs; revisit")
+            geom_lower[g.name] = lower(g.name, data.geom_xpos[gid])
+            if geom_lower[g.name]:
+                geoms.append((sb.name, i))
+    side_of = {
+        w.sidesite.name: w.target.name
+        for tendon in spec.tendons
+        for w in tendon.path
+        if w.target is not None and w.sidesite is not None and w.sidesite.name
+    }
+    sites = []
+    for s in range(model.nsite):
+        if model.site_bodyid[s] not in group:
+            continue
+        name = model.site(s).name
+        geom = side_of.get(name)
+        if geom in geom_lower:
+            below = geom_lower[geom]
+        else:
+            below = lower(name, data.site_xpos[s])
+        if below:
+            sites.append(name)
+    return sites, geoms
+
+
+def _split_thorax(spec: mujoco.MjSpec, p: SpineParams) -> None:
+    t = p.thoracic
+    torso, lumbar1 = spec.body(UPPER_BODY), spec.body("lumbar1")
+    if torso is None or lumbar1 is None or torso.parent.name != "lumbar1":
+        raise ValueError("torso is not a child of lumbar1; revisit anatomy_spine")
+    if spec.body(LOWER_BODY) is None:
+        if len(torso.joints):
+            raise ValueError("torso already has joints; revisit anatomy_spine")
+        model = spec.compile()
+        data = mujoco.MjData(model)
+        mujoco.mj_kinematics(model, data)
+        tid = model.body(UPPER_BODY).id
+        sites, geoms = thoracic_lower_elements(spec, model, p)
+        lower = lumbar1.add_body(
+            name=LOWER_BODY,
+            pos=model.body_pos[tid].tolist(),
+            quat=model.body_quat[tid].tolist(),
+        )
+        lo, hi = split_inertia(
+            *_body_inertia(model, tid), float(t.lower_mass_fraction.value)
+        )
+        _set_inertia(lower, lo)
+        _set_inertia(torso, hi)
+        moving = [
+            (spec.body(b).geoms[i], int(model.body(b).geomadr[0]) + i) for b, i in geoms
+        ]
+        for g, gid in moving:
+            if int(g.type) == _MESH:
+                quat = mujoco.mjtOrientation.mjORIENTATION_QUAT
+                if g.parent.name != UPPER_BODY or g.alt.type != quat:
+                    raise ValueError(f"mesh geom {g.name!r} cannot move; revisit")
+                _move(spec, g, lower, None)
+            else:
+                pose = _in_frame(data, tid, data.geom_xpos[gid], data.geom_xmat[gid])
+                _move(spec, g, lower, pose)
+        for name in sites:
+            sid = model.site(name).id
+            pose = _in_frame(data, tid, data.site_xpos[sid], data.site_xmat[sid])
+            _move(spec, spec.site(name), lower, pose)
+    names = {j.name for j in torso.joints}
+    for axis in AXES:
+        name = THORACIC_JOINTS[axis]
+        joint = spec.joint(name)
+        if joint is None:
+            if names - set(THORACIC_JOINTS.values()):
+                raise ValueError("torso has foreign joints; revisit anatomy_spine")
+            joint = torso.add_joint(name=name, type=mujoco.mjtJoint.mjJNT_HINGE)
+        joint.axis = list(AXIS_VECTORS[axis])
+        joint.pos = list(t.center())
+        joint.range = list(t.range_of(axis))
+        joint.limited = mujoco.mjtLimited.mjLIMITED_TRUE
+        joint.stiffness = [float(t.stiffness[axis].value), 0.0, 0.0]
+        joint.springref = 0.0
+        joint.ref = 0.0
+        joint.damping = [float(t.damping[axis].value), 0.0, 0.0]
+        joint.armature = THORACIC_ARMATURE
+
+
+def thoracic_qpos_addresses(model: mujoco.MjModel) -> Mapping[str, int]:
+    """Axis -> ``qpos`` address of the lumped thoracic hinges (empty without them)."""
+    if mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, THORACIC_JOINTS["FE"]) < 0:
+        return {}
+    return {
+        a: int(model.jnt_qposadr[model.joint(j).id]) for a, j in THORACIC_JOINTS.items()
+    }
+
+
 def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
     """Apply the spine stages *cfg* enables to *spec* in place.
 
@@ -436,6 +722,8 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
             _follow_total_fe(spec, name, ratio, fe_coupled, p, solref, solimp)
     if cfg.spine_ligaments:
         _add_ligaments(spec, p)
+    if cfg.spine_thoracic:
+        _split_thorax(spec, p)
     return spec
 
 

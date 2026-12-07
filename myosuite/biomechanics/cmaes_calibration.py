@@ -31,7 +31,8 @@ muscles are then a closed-form function of the parameters
 Elastic-tendon muscles (:mod:`myosuite.physics.elastic_muscle`) are solved for static
 fiber equilibrium by vectorised bisection, as ``isometric_state`` does.
 :func:`torque_numpy` is the NumPy/MuJoCo oracle; :func:`torque_mj_forward` the
-physics check.
+physics check. ``CalibrationConfig(evaluator="warp")`` evaluates the CMA-ES
+population with MuJoCo Warp instead (:mod:`myosuite.biomechanics.cmaes_calibration_warp`).
 
 **Parameters.** ``k_F`` multiplies active and passive peak force (as ``strength_factors``
 does). ``k_L`` multiplies the optimal fiber length and moves the tendon slack length so
@@ -45,6 +46,7 @@ multipliers centred on the starting model.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import math
@@ -60,7 +62,12 @@ import mujoco
 import numpy as np
 import torch
 
-from myosuite.biomechanics.cmaes import CMAESConfig, CMAESResult, minimize
+from myosuite.biomechanics.cmaes import (
+    CMAESConfig,
+    CMAESResult,
+    default_popsize,
+    minimize,
+)
 from myosuite.biomechanics.parity_contracts import jsonable
 from myosuite.core.muscle_strength import (
     scale_optimal_fiber_length,
@@ -961,18 +968,26 @@ class TorqueEvaluator:
 
     def residuals(self, theta: torch.Tensor, torque_noise: float) -> torch.Tensor:
         """Whitened residuals ``sqrt(w) (τ - τ*) / (σ_τ s)``, ``(B, S)``."""
-        return (
-            (self.torque(theta) - self.target)
-            / (torque_noise * self.scale)
-            * self.weight.sqrt()
-        )
+        return self.residuals_from_torque(self.torque(theta), torque_noise)
+
+    def residuals_from_torque(
+        self, torque: torch.Tensor, torque_noise: float
+    ) -> torch.Tensor:
+        """:meth:`residuals` of torques ``(B, S)`` computed elsewhere."""
+        return (torque - self.target) / (torque_noise * self.scale) * self.weight.sqrt()
 
     def objective(self, theta: torch.Tensor, torque_noise: float) -> torch.Tensor:
         """Negative log posterior ``(B,)`` (see the module docstring)."""
         theta = torch.as_tensor(theta, dtype=self.dtype, device=self.device).reshape(
             -1, self.param.size
         )
-        data = 0.5 * (self.residuals(theta, torque_noise) ** 2).sum(-1)
+        return self.objective_from_torque(theta, self.torque(theta), torque_noise)
+
+    def objective_from_torque(
+        self, theta: torch.Tensor, torque: torch.Tensor, torque_noise: float
+    ) -> torch.Tensor:
+        """:meth:`objective` with the torques ``(B, S)`` of *theta* ``(B, P)`` given."""
+        data = 0.5 * (self.residuals_from_torque(torque, torque_noise) ** 2).sum(-1)
         return data + 0.5 * ((theta / self.prior_sigma) ** 2).sum(-1)
 
 
@@ -1082,8 +1097,12 @@ def torque_mj_forward(model: mujoco.MjModel, geometry: ProtocolGeometry) -> np.n
 
     Sets each sample's ``qpos``/``qvel``, the activation pattern on the geometry's
     muscles (others at 0) and sums ``r · (-actuator_force)`` over those muscles plus
-    the geometry's fixed term. Elastic muscles report the force of their current fiber
-    state, so this check is for native muscles.
+    the geometry's fixed term. Elastic muscles are put at static fiber equilibrium
+    (:func:`~myosuite.physics.elastic_muscle.initialize_fiber_lengths`) and evaluated
+    by the CPU callbacks, which this installs for the call; isometric samples only.
+
+    Raises:
+        ValueError: For an elastic model and a sample with nonzero velocity.
     """
     if geometry.active_only:
         z = dataclasses.replace(
@@ -1091,23 +1110,30 @@ def torque_mj_forward(model: mujoco.MjModel, geometry: ProtocolGeometry) -> np.n
         )
         full = dataclasses.replace(geometry, active_only=False)
         return torque_mj_forward(model, full) - torque_mj_forward(model, z)
+    elastic = em.has_elastic_muscles(model)
+    if elastic and np.any(geometry.velocities != 0):
+        raise ValueError("elastic muscles are evaluated isometrically only")
     data = mujoco.MjData(model)
     model = _without_actearly(model)
     out = np.zeros(geometry.n_samples)
     ids = geometry.muscles
     adr = model.actuator_actadr[ids] + model.actuator_actnum[ids] - 1
-    for s in range(geometry.n_samples):
-        data.qpos[:] = geometry.qpos[s]
-        data.qvel[:] = geometry.velocities[s] * geometry.qdir[s]
-        data.act[:] = 0.0
-        data.ctrl[:] = 0.0
-        data.act[adr] = geometry.activation[s]
-        data.ctrl[ids] = geometry.activation[s]
-        mujoco.mj_forward(model, data)
-        out[s] = (
-            float(-(data.actuator_force[ids] * geometry.arm[s]).sum())
-            + geometry.fixed[s]
-        )
+    with em.install_cpu_callbacks() if elastic else contextlib.nullcontext():
+        for s in range(geometry.n_samples):
+            data.qpos[:] = geometry.qpos[s]
+            data.qvel[:] = geometry.velocities[s] * geometry.qdir[s]
+            data.act[:] = 0.0
+            data.ctrl[:] = 0.0
+            data.act[adr] = geometry.activation[s]
+            data.ctrl[ids] = geometry.activation[s]
+            mujoco.mj_forward(model, data)
+            if elastic:
+                em.initialize_fiber_lengths(model, data)
+                mujoco.mj_forward(model, data)
+            out[s] = (
+                float(-(data.actuator_force[ids] * geometry.arm[s]).sum())
+                + geometry.fixed[s]
+            )
     return out
 
 
@@ -1138,6 +1164,11 @@ class CalibrationConfig:
         dtype: Torch dtype of the evaluator.
         chunk: Evaluator chunk size (elements).
         identifiability: Compute the Fisher/Jacobian analysis at the optimum.
+        evaluator: Torques inside the CMA-ES loop from the tensor evaluator
+            (``"tensor"``) or from MuJoCo Warp
+            (``"warp"``, :class:`~myosuite.biomechanics.cmaes_calibration_warp.WarpTorqueEvaluator`,
+            float32, native and elastic muscles). Reported torques and the
+            identifiability analysis always use the tensor evaluator.
     """
 
     cmaes: CMAESConfig = field(
@@ -1149,6 +1180,7 @@ class CalibrationConfig:
     dtype: torch.dtype = torch.float64
     chunk: int = 2**26
     identifiability: bool = True
+    evaluator: Literal["tensor", "warp"] = "tensor"
 
 
 @dataclass
@@ -1416,9 +1448,27 @@ def calibrate(
         device=cfg.device,
     )
     noise = cfg.torque_noise
+    if cfg.evaluator not in ("tensor", "warp"):
+        raise ValueError("evaluator must be 'tensor' or 'warp'")
+
+    wev = None
+    if cfg.evaluator == "warp":
+        from myosuite.biomechanics.cmaes_calibration_warp import (  # noqa: PLC0415
+            WarpTorqueEvaluator,
+        )
+
+        pop = cm.popsize or default_popsize(param.size)
+        wev = WarpTorqueEvaluator(model, geometry, nworld=pop * geometry.n_samples)
 
     def fn(x: torch.Tensor) -> torch.Tensor:
-        return ev.objective(x.to(cfg.dtype), noise)
+        if wev is None:
+            return ev.objective(x.to(cfg.dtype), noise)
+        th = x.to(device=ev.device, dtype=cfg.dtype)
+        kf, kl = param.multipliers(th.detach().cpu().numpy())
+        torque = torch.as_tensor(
+            wev.torque_from_multipliers(kf, kl), dtype=cfg.dtype, device=ev.device
+        )
+        return ev.objective_from_torque(th, torque, noise)
 
     zero = np.zeros(param.size)
     t0 = time.perf_counter()
@@ -1430,8 +1480,8 @@ def calibrate(
     with torch.no_grad():
         before = ev.torque(torch.as_tensor(zero[None])).cpu().numpy()[0].astype(float)
         after = ev.torque(torch.as_tensor(theta[None])).cpu().numpy()[0].astype(float)
-        f0 = float(fn(torch.as_tensor(zero[None], device=cfg.device)).cpu())
-        f1 = float(fn(torch.as_tensor(theta[None], device=cfg.device)).cpu())
+        f0 = float(ev.objective(torch.as_tensor(zero[None]), noise).cpu())
+        f1 = float(ev.objective(torch.as_tensor(theta[None]), noise).cpu())
     kf, kl = param.multipliers(theta)
     samples = [
         {
@@ -1488,6 +1538,7 @@ def calibrate(
             },
             "device": cfg.device,
             "dtype": str(cfg.dtype),
+            "evaluator": cfg.evaluator,
             "stop": res.stop,
             "n_samples": geometry.n_samples,
             "n_muscles": geometry.n_muscles,

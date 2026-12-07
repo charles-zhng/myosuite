@@ -7,8 +7,6 @@ from __future__ import annotations
 
 import csv
 import dataclasses
-import os
-from pathlib import Path
 
 import mujoco
 import numpy as np
@@ -17,6 +15,7 @@ import pytest
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
 from myosuite.core.fullbody_v2 import ligaments as lg
 from myosuite.core.fullbody_v2.data import ligament_params as lp
+from myosuite.core.fullbody_v2.reference_data import biomech_refs_root
 from myosuite.core.fullbody_v2.symmetry import check_symmetry
 
 myo_sim = pytest.importorskip("myo_sim")
@@ -53,13 +52,8 @@ MAX_STRAIN = 0.20
 sweeps). Ligament failure strains are about 0.2-0.3 or more (e.g. Butler et al. 1986
 for the knee; Bigliani et al. 1992 for the IGHL)."""
 
-REFS = Path(
-    os.environ.get(
-        "MYOSUITE_BIOMECH_REFS",
-        "$MYOSUITE_BIOMECH_REFS",
-    )
-)
-SILDER = REFS / "passive/silder2007_digitized_passive_moments_uhlrich2022.csv"
+SILDER_REL = "passive/silder2007_digitized_passive_moments_uhlrich2022.csv"
+SILDER = biomech_refs_root() / SILDER_REL
 
 
 def _base(name: str) -> str:
@@ -288,7 +282,7 @@ def _silder_rows() -> list[dict[str, str]]:
         return list(csv.DictReader(f))
 
 
-@pytest.mark.skipif(not SILDER.exists(), reason="biomech_refs not staged")
+@pytest.mark.biomech_refs(SILDER_REL)
 def test_passive_moment_against_silder(models) -> None:
     """Report-level comparison with the Silder et al. (2007) mean curves.
 

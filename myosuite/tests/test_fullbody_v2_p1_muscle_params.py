@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-import os
 from pathlib import Path
 
 import mujoco
@@ -14,6 +13,7 @@ import pytest
 from myosuite.biomechanics import fullbody_parity as fp
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
 from myosuite.core.fullbody_v2 import muscle_params as mp
+from myosuite.core.fullbody_v2.reference_data import biomech_refs_root
 from myosuite.core.fullbody_v2.symmetry import check_symmetry
 
 pytest.importorskip("myo_sim")
@@ -30,13 +30,10 @@ SPINE = dataclasses.replace(
 )
 COMPLIANT = dataclasses.replace(ON, enable_flexible_spine=True)
 
-REFS = Path(
-    os.environ.get(
-        "MYOSUITE_BIOMECH_REFS",
-        "$MYOSUITE_BIOMECH_REFS",
-    )
-)
+REFS = biomech_refs_root()
 DERIVED = REFS / "opensim_models" / "derived"
+needs_refs = pytest.mark.biomech_refs("manifest.json", "opensim_models/derived")
+needs_tables = pytest.mark.biomech_refs()
 
 
 @functools.cache
@@ -47,11 +44,6 @@ def model(cfg: FullbodyV2SpecConfig) -> mujoco.MjModel:
 def owned_ids(m: mujoco.MjModel) -> list[int]:
     names = [m.actuator(a).name for a in range(m.nu)]
     return [names.index(n) for n in mp.owned_muscles(names)]
-
-
-def needs_refs() -> None:
-    if not (REFS / "manifest.json").is_file():
-        pytest.skip("biomech_refs not available")
 
 
 # ------------------------------------------------------------------ structure
@@ -187,6 +179,7 @@ def test_passive_force_at_neutral_is_small() -> None:
     assert frac[worst] <= mp.PASSIVE_AT_NEUTRAL + 1e-6, m.actuator(ids[worst]).name
 
 
+@needs_tables
 def test_sourced_force_and_optimal_length_match_opensim() -> None:
     """``F = F_max cos(alpha_0)`` and ``L0 = l_opt`` for every rule (a) muscle."""
     from myosuite.core.fullbody_v2.data.opensim_params import (
@@ -241,11 +234,12 @@ def _ref_lengths(source: str) -> dict[str, tuple[np.ndarray, np.ndarray]]:
     return mp.reference_lengths(model(OFF), DERIVED, source)
 
 
+@needs_refs
+@needs_tables
 @pytest.mark.parametrize("source", ["mobl_arms", "christophy2012_lumbar_c210"])
 def test_tendon_lengths_still_reproduce_opensim_fibre_lengths(source: str) -> None:
     """Re-deriving ``LT`` on the current paths gives the table's (staleness check:
     a path edit since the table was generated fails here)."""
-    needs_refs()
     _, rows = mp.load_table()
     from myosuite.core.fullbody_v2.data.opensim_params import load_source_table
 
@@ -261,8 +255,8 @@ def test_tendon_lengths_still_reproduce_opensim_fibre_lengths(source: str) -> No
         assert row.l_tendon == pytest.approx(lt + shift, abs=1e-6), name
 
 
+@needs_refs
 def test_curve_fit_reproduces_the_shipped_shapes() -> None:
-    needs_refs()
     import csv
     import json
 
@@ -279,8 +273,8 @@ def test_curve_fit_reproduces_the_shipped_shapes() -> None:
 
 
 @pytest.mark.slow
+@needs_refs
 def test_regenerate_reproduces_the_table(tmp_path: Path) -> None:
-    needs_refs()
     table, curves = mp.regenerate_tables(REFS, tmp_path)
     assert table.read_text() == mp.TABLE_FILE.read_text()
     assert curves.read_text() == mp.CURVES_FILE.read_text()

@@ -20,10 +20,11 @@ from myosuite.envs.muscle_stages import CtrlStageHost
 from myosuite.physics.elastic_muscle import elastic_actuator_mask
 from myosuite.terms import mimic_track as mt
 
-from .config import DEFAULT_PRESET, MimicTaskCfg, resolve_task
+from .config import DEFAULT_PRESET, EffortCfg, MimicTaskCfg, resolve_task
 from .models import (
     DEFAULT_MODEL,
     TOUCH_SENSOR,
+    MimicModelCfg,
     ModelInfo,
     compiled_scene,
     model_cfg,
@@ -33,10 +34,10 @@ from .motion import MotionLib, load_motion_lib
 from .sampling import ResetSampler
 
 
-def observation_dims(
-    task: MimicTaskCfg, info: ModelInfo, num_tracked: int
+def policy_dims(
+    policy: tuple[str, ...], info: ModelInfo, num_tracked: int
 ) -> dict[str, int]:
-    """Size of every policy term and of the goal."""
+    """Size of every body-state term in *policy* (``mimic_track.OBSERVATIONS`` names)."""
     n_j, n_m, n_s = len(info.joint_ids), info.num_muscles, num_tracked - 1
     sizes = {
         "root_pos": 5, "joint_pos": n_j, "root_vel": 6, "joint_vel": n_j,
@@ -44,9 +45,113 @@ def observation_dims(
         "muscle_excitation": n_m, "muscle_activation": n_m, "touch": 4,
         "site_rpos": 3 * n_s, "site_rangles": 3 * n_s, "site_rvel": 6 * n_s,
     }  # fmt: skip
-    dims = {name: sizes[name] for name in task.obs.policy}
+    return {name: sizes[name] for name in policy}
+
+
+def observation_dims(
+    task: MimicTaskCfg, info: ModelInfo, num_tracked: int
+) -> dict[str, int]:
+    """Size of every policy term and of the goal."""
+    dims = policy_dims(task.obs.policy, info, num_tracked)
+    n_s = num_tracked - 1
     dims["goal"] = 3 * n_s + (task.obs.goal_frames - 1) * (9 + 3 * n_s) + 1
     return dims
+
+
+def body_indices(
+    m: mujoco.MjModel, model: MimicModelCfg
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Tracked body ids, their root body ids and the foot touch sensor addresses.
+
+    The touch addresses hold the normal (z) force of each foot sensor, with the feet
+    in model order (as mjlab's ``find_bodies`` orders them).
+    """
+    tracked = np.array([m.body(n).id for n in model.tracked_bodies])
+    feet = sorted(model.foot_bodies, key=lambda n: m.body(n).id)
+    touch = np.array([m.sensor(f"{TOUCH_SENSOR}_{n}_force").adr[0] + 2 for n in feet])
+    return tracked, m.body_rootid[tracked], touch
+
+
+def read_track_state(
+    d: mujoco.MjData,
+    info: ModelInfo,
+    tracked: np.ndarray,
+    tracked_root: np.ndarray,
+    touch_adr: np.ndarray,
+    excitation: np.ndarray,
+) -> mt.TrackState:
+    """The body state of :mod:`myosuite.terms.mimic_track` (needs fresh derived data).
+
+    Args:
+        d: The data.
+        info: Bookkeeping of its model.
+        tracked: Tracked body ids (:func:`body_indices`).
+        tracked_root: Their root body ids.
+        touch_adr: Foot touch sensor addresses.
+        excitation: The last action.
+    """
+    root_q = d.qpos[info.root_qadr : info.root_qadr + 7]
+    w = d.cvel[tracked, :3]
+    com = d.subtree_com[tracked_root]
+    return mt.TrackState(
+        root_pos=root_q[:3].copy(),
+        root_quat=root_q[3:7] / np.linalg.norm(root_q[3:7]),
+        root_qvel=d.qvel[info.root_dadr : info.root_dadr + 6].copy(),
+        joint_pos=d.qpos[info.joint_qadr].copy(),
+        joint_vel=d.qvel[info.joint_dadr].copy(),
+        body_pos=d.xpos[tracked].copy(),
+        body_rot=d.xmat[tracked].reshape(-1, 3, 3).copy(),
+        body_lin_vel=d.cvel[tracked, 3:] + np.cross(w, d.xpos[tracked] - com),
+        body_ang_vel=w.copy(),
+        act=d.act[info.act_adr].copy(),
+        excitation=excitation.copy(),
+        touch=np.abs(d.sensordata[touch_adr]),
+        muscle_length=d.actuator_length.copy(),
+        muscle_velocity=d.actuator_velocity.copy(),
+        muscle_force=d.actuator_force.copy(),
+    )
+
+
+def effort_moment_index(m: mujoco.MjModel, effort: EffortCfg) -> Any:
+    """The co-contraction moment-arm index of *effort* (``None`` without that penalty)."""
+    if not effort.wasted_torque > 0:
+        return None
+    from myosuite.terms.cocontraction import (  # noqa: PLC0415
+        FULLBODY_LEG_JOINTS,
+        MomentArmIndex,
+    )
+
+    return MomentArmIndex.from_model(
+        m, effort.joints or FULLBODY_LEG_JOINTS, body_mass=effort.body_mass
+    )
+
+
+def effort_metrics(
+    m: mujoco.MjModel,
+    d: mujoco.MjData,
+    ctrl_dt: float,
+    act_adr: np.ndarray,
+    weights: Mapping[str, float],
+    moment_index: Any,
+) -> dict[str, float]:
+    """The effort metrics an :class:`~.config.EffortCfg` penalises.
+
+    ``activation`` (mean squared activation) if it has a weight in *weights*, and
+    ``wasted_torque`` (N·m/kg) if *moment_index* is given.
+    """
+    out = {}
+    if "activation" in weights:
+        act = d.act[act_adr]
+        out["activation"] = float(np.mean(act * act))
+    if moment_index is not None:
+        from myosuite.terms.cocontraction import (  # noqa: PLC0415
+            wasted_torque_reward,
+        )
+
+        acc = CpuEnvAccessor(m, d, ctrl_dt)
+        terms = wasted_torque_reward(acc, {}, moment_index=moment_index)
+        out["wasted_torque"] = float(terms["wasted_torque"])
+    return out
 
 
 class MimicEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
@@ -109,12 +214,8 @@ class MimicEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
             self.model.actuator_dyntype == mujoco.mjtDyn.mjDYN_MUSCLE
         ) | elastic_actuator_mask(self.model)
         m = self.model
-        self._tracked = np.array([m.body(n).id for n in self._model_cfg.tracked_bodies])
-        self._tracked_root = m.body_rootid[self._tracked]
-        # mjlab orders the foot sensors as its find_bodies does: model order
-        feet = sorted(self._model_cfg.foot_bodies, key=lambda n: m.body(n).id)
-        self._touch_adr = np.array(
-            [m.sensor(f"{TOUCH_SENSOR}_{n}_force").adr[0] + 2 for n in feet]
+        self._tracked, self._tracked_root, self._touch_adr = body_indices(
+            m, self._model_cfg
         )
         self._step_weights = self.task.reward.step_weights(self._ctrl_dt)
         self.max_step_reward = sum(w for w in self._step_weights.values() if w > 0)
@@ -122,19 +223,7 @@ class MimicEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
         self._effort_weights = self.task.effort.step_weights(
             self._ctrl_dt, self.task.reward.ref_dt
         )
-        self._moment_index = None
-        if "wasted_torque" in self._effort_weights:
-            from myosuite.terms.cocontraction import (  # noqa: PLC0415
-                FULLBODY_LEG_JOINTS,
-                MomentArmIndex,
-            )
-
-            effort = self.task.effort
-            self._moment_index = MomentArmIndex.from_model(
-                self.model,
-                effort.joints or FULLBODY_LEG_JOINTS,
-                body_mass=effort.body_mass,
-            )
+        self._moment_index = effort_moment_index(self.model, self.task.effort)
         self._goal_stride = max(1, round(self.task.obs.goal_spacing_s / self._ctrl_dt))
         self.obs_dims = observation_dims(self.task, self.info, len(self._tracked))
         self.obs_groups = {"policy": tuple(self.task.obs.policy), "goal": ("goal",)}
@@ -177,27 +266,13 @@ class MimicEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
     # ------------------------------------------------------------------ state
     def track_state(self) -> mt.TrackState:
         """The body state of :mod:`myosuite.terms.mimic_track` (needs fresh derived data)."""
-        _m, d, info = self.model, self.data, self.info
-        root_q = d.qpos[info.root_qadr : info.root_qadr + 7]
-        ids = self._tracked
-        w = d.cvel[ids, :3]
-        com = d.subtree_com[self._tracked_root]
-        return mt.TrackState(
-            root_pos=root_q[:3].copy(),
-            root_quat=root_q[3:7] / np.linalg.norm(root_q[3:7]),
-            root_qvel=d.qvel[info.root_dadr : info.root_dadr + 6].copy(),
-            joint_pos=d.qpos[info.joint_qadr].copy(),
-            joint_vel=d.qvel[info.joint_dadr].copy(),
-            body_pos=d.xpos[ids].copy(),
-            body_rot=d.xmat[ids].reshape(-1, 3, 3).copy(),
-            body_lin_vel=d.cvel[ids, 3:] + np.cross(w, d.xpos[ids] - com),
-            body_ang_vel=w.copy(),
-            act=d.act[info.act_adr].copy(),
-            excitation=self._excitation.copy(),
-            touch=np.abs(d.sensordata[self._touch_adr]),
-            muscle_length=d.actuator_length.copy(),
-            muscle_velocity=d.actuator_velocity.copy(),
-            muscle_force=d.actuator_force.copy(),
+        return read_track_state(
+            self.data,
+            self.info,
+            self._tracked,
+            self._tracked_root,
+            self._touch_adr,
+            self._excitation,
         )
 
     def _goal(self) -> np.ndarray:
@@ -245,19 +320,14 @@ class MimicEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
     def effort_terms(self) -> dict[str, float]:
         """The current state's effort metrics that the task penalises (``task.effort``):
         ``activation`` (mean squared activation) and ``wasted_torque`` (N·m/kg)."""
-        out = {}
-        if "activation" in self._effort_weights:
-            act = self.data.act[self.info.act_adr]
-            out["activation"] = float(np.mean(act * act))
-        if self._moment_index is not None:
-            from myosuite.terms.cocontraction import (  # noqa: PLC0415
-                wasted_torque_reward,
-            )
-
-            acc = CpuEnvAccessor(self.model, self.data, self._ctrl_dt)
-            terms = wasted_torque_reward(acc, {}, moment_index=self._moment_index)
-            out["wasted_torque"] = float(terms["wasted_torque"])
-        return out
+        return effort_metrics(
+            self.model,
+            self.data,
+            self._ctrl_dt,
+            self.info.act_adr,
+            self._effort_weights,
+            self._moment_index,
+        )
 
     def get_reward_dict(self, obs_dict: dict[str, np.ndarray]) -> dict[str, Any]:
         """Reward of the last transition (state vs frame f + 1) and the failure rule.

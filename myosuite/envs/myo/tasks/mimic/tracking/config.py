@@ -298,6 +298,15 @@ def resolve_task(
         cfg = PRESETS[preset]
     else:
         raise KeyError(f"unknown preset {preset!r}; choose from {sorted(PRESETS)}")
+    return apply_overrides(cfg, overrides)
+
+
+def apply_overrides(cfg: Any, overrides: Mapping[str, Any] | None) -> Any:
+    """A frozen dataclass config with dotted-key overrides (lists become tuples).
+
+    Raises:
+        KeyError: For an unknown field.
+    """
     for key, value in (overrides or {}).items():
         cfg = _replace_path(cfg, key.split("."), value)
     return cfg

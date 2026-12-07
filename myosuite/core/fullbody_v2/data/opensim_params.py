@@ -4,7 +4,7 @@
 # LICENSE file in the root directory of this source tree.
 """Per-muscle Hill parameters of the OpenSim source models of ``myofullbody``.
 
-Two package data files hold the parameters:
+These data files hold the parameters:
 
 - ``opensim_sources.json``: one entry per OpenSim source model of a myo_sim
   component (legs: Rajagopal 2016; arm: MoBL-ARMS 4.1; intrinsic finger
@@ -15,7 +15,9 @@ Two package data files hold the parameters:
   the mirrored left side (``mirror_suffix``). ``unsourced`` gives the reason for
   each myo_sim muscle no source owns.
 - ``opensim_muscle_params_<source>.csv``: one row per OpenSim muscle, written by
-  :func:`regenerate_tables` from the staged ``biomech_refs`` OpenSim tables; its
+  :func:`regenerate_tables` from the staged ``biomech_refs`` OpenSim tables (in the
+  package or in the external reference folder, per
+  :data:`~myosuite.core.fullbody_v2.reference_data.DATA_FILE_LOCATIONS`); its
   ``#`` header records the sha256 of the ``.osim`` and of the derived table. Sources
   marked ``millard_curves`` also ship each muscle's Millard curve parameters
   (:func:`load_curve_params`).
@@ -59,6 +61,7 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
+from myosuite.core.fullbody_v2.reference_data import data_file, data_file_dir
 from myosuite.physics.elastic_muscle import muscle_actuator_mask
 
 DATA_DIR = Path(__file__).resolve().parent
@@ -403,11 +406,12 @@ def load_source_table(
 
     Raises:
         ValueError: If the source is not available.
+        MissingReferenceDataError: If the external table is absent.
     """
     entry = load_sources()[source]
     if entry["status"] != "available":
         raise ValueError(f"source {source!r} is {entry['status']}: {entry['reason']}")
-    meta, raw = read_commented_csv(DATA_DIR / entry["table"])
+    meta, raw = read_commented_csv(data_file(entry["table"]))
     rows = {
         r["muscle"]: OpenSimMuscleRow(
             muscle=r["muscle"],
@@ -498,6 +502,7 @@ def assign_sources(names: Sequence[str]) -> list[tuple[str, str]]:
 def load_muscle_params(
     model: mujoco.MjModel,
     slow_twitch_fallback: SlowTwitchFallback | None = None,
+    only_sources: Sequence[str] | None = None,
 ) -> MuscleParamArrays:
     """OpenSim Hill parameters for each actuator of a compiled ``myofullbody``.
 
@@ -508,9 +513,15 @@ def load_muscle_params(
         model: Compiled model.
         slow_twitch_fallback: Value for muscles without a sourced slow-twitch
             fraction; ``None`` leaves them NaN and ``slow_twitch_valid`` False.
+        only_sources: Load only these sources' tables (the others' muscles are
+            invalid, reason ``not loaded``); ``None`` loads every available one.
 
     Returns:
         The aligned arrays and validity masks.
+
+    Raises:
+        MissingReferenceDataError: If a table to load is in the absent external
+            reference folder.
     """
     names = tuple(model.actuator(i).name for i in range(model.nu))
     is_muscle = muscle_actuator_mask(model)
@@ -518,7 +529,7 @@ def load_muscle_params(
     tables = {
         sid: load_source_table(sid)[1]
         for sid, e in sources.items()
-        if e["status"] == "available"
+        if e["status"] == "available" and (only_sources is None or sid in only_sources)
     }
     slow = load_slow_twitch()
     unsourced = load_unsourced()
@@ -549,6 +560,8 @@ def load_muscle_params(
         elif not sid:
             base = name[:-2] if name.endswith("_l") else name
             why = unsourced.get(base, "no OpenSim source model owns this muscle")
+        elif sid not in tables and sources[sid]["status"] == "available":
+            why = f"source {sid} not loaded"
         elif sid not in tables:
             e = sources[sid]
             why = f"source {sid} ({e['model']}) {e['status']}: {e['reason']}"
@@ -767,7 +780,7 @@ def manifest_entry(manifest: Mapping, path: str) -> dict:
 
 def regenerate_tables(
     refs_dir: Path,
-    out_dir: Path = DATA_DIR,
+    out_dir: Path | None = None,
     source: str = "rajagopal2016",
 ) -> Path:
     """Rewrite ``opensim_muscle_params_<source>.csv`` from staged ``biomech_refs``.
@@ -776,12 +789,14 @@ def regenerate_tables(
     sha256, and that of the source ``.osim``, against ``manifest.json``. The
     registry entry of *source* must already name the ``.osim`` path. Also
     refreshes every registry entry's ``myo_sim_muscles`` from
-    ``myo_sim_muscle_names.json`` (written next to the table when *out_dir* is
-    the package data directory).
+    ``myo_sim_muscle_names.json``.
 
     Args:
         refs_dir: The ``biomech_refs`` root.
-        out_dir: Where to write the table.
+        out_dir: Where to write the table and the registry; ``None`` writes the
+            table where :data:`~myosuite.core.fullbody_v2.reference_data.DATA_FILE_LOCATIONS`
+            puts it (external tables under *refs_dir*) and the registry to the
+            package data directory.
         source: Source id in ``opensim_sources.json``.
 
     Returns:
@@ -811,7 +826,10 @@ def regenerate_tables(
             set_ = [c for c in _UNSET_CURVE_COLUMNS if r.get(c, "()") not in ("", "()")]
             if set_:
                 raise ValueError(f"{r['muscle']}: unsupported curve properties {set_}")
-    out = Path(out_dir) / f"opensim_muscle_params_{source}.csv"
+    name = f"opensim_muscle_params_{source}.csv"
+    table_dir = data_file_dir(name, refs_dir) if out_dir is None else Path(out_dir)
+    table_dir.mkdir(parents=True, exist_ok=True)
+    out = table_dir / name
     header = [
         f"# source: {source}",
         f"# model: {entry['model']}",
@@ -834,9 +852,8 @@ def regenerate_tables(
     names = json.loads((refs_dir / _NAMES_FILE).read_text())["files"]
     for sid, e in registry["sources"].items():
         e["myo_sim_muscles"] = _owned_muscles(refs_dir, sid, e, names)
-    (Path(out_dir) / SOURCES_FILE.name).write_text(
-        json.dumps(registry, indent=2) + "\n"
-    )
+    registry_dir = DATA_DIR if out_dir is None else Path(out_dir)
+    (registry_dir / SOURCES_FILE.name).write_text(json.dumps(registry, indent=2) + "\n")
     return out
 
 

@@ -420,6 +420,7 @@ def reference_lengths(
     from myosuite.biomechanics.fullbody_parity import (  # noqa: PLC0415
         KinematicProbe,
         opensim_reference_sets,
+        resolve_joint,
     )
 
     ref = opensim_reference_sets(derived_root, (source,))[0]
@@ -430,13 +431,9 @@ def reference_lengths(
     act_id = {model.actuator(a).name: a for a in range(model.nu)}
     recipes = {
         c: {
-            int(
-                model.jnt_qposadr[
-                    mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, j)
-                ]
-            ): coef
+            int(model.jnt_qposadr[resolve_joint(model, j)]): coef
             for j, coef in r.items()
-            if mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, j) >= 0
+            if resolve_joint(model, j) >= 0
         }
         for c, r in kw["coordinate_map"].items()
     }

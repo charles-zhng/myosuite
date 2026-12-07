@@ -44,7 +44,7 @@ def _ids(model: mujoco.MjModel, names: list[str]) -> np.ndarray:
 
 def test_pass_converts_the_muscles_with_opensim_parameters() -> None:
     native, elastic = _models()
-    osim = load_muscle_params(native)
+    osim = load_muscle_params(native, only_sources=ELASTIC.elastic_muscle_sources)
     legs = osim.valid & np.array([s.startswith("rajagopal2016:") for s in osim.source])
     mask = em.elastic_actuator_mask(elastic)
     np.testing.assert_array_equal(mask, legs)
@@ -106,7 +106,7 @@ def test_strength_factors_scale_f_max() -> None:
             dataclasses.replace(ELASTIC, strength_factors=tuple(factors))
         )
     )
-    osim = load_muscle_params(native)
+    osim = load_muscle_params(native, only_sources=ELASTIC.elastic_muscle_sources)
     ids = em.elastic_actuator_ids(_models()[1])
     p = em.ElasticMuscleParams.from_model(model)
     np.testing.assert_allclose(p.f_max, osim.f_max[ids] * factors[ids], rtol=1e-9)
@@ -121,7 +121,7 @@ def test_body_scaling_scales_fiber_and_tendon_lengths() -> None:
         build_fullbody_v2_spec(dataclasses.replace(cfg, enable_elastic_muscles=False))
     )
     native, _ = _models()
-    osim = load_muscle_params(native)
+    osim = load_muscle_params(native, only_sources=ELASTIC.elastic_muscle_sources)
     ids = em.elastic_actuator_ids(_models()[1])
     names = [osim.names[i] for i in ids]
     ratio = scaled_native.actuator_lengthrange[_ids(scaled_native, names)].sum(

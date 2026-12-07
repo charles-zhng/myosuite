@@ -219,14 +219,17 @@ def _erdemir_rmse(heel_curve, max_strain: float) -> float:
 def test_heel_force_deflection_vs_erdemir_ogden_calibrated(heel_curve) -> None:
     """Rig vs homogeneous unconfined Ogden (Erdemir 2006, unverified), 0-50 % strain.
 
-    Pins the calibrated optimum (10.4 % at the fitted modulus).
+    The rig uses the body's contact settings (impratio 4). There the best SNH
+    modulus reaches 11.1 % (8000 Pa) and the fitted 8250 Pa gives 11.2 %. The
+    bound is that value plus 0.3 points. It fails for a modulus 750 Pa or more
+    off the fit (7000 Pa: 11.7 %, 9000 Pa: 12.1 %).
     """
     rmse = _erdemir_rmse(heel_curve, 0.5)
     print(f"heel vs Erdemir 2006 Ogden, 0-50 % strain: RMSE {100 * rmse:.1f} % of peak")
-    assert rmse < 0.105
+    assert rmse < 0.115
 
 
-@pytest.mark.xfail(strict=True, reason="best SNH fit over 0-50 % strain is 10.4 % RMSE")
+@pytest.mark.xfail(strict=True, reason="best SNH fit over 0-50 % strain is 11.1 % RMSE")
 def test_heel_force_deflection_meets_plan_target(heel_curve) -> None:
     """The plan's target: indentation RMSE < 10 % (0-50 % strain)."""
     assert _erdemir_rmse(heel_curve, 0.5) < 0.10

@@ -16,7 +16,7 @@ and reports recovered against true multipliers. ``--benchmark`` times the evalua
 Example::
 
     python scripts/fullbody_v2/calibrate_strength.py --target opensim --device cuda \
-        --out /n/SCRATCH/.../calibration/opensim_fmg.json
+        --out $SCRATCH/myofullbody_v2/calibration/opensim_fmg.json
 """
 
 from __future__ import annotations
@@ -151,7 +151,7 @@ def benchmark(
 ) -> dict[str, Any]:
     """Candidate evaluations per second of the tensor and MuJoCo Warp evaluators."""
     out: dict[str, Any] = {"n_samples": geom.n_samples, "n_muscles": geom.n_muscles}
-    if "cuda" in devices and not geom.elastic.any():
+    if "cuda" in devices:
         from myosuite.biomechanics.cmaes_calibration_warp import (  # noqa: PLC0415
             WarpTorqueEvaluator,
         )

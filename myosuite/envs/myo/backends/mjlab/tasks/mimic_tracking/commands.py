@@ -50,6 +50,80 @@ def bin_ema(
     return torch.where(cnt > 0, old * stat + (1 - old) * sums / cnt.clamp(min=1), stat)
 
 
+class EntityTrackState:
+    """Reads the :class:`~myosuite.terms.mimic_track.TrackState` of a body entity.
+
+    The indices (tracked bodies, activation addresses, muscles) are resolved once.
+
+    Args:
+        env: The environment.
+        entity_name: Scene entity of the body.
+        model: Its :data:`~myosuite.envs.myo.tasks.mimic.tracking.models.MODELS` name.
+        touch_sensor_name: Contact sensor of the feet.
+    """
+
+    def __init__(
+        self,
+        env: ManagerBasedRlEnv,
+        entity_name: str,
+        model: str,
+        touch_sensor_name: str,
+    ) -> None:
+        self._env = env
+        self.robot: Entity = env.scene[entity_name]
+        self.info = ModelInfo(compile_spec(self.robot.cfg.spec_fn()))
+        self.touch_sensor = env.scene[touch_sensor_name]
+        dev = env.device
+        body_patterns = tuple(
+            f"^{re.escape(b)}$" for b in model_cfg(model).tracked_bodies
+        )
+        self.body_ids = torch.tensor(
+            self.robot.find_bodies(body_patterns, preserve_order=True)[0],
+            device=dev,
+        )
+        idx = self.robot.indexing
+        ctrl_np = idx.ctrl_ids.cpu().numpy()
+        mj = env.sim.mj_model
+        self.act_adr = torch.tensor(
+            mj.actuator_actadr[ctrl_np] + mj.actuator_actnum[ctrl_np] - 1, device=dev
+        ).long()
+        self.ctrl_ids = idx.ctrl_ids.long()
+
+    def __call__(self, fresh_touch: bool = False) -> mt.TrackState:
+        """The state of every env from the entity data (derived data must be fresh).
+
+        Args:
+            fresh_touch: Read the contact sensor itself, not its per-step cache (for a
+                caller that steps the simulator without mjlab's scene updates).
+        """
+        env = self._env
+        d, sim = self.robot.data, env.sim.data
+        origins = env.scene.env_origins
+        R = mt.quat_to_mat(torch, d.root_link_quat_w)
+        ang_b = (R.transpose(-1, -2) @ d.root_link_ang_vel_w[..., None])[..., 0]
+        ids = self.body_ids
+        sensor = self.touch_sensor
+        force = sensor._compute_data().force if fresh_touch else sensor.data.force
+        quat = d.body_link_quat_w[:, ids]
+        return mt.TrackState(
+            root_pos=d.root_link_pos_w - origins,
+            root_quat=d.root_link_quat_w,
+            root_qvel=torch.cat((d.root_link_lin_vel_w, ang_b), -1),
+            joint_pos=d.joint_pos,
+            joint_vel=d.joint_vel,
+            body_pos=d.body_link_pos_w[:, ids] - origins[:, None],
+            body_rot=mt.quat_to_mat(torch, quat),
+            body_lin_vel=d.body_link_lin_vel_w[:, ids],
+            body_ang_vel=d.body_link_ang_vel_w[:, ids],
+            act=sim.act[:, self.act_adr],
+            excitation=env.action_manager.action,
+            touch=force[..., 2].abs().reshape(env.num_envs, -1),
+            muscle_length=sim.actuator_length[:, self.ctrl_ids],
+            muscle_velocity=sim.actuator_velocity[:, self.ctrl_ids],
+            muscle_force=sim.actuator_force[:, self.ctrl_ids],
+        )
+
+
 class MotionCommand(CommandTerm):
     """Reference frames, resets and the shared tracking state of every env."""
 
@@ -58,10 +132,11 @@ class MotionCommand(CommandTerm):
     def __init__(self, cfg: MotionCommandCfg, env: ManagerBasedRlEnv):
         super().__init__(cfg, env)
         task = cfg.task
-        self.robot: Entity = env.scene[cfg.entity_name]
-        mc = model_cfg(cfg.model)
-        m = compile_spec(self.robot.cfg.spec_fn())
-        self.info = ModelInfo(m)
+        self.body_state = EntityTrackState(
+            env, cfg.entity_name, cfg.model, cfg.touch_sensor_name
+        )
+        self.robot: Entity = self.body_state.robot
+        self.info = self.body_state.info
         dev = self.device
         lib = load_motion_lib(
             task.motion.clips, task.motion.root, cfg.model, task.self_collisions,
@@ -69,19 +144,10 @@ class MotionCommand(CommandTerm):
             workers=task.motion.workers, cache_dir=task.motion.cache_dir,
         )  # fmt: skip
         self.motion: MotionLib = lib.map(lambda x: torch.as_tensor(x, device=dev))
-        self.touch_sensor = env.scene[cfg.touch_sensor_name]
-        body_patterns = tuple(f"^{re.escape(b)}$" for b in mc.tracked_bodies)
-        self._body_ids = torch.tensor(
-            self.robot.find_bodies(body_patterns, preserve_order=True)[0],
-            device=dev,
-        )
-        idx = self.robot.indexing
-        ctrl_np = idx.ctrl_ids.cpu().numpy()
-        mj = env.sim.mj_model
-        self._act_adr = torch.tensor(
-            mj.actuator_actadr[ctrl_np] + mj.actuator_actnum[ctrl_np] - 1, device=dev
-        ).long()
-        self._ctrl_ids = idx.ctrl_ids.long()
+        self.touch_sensor = self.body_state.touch_sensor
+        self._body_ids = self.body_state.body_ids
+        self._act_adr = self.body_state.act_adr
+        self._ctrl_ids = self.body_state.ctrl_ids
         self._joint_qadr = torch.as_tensor(self.info.joint_qadr, device=dev)
         self._joint_dadr = torch.as_tensor(self.info.joint_dadr, device=dev)
         self.goal_stride = max(1, round(task.obs.goal_spacing_s / env.step_dt))
@@ -137,31 +203,7 @@ class MotionCommand(CommandTerm):
             fresh_touch: Read the contact sensor itself, not its per-step cache (for a
                 caller that steps the simulator without mjlab's scene updates).
         """
-        d, sim = self.robot.data, self._env.sim.data
-        origins = self._env.scene.env_origins
-        R = mt.quat_to_mat(torch, d.root_link_quat_w)
-        ang_b = (R.transpose(-1, -2) @ d.root_link_ang_vel_w[..., None])[..., 0]
-        ids = self._body_ids
-        sensor = self.touch_sensor
-        force = sensor._compute_data().force if fresh_touch else sensor.data.force
-        quat = d.body_link_quat_w[:, ids]
-        return mt.TrackState(
-            root_pos=d.root_link_pos_w - origins,
-            root_quat=d.root_link_quat_w,
-            root_qvel=torch.cat((d.root_link_lin_vel_w, ang_b), -1),
-            joint_pos=d.joint_pos,
-            joint_vel=d.joint_vel,
-            body_pos=d.body_link_pos_w[:, ids] - origins[:, None],
-            body_rot=mt.quat_to_mat(torch, quat),
-            body_lin_vel=d.body_link_lin_vel_w[:, ids],
-            body_ang_vel=d.body_link_ang_vel_w[:, ids],
-            act=sim.act[:, self._act_adr],
-            excitation=self._env.action_manager.action,
-            touch=force[..., 2].abs().reshape(self.num_envs, -1),
-            muscle_length=sim.actuator_length[:, self._ctrl_ids],
-            muscle_velocity=sim.actuator_velocity[:, self._ctrl_ids],
-            muscle_force=sim.actuator_force[:, self._ctrl_ids],
-        )
+        return self.body_state(fresh_touch)
 
     def _cached(self, key: str, build) -> object:
         step = self._env.common_step_counter

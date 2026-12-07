@@ -309,9 +309,21 @@ def held_joints(m: mujoco.MjModel) -> list[int]:
     ]
 
 
-def held_stance(cfg: FullbodyV2SpecConfig = ON, seconds: float = 4.0) -> tuple:
+SETTLE_QVEL = 1e-4
+"""Settled when ``max|qvel|`` stays below this [rad/s, m/s] for :data:`SETTLE_HOLD`.
+The body sways fore-aft on the soft foot contacts with a period of about 2 s and
+settles at about 9.8 s, with the CoM accelerating at 3.5e-4 m/s² (horizontal GRF
+3.6e-5 BW)."""
+SETTLE_HOLD = 0.5
+"""Seconds the velocity criterion must hold. Without it the criterion fires at a sway
+turning point (3.7 s, horizontal GRF 2.6e-3 BW)."""
+SETTLE_MAX = 30.0
+"""Seconds after which an unsettled stance is an error."""
+
+
+def held_stance(cfg: FullbodyV2SpecConfig = ON) -> tuple:
     """Model copy with stiff springs about the stance on the independent joints, and
-    its settled data.
+    its data settled to :data:`SETTLE_QVEL`.
 
     Joints set by a coupling equality get no spring, so springs and equalities do
     not fight (:func:`test_holding_springs_do_not_fight_the_couplings`).
@@ -325,8 +337,14 @@ def held_stance(cfg: FullbodyV2SpecConfig = ON, seconds: float = 4.0) -> tuple:
         m.dof_damping[m.jnt_dofadr[j]] = 0.02 * m.jnt_stiffness[j]
     d = mujoco.MjData(m)
     d.qpos[:] = q
-    for _ in range(int(round(seconds / m.opt.timestep))):
+    hold, still = int(round(SETTLE_HOLD / m.opt.timestep)), 0
+    for _ in range(int(round(SETTLE_MAX / m.opt.timestep))):
         mujoco.mj_step(m, d)
+        still = still + 1 if np.abs(d.qvel).max() < SETTLE_QVEL else 0
+        if still >= hold:
+            break
+    else:
+        raise RuntimeError(f"stance did not settle in {SETTLE_MAX} s")
     mujoco.mj_forward(m, d)
     return m, d
 
@@ -355,13 +373,18 @@ def stance() -> tuple:
 
 def test_standing_settles_on_both_feet(stance: tuple) -> None:
     m, d = stance
-    assert np.abs(d.qvel).max() < 0.01
+    assert np.abs(d.qvel).max() < SETTLE_QVEL
     for side in sensors.SIDES:
         pos, _ = foot_contacts(m, d, side)
         assert len(pos) >= 3
 
 
 def test_vertical_grf_equals_body_weight(stance: tuple) -> None:
+    """At rest the floor carries the weight with no net horizontal force.
+
+    A fixed 4 s settle left the body mid-sway on the soft foot contacts: 1.11 N
+    fore-aft (1.3e-3 BW), the CoM accelerating at 0.013 m/s².
+    """
     m, d = stance
     total = sum(foot_row(m, d, s)[1:4] for s in sensors.SIDES)
     print("GRF / BW", total / body_weight(m))

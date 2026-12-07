@@ -6,7 +6,6 @@ import dataclasses
 import importlib.util
 import json
 import math
-import os
 import sys
 from pathlib import Path
 
@@ -22,15 +21,7 @@ pytest.importorskip("myo_sim")
 pytestmark = pytest.mark.tier2
 
 REPO = Path(__file__).resolve().parents[2]
-REFS = Path(
-    os.environ.get(
-        "MYOSUITE_BIOMECH_REFS",
-        "$MYOSUITE_BIOMECH_REFS",
-    )
-)
-needs_refs = pytest.mark.skipif(
-    not (REFS / "joint_strength").is_dir(), reason="needs the staged biomech_refs"
-)
+needs_refs = pytest.mark.biomech_refs("joint_strength", "manifest.json")
 RIGID, ELASTIC = "ref_male_rigid", "ref_male_elastic"
 
 
