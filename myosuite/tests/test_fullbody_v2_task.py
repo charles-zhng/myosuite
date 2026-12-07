@@ -181,6 +181,41 @@ def test_mjlab_cfg_from_body(clips: dict[str, str], model: str) -> None:
     assert (cfg.sim.njmax, cfg.sim.nconmax) == (768, 96)
 
 
+@pytest.mark.mjlab
+@pytest.mark.parametrize("model", MODELS)
+def test_resets_on_the_joint_couplings(clips: dict[str, str], model: str) -> None:
+    """Reference resets satisfy the knee/shoulder joint couplings on both halves
+    (``test_mjlab_cpu_twins.py``'s bound; that test skips without KIT clips)."""
+    pytest.importorskip("mjlab")
+    from mjlab.envs import ManagerBasedRlEnv  # noqa: PLC0415
+
+    from myosuite.envs.myo.backends.mjlab.tasks.registration import (  # noqa: PLC0415
+        rebuild_twin_cfg,
+    )
+    from myosuite.tests.support.joint_couplings import (  # noqa: PLC0415
+        joint_equality_residuals,
+    )
+
+    tk = {**_task_kwargs(clips[model], **{"reset.mode": "uniform"}), "model": model}
+    cfg = rebuild_twin_cfg(MIMIC_V2_ENV_ID, task_kwargs=tk)
+    cfg.scene.num_envs = 4
+    mj = ManagerBasedRlEnv(cfg=cfg, device="cpu")
+    try:
+        mj.reset()
+        qpos = mj.sim.data.qpos.cpu().numpy().astype(np.float64)
+        qvel = mj.sim.data.qvel.cpu().numpy().astype(np.float64)
+        for i in range(4):
+            pos, vel = joint_equality_residuals(mj.sim.mj_model, qpos[i], qvel[i])
+            assert max(np.abs(pos).max(), np.abs(vel).max()) < 1e-5, i
+    finally:
+        mj.close()
+    cpu = make_env(EnvConfig(MIMIC_V2_ENV_ID, task_kwargs=tk)).unwrapped
+    for seed in range(3):
+        cpu.reset(seed=seed)
+        pos, vel = joint_equality_residuals(cpu.model, cpu.data.qpos, cpu.data.qvel)
+        assert max(np.abs(pos).max(), np.abs(vel).max()) < 1e-6
+
+
 def _parity(clip: str, model: str, device: str, body=None) -> dict[str, float]:
     torch = pytest.importorskip("torch")
     tk = {

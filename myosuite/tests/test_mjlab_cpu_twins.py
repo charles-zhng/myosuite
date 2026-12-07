@@ -698,6 +698,7 @@ COUPLED_TWIN_IDS = (
     "myoLegStandRandom-v0",
     "myoLegWalk-v0",
     "myoMimic-v0",
+    "myoMimicFullbodyV2-v0",
     "myoTorsoExoPoseFixed-v0",
     "myoTorsoPoseFixed-v0",
 )
