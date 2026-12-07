@@ -727,7 +727,11 @@ class CurveTables:
         nu = uniq.shape[0]
         self.n = len(p)
         row = (np.arange(4)[:, None] * nu + inverse.reshape(-1)[None, :]).reshape(-1)
-        self.coef = coef.reshape(-1, 4)
+        flat = coef.reshape(-1, 4)
+        # Rows a0, a1, a2, a3, 3 a3, 2 a2 of the cubic in s, contiguous per coefficient.
+        self.coef = np.ascontiguousarray(
+            np.stack([*flat.T, 3.0 * flat[:, 3], 2.0 * flat[:, 2]])
+        )
         self.x_lo = x_lo[row]
         self.inv_h = 1.0 / h[row]
         self.base = row * (k + 1)
@@ -740,12 +744,13 @@ class CurveTables:
         inv_h = self.inv_h[rows]
         t = (x - self.x_lo[rows]) * inv_h
         f = np.floor(t)
-        j = self.base[rows] + np.clip(f + 1.0, 0.0, self.cells).astype(np.intp)
-        s = t - np.clip(f, 0.0, self.cells - 1.0)
-        a = self.coef[j]
-        a0, a1, a2, a3 = a[..., 0], a[..., 1], a[..., 2], a[..., 3]
+        j = self.base[rows] + np.minimum(np.maximum(f + 1.0, 0.0), self.cells).astype(
+            np.intp
+        )
+        s = t - np.minimum(np.maximum(f, 0.0), self.cells - 1.0)
+        a0, a1, a2, a3, a3x3, a2x2 = self.coef.take(j, axis=1)
         y = ((a3 * s + a2) * s + a1) * s + a0
-        dy = ((3.0 * a3 * s + 2.0 * a2) * s + a1) * inv_h
+        dy = ((a3x3 * s + a2x2) * s + a1) * inv_h
         return y, dy
 
     def curve(self, name: str, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -912,17 +917,18 @@ def step_fiber_length(
     max_sub = int(nsub.max()) if nsub.size else 0
     h = dt / nsub
     c = _ResidualConstants.of(h, p)
+    uniform = bool(np.all(nsub == max_sub))
     for k in range(max_sub):
-        active = k < nsub
         s = (k + 1) * h
         lmt_k = lmt + s * vmt
         a_k = act + s * act_dot
         hi = np.maximum(max_fiber_length(lmt_k, p), lo)
-        guess = lm.copy()
+        guess = lm
         for _ in range(NEWTON_ITERS):
             r, dr = _fiber_residual(guess, lm, lmt_k, a_k, h, p, c)
-            guess = np.clip(guess - r / np.where(np.abs(dr) > 1e-12, dr, 1e-12), lo, hi)
-        lm = np.where(active, guess, lm)
+            step = r / np.where(np.abs(dr) > 1e-12, dr, 1e-12)
+            guess = np.minimum(np.maximum(guess - step, lo), hi)
+        lm = guess if uniform else np.where(k < nsub, guess, lm)
     return lm
 
 
@@ -1510,7 +1516,12 @@ class _ModelInfo:
 
 
 class _Engine:
-    """Vectorised evaluation of all elastic muscles of a model once per actuation pass."""
+    """Vectorised evaluation of all elastic muscles of a model once per actuation pass.
+
+    The first ``act_dyn`` call of a pass evaluates every elastic muscle; the other calls
+    return the cached per-actuator values. The cache holds one ``MjData`` (checked by
+    identity on every call), so interleaved datas are recomputed, never mixed.
+    """
 
     def __init__(
         self,
@@ -1520,15 +1531,18 @@ class _Engine:
         self.models: weakref.WeakKeyDictionary[mujoco.MjModel, _ModelInfo] = (
             weakref.WeakKeyDictionary()
         )
-        self.cache: weakref.WeakKeyDictionary[mujoco.MjData, list[list[float]]] = (
-            weakref.WeakKeyDictionary()
-        )
-        self._last: tuple[weakref.ref, _ModelInfo] | None = None
+        self._model: weakref.ref | None = None
+        self._info: _ModelInfo | None = None
+        self._data: weakref.ref | None = None
+        self._gain: list[float] = []
+        self._bias: list[float] = []
+        self._fiber_rate: list[float] = []
+        self._act_rate: list[float] = []
 
     def info(self, m: mujoco.MjModel) -> _ModelInfo:
-        last = self._last
-        if last is not None and last[0]() is m:
-            return last[1]
+        ref = self._model
+        if ref is not None and ref() is m:
+            return self._info  # type: ignore[return-value]
         info = self.models.get(m)
         if info is None:
             mask = elastic_actuator_mask(m)
@@ -1543,15 +1557,16 @@ class _Engine:
                 actadr=np.asarray(m.actuator_actadr).tolist(),
             )
             self.models[m] = info
-        self._last = (weakref.ref(m), info)
+        self._model, self._info = weakref.ref(m), info
         return info
 
     def compute(self, m: mujoco.MjModel, d: mujoco.MjData, info: _ModelInfo) -> None:
         ids, adr = info.ids, info.adr
         p = info.params_of(m)
+        act = d.act
         res = elastic_muscle_step(
-            d.act[adr],
-            d.act[adr + 1],
+            act[adr],
+            act[adr + 1],
             d.ctrl[ids],
             d.actuator_length[ids],
             d.actuator_velocity[ids],
@@ -1560,40 +1575,52 @@ class _Engine:
         )
         out = np.zeros((4, m.nu))
         out[:, ids] = (res.gain, res.bias, res.fiber_rate, res.activation_rate)
-        self.cache[d] = out.tolist()
+        self._gain, self._bias, self._fiber_rate, self._act_rate = out.tolist()
+        self._data = weakref.ref(d)
+
+    def cached(self, d: mujoco.MjData) -> tuple[list[float], ...] | None:
+        """``(gain, bias, fiber rate, activation rate)`` per actuator of ``d``'s last pass."""
+        ref = self._data
+        if ref is None or ref() is not d:
+            return None
+        return self._gain, self._bias, self._fiber_rate, self._act_rate
 
     def dyn(self, m: mujoco.MjModel, d: mujoco.MjData, i: int) -> float:
         info = self.info(m)
         if not info.is_elastic[i]:
             prev = self.previous[0]
             return prev(m, d, i) if prev is not None else 0.0
-        if i == info.first or d not in self.cache:
+        ref = self._data
+        if i == info.first or ref is None or ref() is not d:
             self.compute(m, d, info)
         # MuJoCo zeroes this actuator's act_dot block right before the call and ignores the
         # return value for actnum > 1, so each call writes its own block.
-        out = self.cache[d]
         adr = info.actadr[i]
+        rate = self._act_rate[i]
         act_dot = d.act_dot
-        act_dot[adr] = out[2][i]
-        act_dot[adr + 1] = out[3][i]
-        return out[3][i]
-
-    def _term(self, m: mujoco.MjModel, d: mujoco.MjData, i: int, which: int) -> float:
-        info = self.info(m)
-        if not info.is_elastic[i]:
-            prev = self.previous[1 + which]
-            return prev(m, d, i) if prev is not None else (1.0 if which == 0 else 0.0)
-        cached = self.cache.get(d)
-        if cached is None:
-            self.compute(m, d, info)
-            cached = self.cache[d]
-        return cached[which][i]
+        act_dot[adr] = self._fiber_rate[i]
+        act_dot[adr + 1] = rate
+        return rate
 
     def gain(self, m: mujoco.MjModel, d: mujoco.MjData, i: int) -> float:
-        return self._term(m, d, i, 0)
+        info = self.info(m)
+        if not info.is_elastic[i]:
+            prev = self.previous[1]
+            return prev(m, d, i) if prev is not None else 1.0
+        ref = self._data
+        if ref is None or ref() is not d:
+            self.compute(m, d, info)
+        return self._gain[i]
 
     def bias(self, m: mujoco.MjModel, d: mujoco.MjData, i: int) -> float:
-        return self._term(m, d, i, 1)
+        info = self.info(m)
+        if not info.is_elastic[i]:
+            prev = self.previous[2]
+            return prev(m, d, i) if prev is not None else 0.0
+        ref = self._data
+        if ref is None or ref() is not d:
+            self.compute(m, d, info)
+        return self._bias[i]
 
 
 @dataclass

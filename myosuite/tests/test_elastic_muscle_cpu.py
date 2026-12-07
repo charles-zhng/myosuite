@@ -579,7 +579,7 @@ def test_actdim2_callback_convention_and_force_composition(
     ids = em.elastic_actuator_ids(model)
     adr = model.actuator_actadr[ids]
     # MuJoCo composes force = gain * act[last] + bias with the cached gain/bias.
-    gain, bias = np.asarray(callbacks.engine.cache[data][:2])
+    gain, bias = np.asarray(callbacks.engine.cached(data)[:2])
     np.testing.assert_allclose(
         data.actuator_force[ids], gain[ids] * data.act[adr + 1] + bias[ids], rtol=1e-12
     )
