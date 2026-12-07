@@ -21,7 +21,10 @@ is mirrored exactly to the left side (body-frame ``z`` negated).
    ``psoas``. Rajagopal's other hip wraps (``Gmax1/Gmax2_at_pelvis``, the
    cylindrical brim wraps) are continuous only on single-joint sweeps: the
    femoral insertion enters them in combined hip poses and the length jumps,
-   so they are left to :func:`apply_opensim_hip_wraps`.
+   as OpenSim's own does, so they are left to :func:`apply_opensim_hip_wraps`.
+   The gastrocnemii keep only their shank wrap, which is OpenSim's path with
+   ``Gastroc_at_condyles`` off; with both wraps OpenSim reports a length that
+   no path around the shank cylinder has (see the tests).
 4. **Side sites under the MuJoCo 4.0 rule.** ``SUP`` snaps off its cylinder
    on 4.x but not on MuJoCo 3; ``LAT1`` snapped off its own in combined
    shoulder motions (``LAT3``: item 6). Each side site is turned about its
@@ -680,7 +683,8 @@ def apply_opensim_hip_wraps(spec: mujoco.MjSpec) -> mujoco.MjSpec:
     Rajagopal's moment arms (within 1 mm on every staged sweep instead of 34 mm),
     but the femoral insertion enters these cylinders in combined hip poses
     (``glmax1`` in 6 % of uniform random hip poses), where the path jumps by
-    up to 18 mm, as it does in OpenSim. myo_sim removed them for that reason.
+    up to 18 mm, as it does in OpenSim (3.8 mm at hip flexion 30 deg, rotation
+    -30.5 deg). myo_sim removed them for that reason.
     Apply after :func:`apply`; idempotent.
 
     Args:

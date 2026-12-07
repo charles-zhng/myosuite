@@ -20,6 +20,7 @@ from myosuite.biomechanics import fullbody_parity as fp
 from myosuite.biomechanics.parity_contracts import OpenSimRefBundle
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
 from myosuite.core.fullbody_v2 import wrapping
+from myosuite.core.fullbody_v2.symmetry import check_symmetry
 
 myo_sim = pytest.importorskip("myo_sim")
 scaling = pytest.importorskip("myo_sim.scaling")
@@ -195,7 +196,9 @@ def test_quadriceps_within_the_quartic_patella_limit(parity_on, parity_off) -> N
 def test_gastrocnemius_error_is_confined_to_the_condyle_wrap(on) -> None:
     """Rajagopal wraps the gastrocnemii over two cylinders between the same two
     points (``Gastroc_at_condyles`` active below ~25 deg knee flexion); MuJoCo
-    needs a site between geoms, so only the shank wrap is modelled."""
+    needs a site between geoms, so only the shank wrap is modelled. Below 25 deg
+    the reference itself is not a path length (see
+    :func:`test_opensim_two_wrap_gastrocnemius_length_is_not_a_path_length`)."""
     probe = fp.KinematicProbe(on)
     q0 = probe.default_qpos()
     for muscle in ("gasmed_r", "gaslat_r"):
@@ -216,6 +219,81 @@ def test_gastrocnemius_error_is_confined_to_the_condyle_wrap(on) -> None:
             probe.set(q)
             ma = -(probe.moment()[a] @ probe.direction(j))
             assert abs(ma - float(r["moment_arm_fd_m"])) < 0.05e-3
+
+
+REFS_OS = json.loads((DATA / "wrapping_rajagopal_refs.json").read_text())
+"""OpenSim 4.5.2 sweeps of Rajagopal 2016 (see the file's ``script`` and ``note``)."""
+
+
+def _lengths(
+    model: mujoco.MjModel, poses: list[dict[str, float]], tendons: list[str]
+) -> np.ndarray:
+    """Tendon lengths at the default pose with the named joints set (couplings projected)."""
+    probe = fp.KinematicProbe(model)
+    q0 = probe.default_qpos()
+    out = []
+    for pose in poses:
+        q = q0.copy()
+        for joint, value in pose.items():
+            q[model.jnt_qposadr[model.joint(joint).id]] = value
+        probe.set(q)
+        out.append([probe.data.ten_length[model.tendon(t).id] for t in tendons])
+    return np.array(out)
+
+
+def test_gastrocnemius_is_opensims_single_wrap_path(on) -> None:
+    """With ``Gastroc_at_condyles`` deactivated, OpenSim's gastrocnemius lengths are
+    MuJoCo's over the whole knee range (ankle 0)."""
+    ref = REFS_OS["gastrocnemius_ankle0"]
+    poses = [{"knee_angle_r": k} for k in ref["knee_angle_rad"]]
+    mj = _lengths(on, poses, ["gasmed_r_tendon", "gaslat_r_tendon"])
+    for i, m in enumerate(("gasmed_r", "gaslat_r")):
+        off = np.array(ref[m]["length_condyles_off_m"])
+        assert np.abs(mj[:, i] - off).max() < 1e-6
+
+
+def test_opensim_two_wrap_gastrocnemius_length_is_not_a_path_length() -> None:
+    """Near extension OpenSim's reported length (and so ``moment_arm_fd_m``) is not
+    the length of any path around the shank cylinder.
+
+    Every path that clears the shank cylinder is at least as long as the shortest
+    one, OpenSim's own condyles-off length; the reported two-wrap length is up to
+    4.8 mm (gasmed) shorter. At full extension OpenSim sums the shank
+    ``PathWrapPoint`` length (34.9 mm), which is shorter than the chord between
+    that wrap's own tangent points (40.1 mm).
+    """
+    ref = REFS_OS["gastrocnemius_ankle0"]
+    knee = np.degrees(ref["knee_angle_rad"])
+    for m, deficit in (("gasmed_r", 4.8e-3), ("gaslat_r", 2.3e-3)):
+        on = np.array(ref[m]["length_m"])
+        off = np.array(ref[m]["length_condyles_off_m"])
+        assert (off - on).max() > deficit
+        assert np.all(off[knee >= 26] - on[knee >= 26] < 1e-9)
+        dec = ref[m]["knee0_decomposition"]
+        shank_arc, shank_chord = dec["wrap_lengths_m"][-1], dec["wrap_chords_m"][-1]
+        assert shank_arc < shank_chord
+        assert dec["straight_m"] + sum(dec["wrap_lengths_m"]) == pytest.approx(
+            on[0], abs=1e-9
+        )
+
+
+def test_opensim_gluteus_cylinder_jumps_inside_the_joint_range() -> None:
+    """OpenSim's own glmax1 path jumps by 3.8 mm at hip flexion 30 deg, rotation
+    -30.5 deg (in range): femoral point P3 enters ``Gmax1_at_pelvis`` and OpenSim
+    drops the wrap. :func:`wrapping.apply_opensim_hip_wraps` reproduces the jump;
+    the default path is continuous there."""
+    ref = REFS_OS["glmax_hip_rotation"]
+    poses = [
+        {"hip_flexion_r": np.radians(30), "hip_adduction_r": 0.0, "hip_rotation_r": r}
+        for r in ref["hip_rotation_rad"]
+    ]
+    opensim = np.array(ref["glmax1_r"]["hip_flexion_30deg_length_m"])
+    hip = wrapping.apply_opensim_hip_wraps(build_fullbody_v2_spec(ON)).compile()
+    ported = _lengths(hip, poses, ["glmax1_r_tendon"])[:, 0]
+    default = _lengths(build_fullbody_v2_spec(ON).compile(), poses, ["glmax1_r_tendon"])
+    assert np.abs(np.diff(opensim)).max() > 3.5e-3
+    assert np.abs(ported - opensim).max() < 1e-4
+    assert np.abs(np.diff(default[:, 0])).max() < 0.2e-3
 
 
 @needs_opensim
@@ -677,6 +755,10 @@ def test_rect_abd_and_ri2_moment_arms_keep_their_sign(on_fingers) -> None:
 
 
 # --- symmetry, scope, idempotence, preconditions -----------------------------------------------
+
+
+def test_symmetric(on) -> None:
+    check_symmetry(on)
 
 
 def test_functional_symmetry_not_worse(on, off) -> None:
