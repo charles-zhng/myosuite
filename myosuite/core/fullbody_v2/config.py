@@ -1,0 +1,118 @@
+# Copyright (c) MyoSuite Authors. All rights reserved.
+#
+# This source code is licensed under the Apache 2 license found in the
+# LICENSE file in the root directory of this source tree.
+"""Typed configuration of the ``myofullbody_v2`` spec builder."""
+
+from __future__ import annotations
+
+import dataclasses
+from dataclasses import dataclass
+from typing import Literal
+
+from myosuite.core.body_scaling import Scales
+
+Integrator = Literal["discrete", "implicitfast", "euler"]
+
+
+@dataclass(frozen=True)
+class FullbodyV2SpecConfig:
+    """Everything that determines a ``myofullbody_v2`` spec.
+
+    Each toggle enables one spec pass (see :mod:`myosuite.core.fullbody_v2.builder`).
+    A toggle whose pass is not implemented yet defaults to ``False``; enabling it
+    raises when the spec is built.
+
+    The solver defaults (``integrator``, ``sim_dt``, ``iterations``,
+    ``ls_iterations``) are placeholders until the GPU solver sweep (Job 1) picks
+    a winner. :meth:`with_legacy_solver` reproduces the options the MuscleMimic
+    full-body envs run with, for A/B comparisons.
+
+    Attributes:
+        variant: ``"v2"``, or ``"v2_flex"`` with deformable pads.
+        base_model: Source of the base body; only ``myo_sim``'s ``myofullbody``.
+        integrator: MuJoCo integrator.
+        sim_dt: Physics timestep [s].
+        iterations: Constraint solver iterations.
+        ls_iterations: Line-search iterations.
+        njmax: Constraint row budget; ``-1`` keeps MuJoCo's default.
+        nconmax: Contact budget; ``-1`` keeps MuJoCo's default.
+        disable_eulerdamp: Set ``mjDSBL_EULERDAMP`` (no implicit joint damping
+            under Euler), as the MuscleMimic envs do.
+        fix_phantom_inertia: P0.1, shoulder phantom-body inertia fix.
+        fix_symmetry: P0.2, left/right symmetry fixes.
+        enable_v4_wraps: P1.4, MuJoCo 4 tendon wrapping.
+        enable_ligaments: P1.5, pull-only ligaments.
+        enable_elastic_muscles: P1.6, elastic-tendon muscles.
+        enable_elliptic_contacts: P1.8, elliptic foot/hand contacts.
+        enable_fingers: Keep the base model's articulated fingers; ``False``
+            removes the finger joints, muscles and tendons as the mimic task does.
+        enable_midfoot: P2.10, Chopart midfoot joint.
+        enable_neck: P2.10, muscled cervical spine.
+        enable_flexible_spine: P2.11, compliant thoracolumbar spine.
+        enable_jrf_sensors: P2.12, joint-reaction-force and plantar sensors.
+        enable_flex_pads: P3.13, deformable pads.
+        enable_scapula_glide: P3.14, scapulothoracic gliding.
+        scales: Subject body scales (``myo_sim.scaling.scale_spec``).
+        strength_factors: ``(nu,)`` per-actuator muscle strength factors of the
+            built model.
+    """
+
+    variant: Literal["v2", "v2_flex"] = "v2"
+    base_model: Literal["myo_sim"] = "myo_sim"
+
+    integrator: Integrator = "discrete"
+    sim_dt: float = 0.002
+    iterations: int = 8
+    ls_iterations: int = 12
+    njmax: int = 2048
+    nconmax: int = 1024
+    disable_eulerdamp: bool = False
+
+    fix_phantom_inertia: bool = True
+    fix_symmetry: bool = False
+
+    enable_v4_wraps: bool = False
+    enable_ligaments: bool = False
+    enable_elastic_muscles: bool = False
+    enable_elliptic_contacts: bool = False
+
+    enable_fingers: bool = False
+    enable_midfoot: bool = False
+    enable_neck: bool = False
+    enable_flexible_spine: bool = False
+    enable_jrf_sensors: bool = False
+
+    enable_flex_pads: bool = False
+    enable_scapula_glide: bool = False
+
+    scales: Scales | None = None
+    strength_factors: tuple[float, ...] | None = None
+
+    def __post_init__(self) -> None:
+        if self.integrator not in ("discrete", "implicitfast", "euler"):
+            raise ValueError(f"Unsupported integrator {self.integrator!r}")
+        if not self.sim_dt > 0:
+            raise ValueError(f"sim_dt must be positive, got {self.sim_dt}")
+        if self.iterations < 1 or self.ls_iterations < 1:
+            raise ValueError("iterations and ls_iterations must be at least 1")
+        if self.variant == "v2_flex" and not self.enable_flex_pads:
+            raise ValueError("variant 'v2_flex' requires enable_flex_pads=True")
+
+    def with_legacy_solver(self) -> FullbodyV2SpecConfig:
+        """This config with the MuscleMimic full-body solver options.
+
+        Euler at 2 ms, ``mjDSBL_EULERDAMP``, 4 solver and 8 line-search
+        iterations (``default_mimic_fullbody_config``), and MuJoCo's default
+        buffer sizes (the native mimic tracking body).
+        """
+        return dataclasses.replace(
+            self,
+            integrator="euler",
+            sim_dt=0.002,
+            iterations=4,
+            ls_iterations=8,
+            njmax=-1,
+            nconmax=-1,
+            disable_eulerdamp=True,
+        )

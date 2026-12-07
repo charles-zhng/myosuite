@@ -1,0 +1,209 @@
+# Copyright (c) MyoSuite Authors. All rights reserved.
+#
+# This source code is licensed under the Apache 2 license found in the
+# LICENSE file in the root directory of this source tree.
+"""Spec builder of ``myofullbody_v2``: myo_sim's ``myofullbody`` plus ordered passes.
+
+A pass is a module of this package exposing
+``apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec``. It
+reads only *cfg*, edits only *spec* (or returns a replacement), and is
+idempotent. :data:`PASSES` lists every pass in build order with the config
+toggles that enable it; the builder imports a pass module only when one of its
+toggles is on, and raises :class:`PassNotImplementedError` if that module does
+not exist yet. Adding a pass therefore means adding its module under the name
+listed here; a new pass not in the plan adds one :data:`PASSES` line.
+
+Build order:
+
+1. load ``myo_sim.load_spec("myofullbody")``;
+2. remove the fingers unless ``enable_fingers`` (as the mimic task does);
+3. :data:`PASSES` before scaling (defect fixes, then geometry and anatomy);
+4. subject scaling (``scales``) and muscle strength (``strength_factors``),
+   each applied once;
+5. :data:`PASSES` after scaling (muscle models that read scaled parameters);
+6. the solver options (:mod:`~myosuite.core.fullbody_v2.solver`).
+"""
+
+from __future__ import annotations
+
+import importlib
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import mujoco
+import numpy as np
+
+from myosuite.core.fullbody_v2 import solver
+from myosuite.core.fullbody_v2.config import FullbodyV2SpecConfig
+from myosuite.core.model_builder import cached_spec
+
+BASE_MODEL = "myofullbody"
+"""The myo_sim model ``v2`` is built from."""
+
+PassFn = Callable[[mujoco.MjSpec, FullbodyV2SpecConfig], mujoco.MjSpec]
+
+
+class PassNotImplementedError(NotImplementedError):
+    """A config enables a pass whose module does not exist yet."""
+
+
+@dataclass(frozen=True)
+class PassEntry:
+    """One spec pass in the build order.
+
+    Attributes:
+        module: Module name inside :mod:`myosuite.core.fullbody_v2`.
+        toggles: Config fields that enable the pass (any of them).
+        after_scaling: Run after subject scaling and strength factors.
+    """
+
+    module: str
+    toggles: tuple[str, ...]
+    after_scaling: bool = False
+
+
+PASSES: tuple[PassEntry, ...] = (
+    PassEntry("inertia", ("fix_phantom_inertia",)),
+    PassEntry("symmetry", ("fix_symmetry",)),
+    PassEntry("wrapping", ("enable_v4_wraps",)),
+    PassEntry("ligaments", ("enable_ligaments",)),
+    PassEntry("contacts", ("enable_elliptic_contacts",)),
+    PassEntry("anatomy_midfoot_neck", ("enable_midfoot", "enable_neck")),
+    PassEntry("anatomy_spine", ("enable_flexible_spine",)),
+    PassEntry("sensors", ("enable_jrf_sensors",)),
+    PassEntry("flex_pads", ("enable_flex_pads",)),
+    PassEntry("scapula_glide", ("enable_scapula_glide",)),
+    PassEntry("elastic_muscles", ("enable_elastic_muscles",), after_scaling=True),
+)
+"""Every toggled pass, in build order."""
+
+OPTIONAL_PASSES: tuple[PassEntry, ...] = (
+    PassEntry("anatomy_fingers", ("enable_fingers",)),
+)
+"""Passes whose toggle is already served by the base model.
+
+``enable_fingers=True`` keeps myo_sim's articulated hands; the P2.9 module adds
+its edits on top once it exists, and runs before every other pass.
+"""
+
+
+def _load_pass(entry: PassEntry, required: bool) -> PassFn | None:
+    name = f"{__package__}.{entry.module}"
+    try:
+        module = importlib.import_module(name)
+    except ModuleNotFoundError as err:
+        if err.name != name:
+            raise
+        if not required:
+            return None
+        raise PassNotImplementedError(
+            f"{' / '.join(entry.toggles)} enables pass {entry.module!r}, but "
+            f"{name} does not exist yet; turn the toggle off"
+        ) from err
+    return module.apply
+
+
+def enabled_passes(cfg: FullbodyV2SpecConfig) -> list[tuple[PassEntry, PassFn]]:
+    """The passes *cfg* enables, in build order.
+
+    Raises:
+        PassNotImplementedError: If an enabled pass has no module yet.
+    """
+    passes = []
+    for entry in (*OPTIONAL_PASSES, *PASSES):
+        if any(getattr(cfg, t) for t in entry.toggles):
+            fn = _load_pass(entry, required=entry not in OPTIONAL_PASSES)
+            if fn is not None:
+                passes.append((entry, fn))
+    return passes
+
+
+def remove_fingers(spec: mujoco.MjSpec) -> mujoco.MjSpec:
+    """Delete the finger joints, muscles and tendons, as the mimic full body does.
+
+    Uses the MuscleMimic finger lists translated to myo_sim names, so the result
+    has the same joints, actuators and tendons as
+    ``build_native_mimic_fullbody_spec(disable_fingers=True)``.
+
+    Args:
+        spec: Uncompiled myo_sim full-body spec, edited in place.
+
+    Returns:
+        *spec*.
+    """
+    from myosuite.integrations.musclemimic.bimanual_model import (  # noqa: PLC0415
+        FINGER_JOINT_TOKENS,
+        FINGER_MUSCLE_TOKENS,
+        _translate_finger_token,
+    )
+
+    joint_pool = frozenset(j.name for j in spec.joints)
+    actuator_pool = frozenset(a.name for a in spec.actuators)
+    joints = {_translate_finger_token(t, joint_pool) for t in FINGER_JOINT_TOKENS}
+    muscles = tuple(
+        _translate_finger_token(t, actuator_pool) for t in FINGER_MUSCLE_TOKENS
+    )
+    for joint in [j for j in spec.joints if j.name in joints]:
+        spec.delete(joint)
+    for actuator in [a for a in spec.actuators if a.name in muscles]:
+        spec.delete(actuator)
+    for tendon in [t for t in spec.tendons if any(m in t.name for m in muscles)]:
+        spec.delete(tendon)
+    return spec
+
+
+def _scale(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
+    if cfg.scales is not None:
+        from myosuite.core.body_scaling import scale_spec  # noqa: PLC0415
+
+        spec = scale_spec(spec, cfg.scales)
+    if cfg.strength_factors is not None:
+        from myosuite.core.muscle_strength import (  # noqa: PLC0415
+            scale_muscle_strength_spec,
+        )
+
+        factors = np.asarray(cfg.strength_factors, dtype=float)
+        if factors.shape != (len(spec.actuators),):
+            raise ValueError(
+                f"strength_factors has {factors.size} entries; the built model "
+                f"has {len(spec.actuators)} actuators"
+            )
+        spec = scale_muscle_strength_spec(spec, factors)
+    return spec
+
+
+@cached_spec(min_uses=1)
+def build_fullbody_v2_spec(
+    cfg: FullbodyV2SpecConfig | None = None,
+) -> mujoco.MjSpec:
+    """Build the uncompiled ``myofullbody_v2`` spec of *cfg*.
+
+    Cached per config in a process (see
+    :func:`~myosuite.core.model_builder.cached_spec`); every call returns a
+    private spec.
+
+    Args:
+        cfg: Builder config; ``None`` uses the defaults.
+
+    Returns:
+        The edited spec, uncompiled.
+
+    Raises:
+        PassNotImplementedError: If *cfg* enables a pass that does not exist yet.
+        ValueError: If ``strength_factors`` does not match the actuator count.
+    """
+    import myo_sim  # noqa: PLC0415
+
+    cfg = FullbodyV2SpecConfig() if cfg is None else cfg
+    passes = enabled_passes(cfg)
+    spec = myo_sim.load_spec(BASE_MODEL)
+    if not cfg.enable_fingers:
+        remove_fingers(spec)
+    for entry, fn in passes:
+        if not entry.after_scaling:
+            spec = fn(spec, cfg)
+    spec = _scale(spec, cfg)
+    for entry, fn in passes:
+        if entry.after_scaling:
+            spec = fn(spec, cfg)
+    return solver.apply(spec, cfg)
