@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import time
 
 import mujoco
@@ -102,8 +103,18 @@ def test_force_deflection_matches_cpu(region: str) -> None:
 
 
 def test_full_body_matches_cpu_and_fits_buffers() -> None:
-    """100 passive steps from standing, one world: qpos within float32 drift of CPU."""
-    model = build_fullbody_v2_spec(cpu.FLEX).compile()
+    """100 passive steps from standing, one world: qpos within float32 drift of CPU.
+
+    The difference comes from where each backend's Newton solve stops, not from
+    float32. Starting the CPU from float32-rounded ``qpos`` changes it by under
+    1e-6. With the body's ``impratio`` 4, pad contact onset (step 18) needs up to
+    13 iterations. At the default 8, CPU and Warp stop at different points and
+    the pad vertices differ by 2e-3. With :data:`fp.CONVERGED_ITERATIONS` both
+    converge, and the measured maximum is 1.4e-4 (12 to 24 iterations), 7x
+    below the bound.
+    """
+    cfg = dataclasses.replace(cpu.FLEX, iterations=fp.CONVERGED_ITERATIONS)
+    model = build_fullbody_v2_spec(cfg).compile()
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
     data.qpos[2] += 0.005 - data.flexvert_xpos[:, 2].min()

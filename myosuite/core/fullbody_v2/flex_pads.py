@@ -27,6 +27,12 @@ the bodies they add after the calcaneus and the distal phalanges shift the
 ``qpos``/``qvel`` addresses of every later joint. Flex collision against
 height fields is not implemented in MuJoCo Warp 4.1: :func:`check_terrain`
 raises a clear error for such scenes.
+
+Solver iterations: with the body's ``impratio`` 4, the Newton solve at pad
+contact onset needs up to 13 iterations. At the default 8 it stops early, and
+the pad vertices then depend on where each backend stops (CPU and Warp differ
+by up to 2 mm). :data:`CONVERGED_ITERATIONS` removes that, at 14 % of Warp
+throughput.
 """
 
 from __future__ import annotations
@@ -36,6 +42,7 @@ from dataclasses import dataclass
 import mujoco
 import numpy as np
 
+from myosuite.core.fullbody_v2 import contacts
 from myosuite.core.fullbody_v2.config import FullbodyV2SpecConfig
 from myosuite.core.fullbody_v2.data.flex_pads_params import (
     PadParams,
@@ -48,6 +55,11 @@ PREFIX = "flexpad_"
 SIDES = ("r", "l")
 
 REGIONS = ("heel", "fingertip")
+
+CONVERGED_ITERATIONS = 16
+"""``FullbodyV2SpecConfig.iterations`` at which a passive drop onto the heel
+pads converges at every step on CPU (13 needed). CPU and Warp then agree to
+1.4e-4 over 100 steps, against 2e-3 at 8."""
 
 HEEL_BODY = "calcn"
 HEEL_GEOMS = ("foot_col1", "foot_col3")
@@ -394,6 +406,7 @@ def rig_spec(
     friction: bool = True,
     timestep: float = 0.002,
     stop: float | None = None,
+    body_contacts: bool = True,
 ) -> mujoco.MjSpec:
     """A single pad under a rigid body on a vertical slide, above a floor.
 
@@ -415,6 +428,11 @@ def rig_spec(
         stop: If set, a rigid box on the rig whose lower face is *stop* [m]
             above the pad's free face: the bone/foot-capsule stop of the
             heel pad (``protrusion``).
+        body_contacts: Use the full body's contact settings of the
+            :mod:`~myosuite.core.fullbody_v2.contacts` pass (``impratio`` and
+            the stop's ``solref``/``solimp``/``priority``); ``False`` keeps
+            MuJoCo's defaults (``impratio`` 1), as the body had before that
+            pass set them.
 
     Returns:
         Uncompiled spec (``discrete`` integrator, Newton, elliptic cone).
@@ -425,6 +443,8 @@ def rig_spec(
     opt.timestep = timestep
     opt.gravity = [0.0, 0.0, 0.0]
     opt.cone = int(mujoco.mjtCone.mjCONE_ELLIPTIC)
+    if body_contacts:
+        opt.impratio = contacts.IMPRATIO
     floor = spec.worldbody.add_geom(
         name="floor", type=mujoco.mjtGeom.mjGEOM_PLANE, size=[1.0, 1.0, 0.1]
     )
@@ -442,7 +462,7 @@ def rig_spec(
     flex.condim = 3 if friction else 1
     if stop is not None:
         half = 0.5 * size[2]
-        rig.add_geom(
+        box = rig.add_geom(
             name="rig_stop",
             type=mujoco.mjtGeom.mjGEOM_BOX,
             size=[size[0] / 2, size[1] / 2, half],
@@ -451,6 +471,10 @@ def rig_spec(
             conaffinity=0,
             mass=0.0,
         )
+        if body_contacts:
+            box.solref = list(contacts.CONTACT_SOLREF)
+            box.solimp = list(contacts.CONTACT_SOLIMP)
+            box.priority = contacts.BODY_PRIORITY
     return spec
 
 

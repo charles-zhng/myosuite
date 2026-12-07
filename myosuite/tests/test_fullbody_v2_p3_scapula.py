@@ -326,19 +326,49 @@ def test_ellipsoid_gap() -> None:
 @pytest.mark.parametrize("integrator", ["discrete", "euler", "implicitfast"])
 @pytest.mark.parametrize("mode,kind", [("spring", "contact"), ("free", "tendon")])
 def test_passive_drop_is_stable(integrator: str, mode: str, kind: str) -> None:
-    """1 s passive drop from 5 cm; the 5 s, random-excitation runs are in the report."""
+    """1 s passive drop from 5 cm; the 5 s, random-excitation runs are in the report.
+
+    The loop residual ``girdle + undo`` is bounded by how the integrator treats
+    the freed girdle joints' damping. ``discrete`` puts it inside the constraint
+    solve, so the residual stays at solver precision. ``euler`` and
+    ``implicitfast`` apply it implicitly after the solve. Each step, that changes
+    the loop velocity by ``delta = h ((M + h D)^-1 M - I) qacc`` (the undo joints
+    have no damping). The equality pulls the residual back as a critically damped
+    system with time constant ``tau = 2 h`` (``refsafe``). Its impulse response
+    ``t exp(-t / tau)`` integrates to ``tau^2``, so ``|loop| <= 4 h max|delta|``.
+    The margin of 1.25 covers the discrete-time response. A recursion of that
+    model reproduces the measured residual to 1 % (report).
+    """
     m = build_fullbody_v2_spec(variant(mode, kind, integrator=integrator)).compile()
     d = mujoco.MjData(m)
     q = m.qpos0.copy()
     q[2] += 0.05
     coupling.project_joint_couplings(coupling.JointCouplings.from_model(m), q)
     d.qpos[:] = q
-    peak = loop = 0.0
-    g = [m.joint(f"{a}_{s}").qposadr[0] for a, _ in sg.GIRDLE for s in sg.SIDES]
-    u = [m.joint(f"{b}_{s}").qposadr[0] for _, b in sg.GIRDLE for s in sg.SIDES]
-    for _ in range(int(1.0 / m.opt.timestep)):
+    h = m.opt.timestep
+    peak = loop = defect = 0.0
+    joints = [
+        (m.joint(f"{a}_{s}"), m.joint(f"{b}_{s}"))
+        for a, b in sg.GIRDLE
+        for s in sg.SIDES
+    ]
+    g = [ja.qposadr[0] for ja, _ in joints]
+    u = [jb.qposadr[0] for _, jb in joints]
+    gv = [ja.dofadr[0] for ja, _ in joints]
+    uv = [jb.dofadr[0] for _, jb in joints]
+    full = np.zeros((m.nv, m.nv))
+    hd = h * np.diag(m.dof_damping)
+    for _ in range(int(1.0 / h)):
         mujoco.mj_step(m, d)
         peak = max(peak, float(np.abs(d.qvel).max()))
         loop = max(loop, float(np.abs(d.qpos[g] + d.qpos[u]).max()))
+        if integrator != "discrete":
+            # M and qacc of the step just taken
+            mujoco.mj_fullM(m, d, full)
+            dacc = np.linalg.solve(full + hd, full @ d.qacc) - d.qacc
+            defect = max(defect, float(np.abs(h * (dacc[gv] + dacc[uv])).max()))
     assert np.isfinite(d.qpos).all() and peak < 50.0
-    assert loop < (1e-5 if integrator == "discrete" else 5e-3)
+    if integrator == "discrete":
+        assert loop < 1e-5
+    else:
+        assert loop < 1.25 * 4.0 * h * defect
