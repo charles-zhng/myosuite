@@ -1,0 +1,84 @@
+{
+ "meta": {
+  "frame": "calcn_r of myo_sim myofullbody 0.3.0 (Rajagopal 2016 / gait2392 foot); left foot mirrors z",
+  "papers_read_as_abstract_only": "Maharaj 2022, Lundgren 2008 (numbers via Nester 2009 review), Ker 1987 (numbers via Venkadesan 2017 digitisation), Huang 1993, Kitaoka 1994"
+ },
+ "joint_pos": [
+  {
+   "value": 0.065,
+   "citation": "this work; myo_sim talus_r and r_foot meshes; joint-centre definition of Malaquias TM et al. (2017) Comput Methods Biomech Biomed Engin 20:153, Table 1",
+   "status": "estimated",
+   "note": "midpoint of the talonavicular centre (front of the talus mesh, x 0.0745 = 0.0774 minus 3 mm of articular surface; y 0.040; z -0.011) and the calcaneocuboid centre (x 0.055, the lateral column's mesh mid-height y 0.024, z 0.025); Malaquias define the midtarsal centre as the midpoint of these two joint centres but publish no coordinates"
+  },
+  {
+   "value": 0.032,
+   "citation": "this work (see x)",
+   "status": "estimated",
+   "note": "mean of the talonavicular (0.040) and calcaneocuboid (0.024) heights"
+  },
+  {
+   "value": 0.007,
+   "citation": "this work (see x)",
+   "status": "estimated",
+   "note": "mean of the talonavicular (-0.011) and calcaneocuboid (0.025) z"
+  }
+ ],
+ "axis": [
+  {
+   "value": 0.0,
+   "citation": "Kelly LA, Lichtwark G, Cresswell AG (2015) J R Soc Interface 12:20141076, Fig. 1 (sagittal calcaneus-metatarsal arch angle); Farris DJ et al. (2019) PNAS 116:1645 (arch stiffness as midfoot moment vs that sagittal angle)",
+   "status": "estimated",
+   "note": "sagittal arch hinge about the medio-lateral axis of the foot frame (calcn z), positive = forefoot plantarflexion (arch rise), as the arch angle of Kelly 2015 / Welte 2018 / Farris 2019 is defined. Rejected alternative: Manter (1941) oblique midtarsal axis (52 deg above the transverse plane, 57 deg medial; read in a secondary source only): as a single hinge it is mostly vertical, and in quiet stance with zero joint stiffness it rotated only 5 deg and strained the plantar fascia 0.4% (Slurm job 66864441), so it cannot carry arch compression or the windlass"
+  },
+  {
+   "value": 0.0,
+   "citation": "Kelly LA, Lichtwark G, Cresswell AG (2015) J R Soc Interface 12:20141076, Fig. 1 (sagittal calcaneus-metatarsal arch angle); Farris DJ et al. (2019) PNAS 116:1645 (arch stiffness as midfoot moment vs that sagittal angle)",
+   "status": "estimated",
+   "note": "no vertical component"
+  },
+  {
+   "value": -1.0,
+   "citation": "Kelly LA, Lichtwark G, Cresswell AG (2015) J R Soc Interface 12:20141076, Fig. 1 (sagittal calcaneus-metatarsal arch angle); Farris DJ et al. (2019) PNAS 116:1645 (arch stiffness as midfoot moment vs that sagittal angle)",
+   "status": "estimated",
+   "note": "-z on the right foot: right-hand rotation about -z turns the forefoot down (plantarflexion)"
+  }
+ ],
+ "range": [
+  {
+   "value": -0.3,
+   "citation": "Lundgren P et al. (2008) Gait Posture 28:93 (bone pins), via Nester CJ (2009) J Foot Ankle Res 2:18",
+   "status": "estimated",
+   "note": "stance sagittal ROM 8.4 deg talonavicular and 7.8-9.7 deg calcaneocuboid (bone pins); running arch-angle excursion about 25 deg (Kelly 2015: 161 -> 173 -> 148 deg); the range (+-17 deg) bounds both"
+  },
+  {
+   "value": 0.3,
+   "citation": "see low",
+   "status": "estimated",
+   "note": "symmetric"
+  }
+ ],
+ "stiffness": {
+  "value": 140.6,
+  "citation": "Ker RF et al. (1987) Nature 325:147 (intact-foot stiffness 481 N/mm, digitised by Venkadesan M et al. 2017, arXiv:1705.10371 Table 2; Ker read as abstract only)",
+  "status": "estimated",
+  "note": "calibrated with arch_state (quasi-static two-segment arch, Slurm job w4b_archstat2) so the model foot, plantar fascia included, has Ker 1987 intact secant stiffness 481 N/mm at 1 body weight (826.6 N). Then: navicular drop 1.7 mm at 1 BW and fascia strain 1.0%; fascia-removed stiffness 136 N/mm (Ker: 369 N/mm), so the fascia strand (Kitaoka 1994, 203.7 N/mm, slack at neutral) takes about 72% of the arch stiffness instead of the 23-25% of Ker 1987 and Huang 1993. Welte 2018 navicular drop under 1 BW (4.8-10.5 mm) cannot be reached by this spring: the fascia alone limits the sagittal arch to 2.7 mm (in vivo navicular drop also includes subtalar eversion and heel-pad compression)"
+ },
+ "damping": {
+  "value": 0.5,
+  "citation": "myo_sim myofullbody subtalar_angle / mtp_angle damping",
+  "status": "transferred",
+  "note": "same as the neighbouring foot joints"
+ },
+ "medial_split_x": {
+  "value": 0.075,
+  "citation": "this work; myo_sim talus_r mesh",
+  "status": "estimated",
+  "note": "talonavicular line on the medial column (z < 0): the talar head ends at x 0.0774; navicular-tuberosity (tibialis posterior P4, x 0.077) and cuneiform points fall distal"
+ },
+ "lateral_split_x": {
+  "value": 0.055,
+  "citation": "this work; myo_sim r_foot mesh",
+  "status": "estimated",
+  "note": "calcaneocuboid line on the lateral column (z >= 0); the 5th-metatarsal base (peroneus brevis insertion, x 0.068) falls distal, the peroneal trochlea (x 0.047) proximal"
+ }
+}

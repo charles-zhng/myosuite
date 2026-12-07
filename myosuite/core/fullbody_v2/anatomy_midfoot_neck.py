@@ -40,6 +40,10 @@ import numpy as np
 
 from myosuite.core.fullbody_v2.config import FullbodyV2SpecConfig
 from myosuite.core.fullbody_v2.couplings import BASE_SOLREF, DAMPRATIO
+from myosuite.core.fullbody_v2.data.midfoot_params import (
+    MidfootParams,
+    load_midfoot_params,
+)
 from myosuite.core.fullbody_v2.data.neck_params import (
     AXES,
     AXIS_VECTORS,
@@ -664,6 +668,398 @@ def _apply_neck(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> None:
             _add_neck_muscle(spec, m, side, curve, pts)
 
 
+# -------------------------------------------------------------- midfoot pass
+
+MIDFOOT_JOINT = "midfoot_angle"
+"""Stem of the Chopart hinge (``midfoot_angle_r``); positive = arch rise."""
+
+FOREFOOT = "forefoot"
+"""Stem of the forefoot body (navicular, cuboid, cuneiforms, metatarsals)."""
+
+FOOT_MESH_GEOM = "foot"
+SPLIT_CAPSULES: dict[str, str] = {"foot_col1": "medial", "foot_col3": "lateral"}
+"""Heel-to-metatarsal capsules, cut at their column's Chopart line."""
+
+SPLIT_ELLIPSOID = "foot_col4"
+"""Arch ellipsoid, cut at the joint centre's x."""
+
+_MIRROR = np.array([1.0, 1.0, -1.0])
+
+
+def forefoot_body(side: str) -> str:
+    """Forefoot body name on *side*."""
+    return f"{FOREFOOT}_{side}"
+
+
+def midfoot_joint(side: str) -> str:
+    """Chopart hinge name on *side*."""
+    return f"{MIDFOOT_JOINT}_{side}"
+
+
+def forefoot_geom(stem: str, side: str) -> str:
+    """Forefoot piece of a split rearfoot geom."""
+    return f"fore{stem}_{side}"
+
+
+def _right(v: Sequence[float], side: str) -> np.ndarray:
+    """A right-foot calcn-frame point expressed on *side*."""
+    v = np.asarray(v, dtype=float)
+    return v if side == "r" else v * _MIRROR
+
+
+def on_forefoot(points: np.ndarray, side: str, p: MidfootParams) -> np.ndarray:
+    """Which calcn-frame points (``(n, 3)``) lie distal to the Chopart line."""
+    q = np.atleast_2d(points) * (1.0 if side == "r" else _MIRROR)
+    split = np.where(
+        q[:, 2] < 0.0, float(p.medial_split_x.value), float(p.lateral_split_x.value)
+    )
+    return q[:, 0] > split
+
+
+def _hull_mass(points: np.ndarray) -> tuple[float, np.ndarray, np.ndarray, np.ndarray]:
+    """Volume, centroid, principal inertia (unit density) and frame of a hull."""
+    probe = mujoco.MjSpec()
+    mesh = probe.add_mesh(name="m")
+    mesh.uservert = np.asarray(points, dtype=float).ravel().tolist()
+    mesh.inertia = mujoco.mjtMeshInertia.mjMESH_INERTIA_CONVEX
+    body = probe.worldbody.add_body(name="b")
+    body.add_geom(type=mujoco.mjtGeom.mjGEOM_MESH, meshname="m", density=1.0)
+    m = probe.compile()
+    return (
+        float(m.body_mass[1]),
+        m.body_ipos[1].copy(),
+        m.body_inertia[1].copy(),
+        m.body_iquat[1].copy(),
+    )
+
+
+def _piece_name(name: str) -> str:
+    stem, side = name.rsplit("_", 1)
+    return forefoot_geom(stem, side)
+
+
+def _split_capsule(
+    spec: mujoco.MjSpec,
+    model: mujoco.MjModel,
+    name: str,
+    split_x: float,
+    fore: mujoco.MjsBody,
+    joint: np.ndarray,
+) -> None:
+    gid = model.geom(name).id
+    rot = np.zeros(9)
+    mujoco.mju_quat2Mat(rot, model.geom_quat[gid])
+    axis = rot.reshape(3, 3)[:, 2]
+    half = float(model.geom_size[gid, 1])
+    ends = model.geom_pos[gid] + np.outer([-half, half], axis)
+    if ends[0, 0] > ends[1, 0]:
+        ends = ends[::-1]
+    t = (split_x - ends[0, 0]) / (ends[1, 0] - ends[0, 0])
+    if not 0.0 < t < 1.0:
+        raise ValueError(f"{name} does not cross x = {split_x}")
+    cut = ends[0] + t * (ends[1] - ends[0])
+    old = spec.geom(name)
+    new = fore.add_geom()
+    _copy_attrs(old, new, skip=("pos", "quat", "alt", "fromto"))
+    new.fromto = np.r_[cut - joint, ends[1] - joint].tolist()
+    old.fromto = np.r_[ends[0], cut].tolist()
+    new.name = _piece_name(name)
+
+
+def _split_ellipsoid(
+    spec: mujoco.MjSpec,
+    model: mujoco.MjModel,
+    name: str,
+    split_x: float,
+    fore: mujoco.MjsBody,
+    joint: np.ndarray,
+) -> None:
+    gid = model.geom(name).id
+    rot = np.zeros(9)
+    mujoco.mju_quat2Mat(rot, model.geom_quat[gid])
+    u = rot.reshape(3, 3)[:, 0]
+    a = float(model.geom_size[gid, 0])
+    centre = model.geom_pos[gid]
+    t = (split_x - centre[0]) / u[0]
+    if not -a < t < a:
+        raise ValueError(f"{name} does not cross x = {split_x}")
+    old = spec.geom(name)
+    new = fore.add_geom()
+    _copy_attrs(old, new, skip=("pos", "quat", "alt", "fromto", "size"))
+    quat = model.geom_quat[gid].tolist()
+    size = model.geom_size[gid].copy()
+    new.size = [(a - t) / 2, size[1], size[2]]
+    new.pos = (centre + u * (a + t) / 2 - joint).tolist()
+    new.quat = quat
+    old.size = [(a + t) / 2, size[1], size[2]]
+    old.pos = (centre + u * (t - a) / 2).tolist()
+    old.quat = quat
+    old.alt.type = mujoco.mjtOrientation.mjORIENTATION_QUAT
+    new.name = _piece_name(name)
+
+
+def _check_midfoot_preconditions(spec: mujoco.MjSpec) -> None:
+    for side in SIDES:
+        calcn, toes = spec.body(f"calcn_{side}"), spec.body(f"toes_{side}")
+        if calcn is None or toes is None or toes.parent.name != calcn.name:
+            raise ValueError(f"calcn_{side}/toes_{side} not myo_sim's foot")
+        for stem in (*SPLIT_CAPSULES, SPLIT_ELLIPSOID, FOOT_MESH_GEOM):
+            geom = spec.geom(f"{stem}_{side}")
+            if geom is None or geom.parent.name != calcn.name:
+                raise ValueError(f"{stem}_{side} is not on calcn_{side}")
+
+
+def _apply_midfoot_side(
+    spec: mujoco.MjSpec, model: mujoco.MjModel, side: str, p: MidfootParams
+) -> None:
+    calcn_name = f"calcn_{side}"
+    calcn = spec.body(calcn_name)
+    joint = _right(p.values("joint_pos"), side)
+    axis = np.asarray(p.values("axis"))
+    axis = axis if side == "r" else axis * np.array([-1.0, -1.0, 1.0])
+    fore = calcn.add_body(name=forefoot_body(side), pos=joint.tolist())
+    hinge = fore.add_joint(
+        name=midfoot_joint(side), type=_HINGE, axis=axis.tolist(), pos=[0, 0, 0]
+    )
+    hinge.range = list(p.values("range"))
+    hinge.limited = mujoco.mjtLimited.mjLIMITED_TRUE
+    hinge.stiffness = [float(p.stiffness.value), 0.0, 0.0]
+    hinge.springref = 0.0
+    hinge.damping = [float(p.damping.value), 0.0, 0.0]
+    hinge.armature = float(spec.joint(f"mtp_angle_{side}").armature)
+
+    toes = spec.body(f"toes_{side}")
+    toes_pos = model.body(f"toes_{side}").pos - joint
+    _move_body(spec, toes, fore, toes_pos.tolist(), model.body(f"toes_{side}").quat)
+
+    for site in list(calcn.sites):
+        if on_forefoot(np.asarray(site.pos), side, p)[0]:
+            new = fore.add_site()
+            _copy_attrs(site, new, skip=("pos",))
+            new.pos = (np.asarray(site.pos) - joint).tolist()
+            name = site.name
+            spec.delete(site)
+            new.name = name
+
+    cid = model.body(calcn_name).id
+    for stem, column in SPLIT_CAPSULES.items():
+        split = getattr(p, f"{column}_split_x").value
+        _split_capsule(spec, model, f"{stem}_{side}", split, fore, joint)
+    _split_ellipsoid(spec, model, f"{SPLIT_ELLIPSOID}_{side}", joint[0], fore, joint)
+
+    mesh = f"{FOOT_MESH_GEOM}_{side}"
+    verts = geom_vertices(model, mesh)
+    _split_mesh_geom(
+        spec,
+        model,
+        mesh,
+        lambda c: on_forefoot(c, side, p).astype(int),
+        [(calcn, np.eye(3), np.zeros(3)), (fore, np.eye(3), -joint)],
+    )
+    mask = on_forefoot(verts, side, p)
+    total = float(model.body_mass[cid])
+    vol = {k: _hull_mass(verts[mask == k]) for k in (False, True)}
+    vsum = vol[False][0] + vol[True][0]
+    for body, k, offset in ((calcn, False, np.zeros(3)), (fore, True, joint)):
+        v, com, inertia, iquat = vol[k]
+        mass = total * v / vsum
+        body.mass = mass
+        body.ipos = (com - offset).tolist()
+        body.inertia = (inertia * mass / v).tolist()
+        body.iquat = iquat.tolist()
+        body.explicitinertial = True
+
+
+def _split_pairs(spec: mujoco.MjSpec) -> None:
+    """Give every contact pair of a split geom the same pair for its forefoot piece."""
+    stems = (*SPLIT_CAPSULES, SPLIT_ELLIPSOID)
+    pieces = {
+        f"{stem}_{s}": (f"{stem}_{s}", forefoot_geom(stem, s))
+        for stem in stems
+        for s in SIDES
+    }
+    for pair in list(spec.pairs):
+        g1, g2 = pair.geomname1, pair.geomname2
+        if g1 not in pieces and g2 not in pieces:
+            continue
+        for a in pieces.get(g1, (g1,)):
+            for b in pieces.get(g2, (g2,)):
+                if (a, b) == (g1, g2):
+                    continue
+                new = spec.add_pair()
+                _copy_attrs(pair, new, skip=("geomname1", "geomname2"))
+                new.geomname1, new.geomname2 = a, b
+                new.name = f"{a}_{b}"
+
+
+def _apply_midfoot(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> None:
+    del cfg
+    _check_midfoot_preconditions(spec)
+    p = load_midfoot_params()
+    model, _ = _compiled(spec)
+    for side in SIDES:
+        _apply_midfoot_side(spec, model, side, p)
+    _split_pairs(spec)
+
+
+# ------------------------------------------------------------ arch analysis
+
+NAVICULAR = (0.075, 0.040, -0.011)
+"""Talonavicular point in ``calcn_r`` at qpos0 (a forefoot point: the navicular)."""
+
+PLANTAR_FASCIA = "lig_PF"
+"""Stem of the plantar-fascia tendon added by the ligament pass."""
+
+
+@dataclass(frozen=True)
+class ArchState:
+    """Quasi-static two-segment arch on a flat floor.
+
+    Attributes:
+        angle: Midfoot angle [rad] (negative = arch drop).
+        load: Vertical load at the ankle [N].
+        navicular_height: Height of :data:`NAVICULAR` above the heel-ball line [m].
+        fascia_strain: Plantar-fascia strain (0 below slack).
+        fascia_force: Plantar-fascia tension [N].
+        ball_force: Floor reaction under the first metatarsal head [N].
+    """
+
+    angle: float
+    load: float
+    navicular_height: float
+    fascia_strain: float
+    fascia_force: float
+    ball_force: float
+
+
+def _arch_points(model: mujoco.MjModel, side: str) -> dict[str, np.ndarray]:
+    calcn = model.body(f"calcn_{side}").id
+    fore = model.body(forefoot_body(side)).id
+    heel_geom = model.geom(f"foot_col1_{side}").id
+    ball_geom = model.geom(forefoot_geom("foot_col1", side)).id
+
+    def end(gid: int, front: bool) -> np.ndarray:
+        rot = np.zeros(9)
+        mujoco.mju_quat2Mat(rot, model.geom_quat[gid])
+        axis = rot.reshape(3, 3)[:, 2]
+        ends = model.geom_pos[gid] + np.outer([-1, 1], axis) * model.geom_size[gid, 1]
+        e = ends[np.argmax(ends[:, 0])] if front else ends[np.argmin(ends[:, 0])]
+        return e - np.array([0.0, model.geom_size[gid, 0], 0.0])
+
+    joint = model.body_pos[fore].copy()
+    return {
+        "heel": end(heel_geom, front=False),
+        "ball_f": end(ball_geom, front=True),
+        "nav_f": _right(NAVICULAR, side) - joint,
+        "ankle": -model.body_pos[calcn].copy(),
+        "joint": joint,
+        "axis": model.jnt_axis[model.joint(midfoot_joint(side)).id].copy(),
+    }
+
+
+def _rot(axis: np.ndarray, angle: float) -> np.ndarray:
+    q = np.zeros(4)
+    mujoco.mju_axisAngle2Quat(q, axis, angle)
+    r = np.zeros(9)
+    mujoco.mju_quat2Mat(r, q)
+    return r.reshape(3, 3)
+
+
+def arch_state(
+    model: mujoco.MjModel,
+    load: float,
+    *,
+    side: str = "r",
+    mtp: float = 0.0,
+    stiffness: float | None = None,
+) -> ArchState:
+    """Equilibrium of the arch under a vertical *load* at the ankle (sagittal statics).
+
+    The heel (posterior end of ``foot_col1``) and the first metatarsal head
+    (anterior end of ``forefoot_col1``) rest on a flat floor; the rearfoot
+    pitches so both touch it. The floor reaction under the ball follows from the
+    moment balance about the heel, and the midfoot hinge balances its moment
+    about the joint against the joint spring and the plantar-fascia tendon (the
+    model's own tendon length and moment arm at ``mtp``). The toes carry no load.
+
+    Args:
+        model: Compiled model with the midfoot pass.
+        load: Vertical load through the ankle [N].
+        side: Foot.
+        mtp: MTP angle [rad] (negative = toe dorsiflexion, the windlass).
+        stiffness: Midfoot spring [N m/rad]; default the model's.
+
+    Returns:
+        The equilibrium state.
+    """
+    from scipy.optimize import brentq  # noqa: PLC0415
+
+    pts = _arch_points(model, side)
+    jid = model.joint(midfoot_joint(side)).id
+    k = float(model.jnt_stiffness[jid]) if stiffness is None else stiffness
+    tendon = model.tendon(f"{PLANTAR_FASCIA}_{side}").id
+    slack = float(model.tendon_lengthspring[tendon, 1])
+    kf = float(model.tendon_stiffness[tendon])
+    data = mujoco.MjData(model)
+    dof = model.jnt_dofadr[jid]
+
+    def fascia(theta: float) -> tuple[float, float]:
+        data.qpos[:] = model.qpos0
+        data.qpos[model.jnt_qposadr[jid]] = theta
+        data.qpos[model.jnt_qposadr[model.joint(f"mtp_angle_{side}").id]] = mtp
+        mujoco.mj_kinematics(model, data)
+        mujoco.mj_comPos(model, data)
+        mujoco.mj_tendon(model, data)
+        stretch = float(data.ten_length[tendon]) - slack
+        dl = _tendon_jacobian(model, data, tendon)[dof]
+        return max(stretch, 0.0), dl
+
+    def geometry(theta: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        r = _rot(pts["axis"], theta)
+        ball = pts["joint"] + r @ pts["ball_f"]
+        nav = pts["joint"] + r @ pts["nav_f"]
+        u = ball - pts["heel"]
+        u[2] = 0.0
+        u /= np.linalg.norm(u)
+        n = np.array([-u[1], u[0], 0.0])
+        return ball, nav, u, n
+
+    def residual(theta: float) -> float:
+        ball, _, u, n = geometry(theta)
+        ball_force = (
+            load * ((pts["ankle"] - pts["heel"]) @ u) / ((ball - pts["heel"]) @ u)
+        )
+        lever = np.cross(pts["axis"], ball - pts["joint"])
+        q_ground = ball_force * float(n @ lever)
+        stretch, dl = fascia(theta)
+        return q_ground - k * theta - kf * stretch * dl
+
+    lo, hi = model.jnt_range[jid]
+    theta = brentq(residual, lo, hi, xtol=1e-10)
+    ball, nav, u, n = geometry(theta)
+    stretch, _ = fascia(theta)
+    ball_force = load * ((pts["ankle"] - pts["heel"]) @ u) / ((ball - pts["heel"]) @ u)
+    return ArchState(
+        angle=float(theta),
+        load=float(load),
+        navicular_height=float((nav - pts["heel"]) @ n),
+        fascia_strain=stretch / slack,
+        fascia_force=kf * stretch,
+        ball_force=float(ball_force),
+    )
+
+
+def _tendon_jacobian(
+    model: mujoco.MjModel, data: mujoco.MjData, tendon: int
+) -> np.ndarray:
+    if data.ten_J.ndim == 2:
+        return data.ten_J[tendon].copy()
+    out = np.zeros(model.nv)
+    adr, nnz = model.ten_J_rowadr[tendon], model.ten_J_rownnz[tendon]
+    out[model.ten_J_colind[adr : adr + nnz]] = data.ten_J[adr : adr + nnz]
+    return out
+
+
 # ---------------------------------------------------------------------- pass
 
 
@@ -684,6 +1080,6 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
     """
     if cfg.enable_neck and spec.body(BODIES[0]) is None:
         _apply_neck(spec, cfg)
-    if cfg.enable_midfoot:
-        raise NotImplementedError("midfoot: in progress")
+    if cfg.enable_midfoot and spec.body(forefoot_body("r")) is None:
+        _apply_midfoot(spec, cfg)
     return spec
