@@ -357,14 +357,16 @@ def neck_muscle_name(source: str, side: str) -> str:
 
 
 def neck_coordinate(model: mujoco.MjModel, qpos: np.ndarray, coordinate: str) -> float:
-    """Source coordinate value [rad]: the sum of its levels' hinge angles."""
-    axis, levels = COORDINATES[coordinate]
-    return float(
-        sum(
-            qpos[model.jnt_qposadr[model.joint(neck_joint(lv, axis)).id]]
-            for lv in levels
-        )
-    )
+    """Source coordinate value [rad]: its master hinge over the master's share.
+
+    Under the couplings this is the source coordinate exactly; the total
+    rotation of its levels (their sum) is ``sum(shares)`` times it (the source
+    shares sum to 1 within 0.1%).
+    """
+    axis = COORDINATES[coordinate][0]
+    jid = model.joint(master_joint(coordinate)).id
+    share = load_neck_data().share(MASTER_LEVEL[coordinate], axis)
+    return float(qpos[model.jnt_qposadr[jid]]) / share
 
 
 def neck_pose(
@@ -788,10 +790,17 @@ def _split_ellipsoid(
     _copy_attrs(old, new, skip=("pos", "quat", "alt", "fromto", "size"))
     quat = model.geom_quat[gid].tolist()
     size = model.geom_size[gid].copy()
-    new.size = [(a - t) / 2, size[1], size[2]]
+
+    def section(tc: float) -> list[float]:
+        # The original's cross-section at the piece centre, so each piece stays
+        # inside the original ellipsoid (its full section would reach below it).
+        f = float(np.sqrt(1.0 - (tc / a) ** 2))
+        return [size[1] * f, size[2] * f]
+
+    new.size = [(a - t) / 2, *section((a + t) / 2)]
     new.pos = (centre + u * (a + t) / 2 - joint).tolist()
     new.quat = quat
-    old.size = [(a + t) / 2, size[1], size[2]]
+    old.size = [(a + t) / 2, *section((t - a) / 2)]
     old.pos = (centre + u * (t - a) / 2).tolist()
     old.quat = quat
     old.alt.type = mujoco.mjtOrientation.mjORIENTATION_QUAT
