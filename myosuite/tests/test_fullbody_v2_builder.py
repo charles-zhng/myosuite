@@ -22,7 +22,9 @@ scaling = pytest.importorskip("myo_sim.scaling")
 pytestmark = pytest.mark.tier2
 
 # Every DoF-free edit off and fingers kept: the builder must add nothing but options.
-PLAIN = FullbodyV2SpecConfig(fix_phantom_inertia=False, enable_fingers=True)
+PLAIN = FullbodyV2SpecConfig(
+    fix_phantom_inertia=False, fix_symmetry=False, enable_fingers=True
+)
 _EULERDAMP = int(mujoco.mjtDisableBit.mjDSBL_EULERDAMP)
 
 
@@ -117,7 +119,7 @@ def test_registry_lists_every_toggle_once() -> None:
     }
     assert len(toggles) == len(set(toggles))
     assert set(toggles) == fields - {"enable_fingers"}
-    assert "fix_symmetry" in _UNIMPLEMENTED
+    assert "enable_v4_wraps" in _UNIMPLEMENTED
 
 
 def test_builds_are_private_copies() -> None:
