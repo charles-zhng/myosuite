@@ -768,7 +768,13 @@ def test_functional_symmetry_not_worse(on, off) -> None:
         assert a.metrics[key] <= b.metrics[key] + 1e-12
 
 
-def test_only_named_elements_change(on, off) -> None:
+def test_only_named_elements_change(off) -> None:
+    # The wrapping pass alone: the muscle_params pass (on by default) re-derives
+    # muscle force parameters on the wrapped paths, so it is off on both sides.
+    on = _compile(
+        build_fullbody_v2_spec(dataclasses.replace(ON, enable_muscle_params=False))
+    )
+
     def changed(attr: str, n: int, name) -> set[str]:
         x, y = getattr(off, attr), getattr(on, attr)
         return {name(i) for i in range(n) if not np.array_equal(x[i], y[i])}
