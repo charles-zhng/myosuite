@@ -450,3 +450,353 @@ def test_moment_arms_match_christophy(
         err.append(cache[a][m.actuator(r["muscle"]).id] - float(r["moment_arm_fd_m"]))
     err = np.abs(np.array(err))
     assert np.median(err) < 5e-4
+
+
+# ------------------------------------------------------------- thoracic joint
+
+THORACIC = dataclasses.replace(SPINE, spine_thoracic=True)
+THORACIC_COUPLED = dataclasses.replace(COUPLED, spine_thoracic=True)
+T = P.thoracic
+
+BRUNO = Path(
+    "$MYOSUITE_BIOMECH_REFS/opensim_models/"
+    "derived/bruno2015_thoracolumbar"
+)
+
+LIEBSCH_ROM_2NM = {"FE": 10.5, "LB": 14.9, "AR": 20.4}
+"""Liebsch et al. 2017 (PLoS ONE 12:e0178733, Table 1): T1-T12 range of motion
+[deg] with intact rib cage under +-2 N m (full range)."""
+
+
+@pytest.fixture(scope="module")
+def thoracic() -> mujoco.MjModel:
+    return _model(THORACIC)
+
+
+def _actuator_lengths(m: mujoco.MjModel, d: mujoco.MjData, q: np.ndarray):
+    d.qpos[:] = q
+    mujoco.mj_kinematics(m, d)
+    mujoco.mj_comPos(m, d)
+    mujoco.mj_tendon(m, d)
+    mujoco.mj_transmission(m, d)
+    return d.actuator_length.copy()
+
+
+def test_thoracic_split_never_runs_when_off(monkeypatch) -> None:
+    """With the field off the thorax code is never reached, so the model is the
+    one built before the field existed (digests compared in
+    ``scripts/fullbody_v2/thoracic_validation.py --stage digest``)."""
+    assert not FullbodyV2SpecConfig().spine_thoracic
+
+    def boom(*_args) -> None:
+        raise AssertionError("_split_thorax ran")
+
+    monkeypatch.setattr(asp, "_split_thorax", boom)
+    for cfg in (SPINE, COUPLED_LIG, WRAP):
+        assert build_fullbody_v2_spec(cfg).body(asp.LOWER_BODY) is None
+    with pytest.raises(AssertionError, match="_split_thorax ran"):
+        build_fullbody_v2_spec(THORACIC)
+
+
+def test_thoracic_split_inertia_conserves_mass_com_inertia() -> None:
+    rng = np.random.default_rng(0)
+    rot, _ = np.linalg.qr(rng.normal(size=(3, 3)))
+    inertia = rot @ np.diag([0.132, 0.12, 0.1]) @ rot.T  # myo_sim torso, rotated
+    com = rng.normal(size=3)
+    lo, hi = asp.split_inertia(14.9, com, inertia, 0.5025)
+    m = lo[0] + hi[0]
+    c = (lo[0] * lo[1] + hi[0] * hi[1]) / m
+    total = np.zeros((3, 3))
+    for mass, ci, ii in (lo, hi):
+        d = ci - c
+        total += ii + mass * (d @ d * np.eye(3) - np.outer(d, d))
+        w = np.sort(np.linalg.eigvalsh(ii))
+        assert w[0] > 0 and w[0] + w[1] >= w[2] - 1e-12
+    assert lo[0] == pytest.approx(0.5025 * 14.9, abs=1e-12)
+    assert m == pytest.approx(14.9, abs=1e-12)
+    np.testing.assert_allclose(c, com, atol=1e-12)
+    np.testing.assert_allclose(total, inertia, atol=1e-12)
+    assert lo[1][1] < hi[1][1]
+
+
+@pytest.mark.parametrize("cfg", [SPINE, COUPLED], ids=["compliant", "coupled"])
+def test_thoracic_split_keeps_the_neutral_pose(cfg: FullbodyV2SpecConfig) -> None:
+    """At ``qpos0`` every named site and geom keeps its world pose; total mass,
+    COM, whole-body (root) inertia, tendon lengths and contact pairs unchanged."""
+    off = _model(cfg)
+    on = _model(dataclasses.replace(cfg, spine_thoracic=True))
+    da, db = mujoco.MjData(off), mujoco.MjData(on)
+    mujoco.mj_forward(off, da)
+    mujoco.mj_forward(on, db)
+    assert (on.nv, on.nbody) == (off.nv + 3, off.nbody + 1)
+    for kind in ("site", "geom"):
+        names = [getattr(off, kind)(i).name for i in range(getattr(off, "n" + kind))]
+        assert sorted(names) == sorted(
+            getattr(on, kind)(i).name for i in range(getattr(on, "n" + kind))
+        )
+        for i, name in enumerate(names):
+            if not name:
+                continue
+            j = getattr(on, kind)(name).id
+            for f in ("xpos", "xmat"):
+                np.testing.assert_allclose(
+                    getattr(db, f"{kind}_{f}")[j],
+                    getattr(da, f"{kind}_{f}")[i],
+                    atol=1e-10,
+                    err_msg=f"{kind} {name}",
+                )
+    ma, mb = np.zeros((off.nv, off.nv)), np.zeros((on.nv, on.nv))
+    mujoco.mj_fullM(off, da, ma)
+    mujoco.mj_fullM(on, db, mb)
+    assert on.body_subtreemass[1] == pytest.approx(off.body_subtreemass[1], abs=1e-12)
+    np.testing.assert_allclose(db.subtree_com[1], da.subtree_com[1], atol=1e-12)
+    np.testing.assert_allclose(mb[:6, :6], ma[:6, :6], atol=1e-10)
+    np.testing.assert_allclose(db.ten_length, da.ten_length, atol=1e-12)
+
+    def pairs(m: mujoco.MjModel) -> set[frozenset[str]]:
+        g1, g2 = m.pair_geom1, m.pair_geom2
+        return {
+            frozenset((m.geom(g1[p]).name, m.geom(g2[p]).name)) for p in range(m.npair)
+        }
+
+    assert pairs(on) == pairs(off)
+
+
+def test_thoracic_joint_parameters(thoracic: mujoco.MjModel) -> None:
+    m = thoracic
+    torso, lower = m.body(asp.UPPER_BODY).id, m.body(asp.LOWER_BODY).id
+    lumbar1 = m.body("lumbar1").id
+    assert m.body_parentid[torso] == lumbar1 == m.body_parentid[lower]
+    assert m.body_jntnum[lower] == 0
+    coupled = {int(m.eq_obj1id[e]) for e in range(m.neq)} | {
+        int(m.eq_obj2id[e]) for e in range(m.neq)
+    }
+    for axis in AXES:
+        j = m.joint(asp.THORACIC_JOINTS[axis]).id
+        assert m.jnt_bodyid[j] == torso and j not in coupled
+        np.testing.assert_allclose(m.jnt_pos[j], T.center())
+        np.testing.assert_allclose(m.jnt_axis[j], asp.AXIS_VECTORS[axis])
+        np.testing.assert_allclose(m.jnt_range[j], T.range_of(axis))
+        assert m.jnt_stiffness[j] == pytest.approx(T.stiffness[axis].value)
+        assert m.dof_damping[m.jnt_dofadr[j]] == pytest.approx(T.damping[axis].value)
+        assert m.qpos_spring[m.jnt_qposadr[j]] == 0.0
+        assert T.range_of(axis)[0] < 0 < T.range_of(axis)[1]
+    for c in (*T.joint_center, T.lower_mass_fraction, *T.stiffness.values()):
+        assert c.citation and c.status in lp.STATUSES
+    assert m.body_mass[lower] / (m.body_mass[lower] + m.body_mass[torso]) == (
+        pytest.approx(T.lower_mass_fraction.value)
+    )
+    # both bodies share the torso frame: lower COM below the joint, upper above
+    y = T.center()[1]
+    assert m.body_ipos[lower][1] < y - 0.04 and m.body_ipos[torso][1] > y + 0.04
+
+
+def _bruno_half(body: str) -> str | None:
+    import re
+
+    if body == "sternum":
+        return "upper"
+    match = re.match(r"(thoracic|rib)(\d+)", body)
+    if match is None:
+        return None
+    return "upper" if int(match.group(2)) <= 7 else "lower"
+
+
+def test_thoracic_attachments_match_bruno(thoracic: mujoco.MjModel) -> None:
+    """Thorax path points of muscles both models share lie on the half of Bruno
+    et al. 2015's vertebra/rib (path order when the counts match, else the
+    insertion)."""
+    path = BRUNO / "path_points.csv"
+    if not path.exists():
+        pytest.skip("Bruno 2015 reference tables not available")
+    bruno: dict[str, list[str]] = {}
+    with path.open() as f:
+        for r in csv.DictReader(f):
+            if _bruno_half(r["body"]):
+                bruno.setdefault(r["muscle"], []).append(r["body"])
+    m = thoracic
+    halves = {m.body(asp.UPPER_BODY).id: "upper", m.body(asp.LOWER_BODY).id: "lower"}
+    site = int(mujoco.mjtWrap.mjWRAP_SITE)
+    checked = 0
+    for a in range(m.nu):
+        ref = bruno.get(m.actuator(a).name.replace(".", "_"), [])
+        t = int(m.actuator_trnid[a, 0])
+        sites = [
+            int(m.wrap_objid[w])
+            for w in range(m.tendon_adr[t], m.tendon_adr[t] + m.tendon_num[t])
+            if int(m.wrap_type[w]) == site
+            and int(m.site_bodyid[m.wrap_objid[w]]) in halves
+        ]
+        if not ref or not sites:
+            continue
+        pairs = zip(sites, ref) if len(ref) == len(sites) else [(sites[-1], ref[-1])]
+        for s, b in pairs:
+            got = halves[int(m.site_bodyid[s])]
+            assert got == _bruno_half(b), (m.site(s).name, b)
+            checked += 1
+    assert checked >= 20
+
+
+def test_thoracic_moment_arms_against_bruno(thoracic: mujoco.MjModel) -> None:
+    """``-dL/dq`` about ``T7_T8_*`` at 0 against Bruno et al. 2015's OpenSim moment
+    arms. FE: same sign for every shared muscle, correlation > 0.99, ours 40-90%
+    of Bruno's (measured median ~0.6). LB: correlation > 0.7 (myo_sim's
+    rect_abd_r insertion lies across the midline)."""
+    path = BRUNO / "moment_arms.csv"
+    if not path.exists():
+        pytest.skip("Bruno 2015 reference tables not available")
+    ref = {}
+    with path.open() as f:
+        for r in csv.DictReader(f):
+            c = r["coordinate"]
+            if c.startswith("T7_T8_") and abs(float(r["angle_rad"])) < 1e-9:
+                ref[(r["muscle"], c[-2:])] = float(r["moment_arm_m"])
+    m = thoracic
+    d = mujoco.MjData(m)
+    h = 1e-5
+    for axis, corr_min in (("FE", 0.99), ("LB", 0.7)):
+        dq = np.zeros(m.nq)
+        dq[_qadr(m, asp.THORACIC_JOINTS[axis])] = h
+        r = -(
+            _actuator_lengths(m, d, m.qpos0 + dq)
+            - _actuator_lengths(m, d, m.qpos0 - dq)
+        ) / (2 * h)
+        keys = [(m.actuator(a).name.replace(".", "_"), axis) for a in range(m.nu)]
+        idx = [a for a, k in enumerate(keys) if k in ref]
+        ours, theirs = r[idx], np.array([ref[keys[a]] for a in idx])
+        assert len(idx) >= 30
+        assert np.corrcoef(ours, theirs)[0, 1] > corr_min
+        if axis == "FE":
+            assert (np.sign(ours) == np.sign(theirs)).all()
+            assert 0.4 < np.median(ours / theirs) < 0.9
+
+
+@pytest.mark.parametrize("axis", AXES)
+def test_thoracic_path_lengths_are_continuous(
+    thoracic: mujoco.MjModel, axis: str
+) -> None:
+    """Steps of range/400 change every path length by < 1 mm (measured < 0.2 mm);
+    a wrap side site on the wrong body would flip a wrap and jump."""
+    m = thoracic
+    d = mujoco.MjData(m)
+    adr = _qadr(m, asp.THORACIC_JOINTS[axis])
+    lengths = []
+    for v in np.linspace(*T.range_of(axis), 401):
+        q = m.qpos0.copy()
+        q[adr] = v
+        lengths.append(_actuator_lengths(m, d, q))
+    steps = np.abs(np.diff(np.array(lengths), axis=0))
+    assert steps.max() < 1e-3, m.actuator(int(np.argmax(steps.max(axis=0)))).name
+
+
+def _thoracic_pure_moment(
+    m: mujoco.MjModel, axis: str, moment: float
+) -> tuple[float, float]:
+    """(lumbar total, thoracic) angle [rad] under a pure moment on the upper thorax:
+    springs only, sacrum fixed."""
+    from scipy.optimize import fsolve
+
+    joints = [asp.level_joint(lv, a) for a in AXES for lv in LEVELS] + list(
+        asp.THORACIC_JOINTS.values()
+    )
+    qadr = np.array([_qadr(m, j) for j in joints])
+    dadr = np.array([m.jnt_dofadr[m.joint(j).id] for j in joints])
+    d = mujoco.MjData(m)
+    b = m.body(asp.UPPER_BODY).id
+    mujoco.mj_forward(m, d)
+    col = {"FE": 2, "LB": 0, "AR": 1}[axis]
+    tau = moment * d.xmat[b].reshape(3, 3)[:, col]
+    jr = np.zeros((3, m.nv))
+
+    def resid(x: np.ndarray) -> np.ndarray:
+        d.qpos[:] = m.qpos0
+        d.qpos[qadr] = x
+        mujoco.mj_forward(m, d)
+        mujoco.mj_jacBody(m, d, None, jr, b)
+        return (d.qfrc_spring + jr.T @ tau)[dadr]
+
+    x = fsolve(resid, np.zeros(len(joints)), xtol=1e-12)
+    assert np.abs(resid(x)).max() < 1e-8
+    lumbar = sum(x[joints.index(asp.level_joint(lv, axis))] for lv in LEVELS)
+    return lumbar, x[joints.index(asp.THORACIC_JOINTS[axis])]
+
+
+@pytest.mark.parametrize("axis", AXES)
+def test_thoracic_pure_moment_reproduces_liebsch(
+    thoracic: mujoco.MjModel, axis: str
+) -> None:
+    """At +-2 N m the lumped joint turns by half of Liebsch et al.'s T1-T12 range
+    (within 3%: the fixed world moment loses a little to the lumbar rotation). In
+    axial rotation the lumbar spine takes 10-30% of the thoracolumbar total
+    (Fujii et al. 2007: 17%)."""
+    for sign in (-1.0, 1.0):
+        lumbar, thor = _thoracic_pure_moment(thoracic, axis, sign * 2.0)
+        expected = sign * np.radians(LIEBSCH_ROM_2NM[axis] / 2)
+        assert thor == pytest.approx(expected, rel=0.03)
+        if axis == "AR":
+            assert 0.1 < lumbar / (lumbar + thor) < 0.3
+
+
+@pytest.mark.parametrize(
+    "cfg", [THORACIC, THORACIC_COUPLED], ids=["compliant", "coupled"]
+)
+def test_thoracic_passive_drop_is_stable(cfg: FullbodyV2SpecConfig) -> None:
+    from myosuite.biomechanics.fullbody_parity import rollout_stats
+
+    s = rollout_stats(_model(cfg), duration=1.0, excitation="none")
+    assert s["stable"], s
+    assert s["eq_resid_max_m"] < 1e-4
+
+
+def test_thoracic_symmetry_and_idempotence() -> None:
+    cfg = dataclasses.replace(THORACIC, spine_wrap_body=True)
+    check_symmetry(_model(cfg))
+    spec = build_fullbody_v2_spec(cfg)
+    a = spec.compile()
+    asp.apply(spec, cfg)
+    b = spec.compile()
+    assert (a.nbody, a.njnt, a.ngeom, a.nsite) == (b.nbody, b.njnt, b.ngeom, b.nsite)
+    for field in (
+        "jnt_range",
+        "jnt_stiffness",
+        "body_mass",
+        "body_inertia",
+        "site_pos",
+    ):
+        np.testing.assert_array_equal(getattr(a, field), getattr(b, field))
+
+
+def test_thoracic_mimic_task_builds_and_steps(tmp_path: Path) -> None:
+    """``myoMimicFullbodyV2-v0`` on the thoracic body, on a clip that holds the
+    thoracic joint at neutral (no fitted clip has thoracic data, and the
+    kinematic fingerprint rejects v2 clips)."""
+    from myosuite import make_env
+    from myosuite.core.config import EnvConfig
+    from myosuite.envs.myo.tasks.mimic.tracking import MIMIC_V2_ENV_ID
+    from myosuite.envs.myo.tasks.mimic.tracking.models import (
+        compiled_body,
+        kinematic_fingerprint,
+        resolve_model,
+    )
+    from myosuite.envs.myo.tasks.mimic.tracking.motion import write_synthetic_clip
+
+    name = resolve_model("myofullbody_v2", THORACIC)
+    assert kinematic_fingerprint(name) != kinematic_fingerprint(
+        resolve_model("myofullbody_v2", SPINE)
+    )
+    m = compiled_body(name)
+    clip = tmp_path / "clip.npz"
+    write_synthetic_clip(clip, m, 1.5, 1.0, 0.3, 0, model_name=name)
+    data = dict(np.load(clip, allow_pickle=False))
+    for adr in asp.thoracic_qpos_addresses(m).values():
+        data["qpos"][:, adr] = 0.0
+    np.savez(clip, **data)
+    tk = {"overrides": {"motion.clips": str(clip)}, "body": THORACIC}
+    env = make_env(EnvConfig(MIMIC_V2_ENV_ID, task_kwargs=tk))
+    u = env.unwrapped
+    assert set(asp.THORACIC_JOINTS.values()) <= set(u.info.indep_names)
+    obs, _ = env.reset(seed=0)
+    for _ in range(5):
+        obs, rew, *_ = env.step(np.full(u.action_space.shape, 0.1))
+    assert np.isfinite(obs).all() and np.isfinite(rew)
+    env.close()
