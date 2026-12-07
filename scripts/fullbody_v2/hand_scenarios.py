@@ -31,7 +31,10 @@ CONFIGS = {
 
 def _one(job: tuple[str, str, float]) -> dict:
     name, scenario, duration = job
-    r = hs.run_scenario(CONFIGS[name], scenario, duration=duration)
+    try:
+        r = hs.run_scenario(CONFIGS[name], scenario, duration=duration)
+    except Exception as err:  # noqa: BLE001 - recorded, the other runs go on
+        return {"config": name, "scenario": scenario, "error": repr(err)[:500]}
     return {"config": name, **dataclasses.asdict(r)}
 
 
@@ -53,6 +56,8 @@ def main(argv: list[str] | None = None) -> int:
         "men 20-24, right hand",
     }
     for r in rows:
+        if "error" in r:
+            continue
         if r["scenario"] == "grip":
             r["ratio_to_norm"] = r["force"] / hs.GRIP_NORM_N
         if r["scenario"] == "pinch":
@@ -60,6 +65,9 @@ def main(argv: list[str] | None = None) -> int:
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps({"norms": norms, "runs": rows}, indent=1))
     for r in rows:
+        if "error" in r:
+            print(r["config"], r["scenario"], "ERROR", r["error"])
+            continue
         print(
             f"{r['config']:10s} {r['scenario']:6s} con {r['max_contacts']:4d} "
             f"efc {r['max_constraints']:4d} hand {r['max_hand_contacts']:3d} "

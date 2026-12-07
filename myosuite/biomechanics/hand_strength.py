@@ -70,9 +70,14 @@ INTRINSICS = tuple(f"{m}{d}" for m in ("RI", "LU_RB", "UI_UB") for d in range(2,
 THUMB_FLEXORS = ("FPL", "OP")
 INDEX_MUSCLES = ("FDS2", "FDP2", "RI2", "LU_RB2", "UI_UB2")
 WRIST_JOINTS = ("deviation", "flexion")
-GRIP_OPEN_THUMB = ("cmc_flexion", "cmc_abduction")
-"""Thumb joints started at their upper limit (extended, abducted) in ``grip``, so the
-thumb starts clear of the cylinder."""
+GRIP_HALF_LENGTH = 0.03
+"""Half length [m] of the grip cylinder, centred between the MCP heads: it spans
+the index to little fingers (MCP heads 2 and 5 are 42 mm apart), so the thumb
+closes on its radial end."""
+
+GRIP_OPEN_THUMB = ("cmc_flexion",)
+"""Thumb joints started at their upper limit (CMC extension, radially) in ``grip``,
+so the thumb starts clear of the cylinder."""
 
 SCENARIOS = ("fist", "pinch", "grip", "floor")
 
@@ -105,6 +110,22 @@ def scenario_ctrl(model: mujoco.MjModel, scenario: str) -> np.ndarray:
         for stem in stems:
             ctrl[muscle(model, stem, side)] = 1.0
     return ctrl
+
+
+def joint(model: mujoco.MjModel, stem: str, side: str) -> int:
+    """Joint id of *stem* on *side*; the right side falls back to myo_sim's
+    unsuffixed names (``cmc_flexion``) of the hand without the P2.9 pass.
+
+    Raises:
+        KeyError: If neither name exists.
+    """
+    for name in (f"{stem}_{side}", stem if side == "r" else None):
+        if (
+            name
+            and (j := mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)) >= 0
+        ):
+            return int(j)
+    raise KeyError(f"joint {stem} ({side}) not found")
 
 
 def _kinematics(model: mujoco.MjModel) -> mujoco.MjData:
@@ -167,7 +188,7 @@ def rig_spec(cfg: FullbodyV2SpecConfig, scenario: str) -> mujoco.MjSpec:
             mc = [
                 model.geom(n).id
                 for n in (f"{s}_{side}" for s in HAND_GEOMS)
-                if "mcsk" in n
+                if "mcsk" in n and not n.startswith("1")
             ]
             surface = max(_support(model, data, g, palmar) for g in mc)
             r = GRIP_DIAMETER / 2
@@ -177,7 +198,7 @@ def rig_spec(cfg: FullbodyV2SpecConfig, scenario: str) -> mujoco.MjSpec:
                 spec,
                 f"rig_grip_{side}",
                 mujoco.mjtGeom.mjGEOM_CYLINDER,
-                [r, 0.07, 0.0],
+                [r, GRIP_HALF_LENGTH, 0.0],
                 centre,
                 _frame(radial, distal),
             )
@@ -286,7 +307,7 @@ def scenario_data(model: mujoco.MjModel, scenario: str) -> mujoco.MjData:
     if scenario == "grip":
         for s in SIDES:
             for stem in GRIP_OPEN_THUMB:
-                j = model.joint(f"{stem}_{s}").id
+                j = joint(model, stem, s)
                 data.qpos[model.jnt_qposadr[j]] = model.jnt_range[j, 1]
     mujoco.mj_forward(model, data)
     data.ctrl[:] = scenario_ctrl(model, scenario)
