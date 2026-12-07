@@ -22,6 +22,8 @@ export WARP_CACHE_PATH=$MYOSUITE_FULLBODY_V2_OUT/warp_cache
 MINUTES=${1:-35}
 NUM_ENVS=${2:-4096}
 CLIPS=$MYOSUITE_BIOMECH_REFS/clips/camargo2021
+# clip folder per model: the one fitted to the body's current kinematic fingerprint
+declare -A CLIP_DIR=([myofullbody_v2]=myofullbody_v2-5c12d6cdd05920de [myofullbody_v2_native]=myofullbody_v2_native)
 OUT=$MYOSUITE_FULLBODY_V2_OUT/pilot/${SLURM_JOB_ID:-local}
 mkdir -p "$OUT"
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
@@ -31,7 +33,7 @@ rc=0
 for MODEL in myofullbody_v2 myofullbody_v2_native; do
     echo "=== $MODEL ($MINUTES min, $NUM_ENVS envs) ==="
     python -u scripts/slurm/fullbody_v2/pilot_train.py --model "$MODEL" \
-        --clip "$CLIPS/$MODEL/AB06_treadmill_speed125.npz" \
+        --clip "$CLIPS/${CLIP_DIR[$MODEL]}/AB06_treadmill_speed125.npz" \
         --num-envs "$NUM_ENVS" --minutes "$MINUTES" --out "$OUT" || rc=1
 done
 echo "EXIT rc=$rc out=$OUT"

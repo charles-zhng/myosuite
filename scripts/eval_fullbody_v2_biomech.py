@@ -9,7 +9,7 @@ writes a JSON report (plus a short Markdown summary)::
 
     python scripts/eval_fullbody_v2_biomech.py --policy model_1000.pt \
         --model myofullbody_v2 --body-json '{"enable_jrf_sensors": true}' \
-        --clip .../camargo2021/myofullbody_v2/AB06_treadmill_speed125.npz \
+        --clip .../camargo2021/myofullbody_v2-<fingerprint>/AB06_treadmill_speed125.npz \
         --backend both --out report.json
 
 ``--baseline zero`` (no excitation) or ``--baseline reference-pd`` (a crude joint PD
