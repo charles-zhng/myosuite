@@ -24,7 +24,9 @@ import math
 import os
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -397,8 +399,179 @@ def anderson2007_protocol(
     )
 
 
+# Anatomical joint action -> (model joint stem, sign of the model coordinate per
+# anatomical angle, effort direction along the model axis, (proximal, distal) bodies
+# whose relative rotation a dynamometer measures, when it differs from the coordinate).
+# Anatomical angles: 0 = anatomical position; + flexion, abduction, internal rotation,
+# dorsiflexion, inversion, pronation (0 = neutral), radial deviation, and lateral
+# bending / axial rotation toward the tested (right) side. Model signs were read from
+# prime-mover moment arms (iliacus, addlong, glmin1, tibant, tibpost, rect_abd, IO, BIC,
+# SUBSC, PT, FCR, ECRL); trunk and shoulder rotations are coupled over several joints.
+NORMATIVE_ACTIONS: dict[str, tuple[str, int, int, tuple[str, str] | None]] = {
+    "hip_flexion": ("hip_flexion", 1, 1, None),
+    "hip_extension": ("hip_flexion", 1, -1, None),
+    "hip_abduction": ("hip_adduction", -1, -1, None),
+    "hip_adduction": ("hip_adduction", -1, 1, None),
+    "hip_internal_rotation": ("hip_rotation", 1, 1, None),
+    "hip_external_rotation": ("hip_rotation", 1, -1, None),
+    "knee_flexion": ("knee_angle", 1, 1, None),
+    "knee_extension": ("knee_angle", 1, -1, None),
+    "ankle_dorsiflexion": ("ankle_angle", 1, 1, None),
+    "ankle_plantarflexion": ("ankle_angle", 1, -1, None),
+    "ankle_inversion": ("subtalar_angle", 1, 1, None),
+    "ankle_eversion": ("subtalar_angle", 1, -1, None),
+    "trunk_flexion": ("flex_extension", -1, -1, ("pelvis", "torso")),
+    "trunk_extension": ("flex_extension", -1, 1, ("pelvis", "torso")),
+    "trunk_lateral_bending": ("lat_bending", -1, -1, ("pelvis", "torso")),
+    "trunk_axial_rotation": ("axial_rotation", -1, -1, ("pelvis", "torso")),
+    "shoulder_flexion": ("shoulder_elv", 1, 1, ("torso", "humerus")),
+    "shoulder_extension": ("shoulder_elv", 1, -1, ("torso", "humerus")),
+    "shoulder_abduction": ("shoulder_elv", 1, 1, ("torso", "humerus")),
+    "shoulder_adduction": ("shoulder_elv", 1, -1, ("torso", "humerus")),
+    "shoulder_internal_rotation": ("shoulder_rot", 1, 1, None),
+    "shoulder_external_rotation": ("shoulder_rot", 1, -1, None),
+    "elbow_flexion": ("elbow_flexion", 1, 1, None),
+    "elbow_extension": ("elbow_flexion", 1, -1, None),
+    "forearm_pronation": ("pro_sup", 1, 1, None),
+    "forearm_supination": ("pro_sup", 1, -1, None),
+    "wrist_flexion": ("flexion", 1, 1, None),
+    "wrist_extension": ("flexion", 1, -1, None),
+    "wrist_radial_deviation": ("deviation", 1, 1, None),
+    "wrist_ulnar_deviation": ("deviation", 1, -1, None),
+}
+"""Normative joint actions on ``myofullbody_v2`` coordinates."""
+
+_UNSIDED = ("flex_extension", "lat_bending", "axial_rotation")
+
+
+@dataclass(frozen=True)
+class StrengthTarget:
+    """One normative maximal torque, in anatomical terms, for one reference person.
+
+    Attributes:
+        action: Key of :data:`NORMATIVE_ACTIONS`.
+        angle_deg: Tested joint angle (anatomical convention) [deg].
+        torque_nm: Target torque magnitude for the person [N m].
+        posture_deg: Other model joints [deg] (stems; side appended); the shoulder
+            plane is set by the action.
+        velocity_deg_s: Concentric (> 0) or eccentric (< 0) speed [deg/s].
+        label: Curve label (normalisation and reports).
+        weight: Sample weight.
+    """
+
+    action: str
+    angle_deg: float
+    torque_nm: float
+    posture_deg: Mapping[str, float] = field(default_factory=dict)
+    velocity_deg_s: float = 0.0
+    label: str = ""
+    weight: float = 1.0
+
+
+def _joint(stem: str, side: str) -> str:
+    return stem if stem in _UNSIDED else f"{stem}_{side}"
+
+
+def target_sample(
+    t: StrengthTarget, *, side: str = "r", ratio: float = 1.0
+) -> TorqueSample:
+    """The dynamometer sample of *t* on the model.
+
+    Shoulder elevation actions put the humerus in the flexion (``elv_angle`` 90 deg,
+    behind the body -90 deg) or abduction (0 deg) plane. *ratio* converts the
+    measured segment torque to the coordinate's generalised force
+    (:func:`segment_transmission`).
+    """
+    stem, sign, direction, _ = NORMATIVE_ACTIONS[t.action]
+    angle = sign * math.radians(t.angle_deg)
+    posture = {_joint(k, side): math.radians(v) for k, v in t.posture_deg.items()}
+    if t.action in ("shoulder_flexion", "shoulder_extension"):
+        posture[f"elv_angle_{side}"] = math.radians(90.0 if angle >= 0 else -90.0)
+        direction *= 1 if angle >= 0 else -1
+        angle = abs(angle)
+    elif t.action in ("shoulder_abduction", "shoulder_adduction"):
+        posture[f"elv_angle_{side}"] = 0.0
+    om = math.radians(t.velocity_deg_s)
+    return TorqueSample(
+        joint=_joint(stem, side),
+        angle=angle,
+        direction=direction,
+        torque=direction * t.torque_nm * ratio,
+        velocity=direction * om,
+        posture=posture,
+        weight=t.weight,
+        curve=t.label or t.action,
+    )
+
+
+def segment_transmission(
+    model: Any, sample: TorqueSample, proximal: str, distal: str, *, h: float = 1e-4
+) -> float:
+    """Rotation of *distal* relative to *proximal* per unit of the sample's coordinate.
+
+    A dynamometer measures the torque ``τ`` about the segment rotation ``φ``; with the
+    couplings, the coordinate's generalised force is ``Q = τ dφ/dq`` (virtual work).
+    Evaluated by central differences at the sample's posture, couplings projected.
+    """
+    import mujoco  # noqa: PLC0415
+
+    from myosuite.physics.joint_coupling import (  # noqa: PLC0415
+        JointCouplings,
+        project_joint_couplings,
+    )
+
+    couplings = JointCouplings.from_model(model)
+    data = mujoco.MjData(model)
+    p, d = model.body(proximal).id, model.body(distal).id
+
+    def rel(angle: float) -> np.ndarray:
+        q = model.qpos0.copy()
+        for name, v in {**sample.posture, sample.joint: angle}.items():
+            q[model.jnt_qposadr[model.joint(name).id]] = v
+        project_joint_couplings(couplings, q)
+        data.qpos[:] = q
+        mujoco.mj_kinematics(model, data)
+        return data.xmat[p].reshape(3, 3).T @ data.xmat[d].reshape(3, 3)
+
+    r = rel(sample.angle + h) @ rel(sample.angle - h).T
+    cos = np.clip((np.trace(r) - 1.0) / 2.0, -1.0, 1.0)
+    return float(math.acos(cos) / (2.0 * h))
+
+
+def normative_protocol(
+    model: Any,
+    targets: Sequence[StrengthTarget],
+    *,
+    side: str = "r",
+    name: str = "normative",
+) -> tuple[Protocol, list[float]]:
+    """Active-torque protocol of normative targets on *model*.
+
+    Returns:
+        The protocol (``active_only``) and each sample's transmission ratio
+        ``dφ/dq`` (1 where the coordinate is the measured rotation); a sample's
+        target is the person's torque times its ratio.
+    """
+    samples, ratios = [], []
+    for t in targets:
+        bodies = NORMATIVE_ACTIONS[t.action][3]
+        ratio = 1.0
+        if bodies is not None:
+            prox, dist = bodies
+            dist = dist if dist == "torso" else f"{dist}_{side}"
+            ratio = segment_transmission(model, target_sample(t, side=side), prox, dist)
+        samples.append(target_sample(t, side=side, ratio=ratio))
+        ratios.append(ratio)
+    return Protocol(samples=tuple(samples), active_only=True, name=name), ratios
+
+
 __all__ = [
     "ANDERSON_CSV",
+    "NORMATIVE_ACTIONS",
+    "StrengthTarget",
+    "normative_protocol",
+    "segment_transmission",
+    "target_sample",
     "BIODEX_DIR",
     "BIOMECH_REFS",
     "LEG_COORDINATES",

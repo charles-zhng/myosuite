@@ -595,6 +595,63 @@ def group_parameterisation(
     )
 
 
+def regional_parameterisation(
+    muscles: Sequence[str],
+    group_of: Callable[[str], tuple[str, str]],
+    *,
+    region_bounds: tuple[float, float] = (0.1, 4.0),
+    group_bounds: tuple[float, float] = (0.25, 4.0),
+    region_prior: float = 1.0,
+    group_prior: float = 0.5,
+) -> Parameterisation:
+    """Force-only hierarchical parameterisation: ``log k_F = R:<region> + F:<group>``.
+
+    A group's deviation from its region's scale has the prior ``N(0, group_prior²)``,
+    so a group the data do not constrain stays at the regional scale; the regional
+    scales have the wider prior ``N(0, region_prior²)``. Optimal lengths are not fitted.
+
+    Args:
+        muscles: Muscle names of the geometry.
+        group_of: Muscle name -> ``(region, group)``.
+        region_bounds: Bounds of a regional multiplier.
+        group_bounds: Bounds of a group's multiplier relative to its region.
+        region_prior: Prior standard deviation of a regional ``log`` scale.
+        group_prior: Prior standard deviation of a group's ``log`` deviation.
+
+    Returns:
+        The parameterisation; ``groups`` maps ``F:<group>`` and ``R:<region>`` to
+        their muscles.
+    """
+    labels = [group_of(n) for n in muscles]
+    regions = sorted({r for r, _ in labels})
+    groups = sorted({g for _, g in labels})
+    names = [f"R:{r}" for r in regions] + [f"F:{g}" for g in groups]
+    index = {n: i for i, n in enumerate(names)}
+    fmap = np.zeros((len(muscles), len(names)))
+    members: dict[str, list[str]] = defaultdict(list)
+    for m, (n, (r, g)) in enumerate(zip(muscles, labels, strict=True)):
+        fmap[m, index[f"R:{r}"]] = fmap[m, index[f"F:{g}"]] = 1.0
+        members[f"R:{r}"].append(n)
+        members[f"F:{g}"].append(n)
+    lo = [math.log(region_bounds[0])] * len(regions) + [
+        math.log(group_bounds[0])
+    ] * len(groups)
+    hi = [math.log(region_bounds[1])] * len(regions) + [
+        math.log(group_bounds[1])
+    ] * len(groups)
+    sig = [region_prior] * len(regions) + [group_prior] * len(groups)
+    return Parameterisation(
+        names=tuple(names),
+        muscles=tuple(muscles),
+        force_map=fmap,
+        length_map=np.zeros_like(fmap),
+        lower=np.array(lo),
+        upper=np.array(hi),
+        prior_sigma=np.array(sig),
+        groups={k: tuple(v) for k, v in sorted(members.items())},
+    )
+
+
 # ------------------------------------------------------------------- torch evaluator
 
 
@@ -1461,6 +1518,7 @@ __all__ = [
     "joint_key",
     "native_tension",
     "probe_protocol",
+    "regional_parameterisation",
     "torque_mj_forward",
     "torque_numpy",
 ]
