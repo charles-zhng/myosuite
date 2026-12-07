@@ -26,6 +26,7 @@ from myosuite.integrations.musclemimic.fullbody_model import (
     default_mimic_fullbody_config,
 )
 from myosuite.integrations.musclemimic.model_versions import resolve_models_version
+from myosuite.physics.elastic_muscle import activation_state_indices
 from myosuite.physics.quat import quat_yaw
 from myosuite.terms.base_action import action_transform_range
 from myosuite.terms.base_obs import joint_pos_obs, joint_vel_obs, muscle_act_obs
@@ -437,7 +438,8 @@ class MuscleMimicFullbodyDirectionalEnv(_MuscleMimicCpuBase):
         )
         nq_local = self.model.nq - 7
         nv_local = self.model.nv - 6
-        na = self.model.na
+        act_idx = activation_state_indices(self.model)
+        na = self.model.na if act_idx is None else act_idx.size
         obs_size = (
             nq_local + nv_local + na + 2 + 2 + 6
         )  # local q/v, act, root_vel_xy, heading, orientation(roll,pitch,wx,wy,wz,vz)
@@ -448,10 +450,9 @@ class MuscleMimicFullbodyDirectionalEnv(_MuscleMimicCpuBase):
     def _get_obs_dict(self, accessor: CpuEnvAccessor) -> dict[str, np.ndarray]:
         qpos_local = self.data.qpos[7:].astype(np.float32)
         qvel_local = self.data.qvel[6:].astype(np.float32)
-        act = (
-            self.data.act.astype(np.float32)
-            if self.model.na > 0
-            else np.zeros(0, np.float32)
+        act_idx = activation_state_indices(self.model)
+        act = (self.data.act if act_idx is None else self.data.act[act_idx]).astype(
+            np.float32
         )
         # Body-frame root velocity: rotate world-frame vel by inverse pelvis yaw.
         # This makes obs direction-invariant — "walk forward" always gives vel≈(spd,0).
