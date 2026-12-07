@@ -183,16 +183,16 @@ def heel_geometry(
     ``width`` along z.
     """
     body = f"{HEEL_BODY}_r"
-    ends = []
+    end_list = []
     radii = []
     for stem in HEEL_GEOMS:
         geom = _require_geom(spec, f"{stem}_r", body)
         if int(geom.type) != int(mujoco.mjtGeom.mjGEOM_CAPSULE):
             raise ValueError(f"flex_pads: {stem}_r is not a capsule")
         e = _capsule_ends(geom)
-        ends.append(e[np.argmin(e[:, 0])])
+        end_list.append(e[np.argmin(e[:, 0])])
         radii.append(float(geom.size[0]))
-    ends = np.asarray(ends)
+    ends = np.asarray(end_list)
     skin = float(np.min(ends[:, 1] - np.asarray(radii)))
     origin = np.array(
         [ends[:, 0].mean(), skin - params.value("protrusion"), ends[:, 2].mean()]
