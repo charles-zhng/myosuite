@@ -24,6 +24,7 @@ cd "$REPO"
 source "$VENV/bin/activate"
 export PYTHONPATH=$REPO
 export MUJOCO_GL=egl
+export MYOSUITE_BIOMECH_REFS=${MYOSUITE_BIOMECH_REFS:-$MYOSUITE_BIOMECH_REFS}
 export OMP_NUM_THREADS=2
 mkdir -p "$OUT" "$TMP"
 git log -1 --format='myosuite %H %s' | tee "$OUT/commit.txt"
@@ -38,6 +39,8 @@ declare -A SETS=(
     [core]="$T/test_fullbody_v2_builder.py $T/test_fullbody_v2_ci_parity.py $T/test_fullbody_v2_p0_inertia.py $T/test_fullbody_v2_p0_symmetry.py $T/test_fullbody_v2_p1_muscle_params.py $T/test_fullbody_v2_params_data.py $T/test_fullbody_v2_solver.py"
     [biomech]="$T/test_metabolics.py $T/test_cmaes_calibration.py $T/test_joint_loads.py $T/test_subject_calibration.py $T/test_cocontraction.py"
     [mimic]="$(ls $T/test_mimic_*.py | grep -v test_mimic_cpu_mjlab_twin.py | tr '\n' ' ')"
+    [directional_refs]="$T/test_fullbody_v2_directional.py $T/test_fullbody_v2_reference_data.py"
+    [repo_checks]="$T/test_no_cluster_paths.py $T/test_term_catalog.py $T/test_import_footprint.py $T/test_mjlab_warning_filters.py"
     [agents_block]="$T/test_model_builder.py $T/test_terms_cpu.py $T/test_fragment_compat.py $T/test_parity.py $T/test_registry.py"
 )
 declare -A PID

@@ -23,6 +23,7 @@ cd "$REPO"
 source "$VENV/bin/activate"
 export PYTHONPATH=$REPO
 export MUJOCO_GL=egl
+export MYOSUITE_BIOMECH_REFS=${MYOSUITE_BIOMECH_REFS:-$MYOSUITE_BIOMECH_REFS}
 export WARP_CACHE_PATH=$MYOSUITE_FULLBODY_V2_OUT/warp_cache
 mkdir -p "$OUT" "$TMP"
 nvidia-smi --query-gpu=name,driver_version --format=csv
@@ -32,7 +33,8 @@ CPU_FILES="$(ls $T/test_fullbody_v2_*.py | grep -v -e '_warp.py$' -e warp_parity
     $T/test_elastic_muscle_cpu.py $T/test_metabolics.py $T/test_cmaes_calibration.py
     $T/test_joint_loads.py $T/test_subject_calibration.py $T/test_cocontraction.py
     $(ls $T/test_mimic_*.py | grep -v test_mimic_cpu_mjlab_twin.py | tr '\n' ' ')
-    $T/test_model_builder.py $T/test_terms_cpu.py $T/test_fragment_compat.py $T/test_parity.py $T/test_registry.py"
+    $T/test_model_builder.py $T/test_terms_cpu.py $T/test_fragment_compat.py $T/test_parity.py $T/test_registry.py
+    $T/test_no_cluster_paths.py $T/test_term_catalog.py $T/test_import_footprint.py $T/test_mjlab_warning_filters.py"
 declare -A SETS=(
     [warp_modules]="$(ls $T/test_fullbody_v2_*_warp.py | tr '\n' ' ') $T/test_cmaes_calibration_warp.py $T/test_elastic_muscle_warp.py"
     [task_twins]="$T/test_fullbody_v2_warp_parity.py $T/test_fullbody_v2_task.py $T/test_fullbody_v2_closed_loop.py $T/test_mjlab_cpu_twins.py $T/test_mimic_cpu_mjlab_twin.py $T/test_mjlab_mimic_reset_termination.py"
