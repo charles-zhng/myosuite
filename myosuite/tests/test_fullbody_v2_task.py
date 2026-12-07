@@ -141,6 +141,7 @@ def test_elastic_variant_observes_activation_only(clips: dict[str, str]) -> None
     assert obs.shape == (POLICY_DIM + GOAL_DIM,) and np.isfinite(obs).all()
     act = u.track_state().act
     assert act.shape == (NU,) and (act >= 0).all() and (act <= 1).all()
+    env.close()  # releases the process-global CPU callbacks (mjlab compiles fail under them)
 
 
 # --------------------------------------------------------------------------- mjlab twin
@@ -249,6 +250,7 @@ def _parity(clip: str, model: str, device: str, body=None) -> dict[str, float]:
             d = float(np.abs(o_mj - obs_cpu)[keys == k].max())
             measured[k] = max(measured.get(k, 0.0), d)
     mj.close()
+    cpu.close()
     print(
         f"\n[parity {model} {device}] "
         + " ".join(f"{k}={v:.3g}" for k, v in measured.items())
