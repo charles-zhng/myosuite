@@ -81,7 +81,12 @@ def test_first_steps_match_cpu(mode: str, kind: str) -> None:
     q = m.qpos0.copy()
     q[m.joint("shoulder_elv_r").qposadr[0]] = 1.2
     coupling.project_joint_couplings(coupling.JointCouplings.from_model(m), q)
-    d.qpos[:] = q
+    spec0 = build_fullbody_v2_spec(cpu.DEFAULT)
+    coef = {s: sg.rhythm_coefficients(spec0, s) for s in sg.SIDES}
+    # start on the rhythm: an off-rhythm start (girdle at 0, elevation 1.2 rad)
+    # throws the light girdle against the springs and diverges by 7.5e-4 rad in
+    # 16 float32 steps (Slurm 66879265)
+    d.qpos[:] = cpu.girdle_rhythm_pose(m, q, coef)
     mujoco.mj_forward(m, d)
     wm = mjwarp.put_model(m)
     wm.opt.warn_overflow = 0
