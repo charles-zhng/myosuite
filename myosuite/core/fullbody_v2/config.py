@@ -35,8 +35,10 @@ class FullbodyV2SpecConfig:
         sim_dt: Physics timestep [s].
         iterations: Constraint solver iterations.
         ls_iterations: Line-search iterations.
-        njmax: Constraint row budget; ``-1`` keeps MuJoCo's default.
-        nconmax: Contact budget; ``-1`` keeps MuJoCo's default.
+        njmax: Constraint rows per world; ``-1`` keeps MuJoCo's default. 640 is
+            2.3x the worst measured (277, P1.8).
+        nconmax: Contacts per world (MuJoCo Warp pools ``nworld * nconmax``);
+            ``-1`` keeps MuJoCo's default. 192 is 2.6x the worst measured (75).
         disable_eulerdamp: Set ``mjDSBL_EULERDAMP`` (no implicit joint damping
             under Euler), as the MuscleMimic envs do.
         fix_phantom_inertia: P0.1, shoulder phantom-body inertia fix.
@@ -69,8 +71,8 @@ class FullbodyV2SpecConfig:
     sim_dt: float = 0.002
     iterations: int = 8
     ls_iterations: int = 12
-    njmax: int = 2048
-    nconmax: int = 1024
+    njmax: int = 640
+    nconmax: int = 192
     disable_eulerdamp: bool = False
 
     fix_phantom_inertia: bool = True
@@ -81,7 +83,7 @@ class FullbodyV2SpecConfig:
     enable_v4_wraps: bool = False
     enable_ligaments: bool = False
     enable_elastic_muscles: bool = False
-    enable_elliptic_contacts: bool = False
+    enable_elliptic_contacts: bool = True
 
     enable_fingers: bool = False
     enable_midfoot: bool = False

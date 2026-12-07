@@ -2862,6 +2862,7 @@ def warp_parity(
     mujoco.mj_forward(model, data)
     with wp.ScopedDevice(device):
         wm = mjwarp.put_model(model)
+        wm.opt.warn_overflow = 0  # overflows are recorded in the result
         wd = mjwarp.put_data(model, data, nworld=1, nconmax=nconmax, njmax=njmax)
         mjwarp.forward(wm, wd)
         wp.synchronize()
@@ -2975,6 +2976,7 @@ def warp_throughput(
         sizes[variant] = {"nconmax": ncon, "njmax": nj, "nv": model.nv, "nu": model.nu}
         with wp.ScopedDevice(device):
             wm = mjwarp.put_model(model)
+            wm.opt.warn_overflow = 0  # overflows are recorded per point
             for n in num_envs:
                 row: dict[str, Any] = {"variant": variant, "num_envs": n}
                 try:

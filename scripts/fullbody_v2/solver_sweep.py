@@ -81,6 +81,8 @@ class SweepPoint:
             ``None`` keeps myo_sim's 0.02 s (``fix_couplings=False``).
         shoulder_damping_scale: Factor on the damping of :data:`SHOULDER_JOINTS`.
         explicit_damping: Euler with ``mjDSBL_EULERDAMP`` (the legacy solver).
+        cone: ``elliptic`` (the contacts pass as built) or ``pyramidal`` (the
+            same contact parameters with the cone switched back).
         block: Sweep block the point belongs to.
     """
 
@@ -92,6 +94,7 @@ class SweepPoint:
     coupling_timeconst: float | None = None
     shoulder_damping_scale: float = 1.0
     explicit_damping: bool = False
+    cone: str = "elliptic"
     block: str = ""
 
     @property
@@ -105,7 +108,7 @@ class SweepPoint:
         integ = "euler-explicit" if self.explicit_damping else self.integrator
         return (
             f"{integ}/dt{self.dt * 1e3:g}ms/{self.solver}/it{self.iterations}-"
-            f"{self.ls_iterations}/tc{tc}/sd{self.shoulder_damping_scale:g}"
+            f"{self.ls_iterations}/tc{tc}/sd{self.shoulder_damping_scale:g}/{self.cone}"
         )
 
 
@@ -131,6 +134,7 @@ def build_model(p: SweepPoint, *, energy: bool = False) -> mujoco.MjModel:
     """Compiled ``myofullbody_v2`` of *p*."""
     model = build_fullbody_v2_spec(spec_config(p)).compile()
     model.opt.solver = int(getattr(mujoco.mjtSolver, f"mjSOL_{p.solver.upper()}"))
+    model.opt.cone = int(getattr(mujoco.mjtCone, f"mjCONE_{p.cone.upper()}"))
     if p.shoulder_damping_scale != 1.0:
         for name in SHOULDER_JOINTS:
             model.dof_damping[model.joint(name).dofadr[0]] *= p.shoulder_damping_scale
@@ -140,7 +144,7 @@ def build_model(p: SweepPoint, *, energy: bool = False) -> mujoco.MjModel:
 
 
 def pre_job1_spec() -> mujoco.MjSpec:
-    """The v2 default build before Job 1 (discrete, 2 ms, 8/12, myo_sim couplings)."""
+    """The v2 default build before Job 1 (discrete, 2 ms, 8/12, myo_sim couplings and contacts)."""
     return build_fullbody_v2_spec(
         FullbodyV2SpecConfig(
             integrator="discrete",
@@ -148,6 +152,7 @@ def pre_job1_spec() -> mujoco.MjSpec:
             iterations=8,
             ls_iterations=12,
             fix_couplings=False,
+            enable_elliptic_contacts=False,
         )
     )
 
@@ -289,6 +294,9 @@ def gpu_stability(
     with wp.ScopedDevice(device):
         tdev = torch.device(device)
         wm = mjwarp.put_model(model)
+        # Overflows are counted below; the per-world printf would flood the log.
+        wm.opt.warn_overflow = 0
+        iter_bit = int(mjwarp.OverflowType.ITERATIONS)
         d0 = mujoco.MjData(model)
         mujoco.mj_forward(model, d0)
         wd = mjwarp.put_data(model, d0, nworld=N, nconmax=nconmax, njmax=njmax)
@@ -363,8 +371,11 @@ def gpu_stability(
             ],
             device=tdev,
         )
-        if not limit_fail:
-            lim_margin.fill_(float("inf"))
+        fail_margin = (
+            lim_margin if limit_fail else torch.full_like(lim_margin, float("inf"))
+        )
+        lim_exceed = torch.zeros(N, dtype=torch.bool, device=tdev)
+        exceed_joint = torch.full((N,), -1, dtype=torch.int64, device=tdev)
         floor = int(np.flatnonzero(model.geom_type == _PLANE)[0])
         excited = torch.as_tensor(scen != 0, device=tdev)
         gen = torch.Generator(device=tdev).manual_seed(seed)
@@ -389,6 +400,7 @@ def gpu_stability(
         niter_sum = torch.zeros(N, device=tdev)
         niter_max = torch.zeros(N, dtype=torch.int32, device=tdev)
         at_cap = torch.zeros(N, device=tdev)
+        pcg_unconv = torch.zeros(N, device=tdev)
         nefc_max = torch.zeros(N, dtype=torch.int32, device=tdev)
         ncon_max = torch.zeros(N, device=tdev)
         overflow = torch.zeros(N, dtype=torch.int32, device=tdev)
@@ -428,7 +440,10 @@ def gpu_stability(
             fast = qv.abs().amax(1) >= QVEL_LIMIT
             ql = qp[:, lim_adr]
             viol = torch.maximum(lim_lo - ql, ql - lim_hi).clamp_min(0)
-            over = (viol > lim_margin).any(1)
+            new_ex = alive & ~lim_exceed & (viol > lim_margin).any(1)
+            exceed_joint[new_ex] = (viol - lim_margin).argmax(1)[new_ex]
+            lim_exceed |= new_ex
+            over = (viol > fail_margin).any(1)
             bad = ~finite | fast | over
             new = alive & bad
             fail_step[new] = k
@@ -471,7 +486,13 @@ def gpu_stability(
             niter_max = torch.maximum(niter_max, ni * ok.int())
             at_cap += (ni >= p.iterations).float() * okf
             nefc_max = torch.maximum(nefc_max, T["nefc"] * ok.int())
-            overflow |= T["overflow"] * ok.int()
+            # ITERATIONS without the constraint solver at its cap: the discrete
+            # integrator's smooth solve (eff_solve PCG) stopped unconverged.
+            ovf = T["overflow"]
+            hit = (ovf & iter_bit) != 0
+            pcg_unconv += (hit & (ni < p.iterations)).float() * okf
+            overflow |= ovf * ok.int()
+            ovf.zero_()
         torch.cuda.synchronize(tdev)
         wall = time.perf_counter() - tic
 
@@ -495,10 +516,13 @@ def gpu_stability(
             "pen_all": pen_all,
             "pen_floor": pen_floor,
             "lim_viol": lim_viol,
+            "lim_exceed": lim_exceed,
+            "exceed_joint": exceed_joint,
             "e_gain": e_gain,
             "niter_sum": niter_sum,
             "niter_max": niter_max,
             "at_cap": at_cap,
+            "pcg_unconv": pcg_unconv,
             "nefc_max": nefc_max,
             "ncon_max": ncon_max,
             "overflow": overflow,
@@ -512,6 +536,13 @@ def gpu_stability(
         kinds = A["fail_kind"][sel & ~A["alive"]]
         r: dict[str, Any] = {
             "survival": float(ok.sum() / sel.sum()),
+            "survival_within_limits": float((ok & ~A["lim_exceed"]).sum() / sel.sum()),
+            "limit_exceed_joints": dict(
+                Counter(
+                    model.joint(lim[j]).name
+                    for j in A["exceed_joint"][sel & A["lim_exceed"]]
+                ).most_common(5)
+            ),
             "n_fail_nonfinite": int((kinds == 1).sum()),
             "n_fail_qvel": int((kinds == 2).sum()),
             "n_fail_limits": int((kinds == 3).sum()),
@@ -537,6 +568,9 @@ def gpu_stability(
             "solver_niter_max": int(A["niter_max"][ok].max()) if ok.any() else None,
             "solver_at_cap_frac": float(
                 A["at_cap"][ok].sum() / max(1, ok.sum() * n_steps)
+            ),
+            "pcg_unconverged_frac": float(
+                A["pcg_unconv"][ok].sum() / max(1, ok.sum() * n_steps)
             ),
             "nefc_max": int(A["nefc_max"][ok].max()) if ok.any() else None,
             "ncon_max": int(A["ncon_max"][ok].max()) if ok.any() else None,
@@ -676,6 +710,69 @@ def plan(stage: str) -> list[SweepPoint]:
             pts.append(P("euler", 0.001, coupling_timeconst=tc, block="D"))
         for dt in (0.0025, 0.004):
             pts.append(P("discrete", dt, coupling_timeconst=None, block="D"))
+        return pts
+    if stage == "v2c":
+        # With the P1.8 contacts pass (elliptic cone) on, as built by default.
+        tc = 0.002
+        pts = []
+        for dt in (0.002, 0.001):
+            for it, ls in ((4, 8), (8, 12), (16, 16), (30, 30)):
+                pts.append(
+                    P(
+                        "discrete",
+                        dt,
+                        iterations=it,
+                        ls_iterations=ls,
+                        coupling_timeconst=tc,
+                        block="P",
+                    )
+                )
+            for integ in ("implicitfast", "euler"):
+                for it, ls in ((4, 8), (8, 12)):
+                    pts.append(
+                        P(
+                            integ,
+                            dt,
+                            iterations=it,
+                            ls_iterations=ls,
+                            coupling_timeconst=tc,
+                            block="P",
+                        )
+                    )
+        for dt in (0.0025, 0.004, 0.005):
+            for it, ls in ((8, 12), (16, 16)):
+                pts.append(
+                    P(
+                        "discrete",
+                        dt,
+                        iterations=it,
+                        ls_iterations=ls,
+                        coupling_timeconst=tc,
+                        block="L",
+                    )
+                )
+        for dt in (0.0025, 0.004):
+            for integ in ("implicitfast", "euler"):
+                pts.append(P(integ, dt, coupling_timeconst=tc, block="L"))
+        for kw in (
+            {"integrator": "discrete", "dt": 0.002},
+            {
+                "integrator": "discrete",
+                "dt": 0.002,
+                "iterations": 16,
+                "ls_iterations": 16,
+            },
+            {"integrator": "discrete", "dt": 0.0025},
+            {"integrator": "discrete", "dt": 0.004},
+            {"integrator": "implicitfast", "dt": 0.002},
+            {"integrator": "euler", "dt": 0.002},
+        ):
+            pts.append(P(**kw, coupling_timeconst=tc, cone="pyramidal", block="K"))
+        for t in (None, 0.01, 0.004, 0.001, 0.0005):
+            pts.append(P("discrete", 0.002, coupling_timeconst=t, block="T"))
+        pts.append(P("discrete", 0.001, coupling_timeconst=0.001, block="T"))
+        pts.append(P("euler", 0.001, coupling_timeconst=0.004, block="T"))
+        pts.append(P("implicitfast", 0.001, coupling_timeconst=0.004, block="T"))
         return pts
     if stage == "final":
         return [
@@ -939,7 +1036,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--stage",
         required=True,
-        choices=("pilot", "main", "final", "shoulder", "cpu", "table"),
+        choices=("pilot", "main", "v2c", "final", "shoulder", "cpu", "table"),
     )
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--worlds", type=int, default=1024, help="worlds per scenario")

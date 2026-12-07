@@ -13,11 +13,12 @@
 # Job 1: P0 gate of myofullbody_v2 and the GPU solver sweep (scripts/fullbody_v2/solver_sweep.py).
 # MODE=pilot: a few sweep points for timing. MODE=main (default): the P0 gate scorecards (CPU
 # checks in the background, Warp parity on the GPU) for the pre-Job-1 build and the current
-# default, the CPU confirmation runs in the background, then the main sweep. MODE=sweep: only
+# default, the CPU confirmation runs in the background, then sweep stage STAGE (default v2c,
+# with the contacts pass). MODE=sweep: only
 # sweep stage STAGE. SWEEP_ARGS is passed to the sweep (e.g. "--blocks A"). Sweeps resume
 # from their .jsonl, so a resubmission continues where a previous run stopped.
 # Submit from the checkout:
-#   sbatch --export=ALL,MODE=main,SWEEP_ARGS="--blocks A" scripts/slurm/fullbody_v2/job1_p0_gate_sweep.sh
+#   SWEEP_ARGS="--blocks P --no-limit-fail" sbatch --export=ALL,MODE=main scripts/slurm/fullbody_v2/job1_p0_gate_sweep.sh
 set -uo pipefail
 REPO=${SLURM_SUBMIT_DIR:-$PWD}
 VENV=$MYOSUITE_ROOT/.venv
@@ -25,7 +26,7 @@ BASE=$MYOSUITE_FULLBODY_V2_OUT
 SWEEP=$BASE/sweeps/job1
 CARDS=$BASE/scorecards/job1_${SLURM_JOB_ID:-local}
 MODE=${MODE:-main}
-STAGE=${STAGE:-main}
+STAGE=${STAGE:-v2c}
 BUDGET_MIN=${BUDGET_MIN:-55}
 mkdir -p "$SWEEP" "$CARDS"
 cd "$REPO"
@@ -66,8 +67,8 @@ for m in v2 "$PRE"; do
     $CLI --model "$m" --checks warp --device cuda --num-envs 1024,4096 --out "$CARDS/${tag}_gpu.json" || rc=1
 done
 
-echo "=== sweep main ${SWEEP_ARGS:-} ==="
-$SWEEP_CLI --stage main --out "$SWEEP" --budget-min "$BUDGET_MIN" ${SWEEP_ARGS:-} || rc=1
+echo "=== sweep $STAGE ${SWEEP_ARGS:-} ==="
+$SWEEP_CLI --stage "$STAGE" --out "$SWEEP" --budget-min "$BUDGET_MIN" ${SWEEP_ARGS:-} || rc=1
 
 wait
 cat "$CARDS/v2_cpu.log" "$CARDS/v2pre_cpu.log"
