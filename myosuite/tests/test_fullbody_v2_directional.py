@@ -315,12 +315,18 @@ def _parity(
         obs_mj, _ = mj.reset()
         obs_cpu, _ = cpu.reset(seed=0)
         o_mj = torch.cat((obs_mj["policy"][0], obs_mj["command"][0])).cpu().numpy()
-        measured = {"obs0": float(np.abs(o_mj - obs_cpu).max())}
+        keys = np.concatenate([[k] * n for k, n in cpu.obs_dims.items()])
+        # The reset pose stands on the ground: touch is a contact-solver output there
+        # (float32 Warp vs float64 CPU), so it gets the open-loop touch bound.
+        err0 = np.abs(o_mj - obs_cpu)
+        measured = {
+            "obs0": float(err0[keys != "touch"].max()),
+            "obs0_touch": float(err0[keys == "touch"].max()),
+        }
         mj.unwrapped.termination_manager.compute()
         r0_mj = float(mj.unwrapped.reward_manager.compute(dt=mj.unwrapped.step_dt)[0])
         r0_cpu = cpu.get_reward_dict({})["dense"]
         measured["reward0_rel"] = abs(r0_mj - r0_cpu) / abs(r0_cpu)
-        keys = np.concatenate([[k] * n for k, n in cpu.obs_dims.items()])
         a = np.full(NU, 0.1, np.float32)
         a_mj = torch.full((1, NU), mj_action, device=device)
         for _ in range(5):
@@ -348,11 +354,12 @@ def _parity(
 
 TOL = {"touch": 0.5, "joint_vel": 0.1, "root_vel": 0.1, "site_rvel": 0.1}
 """``test_fullbody_v2_task.py``'s open-loop bounds (others 2e-3)."""
-_SCALAR = ("obs0", "reward0_rel", "reward_rel", "terminated_differs")
+_SCALAR = ("obs0", "obs0_touch", "reward0_rel", "reward_rel", "terminated_differs")
 
 
 def _violations(m: dict[str, float]) -> set[str]:
     out = {k for k in ("obs0", "reward0_rel") if m[k] > 1e-5}
+    out |= {"obs0_touch"} if m["obs0_touch"] > TOL["touch"] else set()
     out |= {"reward_rel"} if m["reward_rel"] > 3e-3 else set()
     out |= {"terminated_differs"} if m["terminated_differs"] else set()
     return out | {k for k, v in m.items() if k not in _SCALAR and v > TOL.get(k, 2e-3)}
