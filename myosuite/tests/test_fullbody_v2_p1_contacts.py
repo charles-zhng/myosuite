@@ -249,11 +249,15 @@ def _settle(model: mujoco.MjModel, data: mujoco.MjData, seconds: float) -> None:
 
 
 def friction_capacity(
-    model: mujoco.MjModel, data: mujoco.MjData, heading: float, seconds: float = 2.0
+    model: mujoco.MjModel,
+    data: mujoco.MjData,
+    heading: float,
+    seconds: float = 2.0,
+    mu: float = contacts.SLIDING_FRICTION,
 ) -> tuple[float, float]:
     """Static friction ratio under a slow push at *heading* [rad].
 
-    The push ramps from 0 to 1.3 x (weight x sliding friction) over *seconds*.
+    The push ramps from 0 to 1.3 x (weight x *mu*) over *seconds*.
     The ratio is the largest horizontal over vertical contact force before the
     foot slides faster than 5 cm/s.
 
@@ -262,7 +266,7 @@ def friction_capacity(
     """
     _settle(model, data, 0.3)
     weight = float(model.body_mass[1]) * GRAVITY
-    target = 1.3 * weight * contacts.SLIDING_FRICTION
+    target = 1.3 * weight * mu
     dx, dy, dz = _dof(model, "x"), _dof(model, "y"), _dof(model, "z")
     direction = np.array([np.cos(heading), np.sin(heading)])
     steps = int(round(seconds / model.opt.timestep))
@@ -700,15 +704,40 @@ def test_quiet_stance_loads_heel_and_metatarsal_heads(levelled: bool) -> None:
 HEADINGS = np.deg2rad([0.0, 15.0, 30.0, 45.0, 60.0, 75.0, 90.0])
 
 
-def capacities(cone: int, single_point: bool) -> np.ndarray:
-    """Static friction ratio of the loaded foot at each of :data:`HEADINGS`."""
+def rig_sliding_friction(model: mujoco.MjModel) -> float:
+    """Sliding friction of the rig's foot-floor contacts (priority wins, else the max)."""
+    floor, foot = 0, 1
+    if model.geom_priority[foot] != model.geom_priority[floor]:
+        top = foot if model.geom_priority[foot] > model.geom_priority[floor] else floor
+        return float(model.geom_friction[top, 0])
+    return float(max(model.geom_friction[floor, 0], model.geom_friction[foot, 0]))
+
+
+def capacities(
+    cfg: FullbodyV2SpecConfig, cone: int | None, single_point: bool
+) -> tuple[np.ndarray, float]:
+    """Static friction ratio of the loaded foot at each of :data:`HEADINGS`, and mu."""
     out = []
     for heading in HEADINGS:
-        model, data = foot_rig(ON, "xyz", cone=cone, single_point=single_point)
-        mu, speed = friction_capacity(model, data, float(heading))
+        model, data = foot_rig(cfg, "xyz", cone=cone, single_point=single_point)
+        mu = rig_sliding_friction(model)
+        ratio, speed = friction_capacity(model, data, float(heading), mu=mu)
         assert speed > 0.1, "the foot never slid"
-        out.append(mu)
-    return np.array(out)
+        out.append(ratio)
+    return np.array(out), mu
+
+
+def pyramidal_reference(single_point: bool) -> tuple[np.ndarray, float]:
+    """The cone of the model as myo_sim ships it (contacts pass off).
+
+    Pyramidal, ``impratio`` 1, MuJoCo's default contact ``solref``/``solimp``
+    and myo_sim's friction (1.0). The contact parameters of the pass (soft
+    normal impedance, ``impratio`` 4) move the pyramid off its analytic shape,
+    so it is measured on the unmodified model.
+    """
+    assert int(full_model(OFF).opt.cone) == _PYRAMIDAL
+    assert full_model(OFF).opt.impratio == 1.0
+    return capacities(OFF, None, single_point)
 
 
 def test_single_contact_friction_cone_shape() -> None:
@@ -717,14 +746,14 @@ def test_single_contact_friction_cone_shape() -> None:
     The pyramid's edges lie along the contact-frame tangents (world x, y for a
     plane), so it is weakest on their diagonal, mu / sqrt(2).
     """
-    mu = contacts.SLIDING_FRICTION
-    elliptic = capacities(_ELLIPTIC, single_point=True)
-    pyramidal = capacities(_PYRAMIDAL, single_point=True)
+    elliptic, mu = capacities(ON, _ELLIPTIC, single_point=True)
+    pyramidal, mu_ref = pyramidal_reference(single_point=True)
     print(
         "single contact: elliptic", elliptic.round(4), "pyramidal", pyramidal.round(4)
     )
+    assert mu == contacts.SLIDING_FRICTION
     np.testing.assert_allclose(elliptic, mu, rtol=1e-3)
-    expected = mu / (np.abs(np.cos(HEADINGS)) + np.abs(np.sin(HEADINGS)))
+    expected = mu_ref / (np.abs(np.cos(HEADINGS)) + np.abs(np.sin(HEADINGS)))
     np.testing.assert_allclose(pyramidal, expected, rtol=0.02)
     assert pyramidal.min() / pyramidal.max() == pytest.approx(1 / np.sqrt(2), rel=0.01)
 
@@ -735,14 +764,14 @@ def test_foot_friction_is_isotropic_with_the_elliptic_cone() -> None:
     Measured: elliptic 0.800 at every heading; pyramidal 0.693-0.765 (min at
     30 deg), i.e. a 9% spread and 4-13% below the set friction.
     """
-    mu = contacts.SLIDING_FRICTION
-    elliptic = capacities(_ELLIPTIC, single_point=False)
-    pyramidal = capacities(_PYRAMIDAL, single_point=False)
+    elliptic, mu = capacities(ON, _ELLIPTIC, single_point=False)
+    pyramidal, mu_ref = pyramidal_reference(single_point=False)
     print("foot: elliptic", elliptic.round(4), "pyramidal", pyramidal.round(4))
+    assert mu == contacts.SLIDING_FRICTION
     np.testing.assert_allclose(elliptic, mu, rtol=1e-3)
-    assert np.ptp(pyramidal) / mu > 0.08
-    assert pyramidal.min() < 0.9 * mu
-    assert pyramidal.max() < 0.97 * mu
+    assert np.ptp(pyramidal) / mu_ref > 0.08
+    assert pyramidal.min() < 0.9 * mu_ref
+    assert pyramidal.max() < 0.97 * mu_ref
 
 
 def test_single_point_spins_at_torsional_friction_times_load() -> None:
