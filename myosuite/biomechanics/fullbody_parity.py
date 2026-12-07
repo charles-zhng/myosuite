@@ -1054,22 +1054,18 @@ def static_symmetry(
             f"sign {maps.joint_sign[j]:+.0f}",
         )
 
-    site_dev: dict[str, float] = {}
     for rn, ln in maps.sites.pairs:
         sr, sl = model.site(rn).id, model.site(ln).id
         br, bl = int(model.site_bodyid[sr]), int(model.site_bodyid[sl])
         if not parent_pair(br, bl, "site", rn, ln):
-            site_dev[rn] = site_dev[ln] = math.inf
             continue
         dev = float(
             np.linalg.norm(
                 model.site_pos[sl] - frames.expected_left(br, bl, model.site_pos[sr])
             )
         )
-        site_dev[rn] = site_dev[ln] = dev
         pos.add("site_pos", rn, ln, dev)
 
-    geom_dev: dict[str, float] = {}
     for rn, ln in maps.geoms.pairs:
         gr, gl = model.geom(rn).id, model.geom(ln).id
         br, bl = int(model.geom_bodyid[gr]), int(model.geom_bodyid[gl])
@@ -1077,14 +1073,12 @@ def static_symmetry(
             axis.add("geom_type", rn, ln, 1.0, "different geom types")
             continue
         if not parent_pair(br, bl, "geom", rn, ln):
-            geom_dev[rn] = geom_dev[ln] = math.inf
             continue
         dev = float(
             np.linalg.norm(
                 model.geom_pos[gl] - frames.expected_left(br, bl, model.geom_pos[gr])
             )
         )
-        geom_dev[rn] = geom_dev[ln] = dev
         pos.add("geom_pos", rn, ln, dev)
         rel.add(
             "geom_size", rn, ln, _rel(model.geom_size[gr], model.geom_size[gl]).max()
@@ -1106,6 +1100,20 @@ def static_symmetry(
             ),
             "z axis up to sign",
         )
+
+    def point_dev(kind: str, name_r: str, name_l: str) -> float:
+        """Mirror deviation of two sites/geoms; ``inf`` if their bodies are not mirrored."""
+        if kind == "site":
+            ir, il = model.site(name_r).id, model.site(name_l).id
+            br, bl = int(model.site_bodyid[ir]), int(model.site_bodyid[il])
+            pr, pl = model.site_pos[ir], model.site_pos[il]
+        else:
+            ir, il = model.geom(name_r).id, model.geom(name_l).id
+            br, bl = int(model.geom_bodyid[ir]), int(model.geom_bodyid[il])
+            pr, pl = model.geom_pos[ir], model.geom_pos[il]
+        if maps.body_map.get(br) != bl:
+            return math.inf
+        return float(np.linalg.norm(pl - frames.expected_left(br, bl, pr)))
 
     tendon_paths = []
     partner_site, partner_geom = maps.sites.partner(), maps.geoms.partner()
@@ -1139,14 +1147,13 @@ def static_symmetry(
                 problems.append(f"#{k} sidesite {side_r or '-'} -> {side_l or '-'}")
             if typ_r in (_WRAP_JOINT, _WRAP_PULLEY) and side_r != side_l:
                 problems.append(f"#{k} {side_r} vs {side_l}")
+            # Compared by position along the path, so misnamed sites are still measured.
             if typ_r == _WRAP_SITE:
-                worst = max(worst, site_dev.get(obj_r, math.inf))
+                worst = max(worst, point_dev("site", obj_r, obj_l))
             elif typ_r in (_WRAP_SPHERE, _WRAP_CYLINDER):
-                worst = max(
-                    worst,
-                    geom_dev.get(obj_r, math.inf),
-                    site_dev.get(side_r, 0.0) if side_r else 0.0,
-                )
+                worst = max(worst, point_dev("geom", obj_r, obj_l))
+                if side_r and side_l:
+                    worst = max(worst, point_dev("site", side_r, side_l))
         if problems:
             tendon_paths.append({"right": rn, "left": ln, "problems": problems})
         if math.isfinite(worst):
