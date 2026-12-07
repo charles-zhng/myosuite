@@ -228,6 +228,50 @@ def test_inertia_audit_flags_phantom_body_only():
     )
 
 
+# --- wrap continuity --------------------------------------------------------------------
+
+# A two-link chain whose tip site ``pb`` enters the wrap cylinder (radius 2 cm) only
+# when both joints flex: a single joint keeps it at least 2.5 cm from the axis. Inside
+# the cylinder MuJoCo drops the wrap, so the length jumps (8.7 mm along a = b).
+TIP_IN_WRAP = """
+<mujoco>
+  <compiler angle="radian"/>
+  <worldbody>
+    <geom name="cyl" type="cylinder" pos="0.262 0.135 0" size="0.02 0.1" contype="0" conaffinity="0"/>
+    <site name="p0" pos="0.1 0.3 0"/>
+    <body name="a">
+      <joint name="ja" type="hinge" axis="0 0 1" range="0 0.3"/>
+      <geom type="capsule" fromto="0 0 0 0.15 0 0" size="0.01" mass="1" contype="0" conaffinity="0"/>
+      <body name="b" pos="0.15 0 0">
+        <joint name="jb" type="hinge" axis="0 0 1" range="0 0.3"/>
+        <geom type="capsule" fromto="0 0 0 0.15 0 0" size="0.01" mass="1" contype="0" conaffinity="0"/>
+        <site name="pb" pos="0.15 0 0"/>
+      </body>
+    </body>
+  </worldbody>
+  <tendon>
+    <spatial name="t"><site site="p0"/><geom geom="cyl"/><site site="pb"/></spatial>
+  </tendon>
+</mujoco>
+"""
+
+
+def test_combined_motion_finds_a_jump_single_joint_sweeps_miss():
+    model = mujoco.MjModel.from_xml_string(TIP_IN_WRAP)
+    assert fp.wrap_continuity(model).metrics["n_c0_jumps"] == 0
+    result = fp.wrap_continuity_combined(model, n_segments=32)
+    assert result.metrics["n_c0_jumps"] > 0
+    assert result.details["tendons_with_c0_jumps"] == ["t"]
+    assert result.metrics["max_c0_jump_m"] > 5e-3
+    assert result.details["by_tendon"]["t"]["mirror"] is None
+
+
+def test_combined_motion_of_smooth_paths_has_no_jumps():
+    result = fp.wrap_continuity_combined(two_arms(), n_segments=32, gate=True)
+    assert result.metrics["n_c0_jumps"] == 0
+    assert result.status == "pass"
+
+
 # --- passive energy ---------------------------------------------------------------------
 
 PENDULUM = """
@@ -327,6 +371,9 @@ def write_tables(
     ma_offset: float = 0.0,
     len_offset: float = 0.0,
     torque_offset: float = 0.0,
+    muscle: str = "mus",
+    len_jump: float = 0.0,
+    muscle_class: str = "Millard2012EquilibriumMuscle",
 ) -> OpenSimRefBundle:
     root.mkdir(parents=True, exist_ok=True)
 
@@ -366,11 +413,11 @@ def write_tables(
         [
             [
                 "default",
-                "mus",
+                muscle,
                 "knee_angle_r",
                 q,
                 exact_moment_arm(q) + 0.005,
-                0.02 * q + 0.02 * q**2 + len_offset,
+                0.02 * q + 0.02 * q**2 + len_offset + (len_jump if q > 0.25 else 0.0),
                 exact_moment_arm(q) + ma_offset,
             ]
             for q in ANGLES
@@ -387,7 +434,7 @@ def write_tables(
             "pennation_angle_rad",
             "max_contraction_velocity_lopt_s",
         ],
-        [["mus", "Millard2012EquilibriumMuscle", F0, 0.4, -0.4, 0.0, 10.0]],
+        [[muscle, muscle_class, F0, 0.4, -0.4, 0.0, 10.0]],
     )
     write(
         "isometric_torque.csv",
@@ -448,6 +495,43 @@ def test_opensim_offsets_are_reported_as_that_error(tmp_path):
     assert result.metrics["max_rel_torque_err"] == pytest.approx(2.0 / 22.0)
 
 
+def test_opensim_name_map_and_reference_jumps(tmp_path):
+    bundle = write_tables(tmp_path, muscle="MUS", len_jump=0.01)
+    result = fp.opensim_parity(
+        mujoco.MjModel.from_xml_string(COUPLED),
+        bundle,
+        coordinate_map=COORD_MAP,
+        name_map={"MUS": "mus"},
+    )
+    # The jump between q = 0.2 and 0.3 is the reference's own: both samples are excluded.
+    assert result.metrics["n_reference_artifact_samples"] == 2
+    assert result.metrics["hinge_max_abs_err_m"] < 1e-12
+    assert result.details["groups"]["muscle:mus"]["n"] == len(ANGLES) - 2
+    assert result.details["not_comparable"] == []
+
+
+def test_opensim_recipe_sets_joints_without_following_couplings(tmp_path):
+    # A recipe moves only q: dep stays at 0, so r = -0.02 instead of -(0.02 + 0.04 q).
+    result = fp.opensim_parity(
+        mujoco.MjModel.from_xml_string(COUPLED),
+        write_tables(tmp_path),
+        coordinate_map={"knee_angle_r": {"q": 1.0}},
+        follow_couplings=False,
+    )
+    assert result.metrics["max_abs_err_m"] == pytest.approx(0.02, abs=1e-9)
+
+
+def test_opensim_compliant_only_reference_torque_is_not_comparable(tmp_path):
+    result = fp.opensim_parity(
+        mujoco.MjModel.from_xml_string(COUPLED),
+        write_tables(tmp_path, muscle_class="Thelen2003Muscle"),
+        coordinate_map=COORD_MAP,
+    )
+    assert result.metrics["max_rel_torque_err"] is None
+    assert [n["item"] for n in result.details["not_comparable"]] == ["isometric torque"]
+    assert result.metrics["hinge_max_abs_err_m"] < 1e-12
+
+
 def test_opensim_missing_tables_are_not_run(tmp_path):
     result = fp.opensim_parity(
         mujoco.MjModel.from_xml_string(COUPLED), OpenSimRefBundle(tmp_path / "absent")
@@ -487,4 +571,43 @@ def test_scorecard_round_trips_through_json(tmp_path):
     assert loaded.check("x").reason == "why"
     assert fp.model_digest(two_arms()) != fp.model_digest(
         two_arms(lambda s: s.actuator("bic_l").gainprm.__setitem__(2, 1.0))
+    )
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda s: setattr(s.geom("forearm_geom_l"), "friction", [0.8, 0.005, 1e-4]),
+        lambda s: setattr(s.geom("forearm_geom_l"), "condim", 4),
+        lambda s: setattr(s.geom("forearm_geom_l"), "priority", 1),
+        lambda s: setattr(s.option, "cone", int(mujoco.mjtCone.mjCONE_ELLIPTIC)),
+        lambda s: setattr(s.option, "impratio", 10.0),
+    ],
+    ids=["friction", "condim", "priority", "cone", "impratio"],
+)
+def test_model_digest_covers_contact_parameters(edit):
+    assert fp.model_digest(two_arms()) == fp.model_digest(two_arms())
+    assert fp.model_digest(two_arms()) != fp.model_digest(two_arms(edit))
+
+
+def test_callable_models_keep_their_own_solver():
+    assert fp.training_solver("native") == fp.NATIVE_SOLVER
+    assert fp.training_solver("v1") == fp.MIMIC_SOLVER
+    assert fp.training_solver("v2") is None
+    assert fp.training_solver("pkg.mod:build") is None
+
+
+def test_model_digest_covers_equality_solref():
+    def couple(solref: list[float] | None):
+        def edit(s: mujoco.MjSpec) -> None:
+            eq = s.add_equality(
+                type=mujoco.mjtEq.mjEQ_JOINT, name1="elbow_l", name2="elbow_r"
+            )
+            if solref is not None:
+                eq.solref = solref
+
+        return edit
+
+    assert fp.model_digest(two_arms(couple(None))) != fp.model_digest(
+        two_arms(couple([0.0005, 1.0]))
     )

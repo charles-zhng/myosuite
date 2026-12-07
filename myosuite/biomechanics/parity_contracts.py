@@ -134,7 +134,7 @@ class ParityScorecard:
     Attributes:
         model_id: Model identifier, e.g. ``"myo_sim:myofullbody"``.
         model_source: How the model was built (loader or callable path).
-        model_digest: SHA-256 over the compiled model's numeric arrays.
+        model_digest: SHA-256 over every path-free field of the compiled model.
         model_summary: Sizes of the compiled model (nq, nv, nu, ...).
         git_sha: MyoSuite commit (``-dirty`` suffix with local changes).
         package_versions: Resolved versions of the simulation stack.
