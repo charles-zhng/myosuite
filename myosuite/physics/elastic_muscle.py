@@ -631,10 +631,11 @@ def elastic_actuator_mask(model: mujoco.MjModel) -> np.ndarray:
     try:
         return _elastic_mask(model)
     except (AttributeError, IndexError, TypeError):
-        n = len(
-            getattr(model, "actuator_dyntype", getattr(model, "actuator_gainprm", ()))
-        )
-        return np.zeros(n, dtype=bool)
+        for name in ("actuator_dyntype", "actuator_actadr", "actuator_gainprm"):
+            arr = getattr(model, name, None)
+            if arr is not None:
+                return np.zeros(len(arr), dtype=bool)
+        return np.zeros(int(getattr(model, "nu", 0)), dtype=bool)
 
 
 def _elastic_mask(model: mujoco.MjModel) -> np.ndarray:

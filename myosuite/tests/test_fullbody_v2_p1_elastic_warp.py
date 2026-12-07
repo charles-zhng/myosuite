@@ -130,7 +130,7 @@ def _env(num_envs: int) -> ManagerBasedRlEnv:
                 func=mdp_terminations.time_out, time_out=True
             )
         },
-        sim=SimulationCfg(mujoco=mujoco_cfg_from_model(model), nconmax=256, njmax=1024),
+        sim=SimulationCfg(mujoco=mujoco_cfg_from_model(model), nconmax=256, njmax=768),
     )
     return ManagerBasedRlEnv(cfg=cfg, device=DEVICE)
 
@@ -194,7 +194,7 @@ def test_first_step_matches_cpu() -> None:
         em.initialize_fiber_lengths(model, data)
         mujoco.mj_forward(model, data)
         wm = mjwarp.put_model(model)
-        wd = mjwarp.put_data(model, data, nworld=2, nconmax=256, njmax=1024)
+        wd = mjwarp.put_data(model, data, nworld=2, nconmax=256, njmax=768)
         cb = emw.make_callbacks(wm, emw.elastic_actuator_ids(model))
         wm.callback.act_dyn, wm.callback.act_gain = cb.act_dyn, cb.act_gain
         mujoco.mj_step(model, data)
@@ -202,6 +202,9 @@ def test_first_step_matches_cpu() -> None:
         wp.synchronize()
     ids = em.elastic_actuator_ids(model)
     force = np.abs(wd.actuator_force.numpy()[:, ids] - data.actuator_force[ids])
-    assert force.max() < 2e-5 * np.abs(data.actuator_force[ids]).max() + 1e-3
-    qfrc = np.abs(wd.qfrc_actuator.numpy() - data.qfrc_actuator)
-    assert qfrc.max() < 1e-2
+    # The float32 tendon force loses ~f_max * k_T * eps; bound it per muscle by F_max.
+    f_max = em.ElasticMuscleParams.from_model(model).f_max
+    assert np.all(force < 1e-5 * f_max)
+    # float32 Warp vs float64 CPU after one step: fiber lengths/activations and qpos.
+    assert np.abs(wd.act.numpy() - data.act).max() < 1e-5
+    assert np.abs(wd.qpos.numpy() - data.qpos).max() < 1e-6
