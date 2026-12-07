@@ -41,11 +41,12 @@ def _ids(model: mujoco.MjModel, names: list[str]) -> np.ndarray:
 def test_pass_converts_the_muscles_with_opensim_parameters() -> None:
     native, elastic = _models()
     osim = load_muscle_params(native)
+    legs = osim.valid & np.array([s.startswith("rajagopal2016:") for s in osim.source])
     mask = em.elastic_actuator_mask(elastic)
-    np.testing.assert_array_equal(mask, osim.valid)
+    np.testing.assert_array_equal(mask, legs)
     assert mask.sum() == 80 and (~mask).sum() == native.nu - 80
     p = em.ElasticMuscleParams.from_model(elastic)
-    ids = np.flatnonzero(osim.valid)
+    ids = np.flatnonzero(legs)
     np.testing.assert_allclose(p.f_max, osim.f_max[ids])
     np.testing.assert_allclose(p.l_opt, osim.l_opt[ids])
     np.testing.assert_allclose(p.l_ts, osim.l_ts[ids])
@@ -63,6 +64,16 @@ def test_pass_converts_the_muscles_with_opensim_parameters() -> None:
             getattr(elastic, field)[other], getattr(native, field)[other]
         )
     assert elastic.na == native.na + 80
+
+
+def test_sources_are_explicit() -> None:
+    none = dataclasses.replace(ELASTIC, elastic_muscle_sources=())
+    assert not em.has_elastic_muscles(em.compile_spec(build_fullbody_v2_spec(none)))
+    hand = dataclasses.replace(
+        ELASTIC, enable_fingers=True, elastic_muscle_sources=("second_hand",)
+    )
+    with pytest.raises(ValueError, match="placeholders"):
+        build_fullbody_v2_spec(hand)
 
 
 def test_pass_is_idempotent() -> None:
@@ -86,7 +97,7 @@ def test_strength_factors_scale_f_max() -> None:
         )
     )
     osim = load_muscle_params(native)
-    ids = np.flatnonzero(osim.valid)
+    ids = em.elastic_actuator_ids(_models()[1])
     p = em.ElasticMuscleParams.from_model(model)
     np.testing.assert_allclose(p.f_max, osim.f_max[ids] * factors[ids], rtol=1e-9)
     np.testing.assert_allclose(p.l_opt, osim.l_opt[ids])
@@ -101,7 +112,7 @@ def test_body_scaling_scales_fiber_and_tendon_lengths() -> None:
     )
     native, _ = _models()
     osim = load_muscle_params(native)
-    ids = np.flatnonzero(osim.valid)
+    ids = em.elastic_actuator_ids(_models()[1])
     names = [osim.names[i] for i in ids]
     ratio = scaled_native.actuator_lengthrange[_ids(scaled_native, names)].sum(
         1

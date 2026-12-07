@@ -4,9 +4,13 @@
 # LICENSE file in the root directory of this source tree.
 """P1.6: elastic-tendon muscles with their OpenSim parameters.
 
-Every muscle with valid OpenSim parameters (:func:`~.data.opensim_params.load_muscle_params`;
-the legs from Rajagopal 2016 today) becomes the De Groote elastic-tendon actuator of
-:mod:`myosuite.physics.elastic_muscle`; the others stay native MuJoCo muscles. A muscle the
+Every muscle with valid OpenSim parameters (:func:`~.data.opensim_params.load_muscle_params`)
+from a source listed in ``cfg.elastic_muscle_sources`` (default: the legs, Rajagopal 2016)
+becomes the De Groote elastic-tendon actuator of :mod:`myosuite.physics.elastic_muscle`;
+the others stay native MuJoCo muscles. The arm (MoBL-ARMS) and torso (Christophy 2012)
+parameters do not match myo_sim's paths and have not passed an isometric-torque check,
+and ``second_hand``'s intrinsic finger muscles carry placeholder parameters, which this
+pass refuses. A muscle the
 source model marks ``ignore_tendon_compliance`` takes the rigid-tendon branch
 (``rigid_tendon_ratio_cutoff`` set above any ``l_ts / l_opt``), as does any muscle with
 ``l_ts / l_opt < 1`` (the module default).
@@ -38,6 +42,8 @@ MILLARD_PASSIVE_FIBER_STRAIN = 0.7
 """``FiberForceLengthCurve.strain_at_one_norm_force`` of the Millard source models."""
 MILLARD_TENDON_STRAIN = 0.049
 """``TendonForceLengthCurve.strain_at_one_norm_force`` of the Millard source models."""
+NEVER_CONVERT = frozenset({"second_hand"})
+"""Sources whose parameters are placeholders (the hand intrinsics carry FDS2's values)."""
 ALWAYS_RIGID = 1e9
 """``rigid_tendon_ratio_cutoff`` of muscles whose source ignores tendon compliance."""
 
@@ -103,12 +109,30 @@ def elastic_params(
         load_muscle_params,
     )
 
+    sources = set(cfg.elastic_muscle_sources)
+    refused = sources & NEVER_CONVERT
+    if refused:
+        raise ValueError(f"elastic_muscle_sources {sorted(refused)} hold placeholders")
     model = _compile(spec)
     osim = load_muscle_params(model)
-    ids = np.flatnonzero(osim.valid)
+    src = np.array([s.split(":", 1)[0] for s in osim.source])
+    ids = np.flatnonzero(osim.valid & np.isin(src, sorted(sources)))
     names = [osim.names[i] for i in ids]
     if not names:
         return names, None
+    fields = ("f_max", "l_opt", "l_ts", "alpha_0", "v_max", "tau_act", "tau_deact")
+    missing = [
+        names[k]
+        for k in range(len(ids))
+        if any(
+            not np.isfinite(getattr(osim, f)[ids[k]])
+            for f in (*fields, "fiber_damping")
+        )
+    ]
+    if missing:
+        raise ValueError(
+            f"missing OpenSim parameters (e.g. fiber_damping) for {missing}"
+        )
     length, force = scaling_ratios(model, cfg, names)
     params = em.ElasticMuscleParams.create(
         f_max=osim.f_max[ids] * force,
