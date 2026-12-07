@@ -1,7 +1,8 @@
 """P2.12 sensor pass on ``myofullbody_v2`` (CPU): structure, no dynamics change, standing.
 
-The standing tests hold a flat-footed posture with stiff joint springs (no muscle
-activity), the ankles set so the whole-body CoM is over the middle of the feet.
+The standing tests hold a flat-footed posture with stiff springs on the independent
+joints (no muscle activity), the ankles set so the whole-body CoM is over the middle
+of the feet and the arms hanging just clear of the torso.
 """
 
 from __future__ import annotations
@@ -235,10 +236,22 @@ def _capsule_ends_world(m: mujoco.MjModel, d: mujoco.MjData, geom: str) -> np.nd
     return d.geom_xpos[g] + np.outer([-1.0, 1.0], axis) * m.geom_size[g, 1]
 
 
+STANCE_SHOULDER_ELV = 0.1
+"""``shoulder_elv`` of the stance [rad]: off its lower limit (0) and clear of the
+torso. At 0.05 rad the humerus still touches the torso and the contact presses
+51 N·m against the holding spring (shoulder 0.34 BW); from 0.08 rad it is clear."""
+
+
 def _pose(
     m: mujoco.MjModel, ankle: float, pitch: float
 ) -> tuple[np.ndarray, mujoco.MjData]:
-    q = coupled_qpos(m, {f"ankle_angle_{s}": ankle for s in sensors.SIDES})
+    q = coupled_qpos(
+        m,
+        {
+            **{f"ankle_angle_{s}": ankle for s in sensors.SIDES},
+            **{f"shoulder_elv_{s}": STANCE_SHOULDER_ELV for s in sensors.SIDES},
+        },
+    )
     mujoco.mju_axisAngle2Quat(q[3:7], np.array([1.0, 0.0, 0.0]), pitch)
     d = mujoco.MjData(m)
     d.qpos[:] = q
@@ -277,13 +290,37 @@ def held_stance_qpos(m: mujoco.MjModel) -> np.ndarray:
     return q
 
 
+def coupled_joints(m: mujoco.MjModel) -> set[int]:
+    """Joints driven by an active joint equality (the coupled side)."""
+    return {
+        int(m.eq_obj1id[e])
+        for e in range(m.neq)
+        if int(m.eq_type[e]) == int(mujoco.mjtEq.mjEQ_JOINT) and m.eq_active0[e]
+    }
+
+
+def held_joints(m: mujoco.MjModel) -> list[int]:
+    """Joints the stance springs hold: every independent joint but the root."""
+    coupled = coupled_joints(m)
+    return [
+        j
+        for j in range(m.njnt)
+        if int(m.jnt_type[j]) != int(mujoco.mjtJoint.mjJNT_FREE) and j not in coupled
+    ]
+
+
 def held_stance(cfg: FullbodyV2SpecConfig = ON, seconds: float = 4.0) -> tuple:
-    """Model copy with stiff joint springs about the stance, and its settled data."""
+    """Model copy with stiff springs about the stance on the independent joints, and
+    its settled data.
+
+    Joints set by a coupling equality get no spring, so springs and equalities do
+    not fight (:func:`test_holding_springs_do_not_fight_the_couplings`).
+    """
     m = build_fullbody_v2_spec(cfg).compile()
     q = held_stance_qpos(m)
     m.qpos_spring[:] = q
-    for j in range(1, m.njnt):
-        slide = m.jnt_type[j] == mujoco.mjtJoint.mjJNT_SLIDE
+    for j in held_joints(m):
+        slide = int(m.jnt_type[j]) == int(mujoco.mjtJoint.mjJNT_SLIDE)
         m.jnt_stiffness[j] = 1e6 if slide else 1e4
         m.dof_damping[m.jnt_dofadr[j]] = 0.02 * m.jnt_stiffness[j]
     d = mujoco.MjData(m)
@@ -380,8 +417,10 @@ def test_joint_loads_are_plausible_in_quiet_standing(stance: tuple) -> None:
     the passive muscle and ligament tension across them (the sensors exclude tendon
     forces, so those compress the joint). In-vivo walking peaks are 2.6 BW at the
     hip and 2.3-2.7 BW at the knee (Bergmann et al. 2014/2016, ``published_peaks.csv``).
-    The shoulder is not checked: in this pose it reads about 2.8 BW, from about
-    570 N of passive DELT2 tension per side at ``shoulder_elv = 0``.
+    The hanging arm's glenohumeral load is its weight plus passive muscle tension,
+    about 0.06 BW. (With every joint sprung and ``shoulder_elv`` at its lower limit
+    the shoulder read about 3 BW: the humerus was pressed into the torso and the
+    springs fought the shoulder-rhythm equalities.)
     """
     m, d = stance
     bw = body_weight(m)
@@ -396,9 +435,58 @@ def test_joint_loads_are_plausible_in_quiet_standing(stance: tuple) -> None:
         assert loads[f"hip_{side}"] > above_hips
         for joint in ("hip", "knee", "ankle"):
             assert 0.2 < loads[f"{joint}_{side}"] < 2.0
+        arm = m.body_subtreemass[m.body(f"scapphant_{side}").id] * GRAVITY / bw
+        assert arm < loads[f"shoulder_{side}"] < 0.2
     assert loads["hip_r"] == pytest.approx(loads["hip_l"], rel=1e-3)
     for joint in ("l5_s1", "l4_l5"):
         assert 0.3 < loads[joint] < 2.0
+
+
+def _equality_qfrc(m: mujoco.MjModel, d: mujoco.MjData) -> np.ndarray:
+    """``(nv,)`` generalised force of the equality constraint rows."""
+    jac = np.zeros((d.nefc, m.nv))
+    mujoco.mju_sparse2dense(
+        jac, d.efc_J, d.efc_J_rownnz, d.efc_J_rowadr, d.efc_J_colind
+    )
+    rows = d.efc_type == int(mujoco.mjtConstraint.mjCNSTR_EQUALITY)
+    return jac[rows].T @ d.efc_force[rows]
+
+
+def test_holding_springs_do_not_fight_the_couplings(stance: tuple) -> None:
+    """At the settled pose no holding spring works against a coupling equality.
+
+    Coupled joints carry no holding spring, and the equalities only carry the
+    coupled bodies to their drivers (< 10 N·m). The springs on ``shoulder_elv``
+    carry only the arm's weight moment, with no humerus-torso contact pushing back.
+    The old protocol (every joint sprung, ``shoulder_elv`` at 0) put 312 N·m on its
+    holding spring and 154 N·m on its equalities.
+    """
+    m, d = stance
+    base = model(ON)
+    coupled = coupled_joints(m)
+    assert coupled
+    for j in coupled:
+        assert m.jnt_stiffness[j] == base.jnt_stiffness[j], m.joint(j).name
+    drivers = {
+        int(m.eq_obj2id[e])
+        for e in range(m.neq)
+        if int(m.eq_type[e]) == int(mujoco.mjtEq.mjEQ_JOINT)
+        and m.eq_active0[e]
+        and m.eq_obj2id[e] >= 0
+    }
+    eq = _equality_qfrc(m, d)
+    for j in drivers:
+        assert abs(eq[m.jnt_dofadr[j]]) < 10.0, m.joint(j).name
+    contact_bodies = set(m.geom_bodyid[d.contact.geom1]) | set(
+        m.geom_bodyid[d.contact.geom2]
+    )
+    for side in sensors.SIDES:
+        j = m.joint(f"shoulder_elv_{side}").id
+        a = m.jnt_qposadr[j]
+        hold = m.jnt_stiffness[j] * (m.qpos_spring[a] - d.qpos[a])
+        print(f"shoulder_elv_{side}: holding torque {hold:.2f} N·m")
+        assert abs(hold) < 5.0
+        assert m.body(f"humerus_{side}").id not in contact_bodies
 
 
 def test_cfrc_fallback_matches_the_sensors(stance: tuple) -> None:
