@@ -70,7 +70,7 @@ class FullbodyV2SpecConfig:
     disable_eulerdamp: bool = False
 
     fix_phantom_inertia: bool = True
-    fix_symmetry: bool = False
+    fix_symmetry: bool = True
 
     enable_v4_wraps: bool = False
     enable_ligaments: bool = False
