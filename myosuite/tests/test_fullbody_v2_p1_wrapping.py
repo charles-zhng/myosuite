@@ -51,7 +51,8 @@ ON = FullbodyV2SpecConfig(
     enable_neck=False,
 )
 """Pinned so the geometry the checks rely on does not follow other passes' defaults."""
-OFF = dataclasses.replace(ON, enable_v4_wraps=False)
+OFF = dataclasses.replace(ON, enable_v4_wraps=False, enable_muscle_params=False)
+"""myo_sim's paths; the muscle_params pass needs the wrapped paths, so it is off too."""
 QUADS = ("recfem", "vasint", "vaslat", "vasmed")
 HIP_MUSCLES = ("glmax1", "glmax2", "glmax3", "psoas", "iliacus")
 

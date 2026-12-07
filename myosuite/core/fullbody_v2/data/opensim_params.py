@@ -267,7 +267,8 @@ class MujocoMuscleEquivalent:
 
     MuJoCo evaluates the passive force from ``biasprm`` independently of
     ``gainprm``; the ``passive_*`` fields equal the active ones unless a model
-    sets the two apart (myo_sim's ``SUPSP`` does).
+    sets the two apart (myo_sim's ``SUPSP`` does; the ``muscle_params`` pass
+    gives the passive curve its own ``lmax``).
     """
 
     names: tuple[str, ...]
@@ -289,12 +290,17 @@ class MujocoMuscleEquivalent:
 
     @property
     def gain_bias_consistent(self) -> np.ndarray:
-        """``(nu,)`` True where the active and passive parameters agree."""
+        """``(nu,)`` True where active and passive describe the same muscle.
+
+        Physically that is the same peak force, optimal fibre length and tendon
+        length (myo_sim's ``SUPSP`` differs in all three). The passive curve's
+        shape (``passive_lmax``, ``fpmax``) may differ from the active curve's
+        by design, as in :mod:`~myosuite.core.fullbody_v2.muscle_params`.
+        """
         return (
             np.isclose(self.f_max, self.passive_f_max)
             & np.isclose(self.l_opt, self.passive_l_opt)
             & np.isclose(self.l_tendon, self.passive_l_tendon)
-            & np.isclose(self.lmax, self.passive_lmax)
         )
 
 
