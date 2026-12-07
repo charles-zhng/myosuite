@@ -35,6 +35,8 @@ from .rotations import (
     quat_to_mat,
 )
 
+_HINGE, _SLIDE = int(mujoco.mjtJoint.mjJNT_HINGE), int(mujoco.mjtJoint.mjJNT_SLIDE)
+
 
 class SkeletonKinematics:
     def __init__(
@@ -97,16 +99,14 @@ class SkeletonKinematics:
             off_p.append(p), off_R.append(R)
             js = []
             for j in range(m.body_jntadr[b], m.body_jntadr[b] + m.body_jntnum[b]):
-                jt = m.jnt_type[j]
-                assert jt in (
-                    mujoco.mjtJoint.mjJNT_HINGE,
-                    mujoco.mjtJoint.mjJNT_SLIDE,
-                ), (m.joint(j).name, jt)
+                # ints on both sides: MuJoCo 4.1's enums compare unequal to NumPy integers on their left
+                jt = int(m.jnt_type[j])
+                assert jt in (_HINGE, _SLIDE), (m.joint(j).name, jt)
                 src = ("q", indep_col[j]) if j in indep_col else ("c", coupled_col[j])
                 jpos = m.jnt_pos[j].copy()
                 js.append(
                     dict(
-                        slide=jt == mujoco.mjtJoint.mjJNT_SLIDE,
+                        slide=jt == _SLIDE,
                         axis=torch.tensor(m.jnt_axis[j], dtype=dtype, device=device),
                         pos=None
                         if np.allclose(jpos, 0)

@@ -218,7 +218,7 @@ class MuscleGeometry:
     def __init__(
         self, m: mujoco.MjModel, device: str, dtype: torch.dtype = torch.float32
     ):
-        assert (m.actuator_trntype == mujoco.mjtTrn.mjTRN_TENDON).all() and (
+        assert (m.actuator_trntype == int(mujoco.mjtTrn.mjTRN_TENDON)).all() and (
             m.actuator_gear[:, 0] == 1
         ).all()
         assert (
@@ -227,9 +227,9 @@ class MuscleGeometry:
             and (m.actuator_biasprm[:, 2] > 0).all()
         )
         S, SPH, CYL = (
-            mujoco.mjtWrap.mjWRAP_SITE,
-            mujoco.mjtWrap.mjWRAP_SPHERE,
-            mujoco.mjtWrap.mjWRAP_CYLINDER,
+            int(mujoco.mjtWrap.mjWRAP_SITE),
+            int(mujoco.mjtWrap.mjWRAP_SPHERE),
+            int(mujoco.mjtWrap.mjWRAP_CYLINDER),
         )
         pairs, triples, sites, geoms = [], [], {}, {}
         for col in range(m.nu):
