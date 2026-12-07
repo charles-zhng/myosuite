@@ -587,7 +587,10 @@ class MyoGymnasiumEnv(gym.Env):
         if cached is not None and cached[1] is not None:
             cached[1].release()
         runtime = CpuElasticRuntime.acquire(self.model)
-        self._elastic_runtime = (self.model, runtime)
+        self._elastic_runtime: tuple[Any, CpuElasticRuntime | None] | None = (
+            self.model,
+            runtime,
+        )
         return runtime
 
     def _project_joint_couplings(self) -> None:

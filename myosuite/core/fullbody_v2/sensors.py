@@ -263,7 +263,15 @@ def region_box(region: PlantarRegion, side: str) -> tuple[np.ndarray, np.ndarray
     return centre, half
 
 
-def _sensor_names(cfg: FullbodyV2SpecConfig) -> list[str]:
+def sensor_names(cfg: FullbodyV2SpecConfig) -> list[str]:
+    """Names of the sensors this pass adds for *cfg*'s ``jrf_sensor_groups``.
+
+    Args:
+        cfg: Builder config.
+
+    Returns:
+        Sensor names in insertion order.
+    """
     names = []
     if "joint_loads" in cfg.jrf_sensor_groups:
         for cut in JOINT_CUTS:
@@ -343,7 +351,7 @@ def _points_inside(spec: mujoco.MjSpec, region: PlantarRegion, side: str) -> int
 
 
 def _present(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> bool:
-    names = _sensor_names(cfg)
+    names = sensor_names(cfg)
     have = [spec.sensor(n) is not None for n in names]
     if all(have):
         return True

@@ -39,6 +39,7 @@ TERM_MODULES: dict[str, tuple[str, ...]] = {
     ),
     "reward": (
         "myosuite.terms.base_reward",
+        "myosuite.terms.cocontraction",
         "myosuite.terms.mimic_reward",
     ),
     "action": ("myosuite.terms.base_action",),

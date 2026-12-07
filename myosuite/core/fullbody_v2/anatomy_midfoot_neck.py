@@ -110,8 +110,14 @@ def _quat(rot: np.ndarray) -> list[float]:
     return q.tolist()
 
 
-def _copy_attrs(src, dst, skip: Iterable[str] = ()) -> None:
-    """Copy every settable attribute of a spec element (except names, ids, parents)."""
+def copy_attrs(src: object, dst: object, skip: Iterable[str] = ()) -> None:
+    """Copy every settable attribute of a spec element (except names, ids, parents).
+
+    Args:
+        src: Spec element to copy from.
+        dst: Spec element of the same kind, edited in place.
+        skip: Further attribute names to leave alone.
+    """
     skip = {
         "name",
         "id",
@@ -153,7 +159,7 @@ def _move_body(
         raise ValueError(f"{body.name} has child bodies; only leaf bodies move")
     name = body.name
     new = parent.add_body(pos=list(pos), quat=list(quat))
-    _copy_attrs(body, new, skip=("pos", "quat", "alt"))
+    copy_attrs(body, new, skip=("pos", "quat", "alt"))
     for kind, add in (
         (mujoco.mjtObj.mjOBJ_JOINT, new.add_joint),
         (mujoco.mjtObj.mjOBJ_GEOM, new.add_geom),
@@ -161,7 +167,7 @@ def _move_body(
     ):
         for el in list(body.find_all(kind)):
             copy = add()
-            _copy_attrs(el, copy)
+            copy_attrs(el, copy)
             el_name = el.name
             spec.delete(el)
             copy.name = el_name
@@ -230,7 +236,7 @@ def _readd_geom(
     grot = np.zeros(9)
     mujoco.mju_quat2Mat(grot, model.geom_quat[gid])
     new = body.add_geom()
-    _copy_attrs(old, new, skip=("pos", "quat", "alt", "fromto", "size"))
+    copy_attrs(old, new, skip=("pos", "quat", "alt", "fromto", "size"))
     new.size = model.geom_size[gid].tolist()
     new.pos = (rot @ model.geom_pos[gid] + pos).tolist()
     new.quat = _quat(rot @ grot.reshape(3, 3))
@@ -597,7 +603,7 @@ def _apply_neck(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> None:
             coord = next(
                 c for c, (a, lv) in COORDINATES.items() if a == axis and level in lv
             )
-            master = MASTER_LEVEL[coord] == level
+            is_master = MASTER_LEVEL[coord] == level
             share = data.share(level, axis)
             lo, hi = data.coordinates[coord]
             jnt = new.add_joint(
@@ -608,7 +614,7 @@ def _apply_neck(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> None:
             )
             jnt.stiffness = [float(j["stiffness"][axis]), 0.0, 0.0]
             jnt.springref = 0.0
-            if master:
+            if is_master:
                 jnt.range = [share * lo, share * hi]
                 jnt.limited = mujoco.mjtLimited.mjLIMITED_TRUE
                 lumped = sum(
@@ -705,8 +711,8 @@ def forefoot_geom(stem: str, side: str) -> str:
 
 def _right(v: Sequence[float], side: str) -> np.ndarray:
     """A right-foot calcn-frame point expressed on *side*."""
-    v = np.asarray(v, dtype=float)
-    return v if side == "r" else v * _MIRROR
+    p = np.asarray(v, dtype=float)
+    return p if side == "r" else p * _MIRROR
 
 
 def on_forefoot(points: np.ndarray, side: str, p: MidfootParams) -> np.ndarray:
@@ -762,7 +768,7 @@ def _split_capsule(
     cut = ends[0] + t * (ends[1] - ends[0])
     old = spec.geom(name)
     new = fore.add_geom()
-    _copy_attrs(old, new, skip=("pos", "quat", "alt", "fromto"))
+    copy_attrs(old, new, skip=("pos", "quat", "alt", "fromto"))
     new.fromto = np.r_[cut - joint, ends[1] - joint].tolist()
     old.fromto = np.r_[ends[0], cut].tolist()
     new.name = _piece_name(name)
@@ -787,7 +793,7 @@ def _split_ellipsoid(
         raise ValueError(f"{name} does not cross x = {split_x}")
     old = spec.geom(name)
     new = fore.add_geom()
-    _copy_attrs(old, new, skip=("pos", "quat", "alt", "fromto", "size"))
+    copy_attrs(old, new, skip=("pos", "quat", "alt", "fromto", "size"))
     quat = model.geom_quat[gid].tolist()
     size = model.geom_size[gid].copy()
 
@@ -844,7 +850,7 @@ def _apply_midfoot_side(
     for site in list(calcn.sites):
         if on_forefoot(np.asarray(site.pos), side, p)[0]:
             new = fore.add_site()
-            _copy_attrs(site, new, skip=("pos",))
+            copy_attrs(site, new, skip=("pos",))
             new.pos = (np.asarray(site.pos) - joint).tolist()
             name = site.name
             spec.delete(site)
@@ -896,7 +902,7 @@ def _split_pairs(spec: mujoco.MjSpec) -> None:
                 if (a, b) == (g1, g2):
                     continue
                 new = spec.add_pair()
-                _copy_attrs(pair, new, skip=("geomname1", "geomname2"))
+                copy_attrs(pair, new, skip=("geomname1", "geomname2"))
                 new.geomname1, new.geomname2 = a, b
                 new.name = f"{a}_{b}"
 
@@ -1020,7 +1026,7 @@ def arch_state(
         mujoco.mj_comPos(model, data)
         mujoco.mj_tendon(model, data)
         stretch = float(data.ten_length[tendon]) - slack
-        dl = _tendon_jacobian(model, data, tendon)[dof]
+        dl = tendon_jacobian(model, data, tendon)[dof]
         return max(stretch, 0.0), dl
 
     def geometry(theta: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -1058,9 +1064,19 @@ def arch_state(
     )
 
 
-def _tendon_jacobian(
+def tendon_jacobian(
     model: mujoco.MjModel, data: mujoco.MjData, tendon: int
 ) -> np.ndarray:
+    """Dense ``dL/dq`` row of one tendon, from dense or sparse ``ten_J``.
+
+    Args:
+        model: Compiled model.
+        data: Data after ``mj_forward`` (or ``mj_tendon``).
+        tendon: Tendon id.
+
+    Returns:
+        Copy of the ``(nv,)`` Jacobian row.
+    """
     if data.ten_J.ndim == 2:
         return data.ten_J[tendon].copy()
     out = np.zeros(model.nv)

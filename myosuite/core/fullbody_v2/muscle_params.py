@@ -77,8 +77,8 @@ import numpy as np
 from myosuite.core.fullbody_v2.config import FullbodyV2SpecConfig
 from myosuite.core.fullbody_v2.data.opensim_params import (
     DATA_DIR,
-    _manifest_entry,
-    _read_commented_csv,
+    manifest_entry,
+    read_commented_csv,
     assign_sources,
     sha256_file,
 )
@@ -248,7 +248,7 @@ def load_table(
     path: Path = TABLE_FILE,
 ) -> tuple[dict[str, str], dict[str, NativeMuscleRow]]:
     """Metadata header and rows (by actuator name) of the parameter table."""
-    meta, raw = _read_commented_csv(path)
+    meta, raw = read_commented_csv(path)
     rows = {}
     for r in raw:
         rows[r["muscle"]] = NativeMuscleRow(
@@ -451,12 +451,12 @@ def reference_lengths(
                 q[a] += coef * v
         probe.set(q, project=False)
         for r in rows:
-            a = act_id.get(name_map.get(r.muscle, r.muscle))
-            if a is None:
+            aid = act_id.get(name_map.get(r.muscle, r.muscle))
+            if aid is None:
                 continue
-            rec = out.setdefault(model.actuator(a).name, ([], []))
+            rec = out.setdefault(model.actuator(aid).name, ([], []))
             rec[0].append(r.mtu_length_m)
-            rec[1].append(float(probe.data.actuator_length[a]))
+            rec[1].append(float(probe.data.actuator_length[aid]))
     return {k: (np.array(v[0]), np.array(v[1])) for k, v in out.items()}
 
 
@@ -524,7 +524,10 @@ def curve_samples(
     Returns:
         The samples.
     """
-    al, af, pl, pf = [], [], [], []
+    al: list[float] = []
+    af: list[float] = []
+    pl: list[float] = []
+    pf: list[float] = []
     tendon = None
     with (Path(derived_dir) / "isometric_muscle_force.csv").open(newline="") as fh:
         for k, r in enumerate(csv.DictReader(fh)):
@@ -755,7 +758,7 @@ def _check_manifest(refs_dir: Path, rels: Sequence[str]) -> dict[str, str]:
     manifest = json.loads((refs_dir / "manifest.json").read_text())
     shas = {}
     for rel in rels:
-        expected = _manifest_entry(manifest, rel)["sha256"]
+        expected = manifest_entry(manifest, rel)["sha256"]
         actual = sha256_file(refs_dir / rel)
         if actual != expected:
             raise ValueError(f"{rel}: sha256 {actual} != manifest {expected}")
@@ -829,10 +832,11 @@ def regenerate_tables(
         fv = {
             r.get("ForceVelocityCurve.max_eccentric_velocity_force_multiplier")
             or r.get("Flen")
+            or ""
             for r in p
         }
         vmax = {r["max_contraction_velocity_lopt_s"] for r in p}
-        if len(fv) != 1 or len(vmax) != 1:
+        if len(fv) != 1 or "" in fv or len(vmax) != 1:
             raise ValueError(f"{fam}: muscles differ in fvmax {fv} or vmax {vmax}")
         curves[fam] = {**fit, "fvmax": float(fv.pop()), "vmax": float(vmax.pop())}
 

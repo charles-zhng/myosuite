@@ -615,7 +615,7 @@ def gpu_stability(
             ),
             "nefc_max": int(A["nefc_max"][ok].max()) if ok.any() else None,
             "ncon_max": int(A["ncon_max"][ok].max()) if ok.any() else None,
-            "overflow": fp._overflow_names(
+            "overflow": fp.overflow_names(
                 int(np.bitwise_or.reduce(A["overflow"][sel]))
             ),
             "limit_over_0.1rad_frac": _top(

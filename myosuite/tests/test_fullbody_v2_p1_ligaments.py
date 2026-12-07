@@ -146,7 +146,7 @@ def test_toe_polynomial_tracks_blankevoort() -> None:
 def _ligament_qfrc(m: mujoco.MjModel, d: mujoco.MjData) -> np.ndarray:
     """Pull-only ligament generalized force from tendon lengths, computed here."""
     out = np.zeros(m.nv)
-    for t in lg._ligament_tendon_ids(m):
+    for t in lg.ligament_tendon_ids(m):
         x = d.ten_length[t] - m.tendon_lengthspring[t, 1]
         if x <= 0:
             continue
@@ -184,7 +184,7 @@ def test_zero_force_below_slack_at_every_swept_pose(models) -> None:
     """
     m = models["ligs"]
     d = mujoco.MjData(m)
-    ids = lg._ligament_tendon_ids(m)
+    ids = lg.ligament_tendon_ids(m)
     others = [t for t in range(m.ntendon) if t not in ids]
     assert np.all(m.tendon_stiffness[others] == 0)
     n_slack_all = 0
@@ -330,7 +330,7 @@ def test_stable_at_2ms(integrator: str, no_eulerdamp: bool, excitation: str) -> 
     from myosuite.biomechanics import fullbody_parity as fp  # noqa: PLC0415
 
     spec = build_fullbody_v2_spec(BOTH)
-    model = fp._solver_model(spec, integrator, 0.002, 8, 12, no_eulerdamp)
+    model = fp.solver_model(spec, integrator, 0.002, 8, 12, no_eulerdamp)
     stats = fp.rollout_stats(model, duration=5.0, excitation=excitation)
     assert stats["stable"], stats
     # The unmodified model reaches 0.24 rad (implicitfast, random excitation).

@@ -22,7 +22,7 @@ record (same ``status`` vocabulary).
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -74,7 +74,7 @@ class ThoracicParams:
 
 def _thoracic(raw: Mapping) -> ThoracicParams:
     return ThoracicParams(
-        joint_center=tuple(Cited(**c) for c in raw["joint_center"]),
+        joint_center=_triple(raw["joint_center"]),
         lower_mass_fraction=Cited(**raw["lower_mass_fraction"]),
         upper_patterns={k: Cited(**v) for k, v in raw["upper_patterns"].items()},
         stiffness={a: Cited(**raw["stiffness"][a]) for a in AXES},
@@ -145,6 +145,11 @@ def _pair(d: Mapping) -> tuple[Cited, Cited]:
     return Cited(**d["low"]), Cited(**d["high"])
 
 
+def _triple(items: Sequence[Mapping]) -> tuple[Cited, Cited, Cited]:
+    a, b, c = (Cited(**d) for d in items)
+    return a, b, c
+
+
 @cache
 def load_spine_params() -> SpineParams:
     """Parse ``spine_params.json`` (cached)."""
@@ -161,9 +166,7 @@ def load_spine_params() -> SpineParams:
         },
         stiffness={
             a: {
-                lv: tuple(
-                    Cited(**raw["stiffness"][a][lv][k]) for k in ("k1", "k2", "k3")
-                )
+                lv: _triple([raw["stiffness"][a][lv][k] for k in ("k1", "k2", "k3")])
                 for lv in LEVELS
             }
             for a in AXES
@@ -171,7 +174,7 @@ def load_spine_params() -> SpineParams:
         damping=_per_level(raw["damping"]),
         abdomen_ratio=Cited(**raw["abdomen_ratio"]),
         wrap_body={k: Cited(**v) for k, v in raw["wrap_body"].items()},
-        wrap_cylinder_pos=tuple(Cited(**c) for c in raw["wrap_cylinder_pos"]),
+        wrap_cylinder_pos=_triple(raw["wrap_cylinder_pos"]),
         ligaments={k: Cited(**v) for k, v in raw["ligaments"]["slack_length"].items()},
         thoracic=_thoracic(raw["thoracic"]),
         meta=raw.get("meta", {}),

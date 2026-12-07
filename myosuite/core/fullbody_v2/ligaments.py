@@ -158,7 +158,7 @@ def passive_moment(
         mujoco.mj_forward(model, data)
         muscle = float(jac @ data.qfrc_actuator)
         lig = np.zeros(model.nv)
-        for t in _ligament_tendon_ids(model):
+        for t in ligament_tendon_ids(model):
             x = data.ten_length[t] - model.tendon_lengthspring[t, 1]
             if x > 0:
                 coef = np.r_[model.tendon_stiffness[t], model.tendon_stiffnesspoly[t]]
@@ -182,7 +182,15 @@ def passive_moment(
     }
 
 
-def _ligament_tendon_ids(model: mujoco.MjModel) -> list[int]:
+def ligament_tendon_ids(model: mujoco.MjModel) -> list[int]:
+    """Ids of the ligament tendons :data:`LIGAMENTS` defines that *model* has.
+
+    Args:
+        model: Compiled model.
+
+    Returns:
+        Tendon ids in model order.
+    """
     names = {tendon_name(s) for s in LIGAMENTS}
     return [t for t in range(model.ntendon) if model.tendon(t).name in names]
 

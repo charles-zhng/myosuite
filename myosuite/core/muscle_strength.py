@@ -14,8 +14,6 @@ from types import ModuleType
 import mujoco
 import numpy as np
 
-from myosuite.core.muscle_conditions import _peak_force as _peak_force
-
 
 @dataclass(frozen=True)
 class MaxTorqueMeasurement:
@@ -235,7 +233,7 @@ def scaled_lengthrange(
     return c + k * (lr - c)
 
 
-def _check_length_factors(factors: np.ndarray, nu: int) -> np.ndarray:
+def _check_length_factors(factors: float | np.ndarray, nu: int) -> np.ndarray:
     f = np.broadcast_to(np.asarray(factors, dtype=float), (nu,))
     if not np.all(np.isfinite(f) & (f > 0)):
         raise ValueError("Optimal-length factors must be positive and finite")

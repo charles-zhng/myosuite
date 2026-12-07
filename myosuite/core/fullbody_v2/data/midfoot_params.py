@@ -60,13 +60,15 @@ def load_midfoot_params() -> MidfootParams:
     """Parse ``midfoot_params.json`` (cached)."""
     raw = json.loads(MIDFOOT_PARAMS_FILE.read_text())
 
-    def vec(key: str) -> tuple[Cited, ...]:
-        return tuple(Cited(**c) for c in raw[key])
+    def vec3(key: str) -> tuple[Cited, Cited, Cited]:
+        x, y, z = (Cited(**c) for c in raw[key])
+        return x, y, z
 
+    lo, hi = (Cited(**c) for c in raw["range"])
     return MidfootParams(
-        joint_pos=vec("joint_pos"),
-        axis=vec("axis"),
-        range=vec("range"),
+        joint_pos=vec3("joint_pos"),
+        axis=vec3("axis"),
+        range=(lo, hi),
         stiffness=Cited(**raw["stiffness"]),
         damping=Cited(**raw["damping"]),
         medial_split_x=Cited(**raw["medial_split_x"]),

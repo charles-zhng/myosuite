@@ -359,7 +359,15 @@ class MuscleParamDiff:
         return self.mtu_opt_mujoco - self.mtu_opt_osim
 
 
-def _read_commented_csv(path: Path) -> tuple[dict[str, str], list[dict[str, str]]]:
+def read_commented_csv(path: Path) -> tuple[dict[str, str], list[dict[str, str]]]:
+    """Read a CSV whose leading ``# key: value`` lines carry metadata.
+
+    Args:
+        path: CSV file.
+
+    Returns:
+        The metadata and the rows as dicts keyed by the header.
+    """
     meta: dict[str, str] = {}
     lines = []
     for line in path.read_text().splitlines():
@@ -403,7 +411,7 @@ def load_source_table(
     entry = load_sources()[source]
     if entry["status"] != "available":
         raise ValueError(f"source {source!r} is {entry['status']}: {entry['reason']}")
-    meta, raw = _read_commented_csv(data_file(entry["table"]))
+    meta, raw = read_commented_csv(data_file(entry["table"]))
     rows = {
         r["muscle"]: OpenSimMuscleRow(
             muscle=r["muscle"],
@@ -447,7 +455,7 @@ def load_curve_params(sources: Sequence[str]) -> dict[str, np.ndarray]:
 
 def load_slow_twitch() -> dict[str, SlowTwitchRow]:
     """Slow-twitch fractions by side-less OpenSim muscle name."""
-    _, raw = _read_commented_csv(SLOW_TWITCH_FILE)
+    _, raw = read_commented_csv(SLOW_TWITCH_FILE)
     return {
         r["muscle"]: SlowTwitchRow(
             muscle=r["muscle"],
@@ -751,7 +759,19 @@ def sha256_file(path: Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def _manifest_entry(manifest: Mapping, path: str) -> dict:
+def manifest_entry(manifest: Mapping, path: str) -> dict:
+    """Entry of a ``biomech_refs`` manifest for one file.
+
+    Args:
+        manifest: Parsed ``manifest.json`` with an ``entries`` list.
+        path: The file's path relative to the refs directory.
+
+    Returns:
+        The manifest entry (``path``, ``sha256``, ...).
+
+    Raises:
+        KeyError: If *path* is not in the manifest.
+    """
     for entry in manifest["entries"]:
         if entry["path"] == path:
             return entry
@@ -791,7 +811,7 @@ def regenerate_tables(
     derived_rel = f"opensim_models/derived/{source}/muscle_params.csv"
     shas = {}
     for rel in (entry["osim_path"], derived_rel):
-        expected = _manifest_entry(manifest, rel)["sha256"]
+        expected = manifest_entry(manifest, rel)["sha256"]
         actual = sha256_file(refs_dir / rel)
         if actual != expected:
             raise ValueError(f"{rel}: sha256 {actual} != manifest {expected}")

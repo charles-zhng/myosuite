@@ -126,7 +126,7 @@ def test_extrinsic_muscles_cross_the_midfoot(midfoot: mujoco.MjModel) -> None:
 
     def arm(muscle: str) -> float:
         t = midfoot.actuator_trnid[midfoot.actuator(muscle).id, 0]
-        return -float(amn._tendon_jacobian(midfoot, d, t)[dof])
+        return -float(amn.tendon_jacobian(midfoot, d, t)[dof])
 
     for m in ("tibpost_r", "perlong_r", "fhl_r", "fdl_r"):
         assert arm(m) > 0, m
@@ -254,7 +254,7 @@ def test_neck_moment_arms_match_opensim(neck: mujoco.MjModel) -> None:
             v = amn.neck_coupling_vector(neck, coord)
             for r in rows[(coord, angle)]:
                 t = neck.actuator_trnid[neck.actuator(_act(r["muscle"])).id, 0]
-                ma = -float(amn._tendon_jacobian(neck, d, t) @ v)
+                ma = -float(amn.tendon_jacobian(neck, d, t) @ v)
                 errs.append(abs(ma - float(r["moment_arm_fd_m"])))
     errs = np.array(errs)
     print("neck moment arms: median", np.median(errs), "max", errs.max())
@@ -280,7 +280,7 @@ def test_neck_holds_head_with_little_activation(neck: mujoco.MjModel) -> None:
     rows, rhs = [], []
     for coord in npar.COORDINATES:
         v = amn.neck_coupling_vector(neck, coord)
-        r = np.array([-(amn._tendon_jacobian(neck, d, t) @ v) for t in tid])
+        r = np.array([-(amn.tendon_jacobian(neck, d, t) @ v) for t in tid])
         rows.append(r * (f1 - f0))
         rhs.append(float(d.qfrc_bias @ v) - float(d.qfrc_spring @ v) - r @ f0)
     a = np.array(rows)

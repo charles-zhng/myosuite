@@ -169,6 +169,7 @@ domain):
 | `base_action.py` | Action transforms (e.g. `sigmoid_muscle_activation`) |
 | `base_event.py` | Reset / event functions |
 | `base_termination.py` | Termination terms |
+| `cocontraction.py` | Wasted muscle torque (co-contraction) reward term |
 | `mimic_obs.py`, `mimic_reward.py` | MuscleMimic-specific terms |
 | `multiplayer/` | Multi-agent (chase-tag) terms |
 

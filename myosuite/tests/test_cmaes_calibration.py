@@ -135,9 +135,10 @@ def model() -> mujoco.MjModel:
     return build_fullbody_v2_spec(FullbodyV2SpecConfig()).compile()
 
 
-def _leg_protocol(
+def leg_protocol(
     include_passive: bool = True, active_only: bool = False
 ) -> cc.Protocol:
+    """Isometric and isokinetic samples over four leg joints, both directions."""
     samples = []
     for joint, (lo, hi) in (
         ("knee_angle_r", (0.1, 1.9)),
@@ -170,7 +171,7 @@ def test_evaluator_equals_mj_forward_on_full_model(
     model: mujoco.MjModel, active_only: bool
 ) -> None:
     """Torch == MuJoCo's own muscle curves == mj_forward, isometric and isokinetic."""
-    g = cc.probe_protocol(model, _leg_protocol(active_only=active_only))
+    g = cc.probe_protocol(model, leg_protocol(active_only=active_only))
     assert g.n_muscles >= 60 and np.any(g.velocity != 0)
     p = cc.group_parameterisation(list(g.names))
     ev = cc.TorqueEvaluator(g, p)
@@ -187,7 +188,7 @@ def test_evaluator_equals_mj_forward_on_full_model(
 
 
 def test_float32_matches_float64(model: mujoco.MjModel) -> None:
-    g = cc.probe_protocol(model, _leg_protocol())
+    g = cc.probe_protocol(model, leg_protocol())
     p = cc.group_parameterisation(list(g.names), grouping="muscle")
     th = torch.as_tensor(np.random.default_rng(1).normal(0.0, 0.2, (8, p.size)))
     t64 = cc.TorqueEvaluator(g, p).torque(th).numpy()
@@ -202,7 +203,7 @@ def test_builder_factors_reproduce_evaluator(model: mujoco.MjModel) -> None:
         build_fullbody_v2_spec,
     )
 
-    g = cc.probe_protocol(model, _leg_protocol(include_passive=False))
+    g = cc.probe_protocol(model, leg_protocol(include_passive=False))
     p = cc.group_parameterisation(list(g.names))
     th = np.random.default_rng(2).uniform(-0.3, 0.3, p.size)
     kf, kl = p.multipliers(th)
@@ -225,9 +226,7 @@ def test_builder_factors_reproduce_evaluator(model: mujoco.MjModel) -> None:
         model.actuator_gainprm[mus, 2] * fk[mus],
         rtol=1e-12,
     )
-    t_built = cc.torque_mj_forward(
-        built, cc.probe_protocol(built, _leg_protocol(False))
-    )
+    t_built = cc.torque_mj_forward(built, cc.probe_protocol(built, leg_protocol(False)))
     t_ev = cc.TorqueEvaluator(g, p).torque(torch.as_tensor(th[None]))[0].numpy()
     assert np.abs(t_built - t_ev).max() <= 1e-9 * np.abs(t_ev).max()
 
@@ -420,45 +419,10 @@ def test_native_evaluator_does_not_touch_elastic_params(
         raise AssertionError("elastic parameters built for a native-only geometry")
 
     monkeypatch.setattr(em.ElasticMuscleParams, "from_prm", fail)
-    g = cc.probe_protocol(model, _leg_protocol())
+    g = cc.probe_protocol(model, leg_protocol())
     assert not g.elastic.any()
     p = cc.group_parameterisation(list(g.names))
     cc.TorqueEvaluator(g, p).torque(torch.zeros(1, p.size, dtype=torch.float64))
-
-
-def test_calibration_uses_no_private_names_of_other_modules() -> None:
-    """``module._name`` accesses on imported modules break silently on refactors."""
-    import ast  # noqa: PLC0415
-    import inspect  # noqa: PLC0415
-
-    from myosuite.biomechanics import cmaes  # noqa: PLC0415
-    from myosuite.biomechanics import cmaes_calibration_warp as ccw  # noqa: PLC0415
-
-    for mod in (cc, cmaes, refs, ccw):
-        tree = ast.parse(inspect.getsource(mod))
-        aliases = {
-            a.asname or a.name.split(".")[0]
-            for node in ast.walk(tree)
-            if isinstance(node, (ast.Import, ast.ImportFrom))
-            for a in node.names
-        }
-        bad = [
-            f"{node.value.id}.{node.attr}"
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Attribute)
-            and isinstance(node.value, ast.Name)
-            and node.value.id in aliases
-            and node.attr.startswith("_")
-            and not node.attr.startswith("__")
-        ]
-        names = [
-            a.name
-            for node in ast.walk(tree)
-            if isinstance(node, ast.ImportFrom)
-            for a in node.names
-            if a.name.startswith("_")
-        ]
-        assert not bad and not names, (mod.__name__, bad, names)
 
 
 def test_elastic_multipliers_match_model_physics(callbacks) -> None:  # noqa: F811

@@ -204,16 +204,30 @@ def coordinate_of(level: str, axis: str) -> str:
 # ----------------------------------------------------------------- generator
 
 
+def _child(el: ET.Element, path: str) -> ET.Element:
+    found = el.find(path)
+    if found is None:
+        raise ValueError(f"<{el.tag} name={el.get('name')!r}> has no {path}")
+    return found
+
+
+def _text(el: ET.Element, path: str) -> str:
+    text = _child(el, path).text
+    if text is None:
+        raise ValueError(f"<{el.tag} name={el.get('name')!r}>/{path} is empty")
+    return text
+
+
 def _vec(el: ET.Element, tag: str) -> list[float]:
-    return [float(x) for x in el.find(tag).text.split()]
+    return [float(x) for x in _text(el, tag).split()]
 
 
 def _slope(fn: ET.Element) -> float:
     if fn.tag == "LinearFunction":
-        a, b = (float(x) for x in fn.find("coefficients").text.split())
+        a, b = (float(x) for x in _text(fn, "coefficients").split())
     elif fn.tag == "SimmSpline":
-        x = [float(v) for v in fn.find("x").text.split()]
-        y = [float(v) for v in fn.find("y").text.split()]
+        x = [float(v) for v in _text(fn, "x").split()]
+        y = [float(v) for v in _text(fn, "y").split()]
         if len(x) != 2:
             raise ValueError("expected a two-point (linear) SimmSpline")
         a = (y[1] - y[0]) / (x[1] - x[0])
@@ -226,28 +240,29 @@ def _slope(fn: ET.Element) -> float:
 
 
 def _parse_osim(osim: Path) -> dict:
-    model = ET.parse(osim).getroot().find("Model")
+    model = _child(ET.parse(osim).getroot(), "Model")
     bodies = {}
-    for b in model.find("BodySet/objects"):
+    for b in _child(model, "BodySet/objects"):
         inertia = _vec(b, "inertia")
         if any(abs(v) > 0 for v in inertia[3:]):
             raise ValueError(f"{b.get('name')}: products of inertia not supported")
         bodies[b.get("name")] = {
-            "mass": float(b.find("mass").text),
+            "mass": float(_text(b, "mass")),
             "com": _vec(b, "mass_center"),
             "inertia": inertia[:3],
         }
     couplers = {}
-    for c in model.find("ConstraintSet/objects"):
-        dep = c.find("dependent_coordinate_name").text.strip()
-        ind = c.find("independent_coordinate_names").text.strip()
-        couplers[dep] = (ind, _slope(c.find("coupled_coordinates_function")[0]))
+    for c in _child(model, "ConstraintSet/objects"):
+        dep = _text(c, "dependent_coordinate_name").strip()
+        ind = _text(c, "independent_coordinate_names").strip()
+        couplers[dep] = (ind, _slope(_child(c, "coupled_coordinates_function")[0]))
     coords, joints, welds = {}, {}, {}
-    by_name = {j.get("name"): j for j in model.find("JointSet/objects")}
+    ends: dict[str, tuple[str, str]] = {}
+    by_name = {j.get("name"): j for j in _child(model, "JointSet/objects")}
     for j in by_name.values():
-        frames = {f.get("name"): f for f in j.find("frames")}
-        parent = frames[j.find("socket_parent_frame").text]
-        child = frames[j.find("socket_child_frame").text]
+        frames = {f.get("name"): f for f in _child(j, "frames")}
+        parent = frames[_text(j, "socket_parent_frame")]
+        child = frames[_text(j, "socket_child_frame")]
         for f in (parent, child):
             if j.tag == "CustomJoint" and any(
                 abs(v) > 0 for v in _vec(f, "orientation")
@@ -256,24 +271,26 @@ def _parse_osim(osim: Path) -> dict:
         for c in j.iter("Coordinate"):
             coords[c.get("name")] = _vec(c, "range")
         if j.tag == "WeldJoint":
-            welds[child.find("socket_parent").text.split("/")[-1]] = {
+            welds[_text(child, "socket_parent").split("/")[-1]] = {
                 "pos": _vec(parent, "translation"),
                 "euler": _vec(parent, "orientation"),
             }
     for level, jname in SOURCE_JOINTS.items():
         j = by_name[jname]
-        frames = {f.get("name"): f for f in j.find("frames")}
-        parent = frames[j.find("socket_parent_frame").text]
-        child = frames[j.find("socket_child_frame").text]
+        frames = {f.get("name"): f for f in _child(j, "frames")}
+        parent = frames[_text(j, "socket_parent_frame")]
+        child = frames[_text(j, "socket_child_frame")]
         shares = {}
         axes = [
-            ta for ta in j.find("SpatialTransform") if ta.get("name").startswith("rot")
+            ta
+            for ta in _child(j, "SpatialTransform")
+            if ta.get("name", "").startswith("rot")
         ]
         for ta, axis in zip(axes, AXES, strict=True):
             if _vec(ta, "axis") != list(AXIS_VECTORS[axis]):
                 raise ValueError(f"{jname} {ta.get('name')}: unexpected axis")
             fn = [e for e in ta if e.tag in ("LinearFunction", "SimmSpline")][0]
-            coord = ta.find("coordinates").text.strip()
+            coord = _text(ta, "coordinates").strip()
             slope = _slope(fn)
             if coord in couplers:
                 coord, s = couplers[coord]
@@ -281,33 +298,33 @@ def _parse_osim(osim: Path) -> dict:
             if coord != coordinate_of(level, axis):
                 raise ValueError(f"{jname} {axis} is driven by {coord}")
             shares[axis] = slope
+        child_body = _text(child, "socket_parent").split("/")[-1]
+        ends[level] = (_text(parent, "socket_parent").split("/")[-1], child_body)
         joints[level] = {
             "source_joint": jname,
-            "parent": parent.find("socket_parent").text.split("/")[-1],
-            "child": child.find("socket_parent").text.split("/")[-1],
+            "child": child_body,
             "parent_pos": _vec(parent, "translation"),
             "child_pos": _vec(child, "translation"),
             "shares": shares,
         }
     bushings = {}
-    for f in model.find("ForceSet/objects"):
+    for f in _child(model, "ForceSet/objects"):
         if f.tag == "BushingForce":
             if any(abs(v) > 0 for v in _vec(f, "translational_stiffness")):
                 raise ValueError(f"{f.get('name')}: translational stiffness")
             pair = (
-                f.find("socket_frame1").text.split("/")[-1],
-                f.find("socket_frame2").text.split("/")[-1],
+                _text(f, "socket_frame1").split("/")[-1],
+                _text(f, "socket_frame2").split("/")[-1],
             )
             bushings[pair] = (
                 _vec(f, "rotational_stiffness"),
                 _vec(f, "rotational_damping"),
             )
     for level, joint in joints.items():
-        k, b = bushings[(joint["parent"], joint["child"])]
+        stiff, damp = bushings[ends[level]]
         # Bushing order is x, y, z = LB, AR, FE.
-        joint["stiffness"] = {"FE": k[2], "LB": k[0], "AR": k[1]}
-        joint["damping"] = {"FE": b[2], "LB": b[0], "AR": b[1]}
-        del joint["parent"]
+        joint["stiffness"] = {"FE": stiff[2], "LB": stiff[0], "AR": stiff[1]}
+        joint["damping"] = {"FE": damp[2], "LB": damp[0], "AR": damp[1]}
     return {
         "joints": joints,
         "coordinates": {c: coords[c] for c in COORDINATES},

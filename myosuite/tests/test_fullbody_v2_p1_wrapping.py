@@ -458,7 +458,7 @@ def test_sup_follows_mobl_up_to_its_path_jump(on_fingers) -> None:
     assert np.abs(below[:, 2]).max() < 2.3e-3
     probe = fp.KinematicProbe(on_fingers)
     j = on_fingers.joint("pro_sup_r").id
-    _, slopes = fp._sweep_tendons(
+    _, slopes = fp.sweep_tendons(
         probe,
         probe.default_qpos(),
         j,
@@ -767,7 +767,7 @@ def test_rect_abd_and_ri2_moment_arms_keep_their_sign(on_fingers) -> None:
         ("rect_abd_r_tendon", "flex_extension", -1.35, 0.4, 1.0),
         ("RI2_tendon", "mcp2_flexion_r", 0.0, 1.5708, -1.0),
     ):
-        _, slopes = fp._sweep_tendons(
+        _, slopes = fp.sweep_tendons(
             probe,
             q0,
             on_fingers.joint(joint).id,
