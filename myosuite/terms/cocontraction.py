@@ -139,9 +139,9 @@ class MomentArmIndex:
                 raise ValueError(
                     f"Joint {name_prefix + name!r} not found in the model."
                 )
-            if model.jnt_type[jid] not in (
-                mujoco.mjtJoint.mjJNT_HINGE,
-                mujoco.mjtJoint.mjJNT_SLIDE,
+            if int(model.jnt_type[jid]) not in (
+                int(mujoco.mjtJoint.mjJNT_HINGE),
+                int(mujoco.mjtJoint.mjJNT_SLIDE),
             ):
                 raise ValueError(f"Joint {name!r} is not a hinge or slide joint.")
             dof_ids.append(int(model.jnt_dofadr[jid]))
