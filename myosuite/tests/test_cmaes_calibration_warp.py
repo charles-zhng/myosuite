@@ -208,7 +208,7 @@ def test_warp_elastic_mutations_are_caught(
     p = cc.group_parameterisation(list(g.names))
     th = _bound_thetas(p, 2, seed=4)
     force_only = th * (np.arange(p.size) < p.size // 2)
-    solve = WarpTorqueEvaluator._solve_fibers
+    solve = WarpTorqueEvaluator.solve_fibers
 
     def stale(self: WarpTorqueEvaluator) -> None:
         scaled = wp.clone(self.wm.actuator_gainprm)
@@ -230,7 +230,7 @@ def test_warp_elastic_mutations_are_caught(
         )
 
     with monkeypatch.context() as mp:
-        mp.setattr(WarpTorqueEvaluator, "_solve_fibers", stale)
+        mp.setattr(WarpTorqueEvaluator, "solve_fibers", stale)
         stale_len, stale_force = worst(th), worst(force_only)
     rows = WarpTorqueEvaluator.parameter_rows
 

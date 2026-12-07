@@ -16,6 +16,7 @@ V2_FILES = (
     "myosuite/biomechanics/calibration.py",
     "myosuite/biomechanics/cmaes*.py",
     "myosuite/biomechanics/fullbody_parity.py",
+    "myosuite/biomechanics/hand_strength.py",
     "myosuite/biomechanics/joint_loads.py",
     "myosuite/biomechanics/metabolics.py",
     "myosuite/biomechanics/parity_contracts.py",
@@ -24,12 +25,15 @@ V2_FILES = (
     "myosuite/envs/myo/backends/mjlab/tasks/mdp/elastic_muscles.py",
     "myosuite/envs/myo/backends/mjlab/tasks/mdp/joint_loads.py",
     "myosuite/envs/myo/backends/mjlab/tasks/mdp/rewards.py",
+    "myosuite/envs/myo/backends/mjlab/tasks/mimic_directional/*.py",
+    "myosuite/envs/myo/tasks/mimic/directional/*.py",
     "scripts/fullbody_v2/*.py",
     "myosuite/tests/test_fullbody_v2_*.py",
     "myosuite/tests/test_elastic_muscle_*.py",
     "myosuite/tests/test_cmaes_calibration*.py",
     "myosuite/tests/test_metabolics.py",
     "myosuite/tests/test_joint_loads.py",
+    "myosuite/tests/test_no_cluster_paths.py",
 )
 
 

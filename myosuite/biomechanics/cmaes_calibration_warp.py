@@ -186,8 +186,11 @@ class WarpTorqueEvaluator:
         if self._tdev.type == "cuda":
             torch.cuda.synchronize(self._tdev)
 
-    def _solve_fibers(self) -> None:
-        """Static fiber equilibrium of every elastic muscle in every world."""
+    def solve_fibers(self) -> None:
+        """Solve the static fiber equilibrium of every elastic muscle in every world.
+
+        Runs on the current Warp model and data; a no-op without elastic muscles.
+        """
         if self._emw is not None:
             self._emw.initialize_fiber_lengths(
                 self.wm, self.wd, self._elastic_ids, self._worlds
@@ -213,7 +216,7 @@ class WarpTorqueEvaluator:
                 t0 = time.perf_counter()
                 mjw.fwd_position(self.wm, self.wd)
                 mjw.fwd_velocity(self.wm, self.wd)
-                self._solve_fibers()
+                self.solve_fibers()
                 mjw.fwd_actuation(self.wm, self.wd)
                 wp.synchronize()
                 self.last_kernel_s += time.perf_counter() - t0

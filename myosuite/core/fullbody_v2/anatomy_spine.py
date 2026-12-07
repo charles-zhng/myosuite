@@ -538,14 +538,14 @@ def _move(
     offset), it is copied: the old parent must share *body*'s frame.
     """
     from myosuite.core.fullbody_v2.anatomy_midfoot_neck import (  # noqa: PLC0415
-        _copy_attrs,
+        copy_attrs,
     )
 
     is_geom = isinstance(element, mujoco.MjsGeom)
     if pose is not None and is_geom and int(element.type) == _MESH:
         raise ValueError(f"mesh geom {element.name!r} must move between equal frames")
     copy = body.add_geom() if is_geom else body.add_site()
-    _copy_attrs(element, copy)
+    copy_attrs(element, copy)
     if pose is not None:
         copy.alt.type = mujoco.mjtOrientation.mjORIENTATION_QUAT
         copy.pos, copy.quat = pose[0].tolist(), pose[1].tolist()
