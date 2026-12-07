@@ -70,11 +70,16 @@ def _untrained_checkpoint(ev, clip: Path, path: Path) -> Path:
 def test_checkpoint_on_both_backends_with_elastic_muscles(
     ev, clip: Path, tmp_path: Path
 ) -> None:
+    import mujoco  # noqa: PLC0415
+
     ckpt = _untrained_checkpoint(ev, clip, tmp_path / "model_0.pt")
+    before = mujoco.get_mjcb_act_gain()
     out = tmp_path / "report.json"
     ev.main(["--policy", str(ckpt), "--clip", str(clip), "--backend", "both",
              "--seconds", "0.1", "--no-termination", "--device", DEVICE,
              "--body-json", '{"enable_elastic_muscles": true}', "--out", str(out)])  # fmt: skip
+    # The CPU env is closed, so its elastic-muscle callbacks no longer leak.
+    assert mujoco.get_mjcb_act_gain() is before
     rep = json.loads(out.read_text())
     assert rep["policy"]["trained"] and rep["config"]["body"]["enable_elastic_muscles"]
     assert set(rep["backends"]) == {"cpu", "mjlab"}

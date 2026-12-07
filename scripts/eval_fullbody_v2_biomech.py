@@ -1185,6 +1185,10 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
         out["agreement"] = agreement(rollouts["cpu"], rollouts["mjlab"], cpu_env)
     out["not_computable"] = report.not_computable
     out["limitations"] = LIMITATIONS
+    # Closing the CPU env releases its share of the elastic-muscle callbacks.
+    cpu_env.close()
+    if mj_env is not None:
+        mj_env.close()
     return _jsonable(out)
 
 
