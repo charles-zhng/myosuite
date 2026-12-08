@@ -20,6 +20,10 @@ whatever muscles a config builds:
   their OpenSim values.
 * Subject variants also scale the body isotropically to the subject's stature
   (:func:`stature_scales`, relative to the model's 1.70 m).
+* A variant is fitted on one set of muscle parameters (``base_config["passes"]``):
+  ``"v2"`` (the defaults) or ``"native"`` (every pass off,
+  :meth:`~myosuite.core.fullbody_v2.FullbodyV2SpecConfig.all_passes_off`: myo_sim's
+  arm and torso muscle parameters, as ``enable_muscle_params=False``).
 
 Example::
 
@@ -27,6 +31,7 @@ Example::
 
     cfg = strength_variant("ref_male_rigid")
     body = strength_variant("ref_male_rigid", FullbodyV2SpecConfig(enable_fingers=True))
+    native = strength_variant("ref_male_native_rigid")
 """
 
 from __future__ import annotations
@@ -182,6 +187,19 @@ def stature_scales(cfg: FullbodyV2SpecConfig, factor: float) -> dict[str, Any] |
     return inherited_scales(base, {root: float(factor)})
 
 
+def base_body(passes: str, elastic: bool) -> FullbodyV2SpecConfig:
+    """The unscaled body a variant with ``base_config["passes"]`` *passes* is fitted on.
+
+    Raises:
+        ValueError: For *passes* other than ``"v2"`` or ``"native"``.
+    """
+    if passes == "v2":
+        return FullbodyV2SpecConfig(enable_elastic_muscles=elastic)
+    if passes == "native":
+        return FullbodyV2SpecConfig.all_passes_off(enable_elastic_muscles=elastic)
+    raise ValueError(f"unknown variant base {passes!r}; expected 'v2' or 'native'")
+
+
 def strength_variant(
     name: str,
     cfg: FullbodyV2SpecConfig | None = None,
@@ -192,11 +210,12 @@ def strength_variant(
 
     Args:
         name: Variant name (:func:`strength_variant_names`).
-        cfg: Body to calibrate; ``None`` uses the defaults. Its tendon model must
-            be the variant's; the variant's stature scale (subject variants) is
-            filled in when ``cfg.scales`` is ``None``. Any other toggle (fingers,
-            midfoot, neck, spine, sensors, solver) is kept and the multipliers are
-            expanded to the muscles it builds.
+        cfg: Body to calibrate; ``None`` uses the variant's base body
+            (:func:`base_body`). Its tendon model and muscle parameters
+            (``enable_muscle_params``) must be the variant's; the variant's stature
+            scale (subject variants) is filled in when ``cfg.scales`` is ``None``.
+            Any other toggle (fingers, midfoot, neck, spine, sensors, solver) is
+            kept and the multipliers are expanded to the muscles it builds.
         path: Variants file.
 
     Returns:
@@ -206,8 +225,8 @@ def strength_variant(
     Raises:
         KeyError: For an unknown variant.
         ValueError: If *cfg* already carries strength or optimal-length factors,
-            or its tendon model or scales differ from those the variant was
-            fitted on.
+            or its tendon model, muscle parameters or scales differ from those the
+            variant was fitted on.
     """
     from myosuite.core.fullbody_v2.builder import (  # noqa: PLC0415
         build_fullbody_v2_spec,
@@ -219,12 +238,18 @@ def strength_variant(
     record = variants[name]
     base = record["base_config"]
     elastic = bool(base["enable_elastic_muscles"])
-    cfg = FullbodyV2SpecConfig(enable_elastic_muscles=elastic) if cfg is None else cfg
+    fitted_on = base_body(base["passes"], elastic)
+    cfg = fitted_on if cfg is None else cfg
     if cfg.strength_factors is not None or cfg.optimal_length_factors is not None:
         raise ValueError("cfg already has strength_factors or optimal_length_factors")
     if cfg.enable_elastic_muscles != elastic:
         raise ValueError(
             f"variant {name!r} was fitted with enable_elastic_muscles={elastic}"
+        )
+    if cfg.enable_muscle_params != fitted_on.enable_muscle_params:
+        raise ValueError(
+            f"variant {name!r} was fitted on the {base['passes']} muscle parameters "
+            f"(enable_muscle_params={fitted_on.enable_muscle_params})"
         )
     scales = stature_scales(cfg, float(base["height_scale"]))
     if cfg.scales is not None and cfg.scales != scales:
@@ -232,8 +257,9 @@ def strength_variant(
             f"variant {name!r} was fitted with stature scale {base['height_scale']}"
         )
     cfg = dataclasses.replace(cfg, scales=scales)
-    native = dataclasses.replace(cfg, enable_elastic_muscles=False)
-    spec = build_fullbody_v2_spec(native)
+    spec = build_fullbody_v2_spec(
+        dataclasses.replace(cfg, enable_elastic_muscles=False)
+    )
     names = [a.name for a in spec.actuators]
     muscle = np.array(
         [a.gaintype == mujoco.mjtGain.mjGAIN_MUSCLE for a in spec.actuators]
@@ -278,6 +304,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 __all__ = [
     "REGIONS",
     "VARIANTS_JSON",
+    "base_body",
     "body_json",
     "group_multipliers",
     "load_strength_variants",

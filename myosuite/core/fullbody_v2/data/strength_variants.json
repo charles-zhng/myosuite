@@ -40,7 +40,8 @@
    "model_mass_kg": 84.2646678273776,
    "base_config": {
     "enable_elastic_muscles": false,
-    "height_scale": 1.0
+    "height_scale": 1.0,
+    "passes": "v2"
    },
    "region_scales": {
     "arm": 1.0340796181618748,
@@ -1770,7 +1771,8 @@
    "model_mass_kg": 84.2646678273776,
    "base_config": {
     "enable_elastic_muscles": true,
-    "height_scale": 1.0
+    "height_scale": 1.0,
+    "passes": "v2"
    },
    "region_scales": {
     "arm": 1.034079522760694,
@@ -3265,7 +3267,8 @@
    "model_mass_kg": 100.02677442891641,
    "base_config": {
     "enable_elastic_muscles": false,
-    "height_scale": 1.0588235294117647
+    "height_scale": 1.0588235294117647,
+    "passes": "v2"
    },
    "region_scales": {
     "arm": 0.920813209848399,
@@ -5000,7 +5003,8 @@
    "model_mass_kg": 100.02677442891641,
    "base_config": {
     "enable_elastic_muscles": true,
-    "height_scale": 1.0588235294117647
+    "height_scale": 1.0588235294117647,
+    "passes": "v2"
    },
    "region_scales": {
     "arm": 0.9208143755185748,
@@ -6500,7 +6504,8 @@
    "model_mass_kg": 77.04608609079149,
    "base_config": {
     "enable_elastic_muscles": false,
-    "height_scale": 0.9705882352941176
+    "height_scale": 0.9705882352941176,
+    "passes": "v2"
    },
    "region_scales": {
     "arm": 0.6861204176515768,
@@ -8243,7 +8248,8 @@
    "model_mass_kg": 77.04608609079149,
    "base_config": {
     "enable_elastic_muscles": true,
-    "height_scale": 0.9705882352941176
+    "height_scale": 0.9705882352941176,
+    "passes": "v2"
    },
    "region_scales": {
     "arm": 0.6861208089600256,
