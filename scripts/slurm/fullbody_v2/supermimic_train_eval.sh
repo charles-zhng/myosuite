@@ -16,9 +16,12 @@
 #       scripts/slurm/fullbody_v2/supermimic_train_eval.sh BODY SEED [HOURS] [PRESET]
 # BODY: myofullbody_v2_native, myofullbody_v2 or myofullbody_v2_calibrated
 # (myofullbody_v2_elastic is refused: see training/supermimic/README.md). HOURS: training
-# budget on the runner's clock (compilation included; default 0.5). PRESET: supermimic
-# (default) or fullbody_v2 (effort and co-contraction penalties). Raise --time to about
-# HOURS + 1 h for the evaluation.
+# budget on the runner's clock, which starts after the env build and the first collection and
+# includes the policy-update compilation (about 17 min with cold caches on a network
+# filesystem; default 0.5). PRESET: supermimic (default) or fullbody_v2 (effort and
+# co-contraction penalties). Raise --time to about HOURS + 1 h for the evaluation.
+# WARM_CACHE: a folder with inductor_cache/ and triton_cache/ of an earlier run (read only),
+# copied into this run's own caches before training.
 set -uo pipefail
 BASE=${MYOSUITE_FULLBODY_V2_OUT:?see scripts/slurm/fullbody_v2/README.md}
 REFS=${MYOSUITE_BIOMECH_REFS:?see scripts/slurm/fullbody_v2/README.md}
@@ -35,11 +38,16 @@ source "$VENV/bin/activate"
 export PYTHONPATH=$REPO:$REPO/training/supermimic MUJOCO_GL=egl
 export WARP_CACHE_PATH=$BASE/warp_cache
 # per-run compile caches: concurrent jobs sharing one on a network filesystem fail with stale
-# file handles (set both to share a warm cache between runs that do not overlap)
-export TORCHINDUCTOR_CACHE_DIR=${TORCHINDUCTOR_CACHE_DIR:-$OUT/inductor_cache}
-export TRITON_CACHE_DIR=${TRITON_CACHE_DIR:-$OUT/triton_cache}
+# file handles; WARM_CACHE seeds them with a private copy
+export TORCHINDUCTOR_CACHE_DIR=$OUT/inductor_cache
+export TRITON_CACHE_DIR=$OUT/triton_cache
 export TMPDIR=$OUT/tmp
 mkdir -p "$OUT" "$TMPDIR"
+echo "wall $(date +%s) start"
+if [[ -n ${WARM_CACHE:-} ]]; then
+    cp -r "$WARM_CACHE/inductor_cache" "$WARM_CACHE/triton_cache" "$OUT/" || exit 1
+    echo "wall $(date +%s) warm caches copied from $WARM_CACHE"
+fi
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
 git log -1 --format='myosuite %H %s' | tee "$OUT/commit.txt"
 git status --porcelain --untracked-files=no | tee -a "$OUT/commit.txt"
@@ -57,6 +65,7 @@ python -u training/supermimic/scripts/train.py --env.body "$BODY" --env.preset "
     --env.motion-file "$OUT/clips.txt" --agent.seed "$SEED" --agent.max-hours "$HOURS" \
     --agent.max-iterations 10000000 --agent.run-name "${BODY}_s${SEED}" \
     --log-root "$OUT" 2>&1 | tee "$OUT/train.log"
+echo "wall $(date +%s) training done"
 RUN=$(ls -d "$OUT"/supermimic_fullbody/*/ 2>/dev/null | tail -1)
 LAST=$(ls "$RUN"model_*.pt 2>/dev/null | sort | tail -1)
 if [[ -z $LAST ]]; then
@@ -86,5 +95,6 @@ if [[ -n $CLIP ]]; then
 else
     echo "no Camargo AB06 treadmill clip for $BODY: biomechanics evaluation skipped"
 fi
+echo "wall $(date +%s) evaluation done"
 echo "EXIT rc=$rc out=$OUT run=$RUN"
 exit $rc

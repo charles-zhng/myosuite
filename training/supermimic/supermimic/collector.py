@@ -107,9 +107,11 @@ class Collector:
         # MuJoCo-Warp's overflow flags and buffer peaks after every substep (mjlab's step, which the PPO pilots monitor,
         # is bypassed here): per-flag world-substep counts, largest nefc and total contacts; read_monitor() resets them.
         # The flags are sticky until a world's reset and nothing in MuJoCo-Warp reads them, so each substep clears them
-        # after counting (a count is a substep that raised the flag)
+        # after counting (a count is a substep that raised the flag). MuJoCo-Warp's in-kernel warnings are off: they
+        # print one line per world and substep (gigabytes of log per run) and repeat what these counts record
         import warp as wp
 
+        sim.wp_model.opt.warn_overflow = 0
         wd = sim.wp_data
         self._overflow, self._nefc, self._nacon = (wp.to_torch(getattr(wd, k)) for k in ("overflow", "nefc", "nacon"))
         self._bits = torch.tensor([int(mjwarp.OverflowType[n]) for n in OVERFLOWS], dtype=self._overflow.dtype,
