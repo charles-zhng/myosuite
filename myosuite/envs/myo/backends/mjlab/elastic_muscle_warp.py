@@ -637,4 +637,5 @@ def initialize_fiber_lengths(
             d.actuator_length,
         ],
         outputs=[d.act],
+        device=device,
     )

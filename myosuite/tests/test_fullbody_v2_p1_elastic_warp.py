@@ -76,7 +76,7 @@ def _default_qpos(model: mujoco.MjModel) -> np.ndarray:
     return q
 
 
-def _env(num_envs: int) -> ManagerBasedRlEnv:
+def _env(num_envs: int, device: str = DEVICE) -> ManagerBasedRlEnv:
     model = _model()
     q = _default_qpos(model)
     joint_pos = {
@@ -132,7 +132,7 @@ def _env(num_envs: int) -> ManagerBasedRlEnv:
         },
         sim=SimulationCfg(mujoco=mujoco_cfg_from_model(model), nconmax=256, njmax=768),
     )
-    return ManagerBasedRlEnv(cfg=cfg, device=DEVICE)
+    return ManagerBasedRlEnv(cfg=cfg, device=device)
 
 
 def _fiber_speed(model: mujoco.MjModel, act: np.ndarray, lmt: np.ndarray) -> float:
@@ -180,6 +180,25 @@ def test_reset_initialises_only_the_reset_envs() -> None:
         act = env.sim.data.act.cpu().numpy()
         np.testing.assert_array_equal(act[[0, 2]][:, adr], 0.5)
         assert np.all(act[[1, 3]][:, adr] != 0.5)
+    finally:
+        env.close()
+
+
+def test_cpu_device_env_with_gpu_visible() -> None:
+    """A CPU-device env keeps every elastic-muscle launch on the CPU (GPU visible)."""
+    env = _env(2, device="cpu")
+    try:
+        model = env.sim.mj_model
+        env.reset()
+        act = env.sim.data.act.numpy()
+        lmt = env.sim.data.actuator_length.numpy()
+        for w in range(2):
+            assert _fiber_speed(model, act[w], lmt[w]) < 1e-3
+        dim = env.action_manager.total_action_dim
+        obs, *_ = env.step(torch.full((2, dim), 0.2))
+        assert torch.isfinite(obs["actor"]).all()
+        env.reset()
+        assert torch.isfinite(env.sim.data.act).all()
     finally:
         env.close()
 
