@@ -116,9 +116,7 @@ class Refiner:
 
     def _transition(self, S, f, a_last, a, end):
         r = self.r
-        act1, _ = r.muscle.step(S[6], a)
-        body1, touch_n = self.wm.step(S, S[6], act1)
-        S1, f1 = body1 + (act1, self.wm.touch(touch_n)), torch.minimum(f + 1, end)
+        S1, f1 = r.transition(self.wm, S, a), torch.minimum(f + 1, end)
         rew, d = r._reward_term(S1, f1, a, a_last)
         return S1, f1, rew, d
 

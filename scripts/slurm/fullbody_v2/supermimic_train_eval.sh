@@ -14,8 +14,8 @@
 # treadmill clip (CPU and mjlab). Submit from the repo (or worktree) root:
 #   scripts/slurm/fullbody_v2/submit.sh [--time=HH:MM:SS] \
 #       scripts/slurm/fullbody_v2/supermimic_train_eval.sh BODY SEED [HOURS] [PRESET]
-# BODY: myofullbody_v2_native, myofullbody_v2 or myofullbody_v2_calibrated
-# (myofullbody_v2_elastic is refused: see training/supermimic/README.md). HOURS: training
+# BODY: myofullbody_v2_native, myofullbody_v2, myofullbody_v2_calibrated or
+# myofullbody_v2_elastic (see training/supermimic/README.md, "Bodies"). HOURS: training
 # budget on the runner's clock, which starts after the env build and the first collection and
 # includes the policy-update compilation (about 17 min with cold caches on a network
 # filesystem; default 0.5). PRESET: supermimic (default) or fullbody_v2 (effort and

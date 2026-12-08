@@ -19,16 +19,22 @@ from __future__ import annotations
 import mujoco
 import torch
 
+from myosuite.physics.elastic_muscle import elastic_actuator_mask
+
 MJ_MINVAL = 1e-15
 
 
 class MuscleActivation:
+    """Elastic-tendon muscles (``myosuite.physics.elastic_muscle``) have the same activation dynamics and parameters
+    (``dynprm[:3]``), integrated by the same Euler substeps; their activation is the last element of their state."""
+
     def __init__(self, m: mujoco.MjModel, substeps: int, dt: float, device: str):
-        assert (m.actuator_dyntype == int(mujoco.mjtDyn.mjDYN_MUSCLE)).all()
+        elastic = elastic_actuator_mask(m)
+        assert ((m.actuator_dyntype == int(mujoco.mjtDyn.mjDYN_MUSCLE)) | elastic).all()
         assert not m.actuator_actearly.any(), (
             "actearly muscles use the next activation for force"
         )
-        assert (m.actuator_actnum == 1).all()
+        assert ((m.actuator_actnum == 1) | elastic).all()
         prm = torch.tensor(m.actuator_dynprm[:, :3], dtype=torch.float32, device=device)
         self.tau_act, self.tau_deact, self.smooth = prm[:, 0], prm[:, 1], prm[:, 2]
         self.hard_switch = bool((self.smooth < MJ_MINVAL).all())
@@ -72,3 +78,14 @@ class MuscleActivation:
             if self.limited:
                 act = torch.maximum(torch.minimum(act, self.act_hi), self.act_lo)
         return act, total / self.substeps
+
+    def trajectory(self, act: torch.Tensor, ctrl: torch.Tensor) -> list[torch.Tensor]:
+        """The activations at the substep boundaries of one control step under constant ``ctrl``: ``substeps + 1``
+        entries, ``act`` first and :meth:`step`'s activation last."""
+        out = [act]
+        for _ in range(self.substeps):
+            act = act + self.dt * self.act_dot(ctrl, act)
+            if self.limited:
+                act = torch.maximum(torch.minimum(act, self.act_hi), self.act_lo)
+            out.append(act)
+        return out

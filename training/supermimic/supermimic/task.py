@@ -23,6 +23,7 @@ from myosuite.envs.myo.tasks.mimic.tracking.models import model_cfg
 from myosuite.physics.elastic_muscle import has_elastic_muscles
 
 from .activation import MuscleActivation
+from .fiber import FiberDynamics
 from .heads import MUSCLE_OBSERVATIONS, StepCtx, TrackingHeads
 from .kinematics import SkeletonKinematics
 from .muscle_geometry import MuscleGeometry
@@ -32,32 +33,33 @@ from .rotations import quat_to_mat
 class TaskView:
     """SuperMimic's view of a ``myoMimic-v0`` mjlab env; unknown attributes are the motion command's.
 
+    A body with elastic-tendon muscles adds the compliant muscles' fiber lengths to the state (``S[8]``) and their
+    dynamics (:class:`~.fiber.FiberDynamics`, ``fiber``; ``None`` for other bodies).
+
     Args:
         env: The ``ManagerBasedRlEnv``.
         command_name: The task's motion command.
+        fiber_substeps: Backward-Euler fiber steps per physics step of an elastic body.
+        fiber_newton: Newton iterations of each before the differentiable one.
     """
 
-    def __init__(self, env: Any, command_name: str = "motion"):
+    def __init__(self, env: Any, command_name: str = "motion", fiber_substeps: int = 1, fiber_newton: int = 3):
         self._env = env
         self.cmd = cmd = env.command_manager.get_term(command_name)
         dev = cmd.device
         self.robot = cmd.robot
         self.info = cmd.info
         m = self.info.m
-        if has_elastic_muscles(m):
-            raise NotImplementedError(
-                f"{cmd.cfg.model} has elastic-tendon muscles, whose fiber lengths are state the method does not model: "
-                "the world model's body state has no fiber lengths, the analytic activation handles MuJoCo muscles "
-                "only, and the graphed collector does not put the fibers of reset worlds at equilibrium "
-                "(training/supermimic/README.md, 'Bodies')"
-            )
         self.kin = SkeletonKinematics(model_cfg(cmd.cfg.model).tracked_bodies, dev, m)
         self.muscle = MuscleActivation(m, env.cfg.decimation, env.physics_dt, dev)
         self.geo = MuscleGeometry(m, dev)
+        self.fiber = None
+        if has_elastic_muscles(m):
+            self.fiber = FiberDynamics(m, env.cfg.decimation, env.physics_dt, dev, fiber_substeps, fiber_newton)
         task = cmd.task
         self.lookahead, self.stride = task.obs.goal_frames, cmd.goal_stride
         self.heads = TrackingHeads(
-            self.kin, cmd.motion, self.geo, self.lookahead, self.stride
+            self.kin, cmd.motion, self.geo, self.lookahead, self.stride, self.fiber
         )
         self.observes_muscles = any(
             t.params.get("name") in MUSCLE_OBSERVATIONS
@@ -83,9 +85,15 @@ class TaskView:
         cols = torch.tensor(self.info.indep_cols, device=dev)
         self._q_adr = idx.joint_q_adr.long()[cols]
         self._v_adr = idx.joint_v_adr.long()[cols]
+        sim_m, ctrl = env.sim.mj_model, idx.ctrl_ids.cpu().numpy()
+        # the activation is the last element of an actuator's state (an elastic muscle's first is its fiber length)
         self._act_adr = torch.tensor(
-            env.sim.mj_model.actuator_actadr[idx.ctrl_ids.cpu().numpy()], device=dev
+            sim_m.actuator_actadr[ctrl] + sim_m.actuator_actnum[ctrl] - 1, device=dev
         ).long()
+        if self.fiber is not None:
+            cols = ctrl[self.fiber.cols]
+            self._fib_adr = torch.tensor(sim_m.actuator_actadr[cols], device=dev).long()
+            self._fib_ctrl = torch.tensor(cols, device=dev).long()
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.cmd, name)
@@ -101,7 +109,8 @@ class TaskView:
         return self.cmd.task.reset.bin_fix
 
     def read_state(self, fresh_touch: bool = False) -> tuple:
-        """``S = (p, R, v, w, q, qd, act, touch)`` straight from qpos/qvel/act and the foot contact sensor.
+        """``S = (p, R, v, w, q, qd, act, touch)`` straight from qpos/qvel/act and the foot contact sensor, and the
+        fiber lengths ``fib`` of the compliant muscles last for an elastic body.
 
         Args:
             fresh_touch: Read the sensor itself, not its per-step cache (the collector steps the simulator
@@ -115,8 +124,13 @@ class TaskView:
         sensor = self.cmd.touch_sensor
         force = sensor._compute_data().force if fresh_touch else sensor.data.force
         touch = force[..., 2].abs().reshape(self._env.num_envs, -1)
-        return (p, Rb @ self.kin.R_off, root_v[:, :3], w, d.qpos[:, self._q_adr], d.qvel[:, self._v_adr],
-                d.act[:, self._act_adr], touch)  # fmt: skip
+        S = (p, Rb @ self.kin.R_off, root_v[:, :3], w, d.qpos[:, self._q_adr], d.qvel[:, self._v_adr],
+             d.act[:, self._act_adr], touch)  # fmt: skip
+        return S if self.fiber is None else S + (d.act[:, self._fib_adr],)
+
+    def fiber_features(self, fib: torch.Tensor) -> torch.Tensor:
+        """The world model's fiber input of the simulator's state (its muscle-tendon lengths, which must be fresh)."""
+        return self.fiber.features(fib, self._env.sim.data.actuator_length[:, self._fib_ctrl])
 
     def obs_ctx(self) -> StepCtx:
         """The current state against frame f, with its shared pieces."""

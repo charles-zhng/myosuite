@@ -366,12 +366,6 @@ def test_runner_with_the_recipe_learns_and_round_trips(
     assert (runner.value(x) <= runner.max_step_reward / (1 - c.gamma) + 1e-6).all()
 
 
-def test_elastic_legs_are_refused(body_clips: Any) -> None:
-    """Elastic-tendon muscles carry fiber-length state the method does not model: the runner refuses the body."""
-    with pytest.raises(NotImplementedError, match="fiber lengths"):
-        _make(str(body_clips("myofullbody_v2_elastic") / "clip0.npz"), body="myofullbody_v2_elastic")
-
-
 def _short_episodes(u: Any) -> None:
     u.cfg.episode_length_s = 0.1  # time-outs after 5 steps
     # 0.5 m: no body drifts that far from a smooth clip in 0.1 s (free fall is 5 cm), every body from the jumping one
@@ -397,17 +391,17 @@ _OBS_NORM_ATOL = {
 }  # fmt: skip
 
 
-@pytest.mark.parametrize("body", ["myofullbody", *TRAINABLE_V2_BODIES])
-def test_collector_matches_the_eager_env_step(body_clips: Any, body: str, tmp_path: Path) -> None:
-    """The graphed collection's wrapper (eager on a CPU) writes the transitions, episode ends, resets, bin and
-    normalizer statistics and simulator state of mjlab's ``env.step`` + ``env.reset(ids)``."""
+def collector_pair(body_clips: Any, body: str, tmp_path: Path, device: str) -> tuple[Any, Any, list, int]:
+    """An eager and a graphed runner on ``body`` (fail and time-out clips, short episodes) after collecting 40 steps
+    with the same constant policy: ``(eager, graphed, stats, steps)``."""
     from supermimic.collector import STATS
 
     clips = _fail_and_time_out_clips(body_clips(body), tmp_path)
     pair = []
     for graph in (False, True):
-        _, r = _make(str(clips), num_envs=6, env_edit=_short_episodes, buffer_steps=64, action_noise=0.0, action_noise_dist="gaussian",
-                     collect_graph=graph, body=body)  # fmt: skip
+        _, r = _make(str(clips), device=device, num_envs=6, env_edit=_short_episodes, buffer_steps=64, action_noise=0.0,
+                     action_noise_dist="gaussian", collect_graph=graph, cuda_graph=False, overlap_collect=False,
+                     body=body)  # fmt: skip
         pair.append(r)
     eager, graphed = pair
     # a constant policy: the eager path acts on the env's observation (MuJoCo's state), the collector on the method's
@@ -422,12 +416,20 @@ def test_collector_matches_the_eager_env_step(body_clips: Any, body: str, tmp_pa
         st: dict = {k: [] for k in STATS}
         r.collect(n, st)
         stats.append(st)
+    return eager, graphed, stats, n
+
+
+@pytest.mark.parametrize("body", ["myofullbody", *TRAINABLE_V2_BODIES])
+def test_collector_matches_the_eager_env_step(body_clips: Any, body: str, tmp_path: Path) -> None:
+    """The graphed collection's wrapper (eager on a CPU) writes the transitions, episode ends, resets, bin and
+    normalizer statistics and simulator state of mjlab's ``env.step`` + ``env.reset(ids)``."""
+    eager, graphed, stats, n = collector_pair(body_clips, body, tmp_path, "cpu")
     be, bg = eager.buffer, graphed.buffer
     assert graphed.collector.calls == n and be.ptr == bg.ptr == int(bg.ptr_t)
     tol = {"atol": 1e-5, "rtol": 1e-5}
     for key in ("done", "f", "ep_step"):
         assert torch.equal(be.data[key][:n], bg.data[key][:n]), key
-    for key in ("s", "act", "a", "s1"):
+    for key in ("s", "act", "a", "s1") + be.fiber_keys:  # an elastic body's fiber inputs too
         torch.testing.assert_close(
             bg.data[key][:n].float(), be.data[key][:n].float(), **tol, msg=key
         )

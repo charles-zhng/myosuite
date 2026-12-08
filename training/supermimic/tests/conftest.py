@@ -19,8 +19,8 @@ V2_BODIES = (
     "myofullbody_v2_elastic",
 )
 """The ``myofullbody_v2`` bodies (``supermimic.env.BODIES`` without ``myofullbody``)."""
-TRAINABLE_V2_BODIES = tuple(b for b in V2_BODIES if b != "myofullbody_v2_elastic")
-"""The ``myofullbody_v2`` bodies the method trains on (elastic muscles are refused)."""
+TRAINABLE_V2_BODIES = V2_BODIES
+"""The ``myofullbody_v2`` bodies the method trains on (all of them)."""
 
 
 def body_model(body: str) -> str:

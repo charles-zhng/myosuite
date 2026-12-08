@@ -15,7 +15,8 @@ A thin simulator wrapper replaces mjlab's manager env during collection. One ste
 5. the motion command's update, the replay-buffer write at the device-side write head, the normalizer updates and
    the step statistics,
 6. the episode ends as fixed-size masked updates: the bin statistics, MuJoCo-Warp's ``reset_data`` of the ended
-   worlds, reset frames drawn for every env and written where an episode ended, the action history zeroed there,
+   worlds, reset frames drawn for every env and written where an episode ended, on an elastic body the fibers of
+   the ended worlds at static equilibrium (the reset event of the elastic muscles), the action history zeroed there,
    and a second ``forward`` (the eager reset's).
 
 With no host synchronization in a step, the step is captured after three eager warm-up calls as one CUDA graph (the
@@ -75,8 +76,14 @@ class Collector:
         )
         assert r.hist == 0, "collect_graph: observation histories are not reproduced"
         assert not u.cfg.auto_reset
-        assert not u.event_manager.available_modes, (
-            "collect_graph: events are not reproduced"
+        from myosuite.envs.myo.backends.mjlab.tasks.mdp import (  # noqa: PLC0415
+            reset_elastic_fiber_lengths,
+        )
+
+        em = u.event_manager
+        events = [tc.func for mode in em.available_modes for tc in em._mode_term_cfgs[mode]]
+        assert all(isinstance(f, reset_elastic_fiber_lengths) for f in events), (
+            "collect_graph: events are not reproduced (but the elastic muscles' fiber reset)"
         )
         self.r, self.u, self.cmd, self.mjwarp = r, u, cmd, mjwarp
         self.sim = sim = u.sim
@@ -86,6 +93,20 @@ class Collector:
             getattr(d, k)._tensor for k in ("qpos", "qvel", "act", "ctrl")
         )
         self.reset_mask = sim._reset_mask._tensor
+        self.fiber_reset = None
+        if events:  # an elastic body: the equilibrium kernel over every world, kept where an episode ended
+            import warp as wp
+            from myosuite.envs.myo.backends.mjlab.elastic_muscle_warp import (  # noqa: PLC0415
+                elastic_actuator_ids,
+            )
+
+            ids = elastic_actuator_ids(sim.mj_model).astype("int32")
+            dev = sim.wp_model.actuator_actadr.device
+            self.fiber_reset = (
+                torch.as_tensor(sim.mj_model.actuator_actadr[ids], device=r.device).long(),
+                wp.array(ids, dtype=int, device=dev),
+                wp.array(list(range(u.num_envs)), dtype=int, device=dev),
+            )
         self.ctrl_ids = cmd.robot.indexing.ctrl_ids.long()
         am = u.action_manager
         self.a_last, self.a_prev = (
@@ -165,7 +186,8 @@ class Collector:
     def _step(self) -> dict:
         r, u, cmd, mjwarp = self.r, self.u, self.cmd, self.mjwarp
         c, heads, m, sim = r.cfg, r.heads, cmd.motion, self.sim
-        S = cmd.read_state(fresh_touch=True)[:7] + (self.touch.clone(),)
+        S = cmd.read_state(fresh_touch=True)
+        S = S[:7] + (self.touch.clone(),) + S[8:]
         f = cmd.f.clone()
         ep_step = u.episode_length_buf.clone()
         ctx = StepCtx(S, f, self.a_last, self.a_prev)
@@ -175,6 +197,10 @@ class Collector:
         self.pi.goal_norm.update(goal)
         a = self.pi(obs, goal)
         a = explore(a, c.action_noise, c.action_noise_dist).to(a.dtype)
+        tr, fiber = {}, None
+        if r.fiber is not None:  # the fiber inputs of the state before the step
+            fiber = cmd.fiber_features(S[8])
+            tr = {"fib": S[8], "ften": fiber[:, r.nf :]}
         self.ctrl[:, self.ctrl_ids] = (
             a  # the muscle excitation action: excitation j is the ctrl of actuator j
         )
@@ -211,9 +237,9 @@ class Collector:
         cmd.f.add_(1)
 
         r.buffer.add_device({"s": flatten_body(S), "act": S[6], "touch": S[7], "a": a, "s1": flatten_body(S1), "touch1": S1[7],
-                             "r": rew, "f": f, "ep_step": ep_step, "done": done})  # fmt: skip
+                             "r": rew, "f": f, "ep_step": ep_step, "done": done, **tr})  # fmt: skip
         wm, nm = r.wm, self.norms
-        nm["in_norm"].update(wm.inputs(S, S[6], S1[6]))
+        nm["in_norm"].update(wm.inputs(S, S[6], S1[6], fiber))
         nm["out_norm"].update(wm.targets(S, S1))
         nm["inc_norm"].update(WorldModel.increments(S, S1))
         nm["touch_norm"].update(S1[7])
@@ -239,6 +265,8 @@ class Collector:
         cmd.write_reference_state_masked(
             done, frames, bins, self.qpos, self.qvel, self.act
         )
+        if self.fiber_reset is not None:
+            self._reset_fibers(done)
         u.episode_length_buf.masked_fill_(done, 0)
         dm = done.unsqueeze(-1)
         self.a_prev.copy_(torch.where(dm, 0.0, self.a_last))
@@ -247,6 +275,21 @@ class Collector:
         fresh = cmd.read_state(fresh_touch=True)[7]
         self.touch.copy_(torch.where(done.any(), fresh, S1[7]))
         return stats
+
+    def _reset_fibers(self, done: torch.Tensor) -> None:
+        """The elastic muscles' reset event for the worlds where ``done``: static-equilibrium fiber lengths at the
+        reset pose and activation (MuJoCo-Warp's kinematics and transmission give the pose's muscle-tendon lengths)."""
+        from myosuite.envs.myo.backends.mjlab.elastic_muscle_warp import (  # noqa: PLC0415
+            initialize_fiber_lengths,
+        )
+
+        adr, ids, worlds = self.fiber_reset
+        m, d, mjwarp = self.sim.wp_model, self.sim.wp_data, self.mjwarp
+        keep = self.act[:, adr].clone()
+        for fn in (mjwarp.kinematics, mjwarp.com_pos, mjwarp.tendon, mjwarp.transmission):
+            fn(m, d)
+        initialize_fiber_lengths(m, d, ids, worlds)
+        self.act[:, adr] = torch.where(done.unsqueeze(-1), self.act[:, adr], keep)
 
     def _monitor(self) -> None:
         ov = self._overflow

@@ -128,14 +128,17 @@ class TrackingHeads:
         geometry: Muscle geometry (length, velocity, force).
         lookahead: Goal frames, the current one included.
         stride: Control steps between goal frames.
+        fiber: The elastic muscles of a body that has them (their forces read the fiber lengths ``S[8]``).
     """
 
     def __init__(self, kin: SkeletonKinematics, motion: MotionLib, geometry: MuscleGeometry, lookahead: int = 5,
-                 stride: int = 20):  # fmt: skip
+                 stride: int = 20, fiber: Any = None):  # fmt: skip
         assert kin.tracked_on_root[0], (
             "the first tracked body must be rigid with the root"
         )
-        self.kin, self.motion, self.geo = kin, motion, geometry
+        self.kin, self.motion, self.geo, self.fiber = kin, motion, geometry, fiber
+        if fiber is not None:
+            self._el = torch.as_tensor(fiber.elastic_cols, device=fiber.f_max.device)
         self.lookahead, self.stride = lookahead, stride
         self.nq = kin.num_q
         self.body_state_dim = BODY_STATE_DIM_EXTRA + 2 * self.nq
@@ -176,7 +179,11 @@ class TrackingHeads:
         """Muscle lengths, velocities and forces of the state."""
         if "muscles" not in ctx.cache:
             L, Ld = self.geo.length_velocity(ctx.S[4], ctx.S[5])
-            ctx.cache["muscles"] = (L, Ld, self.geo.force(L, Ld, ctx.S[6]))
+            F = self.geo.force(L, Ld, ctx.S[6])
+            if self.fiber is not None:  # elastic muscles: their own force law, on the fiber state
+                el = self._el
+                F = F.index_copy(-1, el, self.fiber.force(L[..., el], Ld[..., el], ctx.S[6][..., el], ctx.S[8]))
+            ctx.cache["muscles"] = (L, Ld, F)
         return ctx.cache["muscles"]
 
     def pelvis(self, ctx: StepCtx):

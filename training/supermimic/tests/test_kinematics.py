@@ -87,11 +87,12 @@ def test_kinematics_match_mj_kinematics(body: str) -> None:
             np.testing.assert_allclose(V[b, i].numpy(), res[3:], atol=1e-8, err_msg=name)
 
 
-@pytest.mark.parametrize("body", ["myofullbody", *V2_BODIES[:-1]])
+@pytest.mark.parametrize("body", ["myofullbody", *V2_BODIES])
 def test_muscle_lengths_match_mujoco(body: str) -> None:
     """The method's muscle-tendon lengths and velocities equal MuJoCo's ``actuator_length`` / ``actuator_velocity`` at
-    random in-range coordinates (side-site wraps follow MuJoCo 4.1's winding rule). The elastic body's muscles are
-    refused by the method."""
+    random in-range coordinates (side-site wraps follow MuJoCo 4.1's winding rule). The elastic body's actuation runs
+    through its callbacks."""
+    from myosuite.physics.elastic_muscle import install_cpu_callbacks
     from supermimic.muscle_geometry import MuscleGeometry
 
     from myosuite.envs.myo.tasks.mimic.tracking.models import compiled_body
@@ -104,10 +105,11 @@ def test_muscle_lengths_match_mujoco(body: str) -> None:
     L, Ld = (x.numpy() for x in geo.length_velocity(t(q), t(qd)))
     qj, qdj = kin.full_joint_state(t(q), t(qd))
     d = mujoco.MjData(m)
-    for b in range(len(q)):
-        d.qpos[:], d.qvel[:] = m.qpos0, 0.0
-        d.qpos[info.joint_qadr] = qj[b].numpy()
-        d.qvel[info.joint_dadr] = qdj[b].numpy()
-        mujoco.mj_forward(m, d)
-        np.testing.assert_allclose(L[b], d.actuator_length, atol=1e-6)
-        np.testing.assert_allclose(Ld[b], d.actuator_velocity, atol=1e-5)
+    with install_cpu_callbacks():
+        for b in range(len(q)):
+            d.qpos[:], d.qvel[:] = m.qpos0, 0.0
+            d.qpos[info.joint_qadr] = qj[b].numpy()
+            d.qvel[info.joint_dadr] = qdj[b].numpy()
+            mujoco.mj_forward(m, d)
+            np.testing.assert_allclose(L[b], d.actuator_length, atol=1e-6)
+            np.testing.assert_allclose(Ld[b], d.actuator_velocity, atol=1e-5)

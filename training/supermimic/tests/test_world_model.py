@@ -197,6 +197,37 @@ def test_sampling_from_a_snapshot_never_reaches_the_rows_being_written() -> None
     }
 
 
+def test_fiber_state_in_the_world_model_and_the_buffer() -> None:
+    """An elastic body's fiber inputs widen the world model's input and are stored (fp32) and sampled with the
+    windows and starts; without fibers both keep their layout."""
+    from supermimic.buffer import ReplayBuffer
+    from supermimic.networks import WorldModel
+    from supermimic.rotations import quat_to_mat
+
+    nq, nm, nf = 3, 4, 2
+    plain = WorldModel(nq, nm, 4, hidden=(8,))
+    wm = WorldModel(nq, nm, 4, hidden=(8,), fiber_dim=2 * nf)
+    assert wm.in_dim == plain.in_dim + 2 * nf
+    S = (torch.zeros(5, 3), quat_to_mat(torch.randn(5, 4)), torch.zeros(5, 3), torch.zeros(5, 3),
+         torch.zeros(5, nq), torch.zeros(5, nq))  # fmt: skip
+    act = torch.rand(5, nm)
+    assert wm.inputs(S, act, act, torch.ones(5, 2 * nf)).shape == (5, wm.in_dim)
+    assert plain.inputs(S, act, act).shape == (5, plain.in_dim)
+    assert wm.step(S, act, act, torch.ones(5, 2 * nf))[1].shape == (5, 4)
+    assert "fib" not in ReplayBuffer(4, 2, 5, nm, 1, "cpu").fields
+    buf = ReplayBuffer(4, 2, 5, nm, 1, "cpu", num_fibers=nf)
+    tr = {k: torch.zeros((2,) + shape, dtype=dt) for k, (shape, dt) in buf.fields.items()}
+    for i in range(4):
+        tr["fib"] = torch.full((2, nf), 1.0 + 1e-4 * i)
+        buf.add(tr)
+    assert buf.data["fib"].dtype == torch.float32 and buf.data["ften"].dtype == torch.float32
+    w = buf.sample_windows(6, 2)
+    assert w["fib"].shape == (6, 2, nf) and w["ften"].shape == (6, 2, nf)
+    assert ((w["fib"][:, 1] - w["fib"][:, 0]) - 1e-4).abs().max() < 1e-6  # consecutive rows, fp32 resolution
+    s, h = buf.sample_starts(6, 1)
+    assert s["fib"].shape == (6, nf) and h["fib"].shape == (6, 1, nf) and "ften" not in s
+
+
 def test_identity_action_map_keeps_the_policy_layout() -> None:
     """The action map has no state: a policy's checkpoint keys are those of the policy without one, and the map is
     recorded as its spec (DynSyn groups are planned as another kind)."""
