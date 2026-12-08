@@ -138,12 +138,33 @@ def test_the_recipe_collects_as_a_cuda_graph_concurrently(
     assert runner.it == 13 and (tmp_path / "model_000013.pt").exists()
 
 
-def test_the_elastic_collection_step_is_captured_with_its_resets(body_clips: Any, tmp_path: Path) -> None:
-    """The elastic body on a GPU: the captured collection step (fiber reset of ended worlds included) writes the
-    transitions and simulator state of the eager env, under the CPU test's tolerances."""
-    from tests.test_runner import check_collector
+# Captured collector vs eager env on a GPU (job diagnostics): the body state differs by up to 2.6e-3 on plain v2 too
+# (MuJoCo-Warp is not bitwise reproducible), the elastic fiber lengths by 3.5e-6 l_opt and the tendon forces by 6.7e-5
+# Fmax; without the fiber reset of ended worlds by 1.24 l_opt and 21 Fmax. Bounds about 5x the measured gaps.
+_GPU_FIBER_ATOL = {"fib": 2e-5, "ften": 3e-4}
 
-    check_collector(body_clips, "myofullbody_v2_elastic", tmp_path, "cuda:0")
+
+def test_the_elastic_collection_step_is_captured_with_its_resets(body_clips: Any, tmp_path: Path) -> None:
+    """The elastic body on a GPU: the captured collection step ends and resets the episodes of the eager env, with its
+    actions, activations and fiber state (fibers of reset worlds at equilibrium)."""
+    check_elastic_collection(body_clips, tmp_path)
+
+
+def check_elastic_collection(body_clips: Any, tmp_path: Path) -> None:
+    """:func:`test_the_elastic_collection_step_is_captured_with_its_resets`."""
+    from tests.test_runner import collector_pair
+
+    eager, graphed, _, n = collector_pair(body_clips, "myofullbody_v2_elastic", tmp_path, "cuda:0")
+    be, bg = eager.buffer, graphed.buffer
+    assert graphed.collector.graph is not None and graphed.collector.calls == n
+    for key in ("done", "f", "ep_step"):
+        assert torch.equal(be.data[key][:n], bg.data[key][:n]), key
+    assert int(be.data["done"][:n].sum()) > 0
+    for key in ("act", "a"):
+        torch.testing.assert_close(bg.data[key][:n].float(), be.data[key][:n].float(), atol=1e-5, rtol=1e-5, msg=key)
+    for key, atol in _GPU_FIBER_ATOL.items():
+        gap = float((bg.data[key][:n] - be.data[key][:n]).abs().max())
+        assert gap < atol, (key, gap)
 
 
 def test_the_recipe_trains_the_elastic_body(body_clips: Any, tmp_path: Path) -> None:

@@ -391,15 +391,9 @@ _OBS_NORM_ATOL = {
 }  # fmt: skip
 
 
-@pytest.mark.parametrize("body", ["myofullbody", *TRAINABLE_V2_BODIES])
-def test_collector_matches_the_eager_env_step(body_clips: Any, body: str, tmp_path: Path) -> None:
-    """The graphed collection's wrapper (eager on a CPU) writes the transitions, episode ends, resets, bin and
-    normalizer statistics and simulator state of mjlab's ``env.step`` + ``env.reset(ids)``."""
-    check_collector(body_clips, body, tmp_path, "cpu")
-
-
-def check_collector(body_clips: Any, body: str, tmp_path: Path, device: str) -> None:
-    """:func:`test_collector_matches_the_eager_env_step` on ``device`` (on a GPU the collection step is captured)."""
+def collector_pair(body_clips: Any, body: str, tmp_path: Path, device: str) -> tuple[Any, Any, list, int]:
+    """An eager and a graphed runner on ``body`` (fail and time-out clips, short episodes) after collecting 40 steps
+    with the same constant policy: ``(eager, graphed, stats, steps)``."""
     from supermimic.collector import STATS
 
     clips = _fail_and_time_out_clips(body_clips(body), tmp_path)
@@ -422,6 +416,14 @@ def check_collector(body_clips: Any, body: str, tmp_path: Path, device: str) -> 
         st: dict = {k: [] for k in STATS}
         r.collect(n, st)
         stats.append(st)
+    return eager, graphed, stats, n
+
+
+@pytest.mark.parametrize("body", ["myofullbody", *TRAINABLE_V2_BODIES])
+def test_collector_matches_the_eager_env_step(body_clips: Any, body: str, tmp_path: Path) -> None:
+    """The graphed collection's wrapper (eager on a CPU) writes the transitions, episode ends, resets, bin and
+    normalizer statistics and simulator state of mjlab's ``env.step`` + ``env.reset(ids)``."""
+    eager, graphed, stats, n = collector_pair(body_clips, body, tmp_path, "cpu")
     be, bg = eager.buffer, graphed.buffer
     assert graphed.collector.calls == n and be.ptr == bg.ptr == int(bg.ptr_t)
     tol = {"atol": 1e-5, "rtol": 1e-5}
