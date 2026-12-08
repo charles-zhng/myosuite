@@ -23,6 +23,9 @@
 # SAVE_INTERVAL: iterations between checkpoints (default: the fast recipe's 250); every
 # checkpoint is evaluated afterwards at 15-50 s each. REFINE: test-time-refinement steps for
 # the last checkpoint's evaluation (default 5; 0 skips it, 16-31 min in the pilots).
+# ITERATIONS: fixed training length, with the learning rate decaying over it (default: none,
+# HOURS alone stops the run). Set HOURS high enough that the clock does not stop it first:
+# 15000 iterations took 60-75 min including compilation.
 set -uo pipefail
 BASE=${MYOSUITE_FULLBODY_V2_OUT:?see scripts/slurm/fullbody_v2/README.md}
 REFS=${MYOSUITE_BIOMECH_REFS:?see scripts/slurm/fullbody_v2/README.md}
@@ -34,6 +37,8 @@ HOURS=${3:-0.5}
 PRESET=${4:-supermimic}
 REFINE=${REFINE:-5}
 SAVE_ARGS=(${SAVE_INTERVAL:+--agent.save-interval "$SAVE_INTERVAL"})
+ITER_ARGS=(--agent.max-iterations "${ITERATIONS:-10000000}"
+    ${ITERATIONS:+--agent.lr-decay-iters "$ITERATIONS"})
 OUT=${OUT:-$BASE/supermimic/${BODY}_${PRESET}_s${SEED}_${SLURM_JOB_ID:-local}}
 cd "$REPO"
 source "$VENV/bin/activate"
@@ -61,7 +66,7 @@ python training/supermimic/scripts/body_clips.py --body "$BODY" --root "$REFS/cl
     --out "$OUT/clips.txt" | tee "$OUT/body.json" || exit 1
 python -u training/supermimic/scripts/train.py --env.body "$BODY" --env.preset "$PRESET" \
     --env.motion-file "$OUT/clips.txt" --agent.seed "$SEED" --agent.max-hours "$HOURS" \
-    --agent.max-iterations 10000000 --agent.run-name "${BODY}_s${SEED}" "${SAVE_ARGS[@]}" \
+    "${ITER_ARGS[@]}" --agent.run-name "${BODY}_s${SEED}" "${SAVE_ARGS[@]}" \
     --log-root "$OUT" 2>&1 | tee "$OUT/train.log"
 echo "wall $(date +%s) training done"
 RUN=$(ls -d "$OUT"/supermimic_fullbody/*/ 2>/dev/null | tail -1)
