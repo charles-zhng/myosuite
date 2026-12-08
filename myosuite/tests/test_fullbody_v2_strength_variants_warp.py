@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import mujoco
 import numpy as np
 import pytest
 
-from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
+from myosuite.core.fullbody_v2 import build_fullbody_v2_spec
 from myosuite.core.fullbody_v2 import strength_variants as sv
 
 pytest.importorskip("myo_sim")
@@ -25,7 +27,9 @@ def _gpu() -> None:
         pytest.skip("needs a CUDA device")
 
 
-@pytest.mark.parametrize("name", ["ref_male_rigid", "AB06_rigid", "AB07_rigid"])
+@pytest.mark.parametrize(
+    "name", ["ref_male_rigid", "AB06_rigid", "AB07_rigid", "ref_male_native_rigid"]
+)
 def test_batched_five_second_rollouts_are_stable(name: str) -> None:
     """1024 worlds of the variant (``discrete``) dropped 5 cm: half passive, half random
     excitation resampled every 50 ms, 5 s; every world stays finite, ``|qvel| < 1e3``."""
@@ -66,7 +70,9 @@ def test_batched_five_second_rollouts_are_stable(name: str) -> None:
     assert qvel_max < 1e3
 
 
-@pytest.mark.parametrize("name", ["ref_male_rigid", "ref_male_elastic"])
+@pytest.mark.parametrize(
+    "name", ["ref_male_rigid", "ref_male_elastic", "ref_male_native_rigid"]
+)
 def test_variant_runs_the_mjlab_twin(
     name: str, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
@@ -98,7 +104,9 @@ def test_variant_runs_the_mjlab_twin(
     if not body.enable_elastic_muscles:
         f = np.asarray(body.strength_factors)
         gain = sim.mj_model.actuator_gainprm[:, 2]
-        base = build_fullbody_v2_spec(FullbodyV2SpecConfig()).compile()
+        base = build_fullbody_v2_spec(
+            dataclasses.replace(body, strength_factors=None)
+        ).compile()
         np.testing.assert_allclose(gain, base.actuator_gainprm[:, 2] * f, rtol=1e-6)
     env.reset()
     nu = env.unwrapped.action_manager.total_action_dim

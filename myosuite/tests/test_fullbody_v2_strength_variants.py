@@ -23,6 +23,7 @@ pytestmark = pytest.mark.tier2
 REPO = Path(__file__).resolve().parents[2]
 needs_refs = pytest.mark.biomech_refs("joint_strength", "manifest.json")
 RIGID, ELASTIC = "ref_male_rigid", "ref_male_elastic"
+NATIVE = "ref_male_native_rigid"
 
 
 def _script():
@@ -40,8 +41,12 @@ def test_variants_file_is_complete() -> None:
     for person in ("ref_male", "AB06", "AB07"):
         for tendon in ("rigid", "elastic"):
             assert f"{person}_{tendon}" in names
+    assert NATIVE in names
     for name, rec in data["variants"].items():
         assert rec["base_config"]["enable_elastic_muscles"] == name.endswith("elastic")
+        assert rec["base_config"]["passes"] == (
+            "native" if "_native_" in name else "v2"
+        )
         k = np.array(list(rec["group_multipliers"].values()))
         assert np.all(np.isfinite(k)) and np.all(k > 0), name
         for ref in rec["references"]:
@@ -120,9 +125,33 @@ def test_variant_scales_peak_force() -> None:
     )
 
 
+def test_native_variant_is_built_on_the_unmodified_body() -> None:
+    """The native variant's default body is every pass off, with that body's peak
+    forces times the variant's group multipliers and v2's actuators and joints."""
+    cfg = sv.strength_variant(NATIVE)
+    assert dataclasses.replace(cfg, strength_factors=None) == (
+        FullbodyV2SpecConfig.all_passes_off()
+    )
+    rec = sv.load_strength_variants()["variants"][NATIVE]
+    base = build_fullbody_v2_spec(FullbodyV2SpecConfig.all_passes_off()).compile()
+    model = build_fullbody_v2_spec(cfg).compile()
+    for name in ("soleus_r", "vaslat_l", "glmax1_r", "DELT1", "IL_L1_r"):
+        i = model.actuator(name).id
+        k = rec["group_multipliers"][sv.strength_group(name)[1]]
+        assert model.actuator_gainprm[i, 2] == pytest.approx(
+            base.actuator_gainprm[i, 2] * k, rel=1e-9
+        ), name
+    v2 = build_fullbody_v2_spec(sv.strength_variant(RIGID)).compile()
+    assert model.nu == v2.nu and model.nq == v2.nq
+
+
 def test_variant_rejects_mismatched_configs() -> None:
     with pytest.raises(ValueError, match="enable_elastic_muscles"):
         sv.strength_variant(ELASTIC, FullbodyV2SpecConfig())
+    with pytest.raises(ValueError, match="enable_muscle_params"):
+        sv.strength_variant(NATIVE, FullbodyV2SpecConfig())
+    with pytest.raises(ValueError, match="enable_muscle_params"):
+        sv.strength_variant(RIGID, FullbodyV2SpecConfig.all_passes_off())
     with pytest.raises(ValueError, match="already"):
         sv.strength_variant(RIGID, sv.strength_variant(RIGID))
     with pytest.raises(ValueError, match="stature"):
@@ -141,7 +170,7 @@ def test_body_json_round_trips() -> None:
 
 
 @needs_refs
-@pytest.mark.parametrize("name", [RIGID, ELASTIC])
+@pytest.mark.parametrize("name", [RIGID, ELASTIC, NATIVE])
 def test_loader_reproduces_fit(name: str) -> None:
     """The loader's build reproduces the recorded per-action fit errors (median and
     worst relative to the curve peak) with MuJoCo's own muscle curves."""
@@ -155,11 +184,51 @@ def test_loader_reproduces_fit(name: str) -> None:
         a = got[k.split("@")[0]]
         assert a["median_rel_err"] == pytest.approx(v["median_rel_err"], abs=1e-6), k
         assert a["worst_rel_err"] == pytest.approx(v["worst_rel_err"], abs=1e-6), k
-    if name == RIGID:
+    if name != ELASTIC:
         assert report["oracle_vs_mj_forward_max_abs_nm"] < 1e-6
 
 
-@pytest.mark.parametrize("name", [RIGID, ELASTIC])
+@pytest.mark.parametrize(
+    ("name", "base"),
+    [(ELASTIC, None), (NATIVE, "myofullbody_v2_native")],
+)
+def test_variant_keeps_its_base_kinematics(name: str, base: str | None) -> None:
+    """Strength and tendons leave the skeleton alone: a variant body has its base
+    body's kinematic fingerprint, so the base's clips fit it."""
+    from myosuite.envs.myo.tasks.mimic.tracking.models import (  # noqa: PLC0415
+        V2_MODEL,
+        kinematic_fingerprint,
+        resolve_model,
+    )
+
+    body = resolve_model(V2_MODEL, sv.strength_variant(name))
+    assert kinematic_fingerprint(body) == kinematic_fingerprint(
+        resolve_model(base or V2_MODEL)
+    )
+
+
+@pytest.mark.biomech_refs("clips")
+@pytest.mark.parametrize("name", [ELASTIC, NATIVE])
+def test_staged_clips_fit_the_variant_body(name: str) -> None:
+    """The staged reference clips include clips fitted to each variant body."""
+    from myosuite.biomechanics.retarget import clip_fits  # noqa: PLC0415
+    from myosuite.core.fullbody_v2.reference_data import (  # noqa: PLC0415
+        biomech_refs_root,
+    )
+    from myosuite.envs.myo.tasks.mimic.tracking.models import (  # noqa: PLC0415
+        V2_MODEL,
+        kinematic_fingerprint,
+        model_cfg,
+        resolve_model,
+    )
+
+    body = resolve_model(V2_MODEL, sv.strength_variant(name))
+    family, fingerprint = model_cfg(body).clip_family, kinematic_fingerprint(body)
+    clips = (biomech_refs_root() / "clips").rglob("*.npz")
+    assert any(clip_fits(p, family, fingerprint) for p in clips)
+
+
+@pytest.mark.parametrize("name", [RIGID, ELASTIC, NATIVE])
 def test_variant_runs_the_registered_task_on_cpu(
     name: str, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
