@@ -197,3 +197,27 @@ def test_the_recipe_trains_the_elastic_body(body_clips: Any, tmp_path: Path) -> 
     ck = torch.load(tmp_path / "model_000012.pt", map_location="cpu", weights_only=True)
     assert ck["contract"]["fibers"] == runner.fiber.names
     runner.load(str(tmp_path / "model_000012.pt"))
+
+
+@pytest.mark.parametrize("body", ["myofullbody_v2_calibrated", "myofullbody_v2_elastic"])
+def test_the_effort_preset_runs_in_the_graphs(body_clips: Any, body: str, tmp_path: Path) -> None:
+    """The ``fullbody_v2`` preset on a GPU: the captured collection step scores the effort penalties like the eager env
+    (the tracking terms' bounds of the CPU comparison), and the recipe captures both updates with them."""
+    from tests.test_runner import _make, collector_pair
+
+    eager, graphed, _, n = collector_pair(body_clips, body, tmp_path, "cuda:0", preset="fullbody_v2")
+    assert graphed.collector.graph is not None and "effort_wasted_torque" in graphed.reward_names
+    torch.testing.assert_close(graphed.buffer.data["r"][:n], eager.buffer.data["r"][:n], atol=2e-3, rtol=2e-2)
+
+    def short(u: Any) -> None:
+        u.cfg.episode_length_s = 0.3
+
+    _, runner = _make(str(body_clips(body) / "clips.txt"), device="cuda:0", num_envs=8, sampling="return",
+                      env_edit=short, wm_only_iters=0, log_interval=2, body=body, preset="fullbody_v2")  # fmt: skip
+    runner.log_dir = str(tmp_path)
+    runner.learn(num_learning_iterations=8)
+    assert runner.collector.graph is not None and runner.graphs["policy"].graph is not None
+    with open(tmp_path / "train_log.csv") as fh:
+        rows = list(csv.DictReader(fh))
+    assert len(rows) == 4 and all(r["nonfinite"] == "0" for r in rows)
+    assert all(abs(float(r["imag_rew"])) < 1e6 for r in rows)

@@ -129,14 +129,16 @@ class TrackingHeads:
         lookahead: Goal frames, the current one included.
         stride: Control steps between goal frames.
         fiber: The elastic muscles of a body that has them (their forces read the fiber lengths ``S[8]``).
+        wasted_torque: The task's wasted-torque penalty (:class:`~.effort.WastedTorque`; ``None`` without one).
     """
 
     def __init__(self, kin: SkeletonKinematics, motion: MotionLib, geometry: MuscleGeometry, lookahead: int = 5,
-                 stride: int = 20, fiber: Any = None):  # fmt: skip
+                 stride: int = 20, fiber: Any = None, wasted_torque: Any = None):  # fmt: skip
         assert kin.tracked_on_root[0], (
             "the first tracked body must be rigid with the root"
         )
         self.kin, self.motion, self.geo, self.fiber = kin, motion, geometry, fiber
+        self.wasted_torque = wasted_torque
         if fiber is not None:
             self._el = torch.as_tensor(fiber.elastic_cols, device=fiber.f_max.device)
         self.lookahead, self.stride = lookahead, stride
@@ -317,6 +319,10 @@ def analytic(func: Any) -> Callable[..., torch.Tensor]:
         ValueError: If the term has no pure function this method can evaluate.
     """
     fn = _ANALYTIC.get(getattr(func, "pure", None))
+    if fn is None:
+        from .effort import analytic_effort  # noqa: PLC0415
+
+        fn = analytic_effort(func)
     if fn is None:
         raise ValueError(
             f"term {getattr(func, '__name__', func)!r} has no pure implementation"
