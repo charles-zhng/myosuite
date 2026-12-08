@@ -1279,7 +1279,10 @@ def main(argv: list[str] | None = None) -> int:
             )
     run = {
         "tool_commit": git_head(),
-        "argv": sys.argv,
+        # absolute paths are site-specific: keep their file names only
+        "argv": [
+            f"<path>/{Path(a).name}" if Path(a).is_absolute() else a for a in sys.argv
+        ],
         "versions": {"mujoco": mujoco.__version__, "torch": torch.__version__},
     }
     if args.merge:

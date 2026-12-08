@@ -11494,9 +11494,9 @@
     "--popsize",
     "64",
     "--out",
-    "/n/netscratch/olveczky_lab/Lab/charleszhang/myofullbody_v2/g19_bodies/fit_native/strength_variants.json",
+    "<path>/strength_variants.json",
     "--out-dir",
-    "/n/netscratch/olveczky_lab/Lab/charleszhang/myofullbody_v2/g19_bodies/fit_native/fit"
+    "<path>/fit"
    ],
    "versions": {
     "mujoco": "4.1.0",
