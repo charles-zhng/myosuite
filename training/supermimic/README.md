@@ -50,6 +50,13 @@ pip install "git+https://github.com/MyoHub/myosuite.git@v3.1.0#subdirectory=trai
 # or, from a checkout: pip install -e training/supermimic
 ```
 
+This version needs MuJoCo-Warp 4.1 (`mujoco-warp>=4.1,<4.2`): the muscle geometry follows MuJoCo 4.1's side-site
+wrap rule and the collector reads MuJoCo-Warp 4.1's overflow flags. That contradicts MyoSuite's `mjlab` extra, which
+still requires `mujoco-warp<4`, so `pip install` cannot resolve both as published; install MuJoCo / MuJoCo-Warp 4.1
+and an mjlab that runs on them explicitly. It was run on MuJoCo and MuJoCo-Warp 4.1.0, warp 1.20, torch 2.14.1 and
+mjlab 1.6.0 with local changes for MuJoCo 4.1 (the `discrete` integrator, Warp callbacks, rotations read from
+`xquat`). MuJoCo-Warp 3.11, the stack of the results below, is untested since these changes.
+
 The project needs the `myosuite` it was written against (`myoMimic-v0` and its pure terms); install both from the
 same branch. Use a separate virtual environment if another training project needs other torch / mjlab versions.
 
@@ -63,6 +70,33 @@ folder of retargeted clips.
 `make_env(EnvConfig("myoMimic-v0", ctrl_dt=..., task_kwargs={"preset": "supermimic", "overrides": {...}}), backend="mjlab")`.
 `TaskEnvCfg`'s defaults are the task's `supermimic` preset (the registered default): 50 Hz control, no muscle
 observations, return-based resets with the reset-statistics fix and 30 % of the resets before recent failure points.
+
+## Bodies
+
+`TaskEnvCfg.body` (`--env.body`) selects the body; the checkpoint's task contract records it (name, body-config hash,
+kinematic fingerprint), so loading refuses a checkpoint of another body.
+
+| `body` | task | |
+|---|---|---|
+| `myofullbody` (default) | `myoMimic-v0` | myo_sim's MyoFullBody; the KIT benchmark |
+| `myofullbody_v2_native` | `myoMimicFullbodyV2-v0` | v2 with every pass off (`FullbodyV2SpecConfig.all_passes_off`) |
+| `myofullbody_v2` | `myoMimicFullbodyV2-v0` | v2 defaults |
+| `myofullbody_v2_calibrated` | `myoMimicFullbodyV2-v0` | v2 with the `ref_male_rigid` strength variant |
+| `myofullbody_v2_elastic` | `myoMimicFullbodyV2-v0` | v2 with elastic-tendon leg muscles: refused (below) |
+
+The v2 bodies have no default clips: pass `--env.motion-file`, e.g. the list `scripts/body_clips.py` writes of the
+clips fitted to a body (their refit metadata carries the body's kinematic fingerprint). The calibrated body shares the
+default body's kinematics, so it uses the same clips. `evaluate.py` needs `--motion-file` for a v2 checkpoint.
+
+Elastic-tendon muscles are refused: each carries a fiber length as a second activation state, which the world model's
+body state, the analytic activation (MuJoCo muscles only) and the graphed collector's reset (fibers of reset worlds
+at equilibrium) do not represent. The activation element alone would be a small change; the fiber length is not a
+function of the method's state (measured on a Camargo clip, the static-equilibrium assumption misses the tendon force
+by a median 6 % and up to 75 % of the peak force).
+
+`tests/test_kinematics.py` checks the kinematics (couplings included), muscle lengths and velocities against MuJoCo
+on every body; `tests/test_runner.py` checks the analytic terms against the env and the collector against
+`env.step` on every trainable body.
 
 ## Train, evaluate, refine, fine-tune
 

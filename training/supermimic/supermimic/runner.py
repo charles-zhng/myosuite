@@ -59,7 +59,9 @@ from supermimic.heads import (
 from supermimic.mirror import Mirror
 from supermimic.task import TaskView
 from myosuite.envs.myo.backends.mjlab.tasks.mdp import SYNC_TERM
+from myosuite.envs.myo.tasks.mimic.tracking.config import PRESETS
 from myosuite.envs.myo.tasks.mimic.tracking.models import model_version
+from supermimic.env import body_identity, body_of_model
 
 
 class AnalyticObsGroup:
@@ -978,6 +980,11 @@ class SuperMimicRunner:
             step_acc -= n
             self.iterate(it, n, stats, agg, wm_update, policy_update)
             self.it = it + 1
+            if it == max(c.wm_only_iters, start_it):
+                if str(self.device).startswith("cuda"):
+                    torch.cuda.synchronize()
+                print(f"first policy update done at it {self.it}: {time.time() - t_start:.1f} s of training clock "
+                      "(world-model warm-up, compilation and graph capture included)", flush=True)  # fmt: skip
             if self.it % c.log_interval == 0:
                 mean = lambda x: _nanmean([float(v) for v in x])  # noqa: E731  (collect_graph: NaN = no episode ended)
                 ips = c.log_interval / (time.time() - t_log)
@@ -1012,6 +1019,8 @@ class SuperMimicRunner:
                         )
                 if c.state_grad_clip > 0:
                     row["pi_state_clip"] = mean(agg["clip"])
+                if self.collector is not None:
+                    row.update(self.collector.read_monitor())
                 if stats["r_terms"]:
                     terms = torch.stack(stats["r_terms"]).mean(0).tolist()
                     row.update(
@@ -1145,12 +1154,13 @@ class SuperMimicRunner:
 
     def task_contract(self) -> dict:
         """What the policy's inputs and outputs mean: every observation group's terms in order with their widths, the
-        actuators in action order, the model and its version, and the timing. Stored in checkpoints, checked on load."""
+        actuators in action order, the model, its body (name, config hash, kinematic fingerprint) and version, and the
+        timing. Stored in checkpoints, checked on load."""
         om = self.uenv.observation_manager
         obs = {g: [[n, list(d)] for n, d in zip(om._group_obs_term_names[g], om._group_obs_term_dim[g], strict=True)]
                for g in om._group_obs_term_names}  # fmt: skip
         model = self.cmd.cfg.model
-        return {"obs": obs, "actuators": list(self.cmd.info.muscle_names), "model": model,
+        return {"obs": obs, "actuators": list(self.cmd.info.muscle_names), "model": model, **body_identity(model),
                 "model_version": model_version(model), "step_dt": round(float(self.uenv.step_dt), 9),
                 "stride": self.cmd.stride, "lookahead": self.cmd.lookahead}  # fmt: skip
 
@@ -1182,8 +1192,11 @@ class SuperMimicRunner:
 
     def env_settings(self) -> dict:
         """The env settings a policy depends on, stored in each checkpoint so evaluation can match them."""
+        effort = self.cmd.task.effort
+        preset = next((k for k, v in PRESETS.items() if v.effort == effort), "supermimic")
         return {"decimation": self.uenv.cfg.decimation, "stride": self.cmd.stride, "lookahead": self.cmd.lookahead,
-                "muscle_obs": self.cmd.observes_muscles, "obs_dim": self.obs_policy.dim, "goal_dim": self.obs_goal.dim}  # fmt: skip
+                "muscle_obs": self.cmd.observes_muscles, "obs_dim": self.obs_policy.dim, "goal_dim": self.obs_goal.dim,
+                "body": body_of_model(self.cmd.cfg.model), "preset": preset}  # fmt: skip
 
     def get_inference_policy(self, device=None):
         pi = self.deployed

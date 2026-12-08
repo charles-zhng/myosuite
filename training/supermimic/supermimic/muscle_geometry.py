@@ -5,7 +5,7 @@
 """Muscle-tendon lengths, velocities and forces of a musculoskeletal model in torch, from the independent joint coordinates.
 
 Replicates MuJoCo's spatial tendons (``mj_tendon``: straight site-site segments and site-geom-site wraps
-around spheres and cylinders, with side sites and inside wraps, as in MuJoCo-Warp's ``util_misc.wrap``)
+around spheres and cylinders, with side sites and inside wraps, as in MuJoCo-Warp 4.1's ``util_misc.wrap``)
 and its Hill-type muscle curves (``muscle_gain`` / ``muscle_bias``), so the muscle length, velocity and
 force observations of MuscleMimic can be evaluated on imagined states.
 
@@ -70,6 +70,13 @@ def _intersect(p1, p2, p3, p4) -> torch.Tensor:
     return ok & (a >= 0) & (a <= 1) & (b >= 0) & (b <= 1)
 
 
+def _winding(p: torch.Tensor, q: torch.Tensor) -> torch.Tensor:
+    """Signed angle swept from p to q around the origin, in (-pi, pi] (util_misc._winding_angle)."""
+    y, x = p[..., 0] * q[..., 1] - p[..., 1] * q[..., 0], _dot2(p, q)
+    zero = (x.abs() < MINVAL) & (y.abs() < MINVAL)  # finite gradient at the origin
+    return torch.atan2(y, torch.where(zero, torch.ones_like(x), x))
+
+
 def wrap_circle(
     e0: torch.Tensor,
     e1: torch.Tensor,
@@ -77,15 +84,18 @@ def wrap_circle(
     has_side: torch.Tensor,
     r: torch.Tensor,
 ):
-    """2D circle wrap of the segment e0-e1 around a circle of radius r at the origin (util_misc.wrap_circle).
-    Returns (wrap length or -1, tangent point 0, tangent point 1)."""
+    """2D circle wrap of the segment e0-e1 around a circle of radius r at the origin (util_misc.wrap_circle of
+    MuJoCo-Warp 4.1: with a side point, the path is homotopic to the polyline e0 - side - e1). Returns (wrap length
+    or -1, tangent point 0, tangent point 1)."""
     sq0, sq1, sqr = _dot2(e0, e0), _dot2(e1, e1), r * r
     dif = e1 - e0
     dd = _dot2(dif, dif)
     a = (-_dot2(dif, e0) / dd.clamp(min=MINVAL)).clamp(0.0, 1.0)
     near = a.unsqueeze(-1) * dif + e0
     nowrap = (sq0 < sqr) | (sq1 < sqr) | (r < MINVAL) | (dd < MINVAL)
-    nowrap |= (_dot2(near, near) > sqr) & (~has_side | (_dot2(side, near) >= 0))
+    clear = _dot2(near, near) > sqr
+    wside = _winding(e0, side) + _winding(side, e1)
+    nowrap |= clear & (~has_side | ((wside - _winding(e0, e1)).abs() < math.pi))
     s0, s1 = _sqrt(sq0 - sqr), _sqrt(sq1 - sqr)
     q0, q1 = sq0.clamp(min=MINVAL), sq1.clamp(min=MINVAL)
 
@@ -108,27 +118,26 @@ def wrap_circle(
 
     t00, t01 = sol(1.0)
     t10, t11 = sol(-1.0)
-    good0 = torch.where(
-        has_side, _dot2(_unit(t00 + t01), side), -_dot2(t00 - t01, t00 - t01)
-    )
-    good1 = torch.where(
-        has_side, _dot2(_unit(t10 + t11), side), -_dot2(t10 - t11, t10 - t11)
-    )
+    good0, good1 = -_dot2(t00 - t01, t00 - t01), -_dot2(t10 - t11, t10 - t11)
     good0 = torch.where(
         _intersect(e0, t00, e1, t01), torch.full_like(good0, -10000.0), good0
     )
     good1 = torch.where(
         _intersect(e0, t10, e1, t11), torch.full_like(good1, -10000.0), good1
     )
-    first = good0 > good1
+    # with a side point the orientation of the polyline picks the solution (counterclockwise: the second)
+    first = torch.where(has_side, wside <= 0, good0 > good1)
     p0 = torch.where(first.unsqueeze(-1), t00, t10)
     p1 = torch.where(first.unsqueeze(-1), t01, t11)
     nowrap |= _intersect(e0, p0, e1, p1)
-    # length along the circle (util_misc.length_circle)
-    ang = torch.acos(_dot2(_unit(p0), _unit(p1)).clamp(-1 + 1e-7, 1 - 1e-7))
+    # length along the circle: with a side point the polyline's winding minus the tangent segments'; otherwise
+    # util_misc.length_circle
+    arc_side = (wside - _winding(e0, p0) - _winding(p1, e1)).abs()
     cross = p0[..., 1] * p1[..., 0] - p0[..., 0] * p1[..., 1]
-    flip = ((cross > 0) & ~first) | ((cross < 0) & first)
+    ang = torch.atan2(cross.abs(), _dot2(p0, p1))
+    flip = (ang > 1e-6) & (((cross > 0) & ~first) | ((cross < 0) & first))
     ang = torch.where(flip, 2 * math.pi - ang, ang)
+    ang = torch.where(has_side, arc_side, ang)
     return torch.where(nowrap, -torch.ones_like(ang), r * ang), p0, p1
 
 
@@ -218,7 +227,7 @@ class MuscleGeometry:
     def __init__(
         self, m: mujoco.MjModel, device: str, dtype: torch.dtype = torch.float32
     ):
-        assert (m.actuator_trntype == mujoco.mjtTrn.mjTRN_TENDON).all() and (
+        assert (m.actuator_trntype == int(mujoco.mjtTrn.mjTRN_TENDON)).all() and (
             m.actuator_gear[:, 0] == 1
         ).all()
         assert (
@@ -227,9 +236,9 @@ class MuscleGeometry:
             and (m.actuator_biasprm[:, 2] > 0).all()
         )
         S, SPH, CYL = (
-            mujoco.mjtWrap.mjWRAP_SITE,
-            mujoco.mjtWrap.mjWRAP_SPHERE,
-            mujoco.mjtWrap.mjWRAP_CYLINDER,
+            int(mujoco.mjtWrap.mjWRAP_SITE),
+            int(mujoco.mjtWrap.mjWRAP_SPHERE),
+            int(mujoco.mjtWrap.mjWRAP_CYLINDER),
         )
         pairs, triples, sites, geoms = [], [], {}, {}
         for col in range(m.nu):
@@ -385,8 +394,9 @@ class MuscleGeometry:
         e0 = torch.stack(((p0 * ax0).sum(-1), (p0 * ax1).sum(-1)), -1)
         e1 = torch.stack(((p1 * ax0).sum(-1), (p1 * ax1).sum(-1)), -1)
         has_side = self.tri_has_side.expand(r.shape)
-        s2 = _unit(
-            torch.stack(((sp * ax0).sum(-1), (sp * ax1).sum(-1)), -1)
+        s2 = torch.stack(((sp * ax0).sum(-1), (sp * ax1).sum(-1)), -1)
+        s2 = torch.where(
+            (_norm(s2) < MINVAL).unsqueeze(-1), torch.tensor([1.0, 0.0], dtype=s2.dtype, device=s2.device), _unit(s2)
         ) * r.unsqueeze(-1)
         inside = has_side & (_norm(sp) < r)
         wl_c, c0, c1 = wrap_circle(e0, e1, s2, has_side, r)

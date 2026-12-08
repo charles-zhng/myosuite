@@ -24,7 +24,7 @@ MJ_MINVAL = 1e-15
 
 class MuscleActivation:
     def __init__(self, m: mujoco.MjModel, substeps: int, dt: float, device: str):
-        assert (m.actuator_dyntype == mujoco.mjtDyn.mjDYN_MUSCLE).all()
+        assert (m.actuator_dyntype == int(mujoco.mjtDyn.mjDYN_MUSCLE)).all()
         assert not m.actuator_actearly.any(), (
             "actearly muscles use the next activation for force"
         )

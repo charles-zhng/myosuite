@@ -20,6 +20,7 @@ from typing import Any
 import torch
 
 from myosuite.envs.myo.tasks.mimic.tracking.models import model_cfg
+from myosuite.physics.elastic_muscle import has_elastic_muscles
 
 from .activation import MuscleActivation
 from .heads import MUSCLE_OBSERVATIONS, StepCtx, TrackingHeads
@@ -43,6 +44,13 @@ class TaskView:
         self.robot = cmd.robot
         self.info = cmd.info
         m = self.info.m
+        if has_elastic_muscles(m):
+            raise NotImplementedError(
+                f"{cmd.cfg.model} has elastic-tendon muscles, whose fiber lengths are state the method does not model: "
+                "the world model's body state has no fiber lengths, the analytic activation handles MuJoCo muscles "
+                "only, and the graphed collector does not put the fibers of reset worlds at equilibrium "
+                "(training/supermimic/README.md, 'Bodies')"
+            )
         self.kin = SkeletonKinematics(model_cfg(cmd.cfg.model).tracked_bodies, dev, m)
         self.muscle = MuscleActivation(m, env.cfg.decimation, env.physics_dt, dev)
         self.geo = MuscleGeometry(m, dev)

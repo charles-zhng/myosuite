@@ -19,14 +19,17 @@ from typing import Any
 
 import pytest
 
+from tests.conftest import TRAINABLE_V2_BODIES
+
 torch = pytest.importorskip("torch")
+np = pytest.importorskip("numpy")
 pytest.importorskip("mjlab")
 
 pytestmark = pytest.mark.tier2
 
 
 def _make(clip_path: str, device: str = "cpu", num_envs: int = 2, muscle_obs: bool = False, sampling: str = "start",
-          env_edit: Any = None, **rl: Any) -> tuple[Any, Any]:  # fmt: skip
+          env_edit: Any = None, body: str = "myofullbody", **rl: Any) -> tuple[Any, Any]:  # fmt: skip
     """The task through ``make_env`` with the recipe's options, and a tiny runner on it."""
     from supermimic.config import fast_runner_cfg
     from supermimic.env import TaskEnvCfg, make_task_env
@@ -34,6 +37,7 @@ def _make(clip_path: str, device: str = "cpu", num_envs: int = 2, muscle_obs: bo
 
     torch.manual_seed(0)
     task = TaskEnvCfg(
+        body=body,
         motion_file=clip_path,
         num_envs=num_envs,
         muscle_obs=muscle_obs,
@@ -48,11 +52,19 @@ def _make(clip_path: str, device: str = "cpu", num_envs: int = 2, muscle_obs: bo
     return env, runner
 
 
+_SETUPS = [("myofullbody", False), ("myofullbody", True)] + [
+    (b, m) for b in TRAINABLE_V2_BODIES for m in (False, True)
+]
+
+
 @pytest.fixture(
-    scope="module", params=[False, True], ids=["no_muscle_obs", "muscle_obs"]
+    scope="module",
+    params=_SETUPS,
+    ids=[f"{b}-{'muscle_obs' if m else 'no_muscle_obs'}" for b, m in _SETUPS],
 )
-def setup(request: Any, clips: Path) -> tuple[Any, Any]:
-    return _make(str(clips / "clip0.npz"), muscle_obs=request.param)
+def setup(request: Any, body_clips: Any) -> tuple[Any, Any]:
+    body, muscle_obs = request.param
+    return _make(str(body_clips(body) / "clip0.npz"), muscle_obs=muscle_obs, body=body)
 
 
 TINY = dict(
@@ -354,10 +366,28 @@ def test_runner_with_the_recipe_learns_and_round_trips(
     assert (runner.value(x) <= runner.max_step_reward / (1 - c.gamma) + 1e-6).all()
 
 
+def test_elastic_legs_are_refused(body_clips: Any) -> None:
+    """Elastic-tendon muscles carry fiber-length state the method does not model: the runner refuses the body."""
+    with pytest.raises(NotImplementedError, match="fiber lengths"):
+        _make(str(body_clips("myofullbody_v2_elastic") / "clip0.npz"), body="myofullbody_v2_elastic")
+
+
 def _short_episodes(u: Any) -> None:
     u.cfg.episode_length_s = 0.1  # time-outs after 5 steps
-    # the rising clip's envs fail by then
-    u.termination_manager.get_term_cfg("root_pos_dev").params["threshold"] = 0.015
+    # 0.5 m: no body drifts that far from a smooth clip in 0.1 s (free fall is 5 cm), every body from the jumping one
+    u.termination_manager.get_term_cfg("root_pos_dev").params["threshold"] = 0.5
+
+
+def _fail_and_time_out_clips(src: Path, out: Path) -> Path:
+    """The standing clip and a copy whose reference root jumps 2 m forward 40 ms in: with ``_short_episodes`` every
+    episode of the jumping clip fails and every other one times out, on any body."""
+    clip = dict(np.load(src / "clip0.npz"))
+    np.savez(out / "stand.npz", **clip)
+    clip["qpos"] = clip["qpos"].copy()
+    clip["qpos"][4:, 0] += 2.0
+    np.savez(out / "jump.npz", **clip)
+    (out / "clips.txt").write_text("stand.npz\njump.npz\n")
+    return out / "clips.txt"
 
 
 # Gap of the policy observation means between the eager env step and the collector, about 3x the measured one.
@@ -367,15 +397,17 @@ _OBS_NORM_ATOL = {
 }  # fmt: skip
 
 
-def test_collector_matches_the_eager_env_step(clips: Path) -> None:
+@pytest.mark.parametrize("body", ["myofullbody", *TRAINABLE_V2_BODIES])
+def test_collector_matches_the_eager_env_step(body_clips: Any, body: str, tmp_path: Path) -> None:
     """The graphed collection's wrapper (eager on a CPU) writes the transitions, episode ends, resets, bin and
     normalizer statistics and simulator state of mjlab's ``env.step`` + ``env.reset(ids)``."""
     from supermimic.collector import STATS
 
+    clips = _fail_and_time_out_clips(body_clips(body), tmp_path)
     pair = []
     for graph in (False, True):
-        _, r = _make(str(clips / "clips.txt"), num_envs=6, env_edit=_short_episodes, buffer_steps=64, action_noise=0.0, action_noise_dist="gaussian",
-                     collect_graph=graph)  # fmt: skip
+        _, r = _make(str(clips), num_envs=6, env_edit=_short_episodes, buffer_steps=64, action_noise=0.0, action_noise_dist="gaussian",
+                     collect_graph=graph, body=body)  # fmt: skip
         pair.append(r)
     eager, graphed = pair
     # a constant policy: the eager path acts on the env's observation (MuJoCo's state), the collector on the method's
@@ -399,11 +431,9 @@ def test_collector_matches_the_eager_env_step(clips: Path) -> None:
         torch.testing.assert_close(
             bg.data[key][:n].float(), be.data[key][:n].float(), **tol, msg=key
         )
-    # foot touch: the collector reads the contacts before forward() (as the analytic env did), the env after its
-    # sync_forward, one physics substep apart
+    # foot touch: both read the contacts after the task's sync_forward
     for key in ("touch", "touch1"):
-        e, g = be.data[key][:n].float(), bg.data[key][:n].float()
-        assert ((e - g).abs() <= 0.25 * e.abs().max() + 1.0).all(), key
+        torch.testing.assert_close(bg.data[key][:n].float(), be.data[key][:n].float(), atol=1e-2, rtol=1e-3, msg=key)
     # rewards: the env scores MuJoCo's state, the collector the method's kinematics of it
     torch.testing.assert_close(bg.data["r"][:n], be.data["r"][:n], atol=2e-3, rtol=2e-2)
     ends = int(bg.data["done"][:n].sum())

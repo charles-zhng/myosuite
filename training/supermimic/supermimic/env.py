@@ -6,11 +6,124 @@
 
 from __future__ import annotations
 
+import functools
 from pathlib import Path
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from myosuite.envs.myo.tasks.mimic.tracking import MIMIC_ENV_ID
+from myosuite.envs.myo.tasks.mimic.tracking import MIMIC_ENV_ID, MIMIC_V2_ENV_ID
+
+Body = Literal[
+    "myofullbody",
+    "myofullbody_v2_native",
+    "myofullbody_v2",
+    "myofullbody_v2_calibrated",
+    "myofullbody_v2_elastic",
+]
+BODIES: tuple[str, ...] = Body.__args__
+"""Bodies the method trains on: myo_sim's ``myofullbody`` (``myoMimic-v0``) and the ``myofullbody_v2`` family
+(``myoMimicFullbodyV2-v0``): unmodified (every v2 pass off), the default v2, v2 with the ``ref_male_rigid`` strength
+calibration and v2 with elastic leg muscles."""
+CALIBRATION = "ref_male_rigid"
+"""Strength variant of ``myofullbody_v2_calibrated`` (``myosuite.core.fullbody_v2.strength_variants``)."""
+
+
+def body_task(body: str) -> tuple[str, str, Any]:
+    """``(env id, model, FullbodyV2SpecConfig or None)`` of a body of :data:`BODIES`.
+
+    Raises:
+        ValueError: For an unknown body.
+    """
+    if body == "myofullbody":
+        return MIMIC_ENV_ID, body, None
+    if body in ("myofullbody_v2", "myofullbody_v2_native"):
+        return MIMIC_V2_ENV_ID, body, None
+    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
+
+    if body == "myofullbody_v2_calibrated":
+        from myosuite.core.fullbody_v2.strength_variants import (  # noqa: PLC0415
+            strength_variant,
+        )
+
+        return MIMIC_V2_ENV_ID, "myofullbody_v2", strength_variant(CALIBRATION)
+    if body == "myofullbody_v2_elastic":
+        return (
+            MIMIC_V2_ENV_ID,
+            "myofullbody_v2",
+            FullbodyV2SpecConfig(enable_elastic_muscles=True),
+        )
+    raise ValueError(f"unknown body {body!r}; choose from {BODIES}")
+
+
+def fitted_clips(body: str, root: str | Path) -> list[str]:
+    """Every clip under *root* (searched recursively) fitted to *body*: its refit metadata names the body's clip
+    family and kinematic fingerprint (sorted paths)."""
+    from myosuite.biomechanics.retarget import clip_fits  # noqa: PLC0415
+    from myosuite.envs.myo.tasks.mimic.tracking.models import (  # noqa: PLC0415
+        kinematic_fingerprint,
+        model_cfg,
+        resolve_model,
+    )
+
+    _, model, cfg = body_task(body)
+    name = resolve_model(model, cfg)
+    family, fingerprint = model_cfg(name).clip_family, kinematic_fingerprint(name)
+    return sorted(
+        str(p) for p in Path(root).rglob("*.npz") if clip_fits(p, family, fingerprint)
+    )
+
+
+def biomech_eval_args(body: str) -> list[str]:
+    """``--model`` and ``--body-json`` of ``scripts/eval_fullbody_v2_biomech.py`` for a ``myofullbody_v2`` body.
+
+    Raises:
+        ValueError: For ``myofullbody`` (the script evaluates the v2 family only).
+    """
+    import dataclasses  # noqa: PLC0415
+    import json  # noqa: PLC0415
+
+    _, model, cfg = body_task(body)
+    if model == "myofullbody":
+        raise ValueError("the biomechanics evaluation runs on the myofullbody_v2 bodies only")
+    if cfg is None:
+        return ["--model", model]
+    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
+
+    default = FullbodyV2SpecConfig()
+    fields = {f.name: getattr(cfg, f.name) for f in dataclasses.fields(cfg)
+              if getattr(cfg, f.name) != getattr(default, f.name)}  # fmt: skip
+    return ["--model", model, "--body-json", json.dumps(fields)]
+
+
+@functools.lru_cache(maxsize=16)
+def body_of_model(model: str) -> str:
+    """The :data:`BODIES` name of a task model name (``""`` for a model none of them builds)."""
+    from myosuite.envs.myo.tasks.mimic.tracking.models import (  # noqa: PLC0415
+        resolve_model,
+    )
+
+    for body in BODIES:
+        _, name, cfg = body_task(body)
+        if resolve_model(name, cfg) == model:
+            return body
+    return ""
+
+
+def body_identity(model: str) -> dict[str, Any]:
+    """What a checkpoint records of its body: the model name, the body name, the hash of the
+    ``FullbodyV2SpecConfig`` (``None`` for ``myofullbody``) and the kinematic fingerprint."""
+    from myosuite.envs.myo.tasks.mimic.tracking.models import (  # noqa: PLC0415
+        _config_hash,
+        kinematic_fingerprint,
+        model_cfg,
+    )
+
+    cfg = model_cfg(model).body_cfg
+    return {
+        "body": body_of_model(model),
+        "body_config_hash": None if cfg is None else _config_hash(cfg),
+        "kinematic_fingerprint": kinematic_fingerprint(model),
+    }
 
 
 @dataclass
@@ -22,6 +135,10 @@ class TaskEnvCfg:
     points, and resets driven by the runner (``auto_reset`` off: it records each terminal state first).
     """
 
+    body: Body = "myofullbody"
+    """The body (:data:`BODIES`)."""
+    preset: str = "supermimic"
+    """The task preset (``fullbody_v2`` adds the effort and co-contraction penalties)."""
     motion_file: str = "kit_train"
     """A clip, a directory of clips, a ``.txt`` clip list or ``"kit_train"`` (myoMimic-v0's default: MuscleMimic's 972
     KIT training motions)."""
@@ -49,7 +166,7 @@ def task_overrides(cfg: TaskEnvCfg) -> dict[str, Any]:
     """The task-config overrides (``MimicTaskCfg`` dotted keys) of the recipe's options."""
     from myosuite.envs.myo.tasks.mimic.tracking.config import PRESETS  # noqa: PLC0415
 
-    policy = tuple(n for n in PRESETS["supermimic"].obs.policy if n not in _MUSCLE_OBS)
+    policy = tuple(n for n in PRESETS[cfg.preset].obs.policy if n not in _MUSCLE_OBS)
     if cfg.muscle_obs:  # MuscleMimic's order: after the joint velocities
         i = policy.index("joint_vel") + 1
         policy = policy[:i] + _MUSCLE_OBS + policy[i:]
@@ -90,13 +207,18 @@ def make_task_env(
     from myosuite.core.config import EnvConfig  # noqa: PLC0415
 
     extra = {} if seed is None else {"seed": seed}
+    env_id, model, body = body_task(cfg.body)
+    task: dict[str, Any] = {"preset": cfg.preset, "overrides": task_overrides(cfg)}
+    if body is not None:
+        task["body"] = body
     env = make_env(
         EnvConfig(
-            MIMIC_ENV_ID,
+            env_id,
             backend="mjlab",
             num_envs=cfg.num_envs,
             ctrl_dt=cfg.ctrl_dt,
-            task_kwargs={"preset": "supermimic", "overrides": task_overrides(cfg)},
+            task_kwargs=task,
+            model=model,
         ),
         device=device,
         **extra,
@@ -105,12 +227,13 @@ def make_task_env(
 
 
 def settings_cfg(settings: dict, **overrides: Any) -> TaskEnvCfg:
-    """The task options a checkpoint's ``"env"`` entry (control rate, goal stride, muscle observations) asks for."""
+    """The task options a checkpoint's ``"env"`` entry (body, preset, control rate, goal stride, muscle observations)
+    asks for."""
     cfg = TaskEnvCfg(**overrides)
     if "decimation" in settings:
         cfg.ctrl_dt = settings["decimation"] * TIMESTEP
-    for key in ("lookahead", "muscle_obs"):
-        if key in settings:
+    for key in ("lookahead", "muscle_obs", "body", "preset"):
+        if settings.get(key) not in (None, ""):
             setattr(cfg, key, settings[key])
     if "stride" in settings:
         cfg.goal_stride = settings["stride"]

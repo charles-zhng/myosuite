@@ -1,0 +1,100 @@
+#!/bin/bash
+#SBATCH --job-name=fbv2_supermimic
+#SBATCH --gres=gpu:1
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=16
+#SBATCH --mem=96G
+#SBATCH --time=02:00:00
+# SuperMimic (training/supermimic) on one (body, seed): train with the fast recipe on the
+# body's fitted reference clips (every clip under $MYOSUITE_BIOMECH_REFS/clips whose fit
+# metadata carries the body's kinematic fingerprint: Camargo walking and the KIT clips), then
+# evaluate on the same clips: every checkpoint (training curve, eval.csv), the last one with
+# and without test-time refinement, and the biomechanics report of the last one on a Camargo
+# treadmill clip (CPU and mjlab). Submit from the repo (or worktree) root:
+#   scripts/slurm/fullbody_v2/submit.sh [--time=HH:MM:SS] \
+#       scripts/slurm/fullbody_v2/supermimic_train_eval.sh BODY SEED [HOURS] [PRESET]
+# BODY: myofullbody_v2_native, myofullbody_v2 or myofullbody_v2_calibrated
+# (myofullbody_v2_elastic is refused: see training/supermimic/README.md). HOURS: training
+# budget on the runner's clock, which starts after the env build and the first collection and
+# includes the policy-update compilation (about 17 min with cold caches on a network
+# filesystem; default 0.5). PRESET: supermimic (default) or fullbody_v2 (effort and
+# co-contraction penalties). Raise --time to about HOURS + 1 h for the evaluation.
+# WARM_CACHE: a folder with inductor_cache/ and triton_cache/ of an earlier run (read only),
+# copied into this run's own caches before training.
+set -uo pipefail
+BASE=${MYOSUITE_FULLBODY_V2_OUT:?see scripts/slurm/fullbody_v2/README.md}
+REFS=${MYOSUITE_BIOMECH_REFS:?see scripts/slurm/fullbody_v2/README.md}
+REPO=${SLURM_SUBMIT_DIR:-$PWD}
+VENV=${MYOSUITE_VENV:-${MYOSUITE_ROOT:?set MYOSUITE_VENV or MYOSUITE_ROOT}/.venv}
+BODY=${1:?usage: supermimic_train_eval.sh BODY SEED [HOURS] [PRESET]}
+SEED=${2:?usage: supermimic_train_eval.sh BODY SEED [HOURS] [PRESET]}
+HOURS=${3:-0.5}
+PRESET=${4:-supermimic}
+REFINE=${REFINE:-5}
+OUT=${OUT:-$BASE/supermimic/${BODY}_${PRESET}_s${SEED}_${SLURM_JOB_ID:-local}}
+cd "$REPO"
+source "$VENV/bin/activate"
+export PYTHONPATH=$REPO:$REPO/training/supermimic MUJOCO_GL=egl
+export WARP_CACHE_PATH=$BASE/warp_cache
+# per-run compile caches: concurrent jobs sharing one on a network filesystem fail with stale
+# file handles; WARM_CACHE seeds them with a private copy
+export TORCHINDUCTOR_CACHE_DIR=$OUT/inductor_cache
+export TRITON_CACHE_DIR=$OUT/triton_cache
+export TMPDIR=$OUT/tmp
+mkdir -p "$OUT" "$TMPDIR"
+echo "wall $(date +%s) start"
+if [[ -n ${WARM_CACHE:-} ]]; then
+    cp -r "$WARM_CACHE/inductor_cache" "$WARM_CACHE/triton_cache" "$OUT/" || exit 1
+    echo "wall $(date +%s) warm caches copied from $WARM_CACHE"
+fi
+nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
+git log -1 --format='myosuite %H %s' | tee "$OUT/commit.txt"
+git status --porcelain --untracked-files=no | tee -a "$OUT/commit.txt"
+python -c "import myosuite, supermimic; print('myosuite at', myosuite.__file__, '| supermimic at', supermimic.__file__)"
+echo "body $BODY seed $SEED hours $HOURS preset $PRESET out $OUT"
+
+nvidia-smi --query-gpu=timestamp,memory.used,utilization.gpu --format=csv,noheader -l 30 \
+    > "$OUT/gpu_mem.csv" &
+SMI=$!
+trap 'kill $SMI 2>/dev/null' EXIT
+
+python training/supermimic/scripts/body_clips.py --body "$BODY" --root "$REFS/clips" \
+    --out "$OUT/clips.txt" | tee "$OUT/body.json" || exit 1
+python -u training/supermimic/scripts/train.py --env.body "$BODY" --env.preset "$PRESET" \
+    --env.motion-file "$OUT/clips.txt" --agent.seed "$SEED" --agent.max-hours "$HOURS" \
+    --agent.max-iterations 10000000 --agent.run-name "${BODY}_s${SEED}" \
+    --log-root "$OUT" 2>&1 | tee "$OUT/train.log"
+echo "wall $(date +%s) training done"
+RUN=$(ls -d "$OUT"/supermimic_fullbody/*/ 2>/dev/null | tail -1)
+LAST=$(ls "$RUN"model_*.pt 2>/dev/null | sort | tail -1)
+if [[ -z $LAST ]]; then
+    echo "EXIT rc=1 no checkpoint in $OUT"
+    exit 1
+fi
+rc=0
+echo "=== every checkpoint on the training clips -> ${RUN}eval.csv"
+python -u training/supermimic/scripts/evaluate.py --run-dir "$RUN" \
+    --motion-file "$OUT/clips.txt" --batch 8 2>&1 | tee "$OUT/eval_run.log" || rc=1
+echo "=== last checkpoint $LAST"
+python -u training/supermimic/scripts/evaluate.py --checkpoint "$LAST" \
+    --motion-file "$OUT/clips.txt" --out "$OUT/eval_last.json" 2>&1 | tee "$OUT/eval_last.log" || rc=1
+if ((REFINE > 0)); then
+    python -u training/supermimic/scripts/evaluate.py --checkpoint "$LAST" \
+        --motion-file "$OUT/clips.txt" --refine "$REFINE" --out "$OUT/eval_last_refine.json" \
+        2>&1 | tee "$OUT/eval_last_refine.log" || rc=1
+fi
+CLIP=$(grep -m1 'camargo2021/.*/AB06_treadmill_speed125.npz' "$OUT/clips.txt")
+if [[ -n $CLIP ]]; then
+    mapfile -t BARGS < <(python -c "import json, sys; print(*json.load(open(sys.argv[1]))['biomech_args'], sep='\n')" "$OUT/body.json")
+    echo "=== biomechanics on $CLIP (${BARGS[*]})"
+    python -u scripts/eval_fullbody_v2_biomech.py --policy "$LAST" \
+        --policy-loader supermimic.deploy:biomech_policy "${BARGS[@]}" --clip "$CLIP" \
+        --backend both --out "$OUT/biomech.json" > "$OUT/biomech.log" 2>&1 || rc=1
+    tail -n 60 "$OUT/biomech.log"
+else
+    echo "no Camargo AB06 treadmill clip for $BODY: biomechanics evaluation skipped"
+fi
+echo "wall $(date +%s) evaluation done"
+echo "EXIT rc=$rc out=$OUT run=$RUN"
+exit $rc
