@@ -31,6 +31,33 @@ class TrainArgs:
     """Torch device (default: ``cuda:0`` if available)."""
 
 
+def warm_triton_driver(attempts: int = 3) -> None:
+    """Build Triton's CUDA driver stub, retrying when removing its temporary build folder fails.
+
+    Triton builds the stub in a ``tempfile.TemporaryDirectory`` under ``TMPDIR`` and caches it before removing
+    that folder; on a network filesystem the removal sometimes fails (``OSError`` 39, directory not empty).
+    Another attempt then loads the stub from ``TRITON_CACHE_DIR``.
+
+    Args:
+        attempts: Attempts before giving up.
+
+    Raises:
+        RuntimeError: Every attempt failed with an ``OSError``.
+    """
+    from triton.runtime.driver import driver  # noqa: PLC0415
+
+    for attempt in range(1, attempts + 1):
+        try:
+            _ = driver.active
+            return
+        except OSError as e:
+            print(f"[WARN] Triton driver build attempt {attempt}/{attempts} failed: {e!r}", flush=True)
+            err = e
+    raise RuntimeError(
+        f"Triton's CUDA driver stub failed to build {attempts} times (TMPDIR, TRITON_CACHE_DIR)"
+    ) from err
+
+
 def train(args: TrainArgs) -> Path:
     """Train a SuperMimic policy.
 
@@ -53,6 +80,8 @@ def train(args: TrainArgs) -> Path:
         )
     device = args.device or ("cuda:0" if torch.cuda.is_available() else "cpu")
     configure_torch_backends()
+    if device.startswith("cuda"):
+        warm_triton_driver()
     root = (Path(args.log_root) / args.agent.experiment_name).resolve()
     name = datetime.now().strftime("%Y-%m-%d_%H-%M-%S") + (
         f"_{args.agent.run_name}" if args.agent.run_name else ""

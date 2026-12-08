@@ -31,6 +31,13 @@ pytestmark = [
 GRAPH = dict(cuda_graph=True, collect_graph=False, overlap_collect=False)
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _triton_driver() -> None:
+    from supermimic.train import warm_triton_driver
+
+    warm_triton_driver()
+
+
 def test_graphed_replays_the_captured_update() -> None:
     from torch import nn
 
