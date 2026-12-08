@@ -136,3 +136,36 @@ def test_the_recipe_collects_as_a_cuda_graph_concurrently(
     runner.cfg.max_hours = 1e-9
     runner.learn(num_learning_iterations=100)
     assert runner.it == 13 and (tmp_path / "model_000013.pt").exists()
+
+
+def test_the_elastic_collection_step_is_captured_with_its_resets(body_clips: Any, tmp_path: Path) -> None:
+    """The elastic body on a GPU: the captured collection step (fiber reset of ended worlds included) writes the
+    transitions and simulator state of the eager env, under the CPU test's tolerances."""
+    from tests.test_runner import check_collector
+
+    check_collector(body_clips, "myofullbody_v2_elastic", tmp_path, "cuda:0")
+
+
+def test_the_recipe_trains_the_elastic_body(body_clips: Any, tmp_path: Path) -> None:
+    """The full recipe on the elastic body: the collection and both updates captured and overlapped, the fiber state
+    in the buffer and the world model's input, a checkpoint that records it and loads."""
+    from tests.test_runner import _make
+
+    def short(u: Any) -> None:
+        u.cfg.episode_length_s = 0.3
+
+    body = "myofullbody_v2_elastic"
+    _, runner = _make(str(body_clips(body) / "clips.txt"), device="cuda:0", num_envs=8, sampling="return",
+                      env_edit=short, wm_only_iters=0, log_interval=2, body=body)  # fmt: skip
+    runner.log_dir = str(tmp_path)
+    runner.learn(num_learning_iterations=12)
+    assert runner.collector.graph is not None and runner.graphs["policy"].graph is not None
+    nf = runner.fiber.num
+    assert runner.buffer.data["fib"].shape[-1] == nf and float(runner.buffer.data["fib"].abs().sum()) > 0
+    assert runner.wm.in_norm.mean.shape[0] == runner.wm.in_dim
+    with open(tmp_path / "train_log.csv") as fh:
+        rows = list(csv.DictReader(fh))
+    assert len(rows) == 6 and all(r["nonfinite"] == "0" for r in rows)
+    ck = torch.load(tmp_path / "model_000012.pt", map_location="cpu", weights_only=True)
+    assert ck["contract"]["fibers"] == runner.fiber.names
+    runner.load(str(tmp_path / "model_000012.pt"))
