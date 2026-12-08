@@ -399,9 +399,9 @@ class MuscleGeometry:
         e1 = torch.stack(((p1 * ax0).sum(-1), (p1 * ax1).sum(-1)), -1)
         has_side = self.tri_has_side.expand(r.shape)
         s2 = torch.stack(((sp * ax0).sum(-1), (sp * ax1).sum(-1)), -1)
-        s2 = torch.where(
-            (_norm(s2) < MINVAL).unsqueeze(-1), torch.tensor([1.0, 0.0], dtype=s2.dtype, device=s2.device), _unit(s2)
-        ) * r.unsqueeze(-1)
+        e2 = torch.zeros_like(s2)  # no host tensor: the step is captured in CUDA graphs
+        e2[..., 0] = 1.0
+        s2 = torch.where((_norm(s2) < MINVAL).unsqueeze(-1), e2, _unit(s2)) * r.unsqueeze(-1)
         inside = has_side & (_norm(sp) < r)
         wl_c, c0, c1 = wrap_circle(e0, e1, s2, has_side, r)
         wl_i, ci = wrap_inside(e0, e1, r)
