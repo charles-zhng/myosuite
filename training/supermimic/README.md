@@ -103,6 +103,19 @@ contract lists the fiber muscles.
 on every body; `tests/test_runner.py` checks the analytic terms against the env and the collector against
 `env.step` on every trainable body.
 
+## Presets
+
+`TaskEnvCfg.preset` (`--env.preset`) selects the task's preset: `supermimic` (default; the tracking reward) or
+`fullbody_v2`, which adds the task's effort penalties (`EffortCfg`): the mean squared muscle activation and the wasted
+(co-contracted) muscle torque per body mass of `myosuite.terms.cocontraction`, on the hips, knees and ankles. The
+method differentiates both through imagination (`supermimic/effort.py`), with the env cfg's weights: the activation
+of the state; moment arms as the rates of the muscle lengths under unit velocities of the scored joints
+(`MuscleGeometry.length_velocities`, coupled joints included, like MuJoCo's `actuator_moment` the env reads); forces
+from the muscle force law on the state, an elastic body's from its fiber state. Every body supports it.
+`tests/test_effort.py` checks both terms and the total reward against the env on simulated transitions (wasted torque
+within 1e-4 relative on the rigid-tendon bodies but `myofullbody_v2_native`, 1.2e-2 there, 3.4e-3 on the elastic
+one). Under `fullbody_v2` the evaluation's normalized return includes the penalties.
+
 ## Train, evaluate, refine, fine-tune
 
 ```bash

@@ -327,10 +327,20 @@ class MuscleGeometry:
         self, q: torch.Tensor, qd: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Muscle (= tendon) lengths and velocities, (..., nm) each, from the independent joints (..., nq)."""
-        lead = q.shape[:-1]
+        L, Ld = self.length_velocities(q, qd.unsqueeze(-2))
+        return L, Ld.squeeze(-2)
+
+    def length_velocities(
+        self, q: torch.Tensor, qd: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Muscle lengths (..., nm) at the independent joints ``q`` (..., nq) and their rates (..., k, nm) under ``k``
+        joint velocities ``qd`` (..., k, nq). The rate under a unit velocity of joint j is the moment arm dL/dq_j
+        (MuJoCo's ``actuator_moment``, coupled joints included)."""
+        lead = qd.shape[:-1]
         z = q.new_zeros(lead + (3,))
         R = self.kin.R_off.expand(lead + (3, 3))  # pelvis body frame = world
-        P, Rb, V, W = self.kin.forward(z, R, z, z, q, qd)
+        P, Rb, V, W = self.kin.forward(z, R, z, z, q.unsqueeze(-2).expand(qd.shape), qd)
+        P, Rb = P[..., :1, :, :], Rb[..., :1, :, :, :]  # positions do not depend on the velocity
         X = P[..., self.site_body, :] + mv3(
             Rb[..., self.site_body, :, :], self.site_pos
         )
@@ -338,7 +348,7 @@ class MuscleGeometry:
         Xd = V[..., self.site_body, :] + torch.cross(
             W[..., self.site_body, :], X - P[..., self.site_body, :], dim=-1
         )
-        L = q.new_zeros(lead + (self.num_muscles,))
+        L = q.new_zeros(q.shape[:-1] + (1, self.num_muscles))
         Ld = q.new_zeros(lead + (self.num_muscles,))
         # straight site-site segments
         d = X[..., self.pair_s1, :] - X[..., self.pair_s0, :]
@@ -375,7 +385,7 @@ class MuscleGeometry:
         rate_s = (ds / ns.unsqueeze(-1) * (x1d - x0d)).sum(-1)
         L = L.index_add(-1, self.tri_col, seg_len)
         Ld = Ld.index_add(-1, self.tri_col, torch.where(wrapped, rate_w, rate_s))
-        return L, Ld
+        return L.squeeze(-2), Ld
 
     def _wrap(self, x0, x1, gpos, gR, side):
         """util_misc.wrap for every site-geom-site triple: (wrap length or -1, 3D tangent points in world)."""

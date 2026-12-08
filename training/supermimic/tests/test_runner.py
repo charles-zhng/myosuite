@@ -29,7 +29,7 @@ pytestmark = pytest.mark.tier2
 
 
 def _make(clip_path: str, device: str = "cpu", num_envs: int = 2, muscle_obs: bool = False, sampling: str = "start",
-          env_edit: Any = None, body: str = "myofullbody", **rl: Any) -> tuple[Any, Any]:  # fmt: skip
+          env_edit: Any = None, body: str = "myofullbody", preset: str = "supermimic", **rl: Any) -> tuple[Any, Any]:  # fmt: skip
     """The task through ``make_env`` with the recipe's options, and a tiny runner on it."""
     from supermimic.config import fast_runner_cfg
     from supermimic.env import TaskEnvCfg, make_task_env
@@ -38,6 +38,7 @@ def _make(clip_path: str, device: str = "cpu", num_envs: int = 2, muscle_obs: bo
     torch.manual_seed(0)
     task = TaskEnvCfg(
         body=body,
+        preset=preset,
         motion_file=clip_path,
         num_envs=num_envs,
         muscle_obs=muscle_obs,
@@ -391,7 +392,8 @@ _OBS_NORM_ATOL = {
 }  # fmt: skip
 
 
-def collector_pair(body_clips: Any, body: str, tmp_path: Path, device: str) -> tuple[Any, Any, list, int]:
+def collector_pair(body_clips: Any, body: str, tmp_path: Path, device: str,
+                   preset: str = "supermimic") -> tuple[Any, Any, list, int]:  # fmt: skip
     """An eager and a graphed runner on ``body`` (fail and time-out clips, short episodes) after collecting 40 steps
     with the same constant policy: ``(eager, graphed, stats, steps)``."""
     from supermimic.collector import STATS
@@ -401,7 +403,7 @@ def collector_pair(body_clips: Any, body: str, tmp_path: Path, device: str) -> t
     for graph in (False, True):
         _, r = _make(str(clips), device=device, num_envs=6, env_edit=_short_episodes, buffer_steps=64, action_noise=0.0,
                      action_noise_dist="gaussian", collect_graph=graph, cuda_graph=False, overlap_collect=False,
-                     body=body)  # fmt: skip
+                     body=body, preset=preset)  # fmt: skip
         pair.append(r)
     eager, graphed = pair
     # a constant policy: the eager path acts on the env's observation (MuJoCo's state), the collector on the method's
