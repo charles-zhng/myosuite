@@ -82,17 +82,22 @@ kinematic fingerprint), so loading refuses a checkpoint of another body.
 | `myofullbody_v2_native` | `myoMimicFullbodyV2-v0` | v2 with every pass off (`FullbodyV2SpecConfig.all_passes_off`) |
 | `myofullbody_v2` | `myoMimicFullbodyV2-v0` | v2 defaults |
 | `myofullbody_v2_calibrated` | `myoMimicFullbodyV2-v0` | v2 with the `ref_male_rigid` strength variant |
-| `myofullbody_v2_elastic` | `myoMimicFullbodyV2-v0` | v2 with elastic-tendon leg muscles: refused (below) |
+| `myofullbody_v2_elastic` | `myoMimicFullbodyV2-v0` | v2 with elastic-tendon leg muscles (below) |
 
 The v2 bodies have no default clips: pass `--env.motion-file`, e.g. the list `scripts/body_clips.py` writes of the
-clips fitted to a body (their refit metadata carries the body's kinematic fingerprint). The calibrated body shares the
-default body's kinematics, so it uses the same clips. `evaluate.py` needs `--motion-file` for a v2 checkpoint.
+clips fitted to a body (their refit metadata carries the body's kinematic fingerprint). The calibrated and elastic bodies share
+the default body's kinematics, so they use the same clips. `evaluate.py` needs `--motion-file` for a v2 checkpoint.
 
-Elastic-tendon muscles are refused: each carries a fiber length as a second activation state, which the world model's
-body state, the analytic activation (MuJoCo muscles only) and the graphed collector's reset (fibers of reset worlds
-at equilibrium) do not represent. The activation element alone would be a small change; the fiber length is not a
-function of the method's state (measured on a Camargo clip, the static-equilibrium assumption misses the tendon force
-by a median 6 % and up to 75 % of the peak force).
+The elastic body's compliant-tendon muscles (46 of its 80 elastic leg muscles) carry a fiber length as a second
+activation state. It is part of the method's state: the collector stores it with the tendon force, the world model
+takes both as input, and imagination advances it with `supermimic.fiber.FiberDynamics`, the simulator's
+backward-Euler fiber dynamics in torch (one substep per physics step and three Newton iterations instead of eight
+substeps; gradients by the implicit function theorem). The heads read every elastic muscle's force from the fiber
+state. Worlds reset in the graphed collector start with fibers at equilibrium, like the env's reset event. The
+analytic step was chosen over a learned one because it matches the simulator to a median 2e-4 optimal fiber lengths
+and 1e-3 of the maximum isometric force per control step (`tests/test_fiber.py`), while holding the fiber or
+assuming static equilibrium misses the tendon force by a median 3-6 % and up to 110 %. The checkpoint's task
+contract lists the fiber muscles.
 
 `tests/test_kinematics.py` checks the kinematics (couplings included), muscle lengths and velocities against MuJoCo
 on every body; `tests/test_runner.py` checks the analytic terms against the env and the collector against
