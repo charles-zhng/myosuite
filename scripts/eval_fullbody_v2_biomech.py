@@ -12,6 +12,9 @@ writes a JSON report (plus a short Markdown summary)::
         --clip .../camargo2021/myofullbody_v2-<fingerprint>/AB06_treadmill_speed125.npz \
         --backend both --out report.json
 
+``--measure-sensors`` adds the joint-load and plantar sensors to a body whose policy was
+trained without them (they change no dynamics, observation or action).
+
 ``--baseline zero`` (no excitation) or ``--baseline reference-pd`` (a crude joint PD
 mapped to excitations through the moment arms; CPU only) replace the policy for smoke
 tests; reports from them are labelled as not a trained policy.
@@ -37,7 +40,8 @@ through ``mj_forward`` on the CPU model, so both backends are scored by the same
   gait-cycle normalised, R^2 and RMSE against Camargo's right treadmill belt;
 * CoP progression along the stance foot (cm, treadmill belt motion added back), free
   moment (N m), stance foot slip (cm/s): need the plantar sensors;
-* joint contact forces (BW) at the hip and knee: peaks against the published OrthoLoad
+* joint contact forces (BW) at the hip, knee and ankle: cycle and stance peaks, stance
+  means; hip and knee peaks against the published OrthoLoad
   peaks, knee curve shape against Davico 2024 and the stance curve against the Grand
   Challenge 6th eTibia: need the joint-load sensors (``enable_jrf_sensors``);
 * metabolics (Umberger 2010 and Bhargava 2004): gross and net power (W/kg) and CoT
@@ -156,6 +160,30 @@ def body_config(model: str, fields: dict[str, Any] | None) -> tuple[str, Any]:
     if model != V2_MODEL:
         raise ValueError(f"--body-json needs a v2 model, not {model!r}")
     return V2_MODEL, FullbodyV2SpecConfig(**fields)
+
+
+SENSOR_FIELDS = ("enable_jrf_sensors", "jrf_sensor_groups")
+"""Body fields that only add measurement sensors: the dynamics, observations and
+actions are unchanged (``test_fullbody_v2_measure_sensors.py``)."""
+
+
+def trained_body_models(env_model: str, body: Any, measure_sensors: bool) -> set[str]:
+    """Training-body names a policy may carry to run on the env of *body*.
+
+    The env's own name, and with *measure_sensors* the name of *body* with the
+    :data:`SENSOR_FIELDS` at their defaults (the body trained without the sensors).
+    """
+    if not measure_sensors:
+        return {env_model}
+    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
+    from myosuite.envs.myo.tasks.mimic.tracking.models import (  # noqa: PLC0415
+        V2_MODEL,
+        resolve_model,
+    )
+
+    default = FullbodyV2SpecConfig()
+    bare = dataclasses.replace(body, **{f: getattr(default, f) for f in SENSOR_FIELDS})
+    return {env_model, resolve_model(V2_MODEL, bare)}
 
 
 def task_kwargs(clip: str, model: str, body: Any, terminate: bool) -> dict[str, Any]:
@@ -488,7 +516,7 @@ def replay(env: Any, ro: Rollout) -> Replay:
             if has_plantar:
                 add(f"plantar_{side}", _sensor(m, d, f"plantar_foot_{side}"))
         if has_jrf:
-            for j in ("hip", "knee"):
+            for j in ("hip", "knee", "ankle"):
                 for side in "rl":
                     add(f"jrf_{j}_{side}", _sensor(m, d, f"jrf_{j}_{side}_force"))
         add("root", d.qpos[info.root_qadr : info.root_qadr + 3])
@@ -858,18 +886,34 @@ def plantar_summary(
     return out
 
 
+def _stance_loads(rep: Replay, cyc: np.ndarray, load: np.ndarray) -> dict[str, Any]:
+    """Peak and mean of *load* over each right stance, averaged over the cycles."""
+    fz = np.abs(rep.grf["r"][:, 2])
+    peaks, means = [], []
+    for t0, t1 in cyc:
+        idx = _stance(rep.t, fz, t0, t1, 0.05 * rep.body_mass * G)
+        if len(idx) >= 4:
+            peaks.append(float(load[idx].max()))
+            means.append(float(load[idx].mean()))
+    nan = float("nan")
+    return {"stance_peak_bw": float(np.mean(peaks)) if peaks else nan,
+            "stance_mean_bw": float(np.mean(means)) if means else nan,
+            "stance_cycles": len(peaks)}  # fmt: skip
+
+
 def jrf_summary(rep: Replay, cyc: np.ndarray) -> dict[str, Any]:
-    """Hip and knee contact force resultants [BW]: peaks and in-vivo comparisons."""
+    """Hip, knee and ankle contact force resultants [BW]: peaks and in-vivo comparisons."""
     from myosuite.biomechanics.joint_loads import in_body_weights, resultant  # noqa: PLC0415
 
     bw = {k: in_body_weights(resultant(v), rep.body_mass) for k, v in rep.jrf.items()}
     out: dict[str, Any] = {}
     peaks = published_peaks()
-    for joint in ("hip", "knee"):
+    for joint in ("hip", "knee", "ankle"):
         cm = _cycle_mean(bw[f"{joint}_r"], rep.t, cyc)
         p1, p2 = float(cm[:35].max()), float(cm[35:66].max())
         out[joint] = {"peak_bw": float(cm.max()), "peak1_bw": p1, "peak2_bw": p2,
-                      "curve_bw": [round(float(x), 4) for x in cm[::5]]}  # fmt: skip
+                      "curve_bw": [round(float(x), 4) for x in cm[::5]],
+                      **_stance_loads(rep, cyc, bw[f"{joint}_r"])}  # fmt: skip
         if joint == "hip" and "hip_bergmann2016_aver75" in peaks:
             ref = peaks["hip_bergmann2016_aver75"]
             out[joint]["orthoload_bergmann2016_peak_bw"] = ref
@@ -1003,6 +1047,9 @@ def analyse(env: Any, ro: Rollout, report: Report, cam: CamargoRef | None,
             "Davico 2024 forces are in N and the "
             "subject masses are not staged; only the curve shape is compared",
         )
+        report.missing(
+            "ankle_jrf_vs_in_vivo", b, "no in-vivo ankle contact force is staged"
+        )
     return out
 
 
@@ -1135,7 +1182,8 @@ def markdown(rep: dict[str, Any]) -> str:
             )
         if "jrf" in r:
             lines.append(f"- hip peak {_fmt(r['jrf']['hip']['peak_bw'], '.2f')} BW, knee peak "
-                         f"{_fmt(r['jrf']['knee']['peak_bw'], '.2f')} BW")  # fmt: skip
+                         f"{_fmt(r['jrf']['knee']['peak_bw'], '.2f')} BW, ankle peak "
+                         f"{_fmt(r['jrf']['ankle']['peak_bw'], '.2f')} BW")  # fmt: skip
         lines.append("")
     if "agreement" in rep:
         a = rep["agreement"]
@@ -1154,6 +1202,8 @@ def markdown(rep: dict[str, Any]) -> str:
 def evaluate(args: argparse.Namespace) -> dict[str, Any]:
     """Run the evaluation of *args* and return the report."""
     fields = json.loads(args.body_json) if args.body_json else None
+    if args.measure_sensors:
+        fields = {**(fields or {}), "enable_jrf_sensors": True}
     model, body = body_config(args.model, fields)
     kw = task_kwargs(str(args.clip), model, body, not args.no_termination)
     loaded, ctrl_dt = None, None
@@ -1172,10 +1222,12 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
     cpu_env = make_cpu_env(kw, ctrl_dt)
     nu = cpu_env.unwrapped.model.nu
     if loaded is not None:
-        if loaded["model"] != cpu_env.unwrapped.model_name:
+        env_model = cpu_env.unwrapped.model_name
+        accepted = trained_body_models(env_model, body, args.measure_sensors)
+        if loaded["model"] not in accepted:
             raise ValueError(
                 f"{args.policy} was trained on {loaded['model']!r}, the env is "
-                f"{cpu_env.unwrapped.model_name!r} (--model / --body-json)"
+                f"{env_model!r} (--model / --body-json / --measure-sensors)"
             )
         policy, label = loaded["policy"], args.policy
     elif args.policy:
@@ -1213,6 +1265,8 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
         "policy": {"label": label, "trained": bool(args.policy),
                    "loader": args.policy_loader},
         "config": {"env_id": ENV_ID, "model": args.model, "env_model": cpu_env.unwrapped.model_name,
+                   "trained_model": None if loaded is None else loaded["model"],
+                   "measure_sensors": args.measure_sensors,
                    "body": body_dict, "clip": str(args.clip), "ctrl_dt_s": cpu_env.unwrapped._ctrl_dt,
                    "steps_requested": steps, "early_termination": not args.no_termination,
                    **provenance()},
@@ -1256,6 +1310,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--body-json",
         default=None,
         help="FullbodyV2SpecConfig fields as JSON (applied to --model's config)",
+    )
+    p.add_argument(
+        "--measure-sensors",
+        action="store_true",
+        help="add the joint-load and plantar sensors (enable_jrf_sensors) to the "
+        "body; a policy trained on the body without them is accepted",
     )
     p.add_argument("--clip", required=True, type=Path)
     p.add_argument("--backend", default="cpu", choices=("cpu", "mjlab", "both"))
