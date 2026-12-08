@@ -222,18 +222,22 @@ def muscle_gain_length(
 
 
 class MuscleGeometry:
-    """Muscle length, velocity and force of every muscle (actuator order) from (q, qd, act)."""
+    """Muscle length, velocity and force of every muscle (actuator order) from (q, qd, act).
+
+    ``actuators``: only these actuators, in this order (the default: all of them)."""
 
     def __init__(
-        self, m: mujoco.MjModel, device: str, dtype: torch.dtype = torch.float32
-    ):
-        assert (m.actuator_trntype == int(mujoco.mjtTrn.mjTRN_TENDON)).all() and (
-            m.actuator_gear[:, 0] == 1
+        self, m: mujoco.MjModel, device: str, dtype: torch.dtype = torch.float32,
+        actuators: np.ndarray | None = None,
+    ):  # fmt: skip
+        cols = np.arange(m.nu) if actuators is None else np.asarray(actuators, np.int64)
+        assert (m.actuator_trntype[cols] == int(mujoco.mjtTrn.mjTRN_TENDON)).all() and (
+            m.actuator_gear[cols, 0] == 1
         ).all()
         assert (
-            not m.actuator_forcelimited.any()
-            and (m.actuator_gainprm[:, 2] > 0).all()
-            and (m.actuator_biasprm[:, 2] > 0).all()
+            not m.actuator_forcelimited[cols].any()
+            and (m.actuator_gainprm[cols, 2] > 0).all()
+            and (m.actuator_biasprm[cols, 2] > 0).all()
         )
         S, SPH, CYL = (
             int(mujoco.mjtWrap.mjWRAP_SITE),
@@ -241,8 +245,8 @@ class MuscleGeometry:
             int(mujoco.mjtWrap.mjWRAP_CYLINDER),
         )
         pairs, triples, sites, geoms = [], [], {}, {}
-        for col in range(m.nu):
-            t = int(m.actuator_trnid[col, 0])
+        for col, act in enumerate(cols):
+            t = int(m.actuator_trnid[act, 0])
             adr, num = int(m.tendon_adr[t]), int(m.tendon_num[t])
             typ, obj = m.wrap_type[adr : adr + num], m.wrap_objid[adr : adr + num]
             assert (
@@ -285,16 +289,16 @@ class MuscleGeometry:
         self.geom_radius = t(m.geom_size[geom_ids, 0], dtype=dtype)
         p = np.array(pairs, dtype=np.int64).reshape(-1, 3)
         self.pair_col, self.pair_s0, self.pair_s1 = t(p[:, 0]), t(p[:, 1]), t(p[:, 2])
-        tr = np.array([x[:5] for x in triples], dtype=np.int64)
+        tr = np.array([x[:5] for x in triples], dtype=np.int64).reshape(-1, 5)
         self.tri_col, self.tri_s0, self.tri_g, self.tri_s1, side = (
             t(tr[:, i]) for i in range(5)
         )
         self.tri_has_side = side >= 0
         self.tri_side = side.clamp(min=0)
         self.tri_cyl = t([x[5] for x in triples])
-        self.num_muscles = m.nu
+        self.num_muscles = len(cols)
         # muscle curves: gainprm = (range0, range1, force, scale, lmin, lmax, vmax, fpmax, fvmax)
-        g = m.actuator_gainprm
+        g = m.actuator_gainprm[cols]
         self.range0, self.range1, self.F0 = (
             t(g[:, 0], dtype=dtype),
             t(g[:, 1], dtype=dtype),
@@ -307,7 +311,7 @@ class MuscleGeometry:
         )
         self.fvmax = t(g[:, 8], dtype=dtype)
         # the passive force reads biasprm (same layout), which MyoFullBody's supraspinatus sets apart from gainprm
-        b = m.actuator_biasprm
+        b = m.actuator_biasprm[cols]
         self.b_range0, self.b_range1, self.b_F0 = (
             t(b[:, 0], dtype=dtype),
             t(b[:, 1], dtype=dtype),
@@ -315,8 +319,8 @@ class MuscleGeometry:
         )
         self.b_lmax, self.b_fpmax = t(b[:, 5], dtype=dtype), t(b[:, 7], dtype=dtype)
         self.lr0, self.lr1 = (
-            t(m.actuator_lengthrange[:, 0], dtype=dtype),
-            t(m.actuator_lengthrange[:, 1], dtype=dtype),
+            t(m.actuator_lengthrange[cols, 0], dtype=dtype),
+            t(m.actuator_lengthrange[cols, 1], dtype=dtype),
         )
 
     def length_velocity(
