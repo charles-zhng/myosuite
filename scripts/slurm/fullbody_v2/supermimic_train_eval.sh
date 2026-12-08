@@ -20,8 +20,9 @@
 # includes the policy-update compilation (about 17 min with cold caches on a network
 # filesystem; default 0.5). PRESET: supermimic (default) or fullbody_v2 (effort and
 # co-contraction penalties). Raise --time to about HOURS + 1 h for the evaluation.
-# WARM_CACHE: a folder with inductor_cache/ and triton_cache/ of an earlier run (read only),
-# copied into this run's own caches before training.
+# SAVE_INTERVAL: iterations between checkpoints (default: the fast recipe's 250); every
+# checkpoint is evaluated afterwards at 15-50 s each. REFINE: test-time-refinement steps for
+# the last checkpoint's evaluation (default 5; 0 skips it, 16-31 min in the pilots).
 set -uo pipefail
 BASE=${MYOSUITE_FULLBODY_V2_OUT:?see scripts/slurm/fullbody_v2/README.md}
 REFS=${MYOSUITE_BIOMECH_REFS:?see scripts/slurm/fullbody_v2/README.md}
@@ -32,22 +33,19 @@ SEED=${2:?usage: supermimic_train_eval.sh BODY SEED [HOURS] [PRESET]}
 HOURS=${3:-0.5}
 PRESET=${4:-supermimic}
 REFINE=${REFINE:-5}
+SAVE_ARGS=(${SAVE_INTERVAL:+--agent.save-interval "$SAVE_INTERVAL"})
 OUT=${OUT:-$BASE/supermimic/${BODY}_${PRESET}_s${SEED}_${SLURM_JOB_ID:-local}}
 cd "$REPO"
 source "$VENV/bin/activate"
 export PYTHONPATH=$REPO:$REPO/training/supermimic MUJOCO_GL=egl
 export WARP_CACHE_PATH=$BASE/warp_cache
 # per-run compile caches: concurrent jobs sharing one on a network filesystem fail with stale
-# file handles; WARM_CACHE seeds them with a private copy
+# file handles
 export TORCHINDUCTOR_CACHE_DIR=$OUT/inductor_cache
 export TRITON_CACHE_DIR=$OUT/triton_cache
 export TMPDIR=$OUT/tmp
 mkdir -p "$OUT" "$TMPDIR"
 echo "wall $(date +%s) start"
-if [[ -n ${WARM_CACHE:-} ]]; then
-    cp -r "$WARM_CACHE/inductor_cache" "$WARM_CACHE/triton_cache" "$OUT/" || exit 1
-    echo "wall $(date +%s) warm caches copied from $WARM_CACHE"
-fi
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
 git log -1 --format='myosuite %H %s' | tee "$OUT/commit.txt"
 git status --porcelain --untracked-files=no | tee -a "$OUT/commit.txt"
@@ -63,7 +61,7 @@ python training/supermimic/scripts/body_clips.py --body "$BODY" --root "$REFS/cl
     --out "$OUT/clips.txt" | tee "$OUT/body.json" || exit 1
 python -u training/supermimic/scripts/train.py --env.body "$BODY" --env.preset "$PRESET" \
     --env.motion-file "$OUT/clips.txt" --agent.seed "$SEED" --agent.max-hours "$HOURS" \
-    --agent.max-iterations 10000000 --agent.run-name "${BODY}_s${SEED}" \
+    --agent.max-iterations 10000000 --agent.run-name "${BODY}_s${SEED}" "${SAVE_ARGS[@]}" \
     --log-root "$OUT" 2>&1 | tee "$OUT/train.log"
 echo "wall $(date +%s) training done"
 RUN=$(ls -d "$OUT"/supermimic_fullbody/*/ 2>/dev/null | tail -1)
