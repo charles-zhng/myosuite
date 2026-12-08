@@ -144,6 +144,11 @@ class SuperMimicRunnerCfg(RslRlBaseRunnerCfg):
     """Share of each world-model batch replaced by its left-right mirror image (BlinkMimic: 0.5), the physical symmetry
     of the body as data augmentation: states, activations, excitations and foot touch are mirrored with the maps of
     tasks/tracking/mdp/mirror.py, validated on the model at start-up. 0: off."""
+    fiber_substeps: int = 1
+    """Elastic bodies: backward-Euler steps per physics step of the fiber lengths' exact dynamics in imagination
+    (supermimic.fiber; the simulator runs the body config's elastic_muscle_substeps)."""
+    fiber_newton: int = 3
+    """Elastic bodies: Newton iterations of each fiber step before the differentiable one."""
     cuda_graph: bool = False
     """Systems (BlinkMimic): capture one world-model update and one policy + critic update (sampling, forward,
     backward, optimizer, EMA) as CUDA graphs after three warm-up calls and replay them from then on. The same updates

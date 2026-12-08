@@ -242,7 +242,9 @@ class SuperMimicRunner:
             cfg.cuda_graph = cfg.overlap_collect = cfg.overlap_wm = False
         self.env, self.device, self.log_dir = env, device, log_dir
         self.uenv = u = env.unwrapped
-        self.cmd = TaskView(u, cfg.command_name)
+        self.cmd = TaskView(u, cfg.command_name, cfg.fiber_substeps, cfg.fiber_newton)
+        self.fiber = self.cmd.fiber  # an elastic body's fiber dynamics (None for other bodies)
+        self.nf = 0 if self.fiber is None else self.fiber.num
         self.heads, self.muscle, self.motion = (
             self.cmd.heads,
             self.cmd.muscle,
@@ -308,6 +310,9 @@ class SuperMimicRunner:
                 + ", ".join(f"{k} {v:.1e}" for k, v in self.mirror.residuals.items()),
                 flush=True,
             )
+            if self.fiber is not None:
+                fp = self.fiber.mirror_perm(self.mirror.muscle_perm)
+                self._mirror_fibers = lambda x: x[..., fp]  # noqa: E731
         self.collector = None  # collect_graph: the thin simulator wrapper (collector.py), built by learn()
         # per-component floors on the error normalization (pos, rot, lin vel, ang vel, q, qd increments)
         f = lambda n, v: torch.full((n,), v)  # noqa: E731
@@ -346,7 +351,7 @@ class SuperMimicRunner:
     def _build_networks(self):
         c, dev = self.cfg, self.device
         self.wm = WorldModel(self.nq, self.nm, NUM_TOUCH, c.wm_hidden, structured=c.wm_structured, dt=self.uenv.step_dt,
-                             substeps=self.uenv.cfg.decimation).to(dev)  # fmt: skip
+                             substeps=self.uenv.cfg.decimation, fiber_dim=2 * self.nf).to(dev)  # fmt: skip
         self.pi = Policy(self.obs_policy.dim, self.obs_goal.dim, self.nm, c.enc_hidden, c.dec_hidden, c.latent_dim,
                          c.init_excitation, action_map=ActionMap(self.nm)).to(dev)  # fmt: skip
         # overlap_wm: imagination steps a copy of the world model taken at the start of each iteration (sync_wm_imag),
@@ -444,12 +449,14 @@ class SuperMimicRunner:
         self._ema_n += 1
 
     # ------------------------------------------------------------------ analytic pieces
-    def _wm_rollout(self, s, act, a):
+    def _wm_rollout(self, s, act, a, fiber=None):
+        """``fiber``: an elastic body's fiber inputs of the window's recorded states (teacher-forced: the fibers follow
+        their exact dynamics, which imagination integrates)."""
         S, act = unflatten_body(s[:, 0], self.nq), act[:, 0]
         preds, touch = [], []
         for j in range(self.cfg.wm_window):
             act1, _ = self.muscle.step(act, a[:, j])
-            S, touch_n = self.wm.step(S, act, act1)
+            S, touch_n = self.wm.step(S, act, act1, None if fiber is None else fiber[:, j])
             act = act1
             preds.append(S), touch.append(touch_n)
         return tuple(torch.stack([P[i] for P in preds], 1) for i in range(6)) + (
@@ -468,6 +475,21 @@ class SuperMimicRunner:
         ).sum() / s1.shape[0]
         return loss, e[:, -1], (e_touch * mask).sum() / mask.sum().clamp(min=1)
 
+    def transition(self, wm: WorldModel, S: tuple, a: torch.Tensor) -> tuple:
+        """The state after one control step from ``S`` under excitations ``a``: the activations (and an elastic body's
+        fibers) by their exact dynamics, the body and touch by the world model ``wm``."""
+        if self.fiber is None:
+            act1, _ = self.muscle.step(S[6], a)
+            body1, touch_n = wm.step(S, S[6], act1)
+            return body1 + (act1, wm.touch(touch_n))
+        fb = self.fiber
+        acts = self.muscle.trajectory(S[6], a)
+        L0, Ld0 = fb.length_velocity(S[4], S[5])
+        body1, touch_n = wm.step(S, S[6], acts[-1], fb.features(S[8], L0))
+        L1, Ld1 = fb.length_velocity(body1[4], body1[5])
+        fib1 = fb.step(S[8], L0, Ld0, L1, Ld1, [x[..., fb.index] for x in acts])
+        return body1 + (acts[-1], wm.touch(touch_n), fib1)
+
     def _imag_step(self, S, hist, f, a_last):
         """One imagined step from S. Also returns the critic input of S (detached), for the critic's targets: it is
         made of the observation the policy reads here (the observation has no history), so every imagined state's
@@ -479,9 +501,7 @@ class SuperMimicRunner:
         )
         a = self.pi(obs, goal)
         x = torch.cat((obs, goal, self.heads.critic_extras(ctx)), -1).detach()
-        act1, _ = self.muscle.step(S[6], a)
-        body1, touch_n = self.wm_imag.step(S, S[6], act1)
-        S1 = body1 + (act1, self.wm_imag.touch(touch_n))
+        S1 = self.transition(self.wm_imag, S, a)
         f1 = f + 1
         return S1, a, self.obs_policy.push(hist, StepCtx(S1, f1, a)), f1, x
 
@@ -500,9 +520,7 @@ class SuperMimicRunner:
         obs = self.obs_policy.assemble(hist, ctx)
         a = self.pi.decode(z, obs)
         x = torch.cat((obs, goal, self.heads.critic_extras(ctx)), -1).detach()
-        act1, _ = self.muscle.step(S[6], a)
-        body1, touch_n = self.wm_imag.step(S, S[6], act1)
-        S1 = body1 + (act1, self.wm_imag.touch(touch_n))
+        S1 = self.transition(self.wm_imag, S, a)
         f1 = f + 1
         return S1, a, self.obs_policy.push(hist, StepCtx(S1, f1, a)), f1, x
 
@@ -563,7 +581,7 @@ class SuperMimicRunner:
             ("act", self.mirror.muscles),
             ("a", self.mirror.muscles),
             ("touch1", self.mirror.touch),
-        ):
+        ) + tuple((k, self._mirror_fibers) for k in self.buffer.fiber_keys):
             out[k] = torch.cat((fn(w[k][:n]), w[k][n:]))
         return out
 
@@ -572,7 +590,8 @@ class SuperMimicRunner:
         w = self.buffer.sample_windows(c.wm_batch, c.wm_window)
         if self.mirror is not None:
             w = self._mirror_windows(w, int(c.wm_batch * c.wm_mirror))
-        S_hat = self.wm_rollout(w["s"], w["act"], w["a"])
+        fiber = torch.cat((w["fib"], w["ften"]), -1) if self.fiber is not None else None
+        S_hat = self.wm_rollout(w["s"], w["act"], w["a"], fiber)
         loss, e_last, e_touch = self.wm_err(S_hat, w["s1"], w["touch1"], w["mask"])
         self.opt_wm.zero_grad(set_to_none=True)
         loss.backward()
@@ -615,10 +634,11 @@ class SuperMimicRunner:
     def policy_update(self):
         c, dev, HZ, B = self.cfg, self.device, self.cfg.horizon, self.cfg.pi_batch
         s, h = self.sample_valid_starts(B)
-        S = unflatten_body(s["s"], self.nq) + (s["act"], s["touch"])
+        fib = lambda d: (d["fib"],) if self.fiber is not None else ()  # noqa: E731
+        S = unflatten_body(s["s"], self.nq) + (s["act"], s["touch"]) + fib(s)
         f, a_last = s["f"], s["last_a"]
         with torch.no_grad():
-            S_h = unflatten_body(h["s"], self.nq) + (h["act"], h["touch"])
+            S_h = unflatten_body(h["s"], self.nq) + (h["act"], h["touch"]) + fib(h)
             hist = self.obs_policy.init_history(StepCtx(S_h, h["f"], h["last_a"]))
         if (
             self.wm_imag is self.wm
@@ -751,6 +771,7 @@ class SuperMimicRunner:
             self.nm,
             NUM_TOUCH,
             self.device,
+            self.nf,
         )
         self.ep_ret = torch.zeros(u.num_envs, device=self.device)
         self.obs = self.env.get_observations()
@@ -793,12 +814,16 @@ class SuperMimicRunner:
             self.pi.goal_norm.update(obs["goal"])
             a = self.pi(obs["policy"], obs["goal"])
             a = networks.explore(a, self.cfg.action_noise, self.cfg.action_noise_dist)
+            tr = {}
+            if self.fiber is not None:  # the fiber inputs of the state before the step
+                tr = {"fib": S[8], "ften": cmd.fiber_features(S[8])[:, self.nf :]}
             obs, rew, dones, _ = self.env.step(a)
             S1 = cmd.read_state()
             done = dones.bool()
             self.buffer.add({"s": flatten_body(S), "act": S[6], "touch": S[7], "a": a, "s1": flatten_body(S1), "touch1": S1[7],
-                             "r": rew, "f": f, "ep_step": ep_step, "done": done})  # fmt: skip
-            self.wm.in_norm.update(self.wm.inputs(S, S[6], S1[6]))
+                             "r": rew, "f": f, "ep_step": ep_step, "done": done, **tr})  # fmt: skip
+            fiber = torch.cat((tr["fib"], tr["ften"]), -1) if tr else None
+            self.wm.in_norm.update(self.wm.inputs(S, S[6], S1[6], fiber))
             self.wm.out_norm.update(self.wm.targets(S, S1))
             self.wm.inc_norm.update(WorldModel.increments(S, S1))
             self.wm.touch_norm.update(S1[7])
@@ -1160,9 +1185,12 @@ class SuperMimicRunner:
         obs = {g: [[n, list(d)] for n, d in zip(om._group_obs_term_names[g], om._group_obs_term_dim[g], strict=True)]
                for g in om._group_obs_term_names}  # fmt: skip
         model = self.cmd.cfg.model
-        return {"obs": obs, "actuators": list(self.cmd.info.muscle_names), "model": model, **body_identity(model),
-                "model_version": model_version(model), "step_dt": round(float(self.uenv.step_dt), 9),
-                "stride": self.cmd.stride, "lookahead": self.cmd.lookahead}  # fmt: skip
+        out = {"obs": obs, "actuators": list(self.cmd.info.muscle_names), "model": model, **body_identity(model),
+               "model_version": model_version(model), "step_dt": round(float(self.uenv.step_dt), 9),
+               "stride": self.cmd.stride, "lookahead": self.cmd.lookahead}  # fmt: skip
+        if self.fiber is not None:  # the fiber state's muscles (an elastic body's world-model input)
+            out["fibers"] = list(self.fiber.names)
+        return out
 
     def _check_contract(self, ck: dict) -> None:
         """Refuse a checkpoint trained on another task contract (unless accept_contract_mismatch). Checkpoints from

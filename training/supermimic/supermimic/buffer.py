@@ -25,7 +25,10 @@ class ReplayBuffer:
         num_muscles: int,
         num_touch: int,
         device: str,
+        num_fibers: int = 0,
     ):
+        """``num_fibers``: an elastic body's compliant muscles; their fiber lengths and normalized tendon forces before
+        the step are stored too (in fp32: the tendon force is steep in the fiber length)."""
         self.T, self.N, self.device = T, N, device
         f16 = torch.float16
         self.fields = {
@@ -43,6 +46,10 @@ class ReplayBuffer:
             "ep_step": ((), torch.int32),
             "done": ((), torch.bool),
         }
+        if num_fibers:
+            self.fields["fib"] = ((num_fibers,), torch.float32)
+            self.fields["ften"] = ((num_fibers,), torch.float32)
+        self.fiber_keys = ("fib", "ften") if num_fibers else ()
         self.data = {
             k: torch.zeros((T, N) + shape, dtype=dt, device=device)
             for k, (shape, dt) in self.fields.items()
@@ -142,7 +149,7 @@ class ReplayBuffer:
         out = self._get(
             ages,
             env.unsqueeze(-1).expand_as(ages),
-            ("s", "act", "a", "s1", "touch1", "done"),
+            ("s", "act", "a", "s1", "touch1", "done") + self.fiber_keys,
         )
         # transition j is valid if no episode ended at transitions 0..j-1
         d = out["done"].float()
@@ -157,7 +164,7 @@ class ReplayBuffer:
             max(hist, 1), self._size(), B
         )  # row 0 has no previous action
         env = torch.randint(0, self.N, (B,), device=self.device)
-        keys = ("s", "act", "touch", "f", "ep_step")
+        keys = ("s", "act", "touch", "f", "ep_step") + self.fiber_keys[:1]
         start = self._get(age, env, keys)
         start["last_a"] = self._last_action(age, env)
         back = torch.arange(hist - 1, -1, -1, device=self.device)  # hist-1 ... 0

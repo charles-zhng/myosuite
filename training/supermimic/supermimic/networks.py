@@ -141,17 +141,20 @@ class WorldModel(nn.Module):
     ``structured`` (BlinkMimic's semi-implicit world model): the network predicts the velocity increments, and the
     positions follow the old and new velocities as the simulator's semi-implicit Euler substeps make them, plus
     small corrections the network predicts on top of that drift. ``dt`` is the control step and ``substeps`` its
-    physics substeps."""
+    physics substeps.
+
+    ``fiber_dim``: the width of an elastic body's fiber input (its compliant muscles' fiber lengths and tendon forces
+    at the start of the step, :meth:`~supermimic.fiber.FiberDynamics.features`), appended to the inputs."""
 
     def __init__(self, nq: int, num_muscles: int, num_touch: int, hidden=(2048, 2048, 2048), structured: bool = False,
-                 dt: float = 0.01, substeps: int = 5):  # fmt: skip
+                 dt: float = 0.01, substeps: int = 5, fiber_dim: int = 0):  # fmt: skip
         super().__init__()
         self.nq, self.num_touch = nq, num_touch
         self.structured, self.dt = structured, dt
         # weight of the new velocity in the position drift: n semi-implicit substeps with a linearly changing velocity
         # give sum_{k=1..n} (k / n) / n = (n + 1) / (2 n): 0.6 for 5 substeps (BlinkMimic: 0.625 for its 4)
         self.drift_w = (substeps + 1) / (2 * substeps)
-        self.in_dim = 1 + 6 + 3 + 3 + 2 * nq + 2 * num_muscles
+        self.in_dim = 1 + 6 + 3 + 3 + 2 * nq + 2 * num_muscles + fiber_dim
         self.out_dim = 3 + 3 + 3 + 3 + 2 * nq
         self.net = mlp(
             self.in_dim,
@@ -168,8 +171,9 @@ class WorldModel(nn.Module):
         self.inc_norm = RunningNorm(self.out_dim, eps=1e-4)
         self.touch_norm = RunningNorm(num_touch)
 
-    def inputs(self, S, act, act1):
-        return torch.cat((invariant_features(S), act, act1), -1)
+    def inputs(self, S, act, act1, fiber=None):
+        x = (invariant_features(S), act, act1)
+        return torch.cat(x if fiber is None else x + (fiber,), -1)
 
     @staticmethod
     def increments(S, S1):
@@ -226,9 +230,9 @@ class WorldModel(nn.Module):
             dp, dth, dq = dp + gp, dth + gth, dq + gq
         return (p + mv3(H, dp), mm3(R, so3_exp(dth)), v1, w1, q + dq, qd1)
 
-    def step(self, S, act, act1):
+    def step(self, S, act, act1, fiber=None):
         """-> (body state of S_{t+1}, its normalized touch prediction)."""
-        y = run_mlp(self.net, self.in_norm(self.inputs(S, act, act1)))
+        y = run_mlp(self.net, self.in_norm(self.inputs(S, act, act1, fiber)))
         d = y[..., : self.out_dim] * self.out_norm.std() + self.out_norm.mean
         return self.integrate(S, d), y[..., self.out_dim :]
 
