@@ -698,6 +698,7 @@ class CamargoRef:
         cop_ap_cm: 51-point CoP progression along the foot over stance [cm].
         stance_frac: Mean stance fraction of the cycle.
         hs_times: Right heel-strike times (Camargo ``Header`` clock) [s].
+        stride_s: Mean duration of the averaged cycles [s].
     """
 
     trial: str
@@ -710,6 +711,7 @@ class CamargoRef:
     cop_ap_cm: np.ndarray
     stance_frac: float
     hs_times: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    stride_s: float = float("nan")
 
 
 def camargo_reference(
@@ -760,6 +762,7 @@ def camargo_reference(
         trial=str(trial), subject=subject, mass=mass, speed=speed, n_cycles=len(cyc),
         emg=emg, grf=grf, cop_ap_cm=np.mean(cops, 0) if cops else np.full(51, np.nan),
         stance_frac=float(np.mean(fracs)) if fracs else float("nan"), hs_times=hs,
+        stride_s=float(np.mean(cyc[:, 1] - cyc[:, 0])) if len(cyc) else float("nan"),
     )  # fmt: skip
 
 
@@ -869,7 +872,13 @@ def gait_cycles(
 
 
 def emg_summary(rep: Replay, cyc: np.ndarray, cam: CamargoRef) -> dict[str, Any]:
-    """Envelope-shape correlation per Camargo channel."""
+    """Envelope-shape correlation and timing per channel against the trial's own EMG.
+
+    ``lag_pct`` is the circular shift maximising the correlation (positive: the model is
+    late); ``mean_abs_lag_ms`` converts its mean magnitude with the subject's stride time.
+    """
+    from myosuite.biomechanics.emg_cohort import xcorr_lag  # noqa: PLC0415
+
     out, used = {}, {}
     for ch, muscles in EMG_MAP.items():
         idx = [rep.names.index(n) for n in muscles if n in rep.names]
@@ -877,15 +886,22 @@ def emg_summary(rep: Replay, cyc: np.ndarray, cam: CamargoRef) -> dict[str, Any]
             continue
         model = _cycle_mean(rep.activation[:, idx].mean(1), rep.t, cyc)
         shape = _peak_norm(model)
+        lag, r_lag = xcorr_lag(shape, cam.emg[ch])
         out[ch] = {
             "r": _corr(shape, cam.emg[ch]),
             "rmse": _rmse(shape, cam.emg[ch]),
+            "lag_pct": lag,
+            "r_at_lag": r_lag,
             "model_peak_activation": float(np.max(model)),
             "model_mean_activation": float(np.mean(model)),
         }
         used[ch] = [rep.names[i] for i in idx]
     rs = [v["r"] for v in out.values() if np.isfinite(v["r"])]
+    lags = [abs(v["lag_pct"]) for v in out.values() if np.isfinite(v["lag_pct"])]
+    lag = float(np.mean(lags)) if lags else float("nan")
     return {"per_muscle": out, "mean_r": float(np.mean(rs)) if rs else float("nan"),
+            "mean_abs_lag_pct": lag, "mean_abs_lag_ms": lag * 10.0 * cam.stride_s,
+            "reference": f"{cam.subject}'s own EMG on {Path(cam.trial).name}",
             "mapping": used,
             "normalisation": "Camargo: demeaned, rectified, 2nd-order 6 Hz low-pass, "
             "cycle mean / its peak (per subject, channel); model: mean activation of "
@@ -1537,6 +1553,7 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
         "camargo": None if cam is None else {
             "trial": cam.trial, "subject": cam.subject, "mass_kg": cam.mass,
             "speed_m_per_s": cam.speed, "cycles": cam.n_cycles, "stance_fraction": cam.stance_frac,
+            "stride_s": cam.stride_s, "cadence_steps_min": 120.0 / cam.stride_s,
             "clip_t0_s": t0},
         "units": UNITS,
         "backends": backends,

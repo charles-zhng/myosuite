@@ -23,10 +23,12 @@ Method (conventions in :mod:`myosuite.biomechanics.joint_kinetics`):
   dropped) and averaged. Power is moment times the low-passed coordinate velocity.
 * Check of the net moment: inverse dynamics from differentiated rollout kinematics and the
   recorded ground wrenches (:func:`~myosuite.biomechanics.joint_kinetics.kinematic_inverse_dynamics`).
-* References: Camargo 2021 AB06 treadmill 1.25 m/s (the trial the clip was fitted to;
-  band and ceiling over its strides), Scherpereel 2023 treadmill 1.2 m/s (left leg, band
-  and ceiling over subjects), van der Zee 2022 preferred walking at the speed nearest the
-  model's and at 1.25 m/s (right leg, over subjects).
+* References: Camargo 2021, the trial each rollout's clip was fitted to (its subject's
+  own measurement, from the clip's refit metadata; AB06 treadmill 1.25 m/s for a clip
+  without one; band and ceiling over its strides; key ``camargo_trial``), Scherpereel
+  2023 treadmill 1.2 m/s (left leg, band and ceiling over subjects), van der Zee 2022
+  preferred walking at the speed nearest the model's and at 1.25 m/s (right leg, over
+  subjects). A rollout without a right gait cycle is listed under ``skipped``.
 * Measures per coordinate (:func:`~myosuite.biomechanics.joint_kinetics.score_kinetic_curve`):
   Pearson r and best circular lag, RMSE in N m/kg (W/kg) and as a fraction of the
   reference peak, fraction of the cycle inside the mean +/- 2 SD band, value and timing
@@ -39,6 +41,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -53,6 +56,7 @@ from myosuite.biomechanics.rollout_record import load_rollout  # noqa: E402
 
 SIDE = "r"
 CAMARGO_TRIAL = ("AB06", "treadmill/treadmill_08_01_speed125", 1.25)
+"""Camargo trial ``(subject, path under the subject, belt speed)`` for clips naming none."""
 SCHERPEREEL_TASK = "normal_walk_1_1-2"
 HEADLINE = ("hip_flexion", "hip_adduction", "knee_angle", "ankle_angle")
 """Coordinates averaged into the headline measures (present in every dataset)."""
@@ -62,6 +66,10 @@ HEADLINE = ("hip_flexion", "hip_adduction", "knee_angle", "ankle_angle")
 
 
 _MODELS: dict[str, Any] = {}
+
+
+class NoCycleError(ValueError):
+    """A rollout without a right gait cycle to score."""
 
 
 def model_for(r: dict[str, Any]) -> tuple[Any, Any]:
@@ -106,6 +114,33 @@ def dof_name(coord: str) -> tuple[str, bool]:
     return f"{coord}_{SIDE}", True
 
 
+def camargo_trial(clip: str) -> tuple[str, str, float]:
+    """``(subject, trial path under the subject, belt speed [m/s])`` a clip was fitted to.
+
+    Read from the clip's refit metadata (``subject``, ``source_file``,
+    ``belt_speed_mps``); :data:`CAMARGO_TRIAL` for a clip that is not a Camargo refit.
+    """
+    from myosuite.biomechanics.retarget import read_refit_meta  # noqa: PLC0415
+
+    meta = read_refit_meta(clip) or {}
+    subject, src = meta.get("subject"), meta.get("source_file")
+    if meta.get("dataset") != "camargo2021" or not subject or not src:
+        return CAMARGO_TRIAL
+    parts = Path(src).parts
+    i = len(parts) - 1 - parts[::-1].index(subject)
+    trial = "/".join(parts[i + 1 : -1])
+    speed = meta.get("belt_speed_mps")
+    if speed is None:
+        m = re.search(r"speed(\d+)", trial)
+        speed = int(m.group(1)) / 100 if m else float("nan")
+    return str(subject), trial, float(speed)
+
+
+def camargo_key(trial: tuple[str, str, float]) -> str:
+    """Reference-set name of a Camargo trial (e.g. ``camargo_AB06_1.25``)."""
+    return f"camargo_{trial[0]}_{trial[2]:g}"
+
+
 def clip_cycles(r: dict[str, Any]) -> np.ndarray:
     """Right gait cycles of the reference clip, in rollout time.
 
@@ -142,7 +177,7 @@ def analyse_rollout(
     )
     cyc = cyc[cyc[:, 0] >= args.skip_s]
     if not len(cyc):
-        raise ValueError(f"{r['policy']}: no right gait cycle after {args.skip_s} s")
+        raise NoCycleError(f"{r['policy']}: no right gait cycle after {args.skip_s} s")
     wrench = {
         f"calcn_{s}": np.concatenate([r[f"grf_{s}"], r[f"grf_moment_{s}"]], 1)
         for s in "rl"
@@ -213,24 +248,32 @@ def analyse_rollout(
 # --------------------------------------------------------------------------- references
 
 
-def load_references(refs: Path, model_speed: float) -> dict[str, dict[str, Any]]:
-    """Every reference set: cycles, whether bands are over strides or subjects, speed."""
+def load_references(
+    refs: Path, model_speed: float, trials: list[tuple[str, str, float]]
+) -> dict[str, dict[str, Any]]:
+    """Every reference set: cycles, whether bands are over strides or subjects, speed.
+
+    One Camargo set per trial in *trials* (named by :func:`camargo_key`), then the
+    population sets.
+    """
     from myosuite.integrations import camargo2021, scherpereel2023, vanderzee2022  # noqa: PLC0415
 
     croot = camargo2021.dataset_root(refs)
-    subj, trial, speed = CAMARGO_TRIAL
-    cam = camargo2021.read_kinetic_cycles(
-        croot / subj / trial, subj, camargo2021.subject_mass(croot, subj), speed)  # fmt: skip
+    out: dict[str, dict[str, Any]] = {}
+    for subj, trial, speed in dict.fromkeys(trials):
+        key = camargo_key((subj, trial, speed))
+        if key in out:
+            raise ValueError(f"two Camargo trials share the name {key}")
+        cam = camargo2021.read_kinetic_cycles(
+            croot / subj / trial, subj, camargo2021.subject_mass(croot, subj), speed)  # fmt: skip
+        out[key] = {"kc": cam, "unit": "stride"}
     sch = scherpereel2023.read_task(
         scherpereel2023.dataset_root(refs), SCHERPEREEL_TASK
     )
     vroot = vanderzee2022.dataset_root(refs)
     near = vanderzee2022.preferred_trials(vroot, model_speed)
     belt = vanderzee2022.preferred_trials(vroot, 1.25)
-    out = {
-        "camargo_AB06_1.25": {"kc": cam, "unit": "stride"},
-        "scherpereel_1.2": {"kc": sch, "unit": "subject"},
-    }
+    out["scherpereel_1.2"] = {"kc": sch, "unit": "subject"}
     vz = {tuple(near): vanderzee2022.read_trials(vroot, near)}
     if tuple(belt) not in vz:
         vz[tuple(belt)] = vanderzee2022.read_trials(vroot, belt)
@@ -291,10 +334,19 @@ def reference_summary(name: str, ref: dict[str, Any]) -> dict[str, Any]:
 # --------------------------------------------------------------------------- scoring
 
 
+def run_references(
+    refs: dict[str, dict[str, Any]], key: str
+) -> dict[str, dict[str, Any]]:
+    """The sets one rollout is scored against: its own Camargo trial as ``camargo_trial``,
+    then the population sets."""
+    return {"camargo_trial": refs[key],
+            **{k: v for k, v in refs.items() if not k.startswith("camargo_")}}  # fmt: skip
+
+
 def score_run(a: dict[str, Any], refs: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """Every comparison of one analysed rollout."""
+    """Every comparison of one analysed rollout (*refs* from :func:`run_references`)."""
     out: dict[str, Any] = {"vs": {}, "muscle": {}, "work": {}}
-    cam = refs["camargo_AB06_1.25"]
+    cam = refs["camargo_trial"]
     near = next((n for n in refs if n.startswith("vanderzee_")), None)
     for name, ref in refs.items():
         res: dict[str, Any] = {}
@@ -426,13 +478,14 @@ def markdown(rep: dict[str, Any]) -> str:
     """Group table (mean +/- SD over seeds), reference checks and per-run details."""
     lines = ["# Joint kinetics against gait inverse dynamics", ""]
     agg = rep["groups"]
-    refs = list(rep["references"])
-    cols = [(f"{refs[0]}:moment:r", "Camargo moment r"), (f"{refs[0]}:moment:rmse", "Camargo moment RMSE N m/kg"),
-            (f"{refs[0]}:moment:in_band", "Camargo in-band"),
-            (f"{refs[1]}:moment:r", "Scherpereel r"), (f"{refs[1]}:moment:in_band", "Scherp. in-band"),
-            (f"{refs[2]}:moment:r", f"{refs[2]} r"), (f"{refs[2]}:moment:in_band", f"{refs[2]} in-band"),
-            (f"{refs[-1]}:moment:r", f"{refs[-1]} r"),
-            (f"{refs[0]}:power:r", "Camargo power r"),
+    vz = [k for k in rep["references"] if k.startswith("vanderzee_")]
+    refs = ["camargo_trial", "scherpereel_1.2", *vz]
+    cols = [("camargo_trial:moment:r", "Camargo moment r"), ("camargo_trial:moment:rmse", "Camargo moment RMSE N m/kg"),
+            ("camargo_trial:moment:in_band", "Camargo in-band"),
+            ("scherpereel_1.2:moment:r", "Scherpereel r"), ("scherpereel_1.2:moment:in_band", "Scherp. in-band"),
+            (f"{vz[0]}:moment:r", f"{vz[0]} r"), (f"{vz[0]}:moment:in_band", f"{vz[0]} in-band"),
+            (f"{vz[-1]}:moment:r", f"{vz[-1]} r"),
+            ("camargo_trial:power:r", "Camargo power r"),
             ("clip_phase:camargo:moment:r", "Camargo r (clip phase)"),
             ("clip_phase:camargo:moment:rmse", "Camargo RMSE (clip phase)"),
             ("ankle_plantarflexor_peak_nm_kg", "PF peak N m/kg"), ("ankle_A2_peak_w_kg", "A2 W/kg"),
@@ -455,8 +508,16 @@ def markdown(rep: dict[str, Any]) -> str:
             for k, _ in cols
         ]
         lines.append(f"| {g} | {n} | " + " | ".join(cells) + " |")
+    lines += ["", "Camargo: each run against the trial its clip was fitted to (its subject's own "
+              "measurement): " + ", ".join(sorted({f"{r['group']}: {r['camargo_trial']}"
+                                                  for r in rep["runs"].values()})), ""]  # fmt: skip
+    if rep.get("skipped"):
+        lines += [
+            "Not scored: " + "; ".join(f"{k} ({v})" for k, v in rep["skipped"].items()),
+            "",
+        ]
     lines += ["", "Ceilings (median leave-one-out, same measures; mean over hip flexion, hip "
-              "adduction, knee, ankle):", ""]  # fmt: skip
+              "adduction, knee, ankle; Camargo for the first run's trial):", ""]  # fmt: skip
     any_head = next(iter(rep["runs"].values()))["headline"]
     for ref in refs:
         lines.append(f"- {ref}: moment r {_f(any_head.get(f'{ref}:moment:ceiling_r'))}, "
@@ -477,7 +538,10 @@ def markdown(rep: dict[str, Any]) -> str:
         lines.append("")
     lines += ["## Runs", ""]
     for name, run in rep["runs"].items():
-        lines += [f"### {name} ({run['group']})", ""]
+        lines += [
+            f"### {name} ({run['group']}, Camargo trial {run['camargo_trial']})",
+            "",
+        ]
         lines += ["| coordinate | ref | kind | r | lag % | RMSE | RMSE/peak | in-band | ceiling r | ceiling in-band |",
                   "|---|---|---|---|---|---|---|---|---|---|"]  # fmt: skip
         for ref, res in run["vs"].items():
@@ -509,6 +573,8 @@ def figures(rep: dict[str, Any], curves: dict[str, Any], out: Path) -> None:
     groups = list(dict.fromkeys(r["group"] for r in rep["runs"].values()))
     colors = plt.rcParams["axes.prop_cycle"].by_key()["color"]
     for ref in curves["refs"]:
+        shown = [g for g in groups if not ref.startswith("camargo_") or any(
+            r["group"] == g and r["camargo_trial"] == ref for r in rep["runs"].values())]  # fmt: skip
         fig, axes = plt.subplots(2, 4, figsize=(15, 7), sharex=True)
         for col, coord in enumerate(HEADLINE):
             for row, kind in enumerate(("moment", "power")):
@@ -520,6 +586,8 @@ def figures(rep: dict[str, Any], curves: dict[str, Any], out: Path) -> None:
                     )
                     ax.plot(x, band["mean"], color="0.3", lw=1.5, label=f"{ref} mean")
                 for k, g in enumerate(groups):
+                    if g not in shown:
+                        continue
                     runs = [n for n, r in rep["runs"].items() if r["group"] == g]
                     cs = np.array([curves["runs"][n][coord][kind] for n in runs])
                     ax.plot(
@@ -537,9 +605,9 @@ def figures(rep: dict[str, Any], curves: dict[str, Any], out: Path) -> None:
     fig, axes = plt.subplots(
         len(groups), 4, figsize=(15, 2.6 * len(groups)), sharex=True, squeeze=False
     )
-    cam = curves["refs"][next(iter(curves["refs"]))]
     for gi, g in enumerate(groups):
         runs = [n for n, r in rep["runs"].items() if r["group"] == g]
+        cam = curves["refs"][rep["runs"][runs[0]]["camargo_trial"]]
         for col, coord in enumerate(HEADLINE):
             ax = axes[gi, col]
             for key, color, lab in (("muscle_pos", "tab:red", "muscle +"), ("muscle_neg", "tab:blue", "muscle -"),
@@ -604,16 +672,32 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     labels = args.label or [p.stem for p in args.rollout]
     groups = dict(zip(labels, args.group or labels))
-    analysed = {}
+    analysed, skipped = {}, {}
     for name, path in zip(labels, args.rollout):
         r = load_rollout(path)
-        analysed[name] = (r, analyse_rollout(r, args), analyse_rollout(r, args, "clip"))
+        try:
+            analysed[name] = (
+                r,
+                analyse_rollout(r, args),
+                analyse_rollout(r, args, "clip"),
+            )
+        except NoCycleError as e:
+            skipped[name] = str(e)
+            print(f"skipped {name}: {e}", flush=True)
+            continue
         print(f"analysed {name}", flush=True)
+    if not analysed:
+        raise SystemExit("no rollout has a right gait cycle to score")
+    groups = {k: v for k, v in groups.items() if k in analysed}
+    trials = {
+        name: camargo_trial(str(r["clip"])) for name, (r, _, _) in analysed.items()
+    }
     speed = float(np.median([a["speed_m_s"] for _, a, _ in analysed.values()]))
-    refs = load_references(args.refs, speed)
+    refs = load_references(args.refs, speed, list(trials.values()))
     rep: dict[str, Any] = {
         "settings": {"skip_s": args.skip_s, "lowpass_hz": args.lowpass_hz, "side": SIDE},
         "conventions": jk.__doc__, "references": {}, "runs": {}, "groups": {},
+        "skipped": skipped,
     }  # fmt: skip
     curves: dict[str, Any] = {"refs": {}, "runs": {}}
     for name, ref in refs.items():
@@ -631,13 +715,15 @@ def main(argv: list[str] | None = None) -> int:
                     }
     heads = {}
     for name, (r, a, ac) in analysed.items():
-        run = score_run(a, refs)
-        clip_run = score_run(
-            ac, {k: v for k, v in refs.items() if k.startswith("camargo")}
-        )
+        key = camargo_key(trials[name])
+        own = run_references(refs, key)
+        run = score_run(a, own)
+        clip_run = score_run(ac, {"camargo_trial": own["camargo_trial"]})
         run["clip_phase"] = {"vs": clip_run["vs"], "work_share": clip_run["work_share"],
                              "n_cycles": len(ac["cycles"])}  # fmt: skip
         run["group"] = groups[name]
+        run["camargo_trial"] = key
+        run["camargo_source"] = own["camargo_trial"]["kc"].source
         run["policy"] = str(r["policy"])
         run["env_model"] = str(r["env_model"])
         run["checks"] = a["checks"]
@@ -645,7 +731,7 @@ def main(argv: list[str] | None = None) -> int:
             k: a[k] for k in ("speed_m_s", "stride_s", "leg_length_m", "froude_speed")
         }
         run["gait"]["n_cycles"] = len(a["cycles"])
-        cam = refs["camargo_AB06_1.25"]["kc"]
+        cam = own["camargo_trial"]["kc"]
         run["angle_check_vs_camargo"] = {}
         for c in jk.LEG_COORDINATES:
             meas = np.nanmean(cam.channel("angle", c), 0)
@@ -660,7 +746,7 @@ def main(argv: list[str] | None = None) -> int:
                 "model_rmse_deg": float(np.sqrt(np.mean((ma - meas) ** 2))),
                 "clip_rmse_deg": float(np.sqrt(np.mean((ra - meas) ** 2)))}  # fmt: skip
         heads[name] = run["headline"] = headline(run, a)
-        cres = clip_run["vs"]["camargo_AB06_1.25"]
+        cres = clip_run["vs"]["camargo_trial"]
         for kind in ("moment", "power"):
             ks = [f"{c}/{kind}" for c in HEADLINE if f"{c}/{kind}" in cres]
             for m in ("r", "rmse", "in_band"):
