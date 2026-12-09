@@ -98,6 +98,32 @@ def test_substeps_follow_the_config() -> None:
     np.testing.assert_array_equal(em.ElasticMuscleParams.from_model(model).substeps, 4)
 
 
+def test_tendon_strain_overrides_only_the_named_muscles() -> None:
+    _, base = _models()
+    cfg = dataclasses.replace(
+        ELASTIC, elastic_tendon_strain=pass_.COMPLIANT_TRICEPS_SURAE
+    )
+    model = em.compile_spec(build_fullbody_v2_spec(cfg))
+    p0 = em.ElasticMuscleParams.from_model(base)
+    p = em.ElasticMuscleParams.from_model(model)
+    names = [model.actuator(i).name for i in em.elastic_actuator_ids(model)]
+    hit = np.array([n[:-2] in ("gasmed", "gaslat", "soleus") for n in names])
+    assert hit.sum() == 6
+    np.testing.assert_array_equal(p.tendon_strain[hit], 0.10)
+    np.testing.assert_array_equal(p.tendon_strain[~hit], p0.tendon_strain[~hit])
+    for f in ("f_max", "l_opt", "l_ts", "alpha_0"):
+        np.testing.assert_array_equal(getattr(p, f), getattr(p0, f))
+    # Lists (as from JSON) are normalised; bad names and values raise.
+    listed = dataclasses.replace(ELASTIC, elastic_tendon_strain=[["soleus", 0.1]])
+    assert listed.elastic_tendon_strain == (("soleus", 0.1),)
+    with pytest.raises(ValueError, match="names no elastic muscle"):
+        build_fullbody_v2_spec(
+            dataclasses.replace(ELASTIC, elastic_tendon_strain=(("deltoid", 0.1),))
+        )
+    with pytest.raises(ValueError, match=r"\(0, 0.5\)"):
+        dataclasses.replace(ELASTIC, elastic_tendon_strain=(("soleus", 0.0),))
+
+
 def test_strength_factors_scale_f_max() -> None:
     native, _ = _models()
     factors = np.linspace(0.5, 2.0, native.nu)
