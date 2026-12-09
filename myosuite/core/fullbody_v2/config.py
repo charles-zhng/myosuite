@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import dataclasses
+import math
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -136,7 +137,17 @@ class FullbodyV2SpecConfig:
             ``"contact"`` (two medial-border spheres on a thorax ellipsoid,
             unilateral), ``"tendon"`` (fixed-length tendons from the ellipsoid
             centre, bilateral) or ``"none"``. Ignored in ``"coupled"`` mode.
-        scales: Subject body scales (``myo_sim.scaling.scale_spec``).
+        scales: Subject body scales (``myo_sim.scaling.scale_spec``); pass a
+            ``body -> factor`` mapping (not a file path) so the config holds them.
+        total_mass: Subject mass [kg]: the body masses are rescaled to it with
+            their distribution kept (``scale_spec(total_mass=...)``); ``None``
+            leaves mass to follow the volume.
+        length_refit: Muscles whose operating range is refitted after scaling
+            (``myo_sim.scaling_checks.fit_length_ranges`` against the build
+            without scales, strength or refit); needs ``scales``.
+        strength_scale: Factor on every muscle's peak force, on top of
+            ``strength_factors`` (subject bodies: subject over reference mass,
+            :mod:`~myosuite.core.fullbody_v2.subject_bodies`).
         strength_factors: ``(nu,)`` per-actuator muscle strength factors of the
             built model.
         optimal_length_factors: ``(nu,)`` per-actuator optimal fiber length
@@ -193,8 +204,17 @@ class FullbodyV2SpecConfig:
     scales: Scales | None = None
     strength_factors: tuple[float, ...] | None = None
     optimal_length_factors: tuple[float, ...] | None = None
+    total_mass: float | None = None
+    length_refit: tuple[str, ...] | None = None
+    strength_scale: float | None = None
 
     def __post_init__(self) -> None:
+        for name in ("total_mass", "strength_scale"):
+            value = getattr(self, name)
+            if value is not None and not (math.isfinite(value) and value > 0):
+                raise ValueError(f"{name} must be finite and positive, got {value}")
+        if self.length_refit and self.scales is None:
+            raise ValueError("length_refit needs scales")
         if self.integrator not in ("discrete", "implicitfast", "euler"):
             raise ValueError(f"Unsupported integrator {self.integrator!r}")
         if not self.sim_dt > 0:

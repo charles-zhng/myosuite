@@ -28,9 +28,13 @@ import re
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 from xml.etree import ElementTree
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from myosuite.core.fullbody_v2.subject_bodies import SubjectData
 
 MUSCLES: dict[str, str] = {
     "VL": "vastus lateralis",
@@ -185,3 +189,26 @@ def read_demographics(root: Path) -> dict[str, dict[str, float]]:
         if r and r[0].startswith("S"):
             out[r[0]] = {k: float(r[i]) for k, i in col.items()}
     return out
+
+
+def subject_data(root: Path, subject: str) -> SubjectData:
+    """What :func:`~myosuite.core.fullbody_v2.subject_bodies.subject_body` needs of a subject.
+
+    Height and mass from ``Subject_Demographics.xlsx`` (tier ``height``). The
+    anthropometric sheet holds Plug-in-Gait landmark measures (leg length from the
+    anterior superior iliac spine to the medial malleolus, joint widths), not
+    joint-centre lengths, so it does not enter.
+
+    Returns:
+        The subject's data.
+    """
+    from myosuite.core.fullbody_v2.subject_bodies import SubjectData  # noqa: PLC0415
+
+    info = read_demographics(root)[subject]
+    return SubjectData(
+        subject=subject,
+        dataset="gait120",
+        height=info["height_m"],
+        mass=info["mass_kg"],
+        sources=(str(Path(root) / "Subject_Demographics.xlsx"),),
+    )

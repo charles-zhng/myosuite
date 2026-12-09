@@ -9,7 +9,8 @@ The data are not distributed with MyoSuite; they live under
 module reads the OpenSim IK (``ik_data.csv``, deg, 200 Hz) and ID (``id_data.csv``,
 absolute N m, 200 Hz; the authors' ID setup low-passes the coordinates at 6 Hz) and the
 right/left gait phase (``gcRight_data.csv``, ``gcLeft_data.csv``: percent since the last
-heel strike), and the subject masses (``SubjectInfo.csv``).
+heel strike), the subject heights and masses (``SubjectInfo.csv``) and the scaled
+OpenSim models (``<subject>/osimxml``, for :func:`subject_data`).
 
 Conventions returned (:class:`~myosuite.biomechanics.joint_kinetics.KineticCycles`): the
 authors' model is gait2392-derived, whose knee angle is negative in flexion; the knee
@@ -22,10 +23,14 @@ from __future__ import annotations
 
 import csv
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from myosuite.biomechanics import joint_kinetics as jk
+
+if TYPE_CHECKING:
+    from myosuite.core.fullbody_v2.subject_bodies import SubjectData
 
 SIGN: dict[str, float] = {"knee_angle": -1.0}
 """gait2392 -> model sign changes (angle and moment); other coordinates keep theirs."""
@@ -47,13 +52,41 @@ def read_table(path: Path) -> dict[str, np.ndarray]:
     return {h: body[:, i] for i, h in enumerate(head)}
 
 
-def subject_mass(root: Path, subject: str) -> float:
-    """Body mass [kg] of *subject* from ``SubjectInfo.csv``."""
+def _subject_row(root: Path, subject: str) -> dict[str, str]:
     with (Path(root) / "SubjectInfo.csv").open(newline="") as f:
         for row in csv.DictReader(f):
             if row["Subject"] == subject:
-                return float(row["Weight"])
+                return row
     raise KeyError(subject)
+
+
+def subject_mass(root: Path, subject: str) -> float:
+    """Body mass [kg] of *subject* from ``SubjectInfo.csv``."""
+    return float(_subject_row(root, subject)["Weight"])
+
+
+def subject_data(root: Path, subject: str) -> SubjectData:
+    """What :func:`~myosuite.core.fullbody_v2.subject_bodies.subject_body` needs of a subject.
+
+    Height [m] and mass [kg] from ``SubjectInfo.csv`` and the authors' scaled
+    gait2392 model (``<subject>/osimxml/*.osim``, OpenSim 4).
+
+    Returns:
+        The subject's data.
+    """
+    from myosuite.core.fullbody_v2.subject_bodies import SubjectData  # noqa: PLC0415
+
+    root = Path(root)
+    row = _subject_row(root, subject)
+    (osim,) = sorted((root / subject / "osimxml").glob("*.osim"))
+    return SubjectData(
+        subject=subject,
+        dataset="camargo2021",
+        height=float(row["Height"]),
+        mass=float(row["Weight"]),
+        scaled_model=str(osim),
+        sources=(str(osim), str(root / "SubjectInfo.csv")),
+    )
 
 
 def heel_strikes(phase_pct: np.ndarray, t: np.ndarray) -> np.ndarray:

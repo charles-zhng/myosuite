@@ -26,11 +26,15 @@ from __future__ import annotations
 import csv
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from myosuite.biomechanics import joint_kinetics as jk
 from myosuite.integrations.camargo2021 import read_table
+
+if TYPE_CHECKING:
+    from myosuite.core.fullbody_v2.subject_bodies import SubjectData
 
 SIGN: dict[str, float] = {"knee_angle": -1.0}
 """gait2354 -> model sign changes (angle and moment)."""
@@ -54,6 +58,31 @@ def subject_masses(root: Path) -> dict[str, float]:
     """``subject -> mass [kg]`` from ``RawData_subset/Subject_masses.csv``."""
     with (Path(root) / "RawData_subset" / "Subject_masses.csv").open(newline="") as f:
         return {r["Subject"]: float(r["Mass"]) for r in csv.DictReader(f)}
+
+
+def subject_data(root: Path, subject: str, model: str = "Scaled1") -> SubjectData:
+    """What :func:`~myosuite.core.fullbody_v2.subject_bodies.subject_body` needs of a subject.
+
+    Mass from ``Subject_masses.csv`` and the authors' scaled model
+    ``RawData_subset/<subject>/Models/<subject>-<model>.osim`` (OpenSim 3); the
+    heights are in the paper only.
+
+    Returns:
+        The subject's data.
+    """
+    from myosuite.core.fullbody_v2.subject_bodies import SubjectData  # noqa: PLC0415
+
+    root = Path(root)
+    osim = root / "RawData_subset" / subject / "Models" / f"{subject}-{model}.osim"
+    if not osim.is_file():
+        raise FileNotFoundError(osim)
+    return SubjectData(
+        subject=subject,
+        dataset="scherpereel2023",
+        mass=subject_masses(root)[subject],
+        scaled_model=str(osim),
+        sources=(str(osim), str(root / "RawData_subset" / "Subject_masses.csv")),
+    )
 
 
 def task_speed(task: str) -> float:

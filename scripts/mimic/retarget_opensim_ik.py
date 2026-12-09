@@ -16,8 +16,10 @@ signs: knee flexion negated); joints without data (arms, lumbar) stay at ``qpos0
 On a treadmill the belt speed times time is added along the walking direction, so the
 body walks forward over flat ground. OpenSim's ground is turned so the mean walking
 direction is the model's heading, independent joints are clamped to their ranges and
-the couplings projected. The model is not scaled to the subject, so the IK's pelvis
-path is refitted to the contacts: the root translation is shifted by the smooth path
+the couplings projected. The model is not scaled to the subject unless ``--subject``
+names a subject-body record (:mod:`myosuite.core.fullbody_v2.subject_bodies`), which
+fits the clip to that subject's body (a kinematic family of its own). Either way the
+IK's pelvis path is refitted to the contacts: the root translation is shifted by the smooth path
 that keeps the lowest material point of each stance foot still and on the floor,
 each foot weighted by its share of the belt force (least squares; see
 :func:`~myosuite.core.trajectory_contacts.fit_root_to_contacts`), and is lifted
@@ -139,7 +141,9 @@ def gait_events(trial: Path) -> tuple[dict[str, np.ndarray], str]:
     columns be identical there too, the left toe-offs are put at
     :data:`STANCE_PHASE` % of each left cycle.
     """
-    cycles = {side: _read_csv(trial / f"gc{side}_data.csv") for side in ("Left", "Right")}
+    cycles = {
+        side: _read_csv(trial / f"gc{side}_data.csv") for side in ("Left", "Right")
+    }
     fp_path = trial / "fp_data.csv"
     if fp_path.is_file():
         head, fp = _read_csv(fp_path)
@@ -165,7 +169,9 @@ def gait_events(trial: Path) -> tuple[dict[str, np.ndarray], str]:
         "left_toe_off": _events(gl[:, 0], gl[:, hl.index("ToeOff")]),
         "right_toe_off": _events(gr[:, 0], gr[:, hr.index("ToeOff")]),
     }
-    if len(gl) != len(gr) or not np.allclose(gl[:, hl.index("ToeOff")], gr[:, hr.index("ToeOff")]):
+    if len(gl) != len(gr) or not np.allclose(
+        gl[:, hl.index("ToeOff")], gr[:, hr.index("ToeOff")]
+    ):
         return out, "gcLeft/gcRight HeelStrike and ToeOff"
     hs = out["left_heel_strike"]
     out["left_toe_off"] = hs[:-1] + STANCE_PHASE / 100.0 * np.diff(hs)
@@ -564,6 +570,12 @@ def main(argv: list[str] | None = None) -> int:
         "trial", type=Path, help="trial folder (ik_data.csv, gc*, fp_data.csv)"
     )
     p.add_argument("--model", default="myofullbody_v2")
+    p.add_argument(
+        "--subject",
+        type=Path,
+        default=None,
+        help="subject-body record: fit the clip to that subject's scaled --model body",
+    )
     p.add_argument("--belt-speed", type=float, default=0.0, help="m/s; 0 overground")
     p.add_argument("--rate", type=float, default=100.0)
     p.add_argument("--skip", type=float, default=3.0)
@@ -573,10 +585,22 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     from myosuite.biomechanics.retarget import save_refit  # noqa: PLC0415
 
+    model = args.model
+    if args.subject is not None:
+        from myosuite.envs.myo.tasks.mimic.tracking.models import (  # noqa: PLC0415
+            subject_model,
+        )
+
+        model = subject_model(args.subject, args.model)
     m, qpos, meta = retarget_trial(
-        args.trial, args.model, args.belt_speed, rate=args.rate, skip=args.skip,
+        args.trial, model, args.belt_speed, rate=args.rate, skip=args.skip,
         duration=args.duration, window=tuple(args.window) if args.window else None,
     )  # fmt: skip
+    if args.subject is not None:
+        meta["subject_body"] = {
+            "record": args.subject.name,
+            "sha256": _sha256(args.subject),
+        }
     save_refit(args.out, m, qpos, args.rate, meta)
     print(json.dumps({"out": str(args.out), **meta["residuals"]}, default=str))
     return 0

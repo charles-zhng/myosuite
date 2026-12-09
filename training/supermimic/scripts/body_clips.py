@@ -26,14 +26,18 @@ class Args:
     """Folder searched (recursively) for clips."""
     out: str
     """The ``.txt`` clip list written (absolute paths)."""
+    subject: str = ""
+    """A subject-body record: the clips fitted to *body* scaled to that subject."""
 
 
 def main(a: Args) -> None:
-    clips = fitted_clips(a.body, a.root)
+    clips = fitted_clips(a.body, a.root, a.subject)
     if not clips:
-        raise SystemExit(f"no clip under {a.root} is fitted to {a.body}")
+        raise SystemExit(
+            f"no clip under {a.root} is fitted to {a.body} {a.subject}".rstrip()
+        )
     Path(a.out).write_text("\n".join(clips) + "\n")
-    args = biomech_eval_args(a.body) if a.body != "myofullbody" else []
+    args = biomech_eval_args(a.body, a.subject) if a.body != "myofullbody" else []
     print(json.dumps({"clips": len(clips), "list": a.out, "biomech_args": args}))
 
 
