@@ -1,9 +1,10 @@
 """The contact fit of ``scripts/mimic/retarget_opensim_ik.py`` (OpenSim IK to clips).
 
-The unit tests need no data. The Camargo tests refit treadmill trials of one subject
-and check the clip against its source: the stance feet must not slide, and the
-walking speed must keep the same ratio to the belt at neighbouring belt speeds (the
-ratio is the model's leg length against the subject's, the same in every trial).
+The shared contact functions are tested in ``test_trajectory_contacts.py``. The
+Camargo tests refit treadmill trials of one subject and check the clip against its
+source: the stance feet must not slide, and the walking speed must keep the same
+ratio to the belt at neighbouring belt speeds (the ratio is the model's leg length
+against the subject's, the same in every trial).
 """
 
 from __future__ import annotations
@@ -12,9 +13,10 @@ import importlib.util
 from pathlib import Path
 from types import ModuleType
 
-import mujoco
 import numpy as np
 import pytest
+
+from myosuite.core import trajectory_contacts as tc
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "mimic" / "retarget_opensim_ik.py"
 CAMARGO = "gait/camargo2021/AB06/treadmill"
@@ -33,65 +35,6 @@ def rt() -> ModuleType:
     return mod
 
 
-@pytest.mark.tier1
-def test_clean_runs_drops_blips_and_fills_gaps(rt: ModuleType) -> None:
-    x = np.zeros((40, 1), bool)
-    x[0:12] = True  # edge stance run, kept
-    x[15:17] = True  # 2-frame force spike in swing
-    x[20:38] = True
-    x[28:30] = False  # 2-frame dropout in stance
-    out = rt._clean_runs(x, 5)[:, 0]
-    assert out[0:12].all()
-    assert not out[12:20].any()
-    assert out[20:38].all()
-    assert not out[38:].any()
-
-
-@pytest.mark.tier1
-def test_support_share(rt: ModuleType) -> None:
-    stance = np.array([[True, True], [True, False], [False, False]])
-    load = np.array([[300.0, 100.0], [500.0, 60.0], [0.0, 0.0]])
-    np.testing.assert_allclose(
-        rt._support_share(stance, load), [[0.75, 0.25], [1.0, 0.0], [0.0, 0.0]]
-    )
-    np.testing.assert_allclose(
-        rt._support_share(stance, None), [[0.5, 0.5], [1.0, 0.0], [0.0, 0.0]]
-    )
-
-
-@pytest.mark.tier1
-@pytest.mark.parametrize("geom", ["sphere", "capsule", "box", "ellipsoid", "cylinder"])
-def test_lowest_point_matches_geom_bottom(rt: ModuleType, geom: str) -> None:
-    from myosuite.core.retargeting import _geom_bottom
-
-    size = {"sphere": "0.03", "capsule": "0.02 0.05", "box": "0.05 0.02 0.01",
-            "ellipsoid": "0.05 0.02 0.03", "cylinder": "0.02 0.05"}[geom]  # fmt: skip
-    m = mujoco.MjModel.from_xml_string(
-        f"""<mujoco><worldbody><body pos="0 0 0.5" euler="20 35 -10">
-        <freejoint/><geom type="{geom}" size="{size}"/></body></worldbody></mujoco>"""
-    )
-    d = mujoco.MjData(m)
-    mujoco.mj_kinematics(m, d)
-    p = d.geom_xpos[0] + d.geom_xmat[0].reshape(3, 3) @ rt._lowest_point(m, d, 0)
-    assert p[2] == pytest.approx(_geom_bottom(m, d, 0), abs=1e-9)
-
-
-@pytest.mark.tier1
-def test_smooth_path_follows_consistent_steps(rt: ModuleType) -> None:
-    """Steps of a constant-speed path are met exactly (no acceleration to trade
-    against); a 0.7 m/s^2 sway is followed to within :data:`SLIP_SD`."""
-    n, dt = 200, 0.01
-    t = dt * np.arange(n)
-    steps = np.arange(n - 1)
-    w = np.full(n - 1, 1.0 / (rt.SLIP_SD * dt))
-    walk = 1.2 * t
-    got = rt._smooth_path([(w, steps + 1, steps, np.diff(walk))], n, dt, True)
-    np.testing.assert_allclose(got, walk, atol=1e-6)
-    sway = 0.3 * np.sin(1.5 * t)
-    got = rt._smooth_path([(w, steps + 1, steps, np.diff(sway))], n, dt, True)
-    assert np.abs(np.diff(got - sway)).max() / dt < rt.SLIP_SD
-
-
 @pytest.fixture(scope="module")
 def refits(rt: ModuleType) -> dict[float, dict]:
     """Per belt speed: the refit's contact kinematics against the trial's stance (from
@@ -106,9 +49,9 @@ def refits(rt: ModuleType) -> dict[float, dict]:
         stance = rt.trial_stance(trial, t)["stance"]
         r = meta["residuals"]
         out[v] = {
-            **rt._contact_kinematics(m, qpos, stance, 1.0 / meta["frequency"]),
+            **tc.contact_kinematics(m, qpos, stance, 1.0 / meta["frequency"]),
             "speed_ratio": r["root_speed_mps_fitted"] / r["root_speed_mps_ik"],
-            "touchdown_pct": touchdown_pct(rt._foot_contacts(m, qpos)[0], stance),
+            "touchdown_pct": touchdown_pct(tc.foot_contacts(m, qpos)[0], stance),
         }
     return out
 
@@ -143,7 +86,7 @@ def test_camargo_refit_keeps_the_stance_feet_still(rt: ModuleType, refits: dict)
         assert abs(k["stance_slip_fwd_mps_mean"]) < 0.02, (speed, k)
         assert k["midstance_float_mm_median"] < 3.0, (speed, k)
         assert k["early_stance_float_mm_median"] < 15.0, (speed, k)
-        assert k["penetration_mm"] < rt.PENETRATION_MM + 0.5, (speed, k)
+        assert k["penetration_mm"] < tc.PENETRATION_MM + 0.5, (speed, k)
 
 
 @pytest.mark.tier2
