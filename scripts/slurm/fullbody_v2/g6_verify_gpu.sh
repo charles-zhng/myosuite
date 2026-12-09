@@ -17,7 +17,7 @@ VENV=${MYOSUITE_VENV:-${MYOSUITE_ROOT:?set MYOSUITE_VENV or MYOSUITE_ROOT}/.venv
 OUT=${OUT:-$BASE/logs/g6_verify_gpu_${SLURM_JOB_ID:-local}}
 TMP=$BASE/pytest_tmp/g6_gpu_${SLURM_JOB_ID:-local}
 cd "$REPO"
-source "$VENV/bin/activate"
+source "$VENV/bin/activate" && command -v python >/dev/null || { echo "EXIT rc=1 cannot activate $VENV or find python"; exit 1; }
 export PYTHONPATH=$REPO
 export MUJOCO_GL=egl
 export MYOSUITE_BIOMECH_REFS=${MYOSUITE_BIOMECH_REFS:?see scripts/slurm/fullbody_v2/README.md}

@@ -43,7 +43,7 @@ ITER_ARGS=(--agent.max-iterations "${ITERATIONS:-10000000}"
     ${ITERATIONS:+--agent.lr-decay-iters "$ITERATIONS"})
 OUT=${OUT:-$BASE/supermimic/${BODY}_${PRESET}_s${SEED}_${SLURM_JOB_ID:-local}}
 cd "$REPO"
-source "$VENV/bin/activate"
+source "$VENV/bin/activate" && command -v python >/dev/null || { echo "EXIT rc=1 cannot activate $VENV or find python"; exit 1; }
 export PYTHONPATH=$REPO:$REPO/training/supermimic MUJOCO_GL=egl
 export WARP_CACHE_PATH=$BASE/warp_cache
 # per-run compile caches: concurrent jobs sharing one on a network filesystem fail with stale

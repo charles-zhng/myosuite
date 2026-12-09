@@ -21,7 +21,7 @@ STAGE=${STAGE:-gate3}
 BUDGET_MIN=${BUDGET_MIN:-50}
 mkdir -p "$SWEEP"
 cd "$REPO"
-source "$VENV/bin/activate"
+source "$VENV/bin/activate" && command -v python >/dev/null || { echo "EXIT rc=1 cannot activate $VENV or find python"; exit 1; }
 export PYTHONPATH="$REPO"
 export WARP_CACHE_PATH=$BASE/warp_cache
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1

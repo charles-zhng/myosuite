@@ -21,7 +21,7 @@ TAG=$([ "$MARK" = "mjlab" ] && echo gpu || echo cpu)
 OUT=${OUT:-$BASE/logs/g8_verify_${TAG}_${SLURM_JOB_ID:-local}}
 TMP=$BASE/pytest_tmp/g8_${TAG}_${SLURM_JOB_ID:-local}
 cd "$REPO"
-source "$VENV/bin/activate"
+source "$VENV/bin/activate" && command -v python >/dev/null || { echo "EXIT rc=1 cannot activate $VENV or find python"; exit 1; }
 export PYTHONPATH=$REPO MUJOCO_GL=egl OMP_NUM_THREADS=2
 export WARP_CACHE_PATH=$BASE/warp_cache
 mkdir -p "$OUT" "$TMP"

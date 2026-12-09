@@ -20,7 +20,7 @@ REFS=${MYOSUITE_BIOMECH_REFS:?see scripts/slurm/fullbody_v2/README.md}
 STAGES=${STAGES:-"scenarios regen tests"}
 TESTS=${TESTS:-"myosuite/tests/test_fullbody_v2_p2_fingers.py myosuite/tests/test_fullbody_v2_builder.py myosuite/tests/test_fullbody_v2_p0_symmetry.py"}
 cd "$REPO"
-source "$VENV/bin/activate"
+source "$VENV/bin/activate" && command -v python >/dev/null || { echo "EXIT rc=1 cannot activate $VENV or find python"; exit 1; }
 export PYTHONPATH=$REPO
 export MUJOCO_GL=egl
 export OMP_NUM_THREADS=1

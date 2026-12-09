@@ -18,7 +18,7 @@ CLIPS=${MYOSUITE_BIOMECH_REFS:?see scripts/slurm/fullbody_v2/README.md}/clips/ca
 OUT=${OUT:-$BASE/eval/g6_${SLURM_JOB_ID:-local}}
 SECONDS_EVAL=${SECONDS_EVAL:-10}
 cd "$REPO"
-source "$VENV/bin/activate"
+source "$VENV/bin/activate" && command -v python >/dev/null || { echo "EXIT rc=1 cannot activate $VENV or find python"; exit 1; }
 export PYTHONPATH=$REPO
 export MUJOCO_GL=egl
 export WARP_CACHE_PATH=$BASE/warp_cache

@@ -10,7 +10,7 @@
 set -uo pipefail
 REPO=${MYOSUITE_ROOT:?see scripts/slurm/fullbody_v2/README.md}
 cd "$REPO"
-source "${MYOSUITE_VENV:-$REPO/.venv}/bin/activate"
+source "${MYOSUITE_VENV:-$REPO/.venv}/bin/activate" && command -v python >/dev/null || { echo "EXIT rc=1 cannot activate ${MYOSUITE_VENV:-$REPO/.venv} or find python"; exit 1; }
 export MUJOCO_GL=egl
 git log -1 --format='myosuite %H %s'
 python -c "import mujoco; print('mujoco', mujoco.__version__)"

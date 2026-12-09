@@ -26,7 +26,7 @@ STAGE=${STAGE:-v2c}
 BUDGET_MIN=${BUDGET_MIN:-55}
 mkdir -p "$SWEEP" "$CARDS"
 cd "$REPO"
-source "$VENV/bin/activate"
+source "$VENV/bin/activate" && command -v python >/dev/null || { echo "EXIT rc=1 cannot activate $VENV or find python"; exit 1; }
 export PYTHONPATH="$REPO"
 export MUJOCO_GL=egl
 export WARP_CACHE_PATH=$BASE/warp_cache
