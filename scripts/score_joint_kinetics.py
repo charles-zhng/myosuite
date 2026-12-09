@@ -1,0 +1,691 @@
+# Copyright (c) MyoSuite Authors. All rights reserved.
+#
+# This source code is licensed under the Apache 2 license found in the
+# LICENSE file in the root directory of this source tree.
+"""Score the joint moments, powers and work of saved rollouts against gait inverse dynamics.
+
+Reads rollouts written by ``scripts/eval_fullbody_v2_biomech.py --save-rollout`` and
+three reference datasets, and writes a JSON report, a Markdown summary and figures::
+
+    python -I scripts/score_joint_kinetics.py --rollout a_cpu.npz b_cpu.npz \
+        --label a b --group v2/tracking v2/effort --out joint_kinetics.json --figure-dir figs
+
+Run it with ``python -I`` from a directory outside the reference data (the script puts
+its own repository on ``sys.path``). The model of each rollout is rebuilt from its
+``body_json`` for the joint couplings and the laboratory-style inverse dynamics.
+
+Method (conventions in :mod:`myosuite.biomechanics.joint_kinetics`):
+
+* Model: per coordinate the net moment (``joint_torque_net``, reduced over the knee
+  couplings), its internal parts and the muscle agonist/antagonist sums, low-passed at
+  ``--lowpass-hz`` (zero lag, like the 6 Hz of the datasets' inverse dynamics), divided
+  by the model mass, cut into right gait cycles (cycles starting before ``--skip-s``
+  dropped) and averaged. Power is moment times the low-passed coordinate velocity.
+* Check of the net moment: inverse dynamics from differentiated rollout kinematics and the
+  recorded ground wrenches (:func:`~myosuite.biomechanics.joint_kinetics.kinematic_inverse_dynamics`).
+* References: Camargo 2021 AB06 treadmill 1.25 m/s (the trial the clip was fitted to;
+  band and ceiling over its strides), Scherpereel 2023 treadmill 1.2 m/s (left leg, band
+  and ceiling over subjects), van der Zee 2022 preferred walking at the speed nearest the
+  model's and at 1.25 m/s (right leg, over subjects).
+* Measures per coordinate (:func:`~myosuite.biomechanics.joint_kinetics.score_kinetic_curve`):
+  Pearson r and best circular lag, RMSE in N m/kg (W/kg) and as a fraction of the
+  reference peak, fraction of the cycle inside the mean +/- 2 SD band, value and timing
+  of named peaks; positive/negative work per stride and the hip/knee/ankle share of the
+  positive work; muscle share of the net moment and co-contraction.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from myosuite.biomechanics import emg_cohort as ec  # noqa: E402
+from myosuite.biomechanics import joint_kinetics as jk  # noqa: E402
+from myosuite.biomechanics.rollout_record import load_rollout  # noqa: E402
+
+SIDE = "r"
+CAMARGO_TRIAL = ("AB06", "treadmill/treadmill_08_01_speed125", 1.25)
+SCHERPEREEL_TASK = "normal_walk_1_1-2"
+HEADLINE = ("hip_flexion", "hip_adduction", "knee_angle", "ankle_angle")
+"""Coordinates averaged into the headline measures (present in every dataset)."""
+
+
+# --------------------------------------------------------------------------- model
+
+
+_MODELS: dict[str, Any] = {}
+
+
+def model_for(r: dict[str, Any]) -> tuple[Any, Any]:
+    """Compiled body and joint couplings of a rollout (rebuilt from ``body_json``)."""
+    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
+    from myosuite.envs.myo.tasks.mimic.tracking.models import (  # noqa: PLC0415
+        V2_MODEL,
+        compiled_body,
+        resolve_model,
+    )
+    from myosuite.physics.joint_coupling import JointCouplings  # noqa: PLC0415
+
+    key = str(r["env_model"])
+    if key not in _MODELS:
+        fields = json.loads(str(r["body_json"]))
+        if fields:
+            fields = {
+                k: tuple(v) if isinstance(v, list) else v for k, v in fields.items()
+            }
+            name = resolve_model(V2_MODEL, FullbodyV2SpecConfig(**fields))
+        else:
+            name = resolve_model(key)
+        m = compiled_body(name)
+        names = [m.joint(int(m.dof_jntid[d])).name for d in range(6, m.nv)]
+        dof = [str(n) for n in r["dof_names"]]
+        if m.nq != r["qpos"].shape[1] or names != dof[6:]:
+            raise ValueError(
+                f"{key}: the rebuilt model's dofs differ from the rollout's"
+            )
+        if abs(float(np.sum(m.body_mass)) - float(r["body_mass_kg"])) > 1e-6:
+            raise ValueError(
+                f"{key}: the rebuilt model's mass differs from the rollout's"
+            )
+        _MODELS[key] = (m, JointCouplings.from_model(m))
+    return _MODELS[key]
+
+
+def dof_name(coord: str) -> tuple[str, bool]:
+    """Rollout dof of a coordinate and whether to reduce over its couplings."""
+    if coord in jk.LUMBAR_COORDINATES:
+        return jk.LUMBAR_COORDINATES[coord], False
+    return f"{coord}_{SIDE}", True
+
+
+def clip_cycles(r: dict[str, Any]) -> np.ndarray:
+    """Right gait cycles of the reference clip, in rollout time.
+
+    The clip's own right heel strikes (``refit_meta["gait_events_s"]``, clip time) are
+    mapped through the reference time each rollout state was compared with
+    (``ref_time``), so the cycles follow the tracked kinematics, not the model's contacts.
+    """
+    with np.load(str(r["clip"]), allow_pickle=False) as z:
+        meta = json.loads(str(z["refit_meta"]))
+    hs = np.asarray(meta["gait_events_s"]["right_heel_strike"], dtype=float)
+    rt, t = np.asarray(r["ref_time"], dtype=float), np.asarray(r["time"], dtype=float)
+    hs = hs[(hs >= rt[0]) & (hs <= rt[-1])]
+    ht = np.interp(hs, rt, t)
+    return np.stack([ht[:-1], ht[1:]], 1)
+
+
+def analyse_rollout(
+    r: dict[str, Any], args: argparse.Namespace, phase: str = "model"
+) -> dict[str, Any]:
+    """Cycle curves of every coordinate (N m/kg, W/kg, deg) and the consistency checks.
+
+    *phase* ``"model"`` cuts cycles at the model's own right heel strikes (force
+    threshold, as in a laboratory); ``"clip"`` at the reference clip's (:func:`clip_cycles`).
+    """
+    model, couplings = model_for(r)
+    dt = float(r["ctrl_dt"])
+    rate = 1.0 / dt
+    mass = float(r["body_mass_kg"])
+    t = np.asarray(r["time"])
+    cyc = (
+        np.asarray(r["gait_cycles_r"], dtype=float).reshape(-1, 2)
+        if phase == "model"
+        else clip_cycles(r)
+    )
+    cyc = cyc[cyc[:, 0] >= args.skip_s]
+    if not len(cyc):
+        raise ValueError(f"{r['policy']}: no right gait cycle after {args.skip_s} s")
+    wrench = {
+        f"calcn_{s}": np.concatenate([r[f"grf_{s}"], r[f"grf_moment_{s}"]], 1)
+        for s in "rl"
+    }
+    kin = jk.kinematic_inverse_dynamics(model, r["qpos"], r["qvel"], dt, wrench)
+    span = (t >= cyc[0, 0]) & (t <= cyc[-1, 1])
+    lp = lambda x: jk.lowpass(x, rate, args.lowpass_hz)  # noqa: E731
+    out: dict[str, Any] = {"coords": {}, "checks": {}, "cycles": cyc, "mass": mass}
+    muscles = [str(n) for n in r["muscle_names"]]
+    qn = [str(n) for n in r["qpos_names"]]
+    for coord in (*jk.LEG_COORDINATES, *jk.LUMBAR_COORDINATES):
+        dof, reduce = dof_name(coord)
+        s = jk.coordinate_series(r, dof, couplings, kin, reduce)
+        vel = lp(s.velocity)
+        cur: dict[str, Any] = {"moment": {}, "work": {}}
+        for src, x in s.moments.items():
+            cur["moment"][src] = jk.cycle_average(lp(x) / mass, t, cyc)[0]
+        cur["power"] = jk.cycle_average(lp(s.moments["net"]) / mass * vel, t, cyc)[0]
+        cur["power_kinematic"] = jk.cycle_average(
+            lp(s.moments["kinematic"]) / mass * vel, t, cyc
+        )[0]
+        cur["angle"] = jk.cycle_average(np.degrees(s.angle), t, cyc)[0]
+        cur["ref_angle"] = jk.cycle_average(
+            np.degrees(np.asarray(r["ref_qpos"])[:, qn.index(dof)]), t, cyc)[0]  # fmt: skip
+        stride = np.diff(cyc, axis=1)[:, 0]
+        pos, neg = jk.stride_work(cur["power"], stride)
+        cur["work"] = {"positive": pos, "negative": neg}
+        raw = {
+            k: s.moments[k][span] / mass
+            for k in ("net", "internal", "kinematic", "equality")
+        }
+        f = {k: lp(s.moments[k])[span] / mass for k in ("net", "internal", "kinematic")}
+        rms = lambda x: float(np.sqrt(np.mean(np.square(x))))  # noqa: E731
+        out["checks"][coord] = {
+            "rms_net": rms(f["net"]),
+            "rms_net_minus_kinematic_filtered": rms(f["net"] - f["kinematic"]),
+            "rms_net_minus_kinematic_raw": rms(raw["net"] - raw["kinematic"]),
+            "r_net_kinematic_filtered": float(np.corrcoef(f["net"], f["kinematic"])[0, 1]),
+            "rms_net_minus_internal_raw": rms(raw["net"] - raw["internal"]),
+            "rms_equality_after_reduction": rms(raw["equality"]),
+        }  # fmt: skip
+        tau = s.muscle_torque[span] / mass
+        net_m = tau.sum(1, keepdims=True)
+        opp = np.where(np.sign(tau) == -np.sign(net_m), np.abs(tau), 0.0).mean(0)
+        agon = np.where(np.sign(tau) == np.sign(net_m), np.abs(tau), 0.0).mean(0)
+        cur["antagonists"] = {
+            muscles[i]: float(opp[i]) for i in np.argsort(-opp)[:4] if opp[i] > 0
+        }
+        cur["agonists"] = {
+            muscles[i]: float(agon[i]) for i in np.argsort(-agon)[:4] if agon[i] > 0
+        }
+        out["coords"][coord] = cur
+    res = kin[span, :6]
+    bw = mass * 9.81
+    out["checks"]["root_residual"] = {
+        "force_rms_bw_raw": float(np.sqrt(np.mean(np.sum(res[:, :3] ** 2, 1)))) / bw,
+        "force_rms_bw_filtered": float(np.sqrt(np.mean(np.sum(lp(kin[:, :3])[span] ** 2, 1)))) / bw,
+        "moment_rms_nm_per_kg_filtered": float(np.sqrt(np.mean(np.sum(lp(kin[:, 3:6])[span] ** 2, 1)))) / mass,
+        "mean_vertical_grf_bw": float(np.mean(r["grf_r"][span, 2] + r["grf_l"][span, 2])) / bw,
+    }  # fmt: skip
+    out["speed_m_s"] = jk.walking_speed(r)
+    out["stride_s"] = float(np.diff(cyc, axis=1).mean())
+    out["leg_length_m"] = float(r["leg_length_m"])
+    out["froude_speed"] = out["speed_m_s"] / math.sqrt(9.81 * out["leg_length_m"])
+    return out
+
+
+# --------------------------------------------------------------------------- references
+
+
+def load_references(refs: Path, model_speed: float) -> dict[str, dict[str, Any]]:
+    """Every reference set: cycles, whether bands are over strides or subjects, speed."""
+    from myosuite.integrations import camargo2021, scherpereel2023, vanderzee2022  # noqa: PLC0415
+
+    croot = camargo2021.dataset_root(refs)
+    subj, trial, speed = CAMARGO_TRIAL
+    cam = camargo2021.read_kinetic_cycles(
+        croot / subj / trial, subj, camargo2021.subject_mass(croot, subj), speed)  # fmt: skip
+    sch = scherpereel2023.read_task(
+        scherpereel2023.dataset_root(refs), SCHERPEREEL_TASK
+    )
+    vroot = vanderzee2022.dataset_root(refs)
+    near = vanderzee2022.preferred_trials(vroot, model_speed)
+    belt = vanderzee2022.preferred_trials(vroot, 1.25)
+    out = {
+        "camargo_AB06_1.25": {"kc": cam, "unit": "stride"},
+        "scherpereel_1.2": {"kc": sch, "unit": "subject"},
+    }
+    vz = {tuple(near): vanderzee2022.read_trials(vroot, near)}
+    if tuple(belt) not in vz:
+        vz[tuple(belt)] = vanderzee2022.read_trials(vroot, belt)
+    for trials, kc in vz.items():
+        out[f"vanderzee_{kc.speed_m_s[0]:g}"] = {"kc": kc, "unit": "subject"}
+    return out
+
+
+def reference_curves(ref: dict[str, Any], kind: str, coord: str) -> np.ndarray:
+    """``(N, P)`` curves the band is built from (strides or subject means)."""
+    kc = ref["kc"]
+    if coord not in kc.coordinates:
+        return np.zeros((0, 101))
+    if ref["unit"] == "stride":
+        x = kc.channel(kind, coord)
+        return x[np.isfinite(x).all(1)]
+    return kc.subject_means(kind, coord)[0]
+
+
+def reference_summary(name: str, ref: dict[str, Any]) -> dict[str, Any]:
+    """Convention checks and the measured work distribution of one reference set."""
+    kc = ref["kc"]
+    out: dict[str, Any] = {"source": kc.source, "unit": ref["unit"], "notes": kc.notes,
+                           "n_cycles": len(kc.subject),
+                           "n_subjects": len(set(kc.subject.tolist())),
+                           "speed_m_s": float(np.mean(kc.speed_m_s)),
+                           "stride_s": float(np.mean(kc.stride_s)), "peaks": {}, "work": {}}  # fmt: skip
+    for coord in kc.coordinates:
+        for kind, feats in (
+            ("moment", jk.MOMENT_FEATURES),
+            ("power", jk.POWER_FEATURES),
+        ):
+            c = reference_curves(ref, kind, coord)
+            if not len(c):
+                continue
+            for f in feats.get(coord, ()):
+                vals = [jk.feature_value(x, f) for x in c]
+                out["peaks"][f"{coord} {kind}: {f.name}"] = {
+                    "value": ec.summarize([v[0] for v in vals]),
+                    "pct": ec.summarize([v[1] for v in vals])}  # fmt: skip
+        p = reference_curves(ref, "power", coord)
+        if len(p):
+            stride = float(np.mean(kc.stride_s))
+            pos, neg = jk.stride_work(p, stride)
+            out["work"][coord] = {"positive": ec.summarize(pos.tolist()),
+                                  "negative": ec.summarize(neg.tolist()),
+                                  "positive_per_curve": pos.tolist()}  # fmt: skip
+    sag = [c for c in jk.SAGITTAL if c in out["work"]]
+    if len(sag) == 3:
+        per = np.array([out["work"][c]["positive_per_curve"] for c in sag]).T
+        shares = per / per.sum(1, keepdims=True)
+        out["work_share"] = {
+            c: ec.summarize(shares[:, i].tolist()) for i, c in enumerate(sag)
+        }
+    return out
+
+
+# --------------------------------------------------------------------------- scoring
+
+
+def score_run(a: dict[str, Any], refs: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Every comparison of one analysed rollout."""
+    out: dict[str, Any] = {"vs": {}, "muscle": {}, "work": {}}
+    cam = refs["camargo_AB06_1.25"]
+    near = next((n for n in refs if n.startswith("vanderzee_")), None)
+    for name, ref in refs.items():
+        res: dict[str, Any] = {}
+        for coord, cur in a["coords"].items():
+            for kind, feats, model_curve in (
+                ("moment", jk.MOMENT_FEATURES, cur["moment"]["net"].mean(0)),
+                ("power", jk.POWER_FEATURES, cur["power"].mean(0)),
+            ):
+                c = reference_curves(ref, kind, coord)
+                if len(c) < 3:
+                    continue
+                b = ec.band(c)
+                fs = feats.get(coord, ())
+                sc = jk.score_kinetic_curve(model_curve, b, fs, a["stride_s"])
+                sc["ceiling"] = jk.ceiling_summary(jk.leave_one_out_kinetics(c, fs))
+                sc["n_ref"] = len(c)
+                res[f"{coord}/{kind}"] = sc
+        out["vs"][name] = res
+    for coord, cur in a["coords"].items():
+        m = cur["moment"]
+        net = m["net"].mean(0)
+        pos_m, neg_m = m["muscle_pos"].mean(0), m["muscle_neg"].mean(0)
+        need = reference_curves(cam, "moment", coord)
+        cc = jk.cocontraction_summary(pos_m, neg_m, need.mean(0) if len(need) else None)
+        need_v = (
+            reference_curves(refs[near], "moment", coord)
+            if near
+            else np.zeros((0, 101))
+        )
+        if len(need_v):
+            cc[f"total_over_needed_{near}"] = jk.cocontraction_summary(
+                pos_m, neg_m, need_v.mean(0))["total_over_needed"]  # fmt: skip
+        out["muscle"][coord] = {
+            "share_muscle": jk.share_explained(m["muscle"].mean(0), net),
+            "share_passive": jk.share_explained(m["passive"].mean(0), net),
+            "share_limit": jk.share_explained(m["limit"].mean(0), net),
+            "share_friction": jk.share_explained(m["friction"].mean(0), net),
+            "rms_net": float(np.sqrt(np.mean(net**2))),
+            "rms_passive": float(np.sqrt(np.mean(m["passive"].mean(0) ** 2))),
+            "rms_limit": float(np.sqrt(np.mean(m["limit"].mean(0) ** 2))),
+            **cc, "antagonists": cur["antagonists"], "agonists": cur["agonists"],
+        }  # fmt: skip
+        out["work"][coord] = {k: float(v.mean()) for k, v in cur["work"].items()}
+    pos = {c: out["work"][c]["positive"] for c in jk.SAGITTAL}
+    out["work_share"] = jk.work_distribution(pos)
+    out["work_total_positive_sagittal"] = float(sum(pos.values()))
+    return out
+
+
+def headline(run: dict[str, Any], a: dict[str, Any]) -> dict[str, float]:
+    """Scalar measures for the cross-policy table (realism first)."""
+    h: dict[str, float] = {}
+    for ref, res in run["vs"].items():
+        for kind in ("moment", "power"):
+            ks = [f"{c}/{kind}" for c in HEADLINE if f"{c}/{kind}" in res]
+            for m in ("r", "r_at_lag", "rmse", "rmse_frac_peak", "in_band"):
+                h[f"{ref}:{kind}:{m}"] = float(np.nanmean([res[k][m] for k in ks]))
+                h[f"{ref}:{kind}:ceiling_{m}"] = float(
+                    np.nanmean([res[k]["ceiling"][m]["median"] for k in ks]))  # fmt: skip
+    ank = a["coords"]["ankle_angle"]
+    h["ankle_plantarflexor_peak_nm_kg"] = jk.feature_value(
+        ank["moment"]["net"].mean(0), jk.MOMENT_FEATURES["ankle_angle"][0])[0]  # fmt: skip
+    h["ankle_A2_peak_w_kg"] = jk.feature_value(
+        ank["power"].mean(0), jk.POWER_FEATURES["ankle_angle"][0]
+    )[0]
+    for c in jk.SAGITTAL:
+        h[f"work_share:{c}"] = run["work_share"][c]
+        h[f"pos_work_j_kg:{c}"] = run["work"][c]["positive"]
+        h[f"neg_work_j_kg:{c}"] = run["work"][c]["negative"]
+    for c in ("hip_flexion", "knee_angle", "ankle_angle", "hip_adduction"):
+        mu = run["muscle"][c]
+        h[f"share_muscle:{c}"] = mu["share_muscle"]
+        h[f"cci:{c}"] = mu["cci"]
+        h[f"cancelled_nm_kg:{c}"] = mu["mean_cancelled"]
+        h[f"total_over_needed:{c}"] = mu.get("total_over_needed", float("nan"))
+        h[f"total_over_needed_pop:{c}"] = next(
+            (v for k, v in mu.items() if k.startswith("total_over_needed_")), float("nan"))  # fmt: skip
+    h["clip_phase_lag_pct"] = float(np.median(
+        [run["angle_check_vs_camargo"][c]["clip_lag_pct"] for c in jk.SAGITTAL]))  # fmt: skip
+    h["check:rms_net_minus_kinematic_sagittal"] = float(np.mean(
+        [a["checks"][c]["rms_net_minus_kinematic_filtered"] for c in jk.SAGITTAL]))  # fmt: skip
+    h["check:root_residual_force_bw"] = a["checks"]["root_residual"][
+        "force_rms_bw_filtered"
+    ]
+    h["speed_m_s"] = a["speed_m_s"]
+    h["stride_s"] = a["stride_s"]
+    return h
+
+
+def aggregate(
+    heads: dict[str, dict[str, float]], groups: dict[str, str]
+) -> dict[str, Any]:
+    """Mean, SD and n over the runs of each group, per headline measure."""
+    out: dict[str, Any] = {}
+    for g in dict.fromkeys(groups.values()):
+        runs = [heads[k] for k, v in groups.items() if v == g]
+        out[g] = {m: {"mean": float(np.nanmean([r[m] for r in runs])),
+                      "sd": float(np.nanstd([r[m] for r in runs], ddof=1)) if len(runs) > 1 else float("nan"),
+                      "n": len(runs)} for m in runs[0]}  # fmt: skip
+    return out
+
+
+# --------------------------------------------------------------------------- output
+
+
+def _jsonable(x: Any) -> Any:
+    if isinstance(x, dict):
+        return {str(k): _jsonable(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_jsonable(v) for v in x]
+    if isinstance(x, np.ndarray):
+        return _jsonable(x.tolist())
+    if isinstance(x, (np.floating, float)):
+        return None if not math.isfinite(float(x)) else round(float(x), 5)
+    if isinstance(x, (np.integer, np.bool_)):
+        return x.item()
+    return x
+
+
+def _f(x: Any, s: str = ".2f") -> str:
+    return (
+        "n/a"
+        if x is None or (isinstance(x, float) and not math.isfinite(x))
+        else format(x, s)
+    )
+
+
+def markdown(rep: dict[str, Any]) -> str:
+    """Group table (mean +/- SD over seeds), reference checks and per-run details."""
+    lines = ["# Joint kinetics against gait inverse dynamics", ""]
+    agg = rep["groups"]
+    refs = list(rep["references"])
+    cols = [(f"{refs[0]}:moment:r", "Camargo moment r"), (f"{refs[0]}:moment:rmse", "Camargo moment RMSE N m/kg"),
+            (f"{refs[0]}:moment:in_band", "Camargo in-band"),
+            (f"{refs[1]}:moment:r", "Scherpereel r"), (f"{refs[1]}:moment:in_band", "Scherp. in-band"),
+            (f"{refs[2]}:moment:r", f"{refs[2]} r"), (f"{refs[2]}:moment:in_band", f"{refs[2]} in-band"),
+            (f"{refs[-1]}:moment:r", f"{refs[-1]} r"),
+            (f"{refs[0]}:power:r", "Camargo power r"),
+            ("clip_phase:camargo:moment:r", "Camargo r (clip phase)"),
+            ("clip_phase:camargo:moment:rmse", "Camargo RMSE (clip phase)"),
+            ("ankle_plantarflexor_peak_nm_kg", "PF peak N m/kg"), ("ankle_A2_peak_w_kg", "A2 W/kg"),
+            ("work_share:hip_flexion", "hip +W share"), ("work_share:knee_angle", "knee +W share"),
+            ("work_share:ankle_angle", "ankle +W share"),
+            ("share_muscle:ankle_angle", "ankle muscle share"), ("cci:knee_angle", "knee CCI"),
+            ("cci:ankle_angle", "ankle CCI"), ("total_over_needed:knee_angle", "knee total/needed"),
+            ("total_over_needed:ankle_angle", "ankle total/needed"),
+            ("total_over_needed_pop:knee_angle", "knee total/needed (vdZ)"),
+            ("total_over_needed_pop:ankle_angle", "ankle total/needed (vdZ)"),
+            ("clip_phase_lag_pct", "clip lag %"),
+            ("check:rms_net_minus_kinematic_sagittal", "net-ID RMS N m/kg"),
+            ("speed_m_s", "speed m/s")]  # fmt: skip
+    lines += ["| group | n | " + " | ".join(c[1] for c in cols) + " |",
+              "|---|---|" + "---|" * len(cols)]  # fmt: skip
+    for g, v in agg.items():
+        n = next(iter(v.values()))["n"]
+        cells = [
+            f"{_f(v[k]['mean'])} ± {_f(v[k]['sd'])}" if k in v else "n/a"
+            for k, _ in cols
+        ]
+        lines.append(f"| {g} | {n} | " + " | ".join(cells) + " |")
+    lines += ["", "Ceilings (median leave-one-out, same measures; mean over hip flexion, hip "
+              "adduction, knee, ankle):", ""]  # fmt: skip
+    any_head = next(iter(rep["runs"].values()))["headline"]
+    for ref in refs:
+        lines.append(f"- {ref}: moment r {_f(any_head.get(f'{ref}:moment:ceiling_r'))}, "
+                     f"RMSE {_f(any_head.get(f'{ref}:moment:ceiling_rmse'))} N m/kg, in-band "
+                     f"{_f(any_head.get(f'{ref}:moment:ceiling_in_band'))}; power r "
+                     f"{_f(any_head.get(f'{ref}:power:ceiling_r'))}")  # fmt: skip
+    lines += ["", "## Reference sets", ""]
+    for name, rs in rep["references"].items():
+        lines.append(f"### {name}: {rs['source']} ({rs['n_subjects']} subj., {rs['n_cycles']} cycles, "
+                     f"{_f(rs['speed_m_s'])} m/s, stride {_f(rs['stride_s'])} s)")  # fmt: skip
+        for k, p in rs["peaks"].items():
+            lines.append(f"- {k}: {_f(p['value']['median'])} ({_f(p['value']['p05'])} to "
+                         f"{_f(p['value']['p95'])}) at {_f(p['pct']['median'], '.0f')} %")  # fmt: skip
+        for c, w in rs.get("work_share", {}).items():
+            lines.append(
+                f"- positive work share {c}: {_f(w['median'])} ({_f(w['p05'])} to {_f(w['p95'])})"
+            )
+        lines.append("")
+    lines += ["## Runs", ""]
+    for name, run in rep["runs"].items():
+        lines += [f"### {name} ({run['group']})", ""]
+        lines += ["| coordinate | ref | kind | r | lag % | RMSE | RMSE/peak | in-band | ceiling r | ceiling in-band |",
+                  "|---|---|---|---|---|---|---|---|---|---|"]  # fmt: skip
+        for ref, res in run["vs"].items():
+            for key, sc in res.items():
+                coord, kind = key.split("/")
+                lines.append(f"| {coord} | {ref} | {kind} | {_f(sc['r'])} | {_f(sc['lag_pct'], '.0f')} | "
+                             f"{_f(sc['rmse'])} | {_f(sc['rmse_frac_peak'])} | {_f(sc['in_band'])} | "
+                             f"{_f(sc['ceiling']['r']['median'])} | {_f(sc['ceiling']['in_band']['median'])} |")  # fmt: skip
+        lines += ["", "| coordinate | muscle share | passive share | limit share | CCI | cancelled N m/kg | "
+                  "total/needed | top antagonists (N m/kg) |", "|---|---|---|---|---|---|---|---|"]  # fmt: skip
+        for c, mu in run["muscle"].items():
+            ant = ", ".join(f"{k} {v:.3f}" for k, v in mu["antagonists"].items())
+            lines.append(f"| {c} | {_f(mu['share_muscle'])} | {_f(mu['share_passive'])} | "
+                         f"{_f(mu['share_limit'])} | {_f(mu['cci'])} | {_f(mu['mean_cancelled'], '.3f')} | "
+                         f"{_f(mu.get('total_over_needed'))} | {ant} |")  # fmt: skip
+        lines.append("")
+    return "\n".join(lines) + "\n"
+
+
+def figures(rep: dict[str, Any], curves: dict[str, Any], out: Path) -> None:
+    """Group-mean moment and power curves over the reference bands; muscle split."""
+    import matplotlib  # noqa: PLC0415
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt  # noqa: PLC0415
+
+    out.mkdir(parents=True, exist_ok=True)
+    x = np.linspace(0, 100, 101)
+    groups = list(dict.fromkeys(r["group"] for r in rep["runs"].values()))
+    colors = plt.rcParams["axes.prop_cycle"].by_key()["color"]
+    for ref in curves["refs"]:
+        fig, axes = plt.subplots(2, 4, figsize=(15, 7), sharex=True)
+        for col, coord in enumerate(HEADLINE):
+            for row, kind in enumerate(("moment", "power")):
+                ax = axes[row, col]
+                band = curves["refs"][ref].get(f"{coord}/{kind}")
+                if band is not None:
+                    ax.fill_between(
+                        x, band["lo"], band["hi"], color="0.85", label=f"{ref} ±2 SD"
+                    )
+                    ax.plot(x, band["mean"], color="0.3", lw=1.5, label=f"{ref} mean")
+                for k, g in enumerate(groups):
+                    runs = [n for n, r in rep["runs"].items() if r["group"] == g]
+                    cs = np.array([curves["runs"][n][coord][kind] for n in runs])
+                    ax.plot(
+                        x, cs.mean(0), color=colors[k % len(colors)], lw=1.2, label=g
+                    )
+                ax.axhline(0, color="0.6", lw=0.5)
+                ax.set_title(f"{coord} {kind}", fontsize=9)
+                ax.set_ylabel("N m/kg" if kind == "moment" else "W/kg")
+        for ax in axes[-1]:
+            ax.set_xlabel("% gait cycle (0 = right heel strike)")
+        axes[0, 0].legend(fontsize=6)
+        fig.tight_layout()
+        fig.savefig(out / f"kinetics_vs_{ref}.png", dpi=120)
+        plt.close(fig)
+    fig, axes = plt.subplots(
+        len(groups), 4, figsize=(15, 2.6 * len(groups)), sharex=True, squeeze=False
+    )
+    cam = curves["refs"][next(iter(curves["refs"]))]
+    for gi, g in enumerate(groups):
+        runs = [n for n, r in rep["runs"].items() if r["group"] == g]
+        for col, coord in enumerate(HEADLINE):
+            ax = axes[gi, col]
+            for key, color, lab in (("muscle_pos", "tab:red", "muscle +"), ("muscle_neg", "tab:blue", "muscle -"),
+                                    ("muscle", "k", "muscle net"), ("passive", "tab:green", "passive"),
+                                    ("limit", "tab:purple", "limit")):  # fmt: skip
+                cs = np.array([curves["runs"][n][coord][key] for n in runs])
+                ax.plot(x, cs.mean(0), color=color, lw=1.0, label=lab)
+            m = cam.get(f"{coord}/moment")
+            if m is not None:
+                ax.plot(x, m["mean"], color="0.5", ls="--", lw=1.2, label="Camargo net")
+            ax.axhline(0, color="0.6", lw=0.5)
+            ax.set_title(f"{g}: {coord}", fontsize=8)
+        axes[gi, 0].set_ylabel("N m/kg")
+    axes[0, 0].legend(fontsize=6)
+    fig.tight_layout()
+    fig.savefig(out / "muscle_split.png", dpi=110)
+    plt.close(fig)
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Command-line arguments."""
+    from myosuite.core.fullbody_v2.reference_data import biomech_refs_root  # noqa: PLC0415
+
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument(
+        "--rollout", nargs="+", required=True, type=Path, help="--save-rollout files"
+    )
+    p.add_argument("--label", nargs="+", default=None, help="one name per rollout")
+    p.add_argument(
+        "--group", nargs="+", default=None, help="one group per rollout (table rows)"
+    )
+    p.add_argument(
+        "--refs",
+        type=Path,
+        default=None,
+        help="reference-data root (default $MYOSUITE_BIOMECH_REFS)",
+    )
+    p.add_argument(
+        "--skip-s",
+        type=float,
+        default=1.0,
+        help="drop model cycles starting earlier [s]",
+    )
+    p.add_argument(
+        "--lowpass-hz",
+        type=float,
+        default=6.0,
+        help="model moment/velocity low-pass (0: none)",
+    )
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--figure-dir", type=Path, default=None)
+    a = p.parse_args(argv)
+    a.refs = a.refs or biomech_refs_root()
+    for opt in ("label", "group"):
+        if getattr(a, opt) and len(getattr(a, opt)) != len(a.rollout):
+            p.error(f"--{opt} needs one value per --rollout")
+    return a
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Entry point."""
+    args = parse_args(argv)
+    labels = args.label or [p.stem for p in args.rollout]
+    groups = dict(zip(labels, args.group or labels))
+    analysed = {}
+    for name, path in zip(labels, args.rollout):
+        r = load_rollout(path)
+        analysed[name] = (r, analyse_rollout(r, args), analyse_rollout(r, args, "clip"))
+        print(f"analysed {name}", flush=True)
+    speed = float(np.median([a["speed_m_s"] for _, a, _ in analysed.values()]))
+    refs = load_references(args.refs, speed)
+    rep: dict[str, Any] = {
+        "settings": {"skip_s": args.skip_s, "lowpass_hz": args.lowpass_hz, "side": SIDE},
+        "conventions": jk.__doc__, "references": {}, "runs": {}, "groups": {},
+    }  # fmt: skip
+    curves: dict[str, Any] = {"refs": {}, "runs": {}}
+    for name, ref in refs.items():
+        rep["references"][name] = reference_summary(name, ref)
+        curves["refs"][name] = {}
+        for coord in ref["kc"].coordinates:
+            for kind in ("moment", "power"):
+                c = reference_curves(ref, kind, coord)
+                if len(c) >= 3:
+                    b = ec.band(c)
+                    curves["refs"][name][f"{coord}/{kind}"] = {
+                        "mean": b.mean,
+                        "lo": b.lo,
+                        "hi": b.hi,
+                    }
+    heads = {}
+    for name, (r, a, ac) in analysed.items():
+        run = score_run(a, refs)
+        clip_run = score_run(
+            ac, {k: v for k, v in refs.items() if k.startswith("camargo")}
+        )
+        run["clip_phase"] = {"vs": clip_run["vs"], "work_share": clip_run["work_share"],
+                             "n_cycles": len(ac["cycles"])}  # fmt: skip
+        run["group"] = groups[name]
+        run["policy"] = str(r["policy"])
+        run["env_model"] = str(r["env_model"])
+        run["checks"] = a["checks"]
+        run["gait"] = {
+            k: a[k] for k in ("speed_m_s", "stride_s", "leg_length_m", "froude_speed")
+        }
+        run["gait"]["n_cycles"] = len(a["cycles"])
+        cam = refs["camargo_AB06_1.25"]["kc"]
+        run["angle_check_vs_camargo"] = {}
+        for c in jk.LEG_COORDINATES:
+            meas = np.nanmean(cam.channel("angle", c), 0)
+            ra, ma = (
+                a["coords"][c]["ref_angle"].mean(0),
+                a["coords"][c]["angle"].mean(0),
+            )
+            lag, r_lag = ec.xcorr_lag(ra, meas)
+            run["angle_check_vs_camargo"][c] = {
+                "clip_r": ec.pearson(ra, meas), "clip_r_at_lag": r_lag, "clip_lag_pct": lag,
+                "model_r": ec.pearson(ma, meas),
+                "model_rmse_deg": float(np.sqrt(np.mean((ma - meas) ** 2))),
+                "clip_rmse_deg": float(np.sqrt(np.mean((ra - meas) ** 2)))}  # fmt: skip
+        heads[name] = run["headline"] = headline(run, a)
+        cres = clip_run["vs"]["camargo_AB06_1.25"]
+        for kind in ("moment", "power"):
+            ks = [f"{c}/{kind}" for c in HEADLINE if f"{c}/{kind}" in cres]
+            for m in ("r", "rmse", "in_band"):
+                run["headline"][f"clip_phase:camargo:{kind}:{m}"] = float(
+                    np.nanmean([cres[k][m] for k in ks])
+                )
+        run["headline"]["clip_phase:ankle_A2_peak_w_kg"] = jk.feature_value(
+            ac["coords"]["ankle_angle"]["power"].mean(0), jk.POWER_FEATURES["ankle_angle"][0])[0]  # fmt: skip
+        rep["runs"][name] = run
+        curves["runs"][name] = {
+            c: {"moment": v["moment"]["net"].mean(0), "power": v["power"].mean(0),
+                **{k: v["moment"][k].mean(0) for k in ("muscle", "muscle_pos", "muscle_neg", "passive", "limit")}}
+            for c, v in a["coords"].items()}  # fmt: skip
+        rep["runs"][name]["curves"] = curves["runs"][name]
+    rep["groups"] = aggregate(heads, groups)
+    rep["reference_curves"] = curves["refs"]
+    rep = _jsonable(rep)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(rep, indent=1))
+    args.out.with_suffix(".md").write_text(markdown(rep))
+    if args.figure_dir:
+        figures(rep, curves, args.figure_dir)
+    print(markdown(rep)[:4000])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
