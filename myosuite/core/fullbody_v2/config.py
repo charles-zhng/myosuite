@@ -80,6 +80,12 @@ class FullbodyV2SpecConfig:
         elastic_muscle_sources: OpenSim source models (keys of
             ``data/opensim_sources.json``) whose muscles become elastic; the
             others stay native. Default: the legs (Rajagopal 2016) only.
+        elastic_tendon_strain: Tendon strain at peak isometric force
+            (``TendonForceLengthCurve`` ``strain_at_one_norm_force``) of the named
+            elastic muscles, as ``(name without side suffix, strain)`` pairs applied to
+            both sides; empty keeps the source value (0.049 for Rajagopal 2016).
+            :data:`~myosuite.core.fullbody_v2.elastic_muscles.COMPLIANT_TRICEPS_SURAE`
+            is the walking- and running-ultrasound fit for the unscaled peak forces.
         enable_muscle_params: Native arm, hand and torso muscle force
             parameters re-derived from their OpenSim sources on the ``v2`` paths
             (:mod:`~myosuite.core.fullbody_v2.muscle_params`); needs
@@ -166,6 +172,7 @@ class FullbodyV2SpecConfig:
     enable_elastic_muscles: bool = False
     elastic_muscle_substeps: int = 8
     elastic_muscle_sources: tuple[str, ...] = ("rajagopal2016",)
+    elastic_tendon_strain: tuple[tuple[str, float], ...] = ()
     enable_muscle_params: bool = True
     enable_elliptic_contacts: bool = True
 
@@ -228,6 +235,10 @@ class FullbodyV2SpecConfig:
             raise ValueError("flex pad counts must be at least 2 per axis")
         if self.variant == "v2_flex" and not self.enable_flex_pads:
             raise ValueError("variant 'v2_flex' requires enable_flex_pads=True")
+        strains = tuple((str(n), float(e)) for n, e in self.elastic_tendon_strain)
+        if any(not 0.0 < e < 0.5 for _, e in strains):
+            raise ValueError(f"elastic_tendon_strain must be in (0, 0.5): {strains}")
+        object.__setattr__(self, "elastic_tendon_strain", strains)
 
     @classmethod
     def all_passes_off(cls, **changes: Any) -> FullbodyV2SpecConfig:

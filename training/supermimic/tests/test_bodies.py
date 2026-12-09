@@ -2,8 +2,8 @@
 #
 # This source code is licensed under the Apache 2 license found in the
 # LICENSE file in the root directory of this source tree.
-"""The strength-calibrated comparison bodies against the bodies they calibrate: strength, observation and action
-sizes on CPU and mjlab, and the task contract."""
+"""The comparison bodies against the bodies they modify (the strength-calibrated bodies and the compliant-tendon
+elastic body): strength or tendons, observation and action sizes on CPU and mjlab, and the task contract."""
 
 from __future__ import annotations
 
@@ -23,8 +23,10 @@ pytestmark = pytest.mark.tier2
 BASES = {
     "myofullbody_v2_calibrated_elastic": "myofullbody_v2_elastic",
     "myofullbody_v2_native_calibrated": "myofullbody_v2_native",
+    "myofullbody_v2_elastic_compliant": "myofullbody_v2_elastic",
 }
-"""Each comparison body and the body it calibrates (same skeleton, tendons and muscle parameters)."""
+"""Each comparison body and the body it modifies (same skeleton and actuators)."""
+CALIBRATED = ("myofullbody_v2_calibrated_elastic", "myofullbody_v2_native_calibrated")
 MUSCLES = ("soleus_r", "gasmed_l", "vaslat_r", "glmax1_r", "DELT1", "IL_L1_r")
 
 
@@ -36,7 +38,7 @@ def _peak_forces(model: Any) -> np.ndarray:
     return np.where(elastic, model.actuator_gainprm[:, 0], model.actuator_gainprm[:, 2])
 
 
-@pytest.mark.parametrize("body", list(BASES))
+@pytest.mark.parametrize("body", CALIBRATED)
 def test_calibrated_peak_forces_are_the_base_times_the_variant(body: str) -> None:
     from supermimic.env import CALIBRATIONS
 
@@ -54,6 +56,21 @@ def test_calibrated_peak_forces_are_the_base_times_the_variant(body: str) -> Non
         i = ours.actuator(name).id
         k = record["group_multipliers"][strength_group(name)[1]]
         assert f[i] == pytest.approx(f0[i] * k, rel=1e-6), name
+
+
+def test_compliant_body_changes_only_the_triceps_surae_tendons() -> None:
+    from myosuite.envs.myo.tasks.mimic.tracking.models import compiled_body
+    from myosuite.physics.elastic_muscle import ElasticMuscleParams, elastic_actuator_ids
+
+    ours = compiled_body(body_model("myofullbody_v2_elastic_compliant"))
+    base = compiled_body(body_model("myofullbody_v2_elastic"))
+    p, p0 = ElasticMuscleParams.from_model(ours), ElasticMuscleParams.from_model(base)
+    names = [ours.actuator(i).name for i in elastic_actuator_ids(ours)]
+    hit = np.array([n[:-2] in ("gasmed", "gaslat", "soleus") for n in names])
+    assert hit.sum() == 6
+    np.testing.assert_array_equal(p.tendon_strain[hit], 0.10)
+    np.testing.assert_array_equal(p.tendon_strain[~hit], p0.tendon_strain[~hit])
+    np.testing.assert_array_equal(_peak_forces(ours), _peak_forces(base))
 
 
 @pytest.mark.parametrize("body", list(BASES))

@@ -3,7 +3,7 @@
 # This source code is licensed under the Apache 2 license found in the
 # LICENSE file in the root directory of this source tree.
 """The elastic muscles' fiber dynamics and forces in torch (``supermimic.fiber``) against CPU MuJoCo with the elastic
-muscle callbacks, on the elastic body under random excitations."""
+muscle callbacks, on the elastic bodies under random excitations."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ mujoco = pytest.importorskip("mujoco")
 pytestmark = pytest.mark.tier2
 
 ELASTIC = "myofullbody_v2_elastic"
+COMPLIANT = "myofullbody_v2_elastic_compliant"
 # One control step from the simulator's fiber state, about 3x the errors measured on this rollout (median and largest
 # over muscles and steps: fiber 2.1e-4 and 8.3e-3, tendon force 1.3e-3 and 6.2e-2, the largest on the first step from
 # rest). Holding the fiber length gives 1.0e-2 / 0.11 and 5.9e-2 / 0.79, holding the activation 6.4e-3 / 0.11 and
@@ -28,9 +29,9 @@ _FIBER_ATOL = (1e-3, 2.5e-2)  # optimal fiber lengths: median, largest
 _TENDON_ATOL = (4e-3, 0.2)  # maximum isometric force: median, largest
 
 
-@pytest.fixture(scope="module", name="rollout")
-def rollout_fixture() -> dict[str, Any]:
-    """20 control steps of the elastic body (no floor) from its default pose under uniform random excitations: the
+@pytest.fixture(scope="module", name="rollout", params=[ELASTIC, COMPLIANT])
+def rollout_fixture(request: pytest.FixtureRequest) -> dict[str, Any]:
+    """20 control steps of an elastic body (no floor) from its default pose under uniform random excitations: the
     compliant muscles' fiber lengths, muscle-tendon lengths and velocities, activations and forces at every control
     step boundary, and the excitations."""
     from supermimic.activation import MuscleActivation
@@ -39,7 +40,7 @@ def rollout_fixture() -> dict[str, Any]:
     from myosuite.envs.myo.tasks.mimic.tracking.models import compiled_body
     from myosuite.physics import elastic_muscle as em
 
-    m = compiled_body(body_model(ELASTIC))
+    m = compiled_body(body_model(request.param))
     n, dt = 10, float(m.opt.timestep)
     fb = FiberDynamics(m, n, dt, "cpu")
     muscle = MuscleActivation(m, n, dt, "cpu")

@@ -42,6 +42,17 @@ NEVER_CONVERT = frozenset({"second_hand"})
 """Sources whose parameters are placeholders (the hand intrinsics carry FDS2's values)."""
 ALWAYS_RIGID = 1e9
 """``rigid_tendon_ratio_cutoff`` of muscles whose source ignores tendon compliance."""
+COMPLIANT_TRICEPS_SURAE: tuple[tuple[str, float], ...] = (
+    ("gasmed", 0.10),
+    ("gaslat", 0.10),
+    ("soleus", 0.10),
+)
+"""``cfg.elastic_tendon_strain`` of a more compliant Achilles tendon (strain 10 % at peak
+isometric force instead of 0.049). With measured calf activation on the walking clip it
+raises the gastrocnemius and soleus peak tendon strain from about 2.3 % to 4.1-4.4 %
+(free Achilles tendon in walking: 4.6 %, Lichtwark & Wilson 2006) and brings the
+soleus fascicle range in running to the measured one (Bohm et al. 2023); fitted on the
+unscaled peak forces, see ``scripts/score_fascicles.py``."""
 
 
 def _compile(spec: mujoco.MjSpec) -> mujoco.MjModel:
@@ -89,6 +100,34 @@ def scaling_ratios(
     return length, force
 
 
+def tendon_strain_overrides(
+    names: list[str], strain: np.ndarray, overrides: tuple[tuple[str, float], ...]
+) -> np.ndarray:
+    """Tendon strains at peak force with *overrides* applied to both sides.
+
+    Args:
+        names: Actuator names (``<muscle>_r`` / ``<muscle>_l``).
+        strain: Their source strains.
+        overrides: ``(muscle without side suffix, strain)`` pairs.
+
+    Returns:
+        A copy of *strain* with the overridden entries.
+
+    Raises:
+        ValueError: If an override names no converted muscle.
+    """
+    out = np.array(strain, dtype=float)
+    base = [n[:-2] if n.endswith(("_r", "_l")) else n for n in names]
+    for muscle, value in overrides:
+        hit = [i for i, b in enumerate(base) if b == muscle]
+        if not hit:
+            raise ValueError(
+                f"elastic_tendon_strain names no elastic muscle: {muscle!r}"
+            )
+        out[hit] = value
+    return out
+
+
 def elastic_params(
     spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig
 ) -> tuple[list[str], em.ElasticMuscleParams | None]:
@@ -133,6 +172,9 @@ def elastic_params(
             f"missing OpenSim parameters (e.g. fiber_damping, curves) for {missing}"
         )
     length, force = scaling_ratios(model, cfg, names)
+    curves["tendon_strain"] = tendon_strain_overrides(
+        names, curves["tendon_strain"], cfg.elastic_tendon_strain
+    )
     params = em.ElasticMuscleParams.create(
         f_max=osim.f_max[ids] * force,
         l_opt=osim.l_opt[ids] * length,

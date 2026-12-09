@@ -21,12 +21,14 @@ Body = Literal[
     "myofullbody_v2_elastic",
     "myofullbody_v2_calibrated_elastic",
     "myofullbody_v2_native_calibrated",
+    "myofullbody_v2_elastic_compliant",
 ]
 BODIES: tuple[str, ...] = Body.__args__
 """Bodies the method trains on: myo_sim's ``myofullbody`` (``myoMimic-v0``) and the ``myofullbody_v2`` family
 (``myoMimicFullbodyV2-v0``): unmodified (every v2 pass off), the default v2, v2 with the ``ref_male_rigid`` strength
 calibration, v2 with elastic leg muscles, v2 with both (``ref_male_elastic``) and the unmodified body with its own
-calibration (``ref_male_native_rigid``)."""
+calibration (``ref_male_native_rigid``), and the elastic body with the more compliant triceps-surae tendons
+(``COMPLIANT_TRICEPS_SURAE``)."""
 CALIBRATIONS = {
     "myofullbody_v2_calibrated": "ref_male_rigid",
     "myofullbody_v2_calibrated_elastic": "ref_male_elastic",
@@ -59,6 +61,19 @@ def body_task(body: str) -> tuple[str, str, Any]:
             MIMIC_V2_ENV_ID,
             "myofullbody_v2",
             FullbodyV2SpecConfig(enable_elastic_muscles=True),
+        )
+    if body == "myofullbody_v2_elastic_compliant":
+        from myosuite.core.fullbody_v2.elastic_muscles import (  # noqa: PLC0415
+            COMPLIANT_TRICEPS_SURAE,
+        )
+
+        return (
+            MIMIC_V2_ENV_ID,
+            "myofullbody_v2",
+            FullbodyV2SpecConfig(
+                enable_elastic_muscles=True,
+                elastic_tendon_strain=COMPLIANT_TRICEPS_SURAE,
+            ),
         )
     raise ValueError(f"unknown body {body!r}; choose from {BODIES}")
 
