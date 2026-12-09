@@ -18,8 +18,9 @@ Build order:
 1. load ``myo_sim.load_spec("myofullbody")``;
 2. remove the fingers unless ``enable_fingers`` (as the mimic task does);
 3. :data:`PASSES` before scaling (defect fixes, then geometry and anatomy);
-4. subject scaling (``scales``) and muscle strength (``strength_factors``),
-   each applied once;
+4. subject scaling (``scales``, ``total_mass``), the operating-range refit
+   (``length_refit``) and muscle strength (``strength_factors``, then
+   ``strength_scale``), each applied once;
 5. :data:`PASSES` after scaling (muscle models that read scaled parameters);
 6. optimal fiber length factors (``optimal_length_factors``), on the final
    native or elastic muscles;
@@ -30,6 +31,7 @@ Build order:
 
 from __future__ import annotations
 
+import dataclasses
 import importlib
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -142,11 +144,43 @@ def remove_fingers(spec: mujoco.MjSpec) -> mujoco.MjSpec:
     return remove_mimic_fingers(spec)
 
 
+def unscaled_config(cfg: FullbodyV2SpecConfig) -> FullbodyV2SpecConfig:
+    """*cfg* without subject scaling, strength or refit: the native reference body."""
+    return dataclasses.replace(
+        cfg,
+        scales=None,
+        total_mass=None,
+        length_refit=None,
+        strength_factors=None,
+        strength_scale=None,
+        enable_elastic_muscles=False,
+    )
+
+
+def _refit_lengths(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
+    from myo_sim.scaling_checks import fit_length_ranges  # noqa: PLC0415
+
+    from myosuite.physics.elastic_muscle import compile_spec  # noqa: PLC0415
+
+    reference = compile_spec(build_fullbody_v2_spec(unscaled_config(cfg)))
+    fitted, _ = fit_length_ranges(spec, reference)
+    ranges = {a.name: a.lengthrange for a in fitted.actuators}
+    names = cfg.length_refit or ()
+    missing = set(names) - set(ranges)
+    if missing:
+        raise ValueError(f"length_refit names unknown actuators {sorted(missing)}")
+    for name in names:
+        spec.actuator(name).lengthrange = ranges[name]
+    return spec
+
+
 def _scale(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
-    if cfg.scales is not None:
+    if cfg.scales is not None or cfg.total_mass is not None:
         from myosuite.core.body_scaling import scale_spec  # noqa: PLC0415
 
-        spec = scale_spec(spec, cfg.scales)
+        spec = scale_spec(spec, cfg.scales, total_mass=cfg.total_mass)
+    if cfg.length_refit:
+        spec = _refit_lengths(spec, cfg)
     if cfg.strength_factors is not None:
         from myosuite.core.muscle_strength import (  # noqa: PLC0415
             scale_muscle_strength_spec,
@@ -159,6 +193,12 @@ def _scale(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
                 f"has {len(spec.actuators)} actuators"
             )
         spec = scale_muscle_strength_spec(spec, factors)
+    if cfg.strength_scale is not None:
+        from myosuite.core.muscle_strength import (  # noqa: PLC0415
+            scale_muscle_strength_spec,
+        )
+
+        spec = scale_muscle_strength_spec(spec, float(cfg.strength_scale))
     return spec
 
 

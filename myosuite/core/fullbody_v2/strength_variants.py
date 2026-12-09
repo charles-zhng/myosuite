@@ -24,6 +24,10 @@ whatever muscles a config builds:
   leave the builder fields at ``None``.
 * Subject variants also scale the body isotropically to the subject's stature
   (:func:`stature_scales`, relative to the model's 1.70 m).
+* Reference-person variants compose with a subject body
+  (:mod:`~myosuite.core.fullbody_v2.subject_bodies`): the group multipliers
+  multiply the subject body's peak forces, which its ``strength_scale`` has
+  already scaled by body mass.
 * A variant is fitted on one set of muscle parameters (``base_config["passes"]``):
   ``"v2"`` (the defaults) or ``"native"`` (every pass off,
   :meth:`~myosuite.core.fullbody_v2.FullbodyV2SpecConfig.all_passes_off`: myo_sim's
@@ -226,8 +230,13 @@ def strength_variant(
             (:func:`base_body`). Its tendon model and muscle parameters
             (``enable_muscle_params``) must be the variant's; the variant's stature
             scale (subject variants) is filled in when ``cfg.scales`` is ``None``.
-            Any other toggle (fingers, midfoot, neck, spine, sensors, solver) is
-            kept and the multipliers are expanded to the muscles it builds.
+            A reference-person variant (``height_scale`` 1) keeps any subject
+            scaling of *cfg* (``scales``, ``total_mass``, ``strength_scale``): its
+            multipliers are then the reference person's strength of each muscle
+            group relative to the model's peak forces, applied to the subject
+            body's (already scaled) peak forces. Any other toggle (fingers,
+            midfoot, neck, spine, sensors, solver) is kept and the multipliers are
+            expanded to the muscles it builds.
         path: Variants file.
 
     Returns:
@@ -243,6 +252,7 @@ def strength_variant(
     """
     from myosuite.core.fullbody_v2.builder import (  # noqa: PLC0415
         build_fullbody_v2_spec,
+        unscaled_config,
     )
 
     variants = load_strength_variants(path)["variants"]
@@ -267,15 +277,15 @@ def strength_variant(
             f"variant {name!r} was fitted on the {base['passes']} muscle parameters "
             f"(enable_muscle_params={fitted_on.enable_muscle_params})"
         )
-    scales = stature_scales(cfg, float(base["height_scale"]))
-    if cfg.scales is not None and cfg.scales != scales:
-        raise ValueError(
-            f"variant {name!r} was fitted with stature scale {base['height_scale']}"
-        )
-    cfg = dataclasses.replace(cfg, scales=scales)
-    spec = build_fullbody_v2_spec(
-        dataclasses.replace(cfg, enable_elastic_muscles=False)
-    )
+    height_scale = float(base["height_scale"])
+    if height_scale != 1.0:
+        scales = stature_scales(cfg, height_scale)
+        if cfg.scales is not None and cfg.scales != scales:
+            raise ValueError(
+                f"variant {name!r} was fitted with stature scale {base['height_scale']}"
+            )
+        cfg = dataclasses.replace(cfg, scales=scales)
+    spec = build_fullbody_v2_spec(unscaled_config(cfg))
     names = [a.name for a in spec.actuators]
     muscle = np.array(
         [a.gaintype == mujoco.mjtGain.mjGAIN_MUSCLE for a in spec.actuators]

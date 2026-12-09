@@ -205,7 +205,9 @@ def stance_part(stance: np.ndarray, lo: float, hi: float) -> np.ndarray:
     part = np.zeros_like(stance)
     for s in range(stance.shape[1]):
         v = np.r_[False, stance[:, s], False].astype(int)
-        for a, b in zip(np.flatnonzero(np.diff(v) == 1), np.flatnonzero(np.diff(v) == -1)):
+        for a, b in zip(
+            np.flatnonzero(np.diff(v) == 1), np.flatnonzero(np.diff(v) == -1)
+        ):
             part[a + int(lo * (b - a)) : a + int(hi * (b - a)), s] = True
     return part
 
@@ -370,7 +372,7 @@ def fit_root_to_contacts(
         half = max(1, round(0.05 / dt))
         bump = 0.5 * (1 + np.cos(np.pi * np.arange(-half, half + 1) / half))
         lift = np.zeros(n)
-        for t in np.flatnonzero(pen > 0):
+        for t in np.flatnonzero(pen > 0).tolist():
             lo, hi = max(0, t - half), min(n, t + half + 1)
             seg = pen[t] * bump[lo - t + half : hi - t + half]
             lift[lo:hi] = np.maximum(lift[lo:hi], seg)

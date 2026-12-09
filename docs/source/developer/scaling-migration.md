@@ -29,3 +29,11 @@ unit tests and pinned OpenSim `ModelScaler` comparisons live in `myo_sim`
 ([myo_sim#149](https://github.com/MyoHub/myo_sim/pull/149)). MyoSuite retains
 the compatibility facade, `make_env(..., scales=..., total_mass=...)` across CPU
 and mjlab, skin binding, checkpoint manifest provenance and task integration tests.
+
+Candidates to move to `myo_sim`: `myosuite/core/segment_lengths.py` (joint-centre
+lengths of an OpenSim file and of a MuJoCo model, segment membership of bodies,
+stature coefficients and the lengths-to-factors rule) is model mechanics kept
+small next to the `myofullbody_v2` subject bodies
+(`myosuite/core/fullbody_v2/subject_bodies.py`). It has no MyoSuite dependency
+and can move once `myo_sim` offers a segment API; the subject-body record, dataset
+readers and strength rule stay in MyoSuite.

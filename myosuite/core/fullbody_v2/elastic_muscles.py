@@ -30,6 +30,7 @@ Rajagopal 2016 widens the active force-length curve to 0.25-1.9 and sets its min
 
 from __future__ import annotations
 
+
 import dataclasses
 
 import mujoco
@@ -79,21 +80,20 @@ def scaling_ratios(
         names: Actuator names.
 
     Returns:
-        ``(length_ratio, force_ratio)``, ones when ``cfg`` has neither scales nor
-        strength factors.
+        ``(length_ratio, force_ratio)``, ones when ``cfg`` has no scales, total
+        mass or strength factors.
     """
     ones = np.ones(len(names))
-    if cfg.scales is None and cfg.strength_factors is None:
+    subject = (cfg.scales, cfg.total_mass, cfg.strength_factors, cfg.strength_scale)
+    if all(v is None for v in subject):
         return ones, ones.copy()
     from myosuite.core.fullbody_v2.builder import (  # noqa: PLC0415
         build_fullbody_v2_spec,
+        unscaled_config,
     )
 
     ref_cfg = dataclasses.replace(
-        cfg,
-        scales=None,
-        strength_factors=None,
-        enable_elastic_muscles=False,
+        unscaled_config(cfg),
         tendon_slack_shifts=None,
         max_velocity_factors=None,
         passive_strain_shifts=None,

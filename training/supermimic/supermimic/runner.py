@@ -61,7 +61,7 @@ from supermimic.task import TaskView
 from myosuite.envs.myo.backends.mjlab.tasks.mdp import SYNC_TERM
 from myosuite.envs.myo.tasks.mimic.tracking.config import PRESETS
 from myosuite.envs.myo.tasks.mimic.tracking.models import current_body_id, model_version
-from supermimic.env import body_identity, body_of_model
+from supermimic.env import body_identity, body_of_model, subject_of_model
 
 
 class AnalyticObsGroup:
@@ -1240,7 +1240,8 @@ class SuperMimicRunner:
         )
         return {"decimation": self.uenv.cfg.decimation, "stride": self.cmd.stride, "lookahead": self.cmd.lookahead,
                 "muscle_obs": self.cmd.observes_muscles, "obs_dim": self.obs_policy.dim, "goal_dim": self.obs_goal.dim,
-                "body": body_of_model(self.cmd.cfg.model), "preset": preset}  # fmt: skip
+                "body": body_of_model(self.cmd.cfg.model), "subject": subject_of_model(self.cmd.cfg.model),
+                "preset": preset}  # fmt: skip
 
     def get_inference_policy(self, device=None):
         pi = self.deployed

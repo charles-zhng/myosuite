@@ -24,6 +24,7 @@ import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import mujoco
@@ -177,6 +178,15 @@ def native_v2_config(**changes: Any) -> Any:
     return FullbodyV2SpecConfig.all_passes_off(**changes)
 
 
+@functools.cache
+def _base_root_height() -> float:
+    import myo_sim  # noqa: PLC0415
+
+    from myosuite.core.fullbody_v2.builder import BASE_MODEL  # noqa: PLC0415
+
+    return float(myo_sim.load_spec(BASE_MODEL).body(ROOT_BODY).pos[2])
+
+
 def _fullbody_v2_spec(body: Any, self_collisions: bool = True) -> mujoco.MjSpec:
     from myosuite.core.fullbody_v2 import build_fullbody_v2_spec  # noqa: PLC0415
 
@@ -188,7 +198,12 @@ def _fullbody_v2_spec(body: Any, self_collisions: bool = True) -> mujoco.MjSpec:
     for light in list(spec.worldbody.lights):
         spec.delete(light)
     root = spec.body(ROOT_BODY)
-    root.pos, root.quat = INIT_POS, INIT_ROT
+    pos = INIT_POS
+    if body is not None and body.scales is not None:
+        # keep scale_spec's lift: the lowest point stays at its unscaled height
+        lift = float(root.pos[2]) - _base_root_height()
+        pos = (INIT_POS[0], INIT_POS[1], INIT_POS[2] + lift)
+    root.pos, root.quat = pos, INIT_ROT
     for sensor in list(spec.sensors):
         if not sensor.name.startswith(_V2_SENSOR_PREFIXES):
             spec.delete(sensor)
@@ -311,6 +326,28 @@ def fullbody_v2_model(body: Any = None) -> str:
             body_cfg=body,
         )
     return name
+
+
+def subject_model(record: str | Path, base: Any = V2_MODEL) -> str:
+    """Register the subject body of a record on a base body; returns its model name.
+
+    Args:
+        record: Subject-body record
+            (:func:`~myosuite.core.fullbody_v2.subject_bodies.write_record`).
+        base: A ``FullbodyV2SpecConfig``, or the name of a registered v2 body
+            (:data:`V2_MODEL`, :data:`V2_NATIVE_MODEL` or ``myofullbody_v2@<hash>``).
+
+    Raises:
+        ValueError: If *base* is not a v2 body.
+    """
+    from myosuite.core.fullbody_v2.subject_bodies import load_record  # noqa: PLC0415
+
+    if isinstance(base, str):
+        name = resolve_model(base)
+        base = model_cfg(name).body_cfg
+        if base is None:
+            raise ValueError(f"{name!r} is not a myofullbody_v2 body")
+    return fullbody_v2_model(load_record(record).config(base))
 
 
 def resolve_model(model: str = DEFAULT_MODEL, body: Any = None) -> str:

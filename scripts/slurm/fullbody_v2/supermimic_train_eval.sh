@@ -29,6 +29,10 @@
 # ITERATIONS: fixed training length, with the learning rate decaying over it (default: none,
 # HOURS alone stops the run). Set HOURS high enough that the clock does not stop it first:
 # 15000 iterations took 60-75 min including compilation.
+# SUBJECT: a subject-body record (scripts/fullbody_v2/make_subject_body.py): train BODY scaled to
+# that subject on the clips fitted to the scaled body (retarget_opensim_ik.py --subject). The
+# biomechanics report then uses the subject's own clip: EVAL_CLIP, default
+# <subject>_treadmill_speed125 (AB06_treadmill_speed125 without SUBJECT).
 set -uo pipefail
 BASE=${MYOSUITE_FULLBODY_V2_OUT:?see scripts/slurm/fullbody_v2/README.md}
 REFS=${MYOSUITE_BIOMECH_REFS:?see scripts/slurm/fullbody_v2/README.md}
@@ -42,7 +46,9 @@ REFINE=${REFINE:-5}
 SAVE_ARGS=(${SAVE_INTERVAL:+--agent.save-interval "$SAVE_INTERVAL"})
 ITER_ARGS=(--agent.max-iterations "${ITERATIONS:-10000000}"
     ${ITERATIONS:+--agent.lr-decay-iters "$ITERATIONS"})
-OUT=${OUT:-$BASE/supermimic/${BODY}_${PRESET}_s${SEED}_${SLURM_JOB_ID:-local}}
+SUBJECT=${SUBJECT:-}
+TAG=${SUBJECT:+_$(basename "$SUBJECT" .json)}
+OUT=${OUT:-$BASE/supermimic/${BODY}${TAG}_${PRESET}_s${SEED}_${SLURM_JOB_ID:-local}}
 cd "$REPO"
 source "$VENV/bin/activate" && command -v python >/dev/null || { echo "EXIT rc=1 cannot activate $VENV or find python"; exit 1; }
 export PYTHONPATH=$REPO:$REPO/training/supermimic MUJOCO_GL=egl
@@ -58,19 +64,28 @@ nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
 git log -1 --format='myosuite %H %s' | tee "$OUT/commit.txt"
 git status --porcelain --untracked-files=no | tee -a "$OUT/commit.txt"
 python -c "import myosuite, supermimic; print('myosuite at', myosuite.__file__, '| supermimic at', supermimic.__file__)"
-echo "body $BODY seed $SEED hours $HOURS preset $PRESET out $OUT"
+echo "body $BODY subject ${SUBJECT:-none} seed $SEED hours $HOURS preset $PRESET out $OUT"
+SUBJ_ARGS=()
+EVAL_DEFAULT=AB06_treadmill_speed125
+if [[ -n $SUBJECT ]]; then
+    SUBJ_ARGS=(--subject "$SUBJECT")
+    cp "$SUBJECT" "$OUT/subject_body.json"
+    CODE=$(python -c "import json, sys; print(json.load(open(sys.argv[1]))['subject'])" "$SUBJECT")
+    EVAL_DEFAULT=${CODE}_treadmill_speed125
+fi
+EVAL_CLIP=${EVAL_CLIP:-$EVAL_DEFAULT}
 
 nvidia-smi --query-gpu=timestamp,memory.used,utilization.gpu --format=csv,noheader -l 30 \
     > "$OUT/gpu_mem.csv" &
 SMI=$!
 trap 'kill $SMI 2>/dev/null' EXIT
 
-python training/supermimic/scripts/body_clips.py --body "$BODY" --root "$REFS/clips" \
-    --out "$OUT/clips.txt" | tee "$OUT/body.json" || exit 1
-python -u training/supermimic/scripts/train.py --env.body "$BODY" --env.preset "$PRESET" \
-    --env.motion-file "$OUT/clips.txt" --agent.seed "$SEED" --agent.max-hours "$HOURS" \
-    "${ITER_ARGS[@]}" --agent.run-name "${BODY}_s${SEED}" "${SAVE_ARGS[@]}" \
-    --log-root "$OUT" 2>&1 | tee "$OUT/train.log"
+python training/supermimic/scripts/body_clips.py --body "$BODY" "${SUBJ_ARGS[@]}" \
+    --root "$REFS/clips" --out "$OUT/clips.txt" | tee "$OUT/body.json" || exit 1
+python -u training/supermimic/scripts/train.py --env.body "$BODY" ${SUBJECT:+--env.subject "$SUBJECT"} \
+    --env.preset "$PRESET" --env.motion-file "$OUT/clips.txt" --agent.seed "$SEED" \
+    --agent.max-hours "$HOURS" "${ITER_ARGS[@]}" --agent.run-name "${BODY}${TAG}_s${SEED}" \
+    "${SAVE_ARGS[@]}" --log-root "$OUT" 2>&1 | tee "$OUT/train.log"
 echo "wall $(date +%s) training done"
 RUN=$(ls -d "$OUT"/supermimic_fullbody/*/ 2>/dev/null | tail -1)
 LAST=$(ls "$RUN"model_*.pt 2>/dev/null | sort | tail -1)
@@ -90,7 +105,7 @@ if ((REFINE > 0)); then
         --motion-file "$OUT/clips.txt" --refine "$REFINE" --out "$OUT/eval_last_refine.json" \
         2>&1 | tee "$OUT/eval_last_refine.log" || rc=1
 fi
-CLIP=$(grep -m1 'camargo2021/.*/AB06_treadmill_speed125.npz' "$OUT/clips.txt")
+CLIP=$(grep -m1 "camargo2021/.*/${EVAL_CLIP}.npz" "$OUT/clips.txt")
 if [[ -n $CLIP ]]; then
     mapfile -t BARGS < <(python -c "import json, sys; print(*json.load(open(sys.argv[1]))['biomech_args'], sep='\n')" "$OUT/body.json")
     echo "=== biomechanics on $CLIP (${BARGS[*]})"
@@ -99,7 +114,7 @@ if [[ -n $CLIP ]]; then
         --backend both --out "$OUT/biomech.json" > "$OUT/biomech.log" 2>&1 || rc=1
     tail -n 60 "$OUT/biomech.log"
 else
-    echo "no Camargo AB06 treadmill clip for $BODY: biomechanics evaluation skipped"
+    echo "no Camargo $EVAL_CLIP clip for $BODY: biomechanics evaluation skipped"
 fi
 echo "wall $(date +%s) evaluation done"
 echo "EXIT rc=$rc out=$OUT run=$RUN"

@@ -71,7 +71,19 @@ def choose_workers(requested: int) -> int:
     )
 
 
-def _init(model_name: str, version: str, body_models: str, trim: int) -> None:
+def _resolve(model_name: str, subject: str = "") -> str:
+    """The registered model of *model_name*, scaled to the subject-body record *subject* if given."""
+    from myosuite.envs.myo.tasks.mimic.tracking.models import (  # noqa: PLC0415
+        resolve_model,
+        subject_model,
+    )
+
+    return subject_model(subject, model_name) if subject else resolve_model(model_name)
+
+
+def _init(
+    model_name: str, version: str, body_models: str, trim: int, subject: str = ""
+) -> None:
     for var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
         os.environ[var] = "1"
     import warnings  # noqa: PLC0415
@@ -83,10 +95,9 @@ def _init(model_name: str, version: str, body_models: str, trim: int) -> None:
         compiled_body,
         kinematic_fingerprint,
         model_cfg,
-        resolve_model,
     )
 
-    body = resolve_model(model_name)
+    body = _resolve(model_name, subject)
     mc = model_cfg(body)
     model = compiled_body(body)
     src, lmap = rs.smplh_source(model, body_models, rs.SMPLH_MAPS[mc.retarget_map],
@@ -162,7 +173,7 @@ def _work(job: tuple[str, str, str, dict[str, Any]]) -> dict[str, Any]:
         return {"error": f"{type(err).__name__}: {err}", "source": src}
 
 
-def stamp(root: Path, model_name: str) -> int:
+def stamp(root: Path, model_name: str, subject: str = "") -> int:
     """Record the installed body's fingerprint in every refitted clip under *root*
     (qpos untouched); returns the number of clips refused."""
     import myo_sim  # noqa: PLC0415
@@ -171,10 +182,9 @@ def stamp(root: Path, model_name: str) -> int:
     from myosuite.envs.myo.tasks.mimic.tracking.models import (  # noqa: PLC0415
         kinematic_fingerprint,
         model_cfg,
-        resolve_model,
     )
 
-    body = resolve_model(model_name)
+    body = _resolve(model_name, subject)
     return rt.stamp_tree(
         root,
         model_cfg(body).clip_family,
@@ -196,6 +206,11 @@ def main(argv: list[str] | None = None) -> int:
         help="only record the body's kinematic fingerprint in the clips under DIR",
     )
     p.add_argument("--model", default="myofullbody")
+    p.add_argument(
+        "--subject",
+        default="",
+        help="subject-body record: fit to that subject's scaled --model body",
+    )
     p.add_argument(
         "--out-root",
         default="",
@@ -229,7 +244,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = p.parse_args(argv)
     if args.stamp_fingerprint:
-        return stamp(Path(args.stamp_fingerprint).expanduser(), args.model)
+        return stamp(
+            Path(args.stamp_fingerprint).expanduser(), args.model, args.subject
+        )
     if not (args.input and args.body_models):
         p.error("input and --body-models are needed to retarget")
 
@@ -244,7 +261,7 @@ def main(argv: list[str] | None = None) -> int:
     out_root = (
         Path(args.out_root)
         if args.out_root
-        else rt.default_cache_root(args.model, version)
+        else rt.default_cache_root(_resolve(args.model, args.subject), version)
     )
     curation = (
         json.loads(Path(args.quality_flags).read_text(encoding="utf-8"))
@@ -261,7 +278,7 @@ def main(argv: list[str] | None = None) -> int:
     t0 = time.time()
     results = []
     ctx = mp.get_context("spawn")
-    init = (args.model, version, args.body_models, args.trim)
+    init = (args.model, version, args.body_models, args.trim, args.subject)
     with ctx.Pool(workers, initializer=_init, initargs=init,
                   maxtasksperchild=50) as pool:  # fmt: skip
         for i, r in enumerate(pool.imap_unordered(_work, jobs, chunksize=1), 1):
@@ -277,10 +294,9 @@ def main(argv: list[str] | None = None) -> int:
     from myosuite.biomechanics import retarget_smplh as rs  # noqa: PLC0415
     from myosuite.envs.myo.tasks.mimic.tracking.models import (  # noqa: PLC0415
         model_cfg,
-        resolve_model,
     )
 
-    lmap = rs.SMPLH_MAPS[model_cfg(resolve_model(args.model)).retarget_map]
+    lmap = rs.SMPLH_MAPS[model_cfg(_resolve(args.model, args.subject)).retarget_map]
     summary.update(model=args.model, model_version=version, landmark_map=lmap.name,
                    landmark_map_version=lmap.version, trim=args.trim, out_root=str(out_root / dataset),
                    wall_s=time.time() - t0, workers=workers, errors=errors,
