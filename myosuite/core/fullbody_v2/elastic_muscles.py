@@ -90,7 +90,13 @@ def scaling_ratios(
     )
 
     ref_cfg = dataclasses.replace(
-        cfg, scales=None, strength_factors=None, enable_elastic_muscles=False
+        cfg,
+        scales=None,
+        strength_factors=None,
+        enable_elastic_muscles=False,
+        tendon_slack_shifts=None,
+        max_velocity_factors=None,
+        passive_strain_shifts=None,
     )
     ref = _compile(build_fullbody_v2_spec(ref_cfg))
     a = np.array([model.actuator(n).id for n in names])

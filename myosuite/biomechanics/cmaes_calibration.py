@@ -752,6 +752,8 @@ def elastic_tension(
     k_length: torch.Tensor,
     *,
     iterations: int = 64,
+    slack_shift: torch.Tensor | None = None,
+    passive_shift: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Tendon force of elastic muscles at static fiber equilibrium [N].
 
@@ -770,6 +772,10 @@ def elastic_tension(
         k_force: ``(B, 1, M)`` force multipliers.
         k_length: ``(B, 1, M)`` length multipliers.
         iterations: Bisection iterations.
+        slack_shift: ``(B, 1, M)`` tendon slack length added, in unscaled optimal
+            fiber lengths (``tendon_slack_shifts`` of the builder); ``None`` for 0.
+        passive_shift: ``(B, 1, M)`` shift of the passive force-length curve along
+            the normalised fiber length (``passive_strain_shifts``); ``None`` for 0.
     """
 
     def t(a: np.ndarray) -> torch.Tensor:
@@ -784,6 +790,9 @@ def elastic_tension(
     l_opt0 = t(params.l_opt)
     l_opt = l_opt0 * k_length
     l_ts = t(params.l_ts) + (1.0 - k_length) * l_opt0 * torch.cos(t(params.alpha_0))
+    if slack_shift is not None:
+        l_ts = l_ts + slack_shift * l_opt0
+    dp = 0.0 if passive_shift is None else passive_shift
     sin_a0 = t(params.sin_alpha_0)
     s0_sq = sin_a0 * sin_a0
     lo_b = t(params.min_fiber_length)
@@ -802,7 +811,7 @@ def elastic_tension(
     def fiber(lm: torch.Tensor) -> torch.Tensor:
         return (
             act * curve("active_force_length", lm)[0]
-            + curve("passive_force_length", lm)[0]
+            + curve("passive_force_length", lm - dp)[0]
         )
 
     with torch.no_grad():
@@ -819,7 +828,7 @@ def elastic_tension(
     if torch.is_grad_enabled():
         with torch.no_grad():
             fl, dfl = curve("active_force_length", lm)
-            fp, dfp = curve("passive_force_length", lm)
+            fp, dfp = curve("passive_force_length", lm - dp)
             dft = curve("tendon", tendon_length(lm))[1]
             cos = cos_pen(lm).clamp_min(1e-6)
             dr = (

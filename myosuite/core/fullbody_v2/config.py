@@ -148,6 +148,13 @@ class FullbodyV2SpecConfig:
         optimal_length_factors: ``(nu,)`` per-actuator optimal fiber length
             factors of the built model, applied after every other pass
             (:func:`~myosuite.core.muscle_strength.scale_optimal_fiber_length_spec`).
+        tendon_slack_shifts: ``(nu,)`` per-actuator tendon slack length shifts
+            [optimal fibre lengths], applied last
+            (:func:`~myosuite.core.muscle_strength.adjust_muscle_mechanics_spec`).
+        max_velocity_factors: ``(nu,)`` per-actuator factors of the maximum
+            shortening speed, applied last.
+        passive_strain_shifts: ``(nu,)`` per-actuator shifts of the elastic
+            muscles' passive fibre curve [strain], applied last.
     """
 
     variant: Literal["v2", "v2_flex"] = "v2"
@@ -200,6 +207,9 @@ class FullbodyV2SpecConfig:
     scales: Scales | None = None
     strength_factors: tuple[float, ...] | None = None
     optimal_length_factors: tuple[float, ...] | None = None
+    tendon_slack_shifts: tuple[float, ...] | None = None
+    max_velocity_factors: tuple[float, ...] | None = None
+    passive_strain_shifts: tuple[float, ...] | None = None
 
     def __post_init__(self) -> None:
         if self.integrator not in ("discrete", "implicitfast", "euler"):

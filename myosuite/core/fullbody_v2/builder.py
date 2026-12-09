@@ -23,7 +23,9 @@ Build order:
 5. :data:`PASSES` after scaling (muscle models that read scaled parameters);
 6. optimal fiber length factors (``optimal_length_factors``), on the final
    native or elastic muscles;
-7. the solver options (:mod:`~myosuite.core.fullbody_v2.solver`).
+7. tendon slack shifts, speed factors and passive strain shifts
+   (``tendon_slack_shifts``, ``max_velocity_factors``, ``passive_strain_shifts``);
+8. the solver options (:mod:`~myosuite.core.fullbody_v2.solver`).
 """
 
 from __future__ import annotations
@@ -175,6 +177,24 @@ def _optimal_lengths(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.M
     return scale_optimal_fiber_length_spec(spec, factors)
 
 
+def _muscle_mechanics(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
+    fields = (
+        cfg.tendon_slack_shifts,
+        cfg.max_velocity_factors,
+        cfg.passive_strain_shifts,
+    )
+    if all(f is None for f in fields):
+        return spec
+    from myosuite.core.muscle_strength import (  # noqa: PLC0415
+        adjust_muscle_mechanics_spec,
+    )
+
+    s, k, d = (None if f is None else np.asarray(f, dtype=float) for f in fields)
+    return adjust_muscle_mechanics_spec(
+        spec, slack_shifts=s, velocity_factors=k, passive_strain_shifts=d
+    )
+
+
 @cached_spec(min_uses=1)
 def build_fullbody_v2_spec(
     cfg: FullbodyV2SpecConfig | None = None,
@@ -211,4 +231,5 @@ def build_fullbody_v2_spec(
         if entry.after_scaling:
             spec = fn(spec, cfg)
     spec = _optimal_lengths(spec, cfg)
+    spec = _muscle_mechanics(spec, cfg)
     return solver.apply(spec, cfg)

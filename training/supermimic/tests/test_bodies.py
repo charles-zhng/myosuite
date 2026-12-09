@@ -24,9 +24,16 @@ BASES = {
     "myofullbody_v2_calibrated_elastic": "myofullbody_v2_elastic",
     "myofullbody_v2_native_calibrated": "myofullbody_v2_native",
     "myofullbody_v2_elastic_compliant": "myofullbody_v2_elastic",
+    "myofullbody_v2_wide": "myofullbody_v2",
+    "myofullbody_v2_wide_elastic": "myofullbody_v2_elastic",
 }
 """Each comparison body and the body it modifies (same skeleton and actuators)."""
-CALIBRATED = ("myofullbody_v2_calibrated_elastic", "myofullbody_v2_native_calibrated")
+CALIBRATED = (
+    "myofullbody_v2_calibrated_elastic",
+    "myofullbody_v2_native_calibrated",
+    "myofullbody_v2_wide",
+    "myofullbody_v2_wide_elastic",
+)
 MUSCLES = ("soleus_r", "gasmed_l", "vaslat_r", "glmax1_r", "DELT1", "IL_L1_r")
 
 
@@ -71,6 +78,45 @@ def test_compliant_body_changes_only_the_triceps_surae_tendons() -> None:
     np.testing.assert_array_equal(p.tendon_strain[hit], 0.10)
     np.testing.assert_array_equal(p.tendon_strain[~hit], p0.tendon_strain[~hit])
     np.testing.assert_array_equal(_peak_forces(ours), _peak_forces(base))
+
+
+@pytest.mark.parametrize("body", ["myofullbody_v2_wide", "myofullbody_v2_wide_elastic"])
+def test_wide_bodies_carry_the_variant_mechanics(body: str) -> None:
+    """Tendon slack, shortening speed and passive curve of the wide bodies are the base's adjusted by the record."""
+    from supermimic.env import CALIBRATIONS
+
+    from myosuite.core.fullbody_v2.strength_variants import (
+        load_strength_variants,
+        strength_group,
+    )
+    from myosuite.envs.myo.tasks.mimic.tracking.models import compiled_body
+    from myosuite.physics.elastic_muscle import elastic_actuator_mask
+
+    record = load_strength_variants()["variants"][CALIBRATIONS[body]]
+    ours, base = compiled_body(body_model(body)), compiled_body(body_model(BASES[body]))
+    elastic = elastic_actuator_mask(ours)
+    shifted = 0
+    for name in MUSCLES:
+        i, group = ours.actuator(name).id, strength_group(name)[1]
+        s = record["slack_shifts"].get(group, 0.0)
+        k = record["velocity_factors"].get(group, 1.0)
+        g, g0 = ours.actuator_gainprm[i], base.actuator_gainprm[i]
+        if elastic[i]:
+            d = record.get("passive_strain_shifts", {}).get(group, 0.0)
+            assert g[2] == pytest.approx(g0[2] + s * g0[1], rel=1e-9), name
+            assert g[4] == pytest.approx(g0[4] * k, rel=1e-9), name
+            assert g[9] == pytest.approx(g0[9] + d, abs=1e-12), name
+            b, b0 = ours.actuator_biasprm[i], base.actuator_biasprm[i]
+            assert b[0] == pytest.approx(b0[0] + d, abs=1e-12), name
+        else:
+            lr, lr0 = ours.actuator_lengthrange[i], base.actuator_lengthrange[i]
+            l0 = (lr0[1] - lr0[0]) / (g0[1] - g0[0])
+            np.testing.assert_allclose(lr, lr0 + s * l0, rtol=1e-9, err_msg=name)
+            assert g[6] == pytest.approx(g0[6] * k, rel=1e-9), name
+            b, b0 = ours.actuator_biasprm[i], base.actuator_biasprm[i]
+            assert b[6] == pytest.approx(b0[6] * k, rel=1e-9), name
+        shifted += s != 0.0
+    assert shifted >= 3
 
 
 @pytest.mark.parametrize("body", list(BASES))
