@@ -112,7 +112,9 @@ def biomech_eval_args(body: str) -> list[str]:
 
     _, model, cfg = body_task(body)
     if model == "myofullbody":
-        raise ValueError("the biomechanics evaluation runs on the myofullbody_v2 bodies only")
+        raise ValueError(
+            "the biomechanics evaluation runs on the myofullbody_v2 bodies only"
+        )
     if cfg is None:
         return ["--model", model]
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415

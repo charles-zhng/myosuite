@@ -27,6 +27,9 @@ SURVEYED = (
         "myofullbody_v2@aeb05a361c29",
     ),
     ("myofullbody_v2_native_calibrated", "63ed53149cd6", "myofullbody_v2@63ed53149cd6"),
+    ("myofullbody_v2_elastic_compliant", "f8956adb4b03", "myofullbody_v2@f8956adb4b03"),
+    ("myofullbody_v2_wide", "771f47cd270b", "myofullbody_v2@771f47cd270b"),
+    ("myofullbody_v2_wide_elastic", "9260847b7dde", "myofullbody_v2@9260847b7dde"),
 )
 """``(body, body_config_hash, model)`` of the task contracts of every trained checkpoint, written under the old
 naming (every config field hashed)."""

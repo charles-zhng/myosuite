@@ -67,7 +67,10 @@ def test_calibrated_peak_forces_are_the_base_times_the_variant(body: str) -> Non
 
 def test_compliant_body_changes_only_the_triceps_surae_tendons() -> None:
     from myosuite.envs.myo.tasks.mimic.tracking.models import compiled_body
-    from myosuite.physics.elastic_muscle import ElasticMuscleParams, elastic_actuator_ids
+    from myosuite.physics.elastic_muscle import (
+        ElasticMuscleParams,
+        elastic_actuator_ids,
+    )
 
     ours = compiled_body(body_model("myofullbody_v2_elastic_compliant"))
     base = compiled_body(body_model("myofullbody_v2_elastic"))
@@ -129,7 +132,9 @@ def test_cpu_env_has_its_base_spaces(body: str, body_clips: Any) -> None:
     spaces = []
     for b in (body, BASES[body]):
         env_id, model, cfg = body_task(b)
-        task: dict[str, Any] = {"overrides": {"motion.clips": str(body_clips(b) / "clip0.npz")}}
+        task: dict[str, Any] = {
+            "overrides": {"motion.clips": str(body_clips(b) / "clip0.npz")}
+        }
         if cfg is not None:
             task["body"] = cfg
         env = make_env(EnvConfig(env_id, model=model, task_kwargs=task))
@@ -149,7 +154,9 @@ def _mjlab(body: str, clip: Path) -> tuple[Any, Any]:
 
 
 @pytest.mark.parametrize("body", list(BASES))
-def test_mjlab_task_has_its_base_sizes_and_contract(body: str, body_clips: Any, tmp_path: Path) -> None:
+def test_mjlab_task_has_its_base_sizes_and_contract(
+    body: str, body_clips: Any, tmp_path: Path
+) -> None:
     """Same observation terms and widths and actuators as the base on mjlab; the checkpoint's task contract names the
     body, is accepted by a runner of the same body and refused by one of the base."""
     env, runner = _mjlab(body, body_clips(body) / "clip0.npz")

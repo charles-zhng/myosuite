@@ -235,6 +235,9 @@ LEGACY_CONFIG_HASHES: dict[str, str] = {
     "4686b90043d9": "8903499be40a",  # elastic
     "aeb05a361c29": "3cc58d702c93",  # ref_male_elastic
     "63ed53149cd6": "6c9a350bf921",  # ref_male_native_rigid
+    "f8956adb4b03": "4e308be5c9a0",  # elastic, COMPLIANT_TRICEPS_SURAE
+    "771f47cd270b": "237ab0daa6ee",  # ref_male_wide_rigid
+    "9260847b7dde": "e98bec11b8aa",  # ref_male_wide_elastic
 }
 """Config hash of a ``myofullbody_v2`` body under the old rule (every field hashed,
 so each field set gave other hashes) -> its hash now (:func:`current_body_id`)."""
