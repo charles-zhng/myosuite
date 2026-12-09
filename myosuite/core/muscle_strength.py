@@ -314,8 +314,90 @@ def scale_optimal_fiber_length_spec(
     return spec
 
 
+def adjust_muscle_mechanics_spec(
+    spec: mujoco.MjSpec,
+    *,
+    slack_shifts: np.ndarray | None = None,
+    velocity_factors: np.ndarray | None = None,
+    passive_strain_shifts: np.ndarray | None = None,
+) -> mujoco.MjSpec:
+    """Shift tendon slack lengths, scale maximum shortening speeds and shift passive
+    fibre curves of the muscles of *spec* in place.
+
+    Per-actuator arrays of length ``nu``; entries of non-muscles must be neutral
+    (0 shifts, factor 1).
+
+    * ``slack_shifts`` [optimal fibre lengths]: the tendon slack length grows by
+      ``s L0``, so the fibre reaches a given length at an MTU ``s L0`` longer and the
+      torque-angle curve moves toward longer muscle. Native muscles shift
+      ``lengthrange`` (``L0 = Δlengthrange / Δrange``), elastic muscles ``l_ts``.
+    * ``velocity_factors``: native ``vmax`` (``gainprm[6]``) and elastic ``v_max``.
+    * ``passive_strain_shifts``: elastic muscles only; both strains of the passive
+      fibre curve (at zero and at one normalised force) move by the shift, which
+      translates the curve along the fibre length without changing its stiffness.
+
+    Args:
+        spec: Model specification (modified in place and returned).
+        slack_shifts: Tendon slack length shifts, or ``None``.
+        velocity_factors: Positive speed factors, or ``None``.
+        passive_strain_shifts: Passive strain shifts, or ``None``.
+
+    Returns:
+        ``spec``.
+
+    Raises:
+        ValueError: For an array of the wrong length, a non-positive factor, a
+            non-neutral entry of a non-muscle, or a passive shift of a native muscle.
+    """
+    from myosuite.physics import elastic_muscle as em  # noqa: PLC0415
+
+    model = em.compile_spec(spec.copy())
+    nu = model.nu
+    elastic = em.elastic_actuator_mask(model)
+    native = (model.actuator_gaintype == mujoco.mjtGain.mjGAIN_MUSCLE) & ~elastic
+    muscle = native | elastic
+
+    def arr(x: np.ndarray | None, neutral: float, name: str) -> np.ndarray:
+        if x is None:
+            return np.full(nu, neutral)
+        a = np.asarray(x, dtype=float)
+        if a.shape != (nu,) or not np.all(np.isfinite(a)):
+            raise ValueError(f"{name} needs {nu} finite entries")
+        if np.any(a[~muscle] != neutral):
+            raise ValueError(f"{name} of a non-muscle actuator must be {neutral}")
+        return a
+
+    s = arr(slack_shifts, 0.0, "slack_shifts")
+    k = arr(velocity_factors, 1.0, "velocity_factors")
+    d = arr(passive_strain_shifts, 0.0, "passive_strain_shifts")
+    if np.any(k <= 0):
+        raise ValueError("velocity_factors must be positive")
+    if np.any(d[native] != 0):
+        raise ValueError("passive_strain_shifts apply to elastic muscles only")
+    for i in np.flatnonzero(native & ((s != 0) | (k != 1))):
+        lr = model.actuator_lengthrange[i]
+        rng = model.actuator_gainprm[i, :2]
+        l0 = (lr[1] - lr[0]) / max(rng[1] - rng[0], mujoco.mjMINVAL)
+        act = spec.actuators[int(i)]
+        act.lengthrange = (lr + s[i] * l0).tolist()
+        g, b = list(act.gainprm), list(act.biasprm)
+        g[6] *= k[i]
+        b[6] *= k[i]
+        act.gainprm, act.biasprm = g, b
+    for i in np.flatnonzero(elastic & ((s != 0) | (k != 1) | (d != 0))):
+        act = spec.actuators[int(i)]
+        g, b = list(act.gainprm), list(act.biasprm)
+        g[2] += s[i] * g[1]
+        g[4] *= k[i]
+        g[9] += d[i]
+        b[0] += d[i]
+        act.gainprm, act.biasprm = g, b
+    return spec
+
+
 __all__ = [
     "MaxTorqueMeasurement",
+    "adjust_muscle_mechanics_spec",
     "StrengthCalibration",
     "calibrate_muscle_strength",
     "max_torque_terms",

@@ -9731,6 +9731,2525 @@
      "status": "transcribed"
     }
    ]
+  },
+  "ref_male_wide_elastic": {
+   "person": {
+    "sex": "M",
+    "mass": 84.3,
+    "height": 1.7,
+    "age": 25.0,
+    "scaled": false,
+    "note": "Young adult male matched to the model: 84.3 kg is the built model's mass; 1.70 m is the stature of Rajagopal et al. 2016's generic model ('bony geometry and dimensions reflect those of a 75 kg, 170 cm tall male', Sec. II.A, PMC5507211); the built v2 measures 1.69 m from toe to head mesh at qpos0.",
+    "name": "ref_male"
+   },
+   "model_mass_kg": 84.2646678273776,
+   "base_config": {
+    "enable_elastic_muscles": true,
+    "height_scale": 1.0
+   },
+   "region_scales": {
+    "arm": 1.034079522760694,
+    "leg": 0.6043512777656318,
+    "trunk": 1.125135279570469
+   },
+   "group_multipliers": {
+    "Ankle-Dorsiflexor": 0.615048570904244,
+    "Ankle-Plantarflexor": 0.4378094415059223,
+    "Elbow-Extensor": 1.843469407446671,
+    "Elbow-Flexor": 0.7375848428248037,
+    "Elbow-Pronator": 0.92370570791575,
+    "Hip-Abductor": 0.28607807245016753,
+    "Hip-Adductor": 0.5559122763209579,
+    "Hip-Extensor": 0.9687703166781706,
+    "Hip-Flexor": 0.9587961276070863,
+    "Hip-Lateral-Rotator": 0.47868475595394644,
+    "Knee-Extensor": 0.8572806248040107,
+    "Lumbar-Psoas": 0.6225666973055197,
+    "Shoulder-Abductor": 2.188982966517285,
+    "Shoulder-Adductor": 1.0684608090680419,
+    "Shoulder-External-Rotator": 1.0687348453270327,
+    "Shoulder-Internal-Rotator": 1.4651752187390157,
+    "Thigh-Hamstring": 0.4181589005156932,
+    "Trunk-Extensor": 1.925797328475873,
+    "Trunk-Flexor": 2.0223206356656687,
+    "Trunk-Oblique": 1.1215328233951931,
+    "Trunk-Quadratus": 0.682914572000809,
+    "Wrist-Extensor-Radial": 0.9523427226311145,
+    "Wrist-Extensor-Ulnar": 0.2726472424440512,
+    "Wrist-Flexor": 0.7934888190957379,
+    "Wrist-Flexor-Radial": 0.852328166636118,
+    "Wrist-Flexor-Ulnar": 1.8663805854930724
+   },
+   "group_muscles": {
+    "Ankle-Dorsiflexor": [
+     "edl_r",
+     "ehl_r",
+     "tibant_r"
+    ],
+    "Ankle-Plantarflexor": [
+     "fdl_r",
+     "fhl_r",
+     "gaslat_r",
+     "gasmed_r",
+     "perbrev_r",
+     "perlong_r",
+     "soleus_r",
+     "tibpost_r"
+    ],
+    "Elbow-Extensor": [
+     "TRIlong",
+     "TRIlat",
+     "TRImed",
+     "ANC"
+    ],
+    "Elbow-Flexor": [
+     "BIClong",
+     "BICshort",
+     "BRA",
+     "BRD"
+    ],
+    "Elbow-Pronator": [
+     "PT"
+    ],
+    "Hip-Abductor": [
+     "glmed2_r",
+     "glmin1_r",
+     "glmin2_r",
+     "glmin3_r"
+    ],
+    "Hip-Adductor": [
+     "addbrev_r",
+     "addlong_r",
+     "addmagDist_r",
+     "addmagIsch_r",
+     "addmagMid_r",
+     "addmagProx_r",
+     "grac_r"
+    ],
+    "Hip-Extensor": [
+     "glmax1_r",
+     "glmax2_r",
+     "glmax3_r",
+     "glmed3_r"
+    ],
+    "Hip-Flexor": [
+     "glmed1_r",
+     "iliacus_r",
+     "psoas_r",
+     "sart_r",
+     "tfl_r"
+    ],
+    "Hip-Lateral-Rotator": [
+     "piri_r"
+    ],
+    "Knee-Extensor": [
+     "recfem_r",
+     "vasint_r",
+     "vaslat_r",
+     "vasmed_r"
+    ],
+    "Lumbar-Psoas": [
+     "Ps_L1_VB_r",
+     "Ps_L1_TP_r",
+     "Ps_L1_L2_IVD_r",
+     "Ps_L2_TP_r",
+     "Ps_L2_L3_IVD_r",
+     "Ps_L3_TP_r",
+     "Ps_L3_L4_IVD_r",
+     "Ps_L4_TP_r",
+     "Ps_L4_L5_IVD_r",
+     "Ps_L5_TP_r",
+     "Ps_L5_VB_r",
+     "Ps_L1_VB_l",
+     "Ps_L1_TP_l",
+     "Ps_L1_L2_IVD_l",
+     "Ps_L2_TP_l",
+     "Ps_L2_L3_IVD_l",
+     "Ps_L3_TP_l",
+     "Ps_L3_L4_IVD_l",
+     "Ps_L4_TP_l",
+     "Ps_L4_L5_IVD_l",
+     "Ps_L5_TP_l",
+     "Ps_L5_VB_l"
+    ],
+    "Shoulder-Abductor": [
+     "DELT1",
+     "DELT2",
+     "DELT3",
+     "SUPSP"
+    ],
+    "Shoulder-Adductor": [
+     "TMAJ",
+     "PECM1",
+     "PECM2",
+     "PECM3",
+     "LAT1",
+     "LAT2",
+     "LAT3",
+     "CORB"
+    ],
+    "Shoulder-External-Rotator": [
+     "INFSP",
+     "TMIN"
+    ],
+    "Shoulder-Internal-Rotator": [
+     "SUBSC"
+    ],
+    "Thigh-Hamstring": [
+     "bflh_r",
+     "bfsh_r",
+     "semimem_r",
+     "semiten_r"
+    ],
+    "Trunk-Extensor": [
+     "IL_L1_r",
+     "IL_L2_r",
+     "IL_L3_r",
+     "IL_L4_r",
+     "IL_L1_l",
+     "IL_L2_l",
+     "IL_L3_l",
+     "IL_L4_l",
+     "IL_R5_r",
+     "IL_R6_r",
+     "IL_R7_r",
+     "IL_R8_r",
+     "IL_R9_r",
+     "IL_R10_r",
+     "IL_R11_r",
+     "IL_R12_r",
+     "IL_R5_l",
+     "IL_R6_l",
+     "IL_R7_l",
+     "IL_R8_l",
+     "IL_R9_l",
+     "IL_R10_l",
+     "IL_R11_l",
+     "IL_R12_l",
+     "LTpT_T2_r",
+     "LTpT_T3_r",
+     "LTpT_T4_r",
+     "LTpT_T5_r",
+     "LTpT_T6_r",
+     "LTpT_T7_r",
+     "LTpT_T8_r",
+     "LTpT_T9_r",
+     "LTpT_T10_r",
+     "LTpT_T11_r",
+     "LTpT_T12_r",
+     "LTpT_R4_r",
+     "LTpT_R5_r",
+     "LTpT_R6_r",
+     "LTpT_R7_r",
+     "LTpT_R8_r",
+     "LTpT_R9_r",
+     "LTpT_R10_r",
+     "LTpT_R11_r",
+     "LTpT_R12_r",
+     "LTpT_T2_l",
+     "LTpT_T3_l",
+     "LTpT_T4_l",
+     "LTpT_T5_l",
+     "LTpT_T6_l",
+     "LTpT_T7_l",
+     "LTpT_T8_l",
+     "LTpT_T9_l",
+     "LTpT_T10_l",
+     "LTpT_T11_l",
+     "LTpT_T12_l",
+     "LTpT_R4_l",
+     "LTpT_R5_l",
+     "LTpT_R6_l",
+     "LTpT_R7_l",
+     "LTpT_R8_l",
+     "LTpT_R9_l",
+     "LTpT_R10_l",
+     "LTpT_R11_l",
+     "LTpT_R12_l",
+     "LTpL_L5_r",
+     "LTpL_L4_r",
+     "LTpL_L3_r",
+     "LTpL_L2_r",
+     "LTpL_L1_r",
+     "LTpL_L5_l",
+     "LTpL_L4_l",
+     "LTpL_L3_l",
+     "LTpL_L2_l",
+     "LTpL_L1_l",
+     "MF_m1s_r",
+     "MF_m1t.1_r",
+     "MF_m1t.2_r",
+     "MF_m1t.3_r",
+     "MF_m2s_r",
+     "MF_m2t.1_r",
+     "MF_m2t.2_r",
+     "MF_m2t.3_r",
+     "MF_m3s_r",
+     "MF_m3t.1_r",
+     "MF_m3t.2_r",
+     "MF_m3t.3_r",
+     "MF_m4s_r",
+     "MF_m4t.1_r",
+     "MF_m4t.2_r",
+     "MF_m4t.3_r",
+     "MF_m5s_r",
+     "MF_m5t.1_r",
+     "MF_m5t.2_r",
+     "MF_m5t.3_r",
+     "MF_m1.laminar_r",
+     "MF_m2.laminar_r",
+     "MF_m3.laminar_r",
+     "MF_m4.laminar_r",
+     "MF_m5.laminar_r",
+     "MF_m1s_l",
+     "MF_m1t.1_l",
+     "MF_m1t.2_l",
+     "MF_m1t.3_l",
+     "MF_m2s_l",
+     "MF_m2t.1_l",
+     "MF_m2t.2_l",
+     "MF_m2t.3_l",
+     "MF_m3s_l",
+     "MF_m3t.1_l",
+     "MF_m3t.2_l",
+     "MF_m3t.3_l",
+     "MF_m4s_l",
+     "MF_m4t.1_l",
+     "MF_m4t.2_l",
+     "MF_m4t.3_l",
+     "MF_m5s_l",
+     "MF_m5t.1_l",
+     "MF_m5t.2_l",
+     "MF_m5t.3_l",
+     "MF_m1.laminar_l",
+     "MF_m2.laminar_l",
+     "MF_m3.laminar_l",
+     "MF_m4.laminar_l",
+     "MF_m5.laminar_l"
+    ],
+    "Trunk-Flexor": [
+     "rect_abd_r",
+     "rect_abd_l"
+    ],
+    "Trunk-Oblique": [
+     "EO1_r",
+     "EO2_r",
+     "EO3_r",
+     "EO4_r",
+     "EO5_r",
+     "EO6_r",
+     "IO1_r",
+     "IO2_r",
+     "IO3_r",
+     "IO4_r",
+     "IO5_r",
+     "IO6_r",
+     "EO1_l",
+     "EO2_l",
+     "EO3_l",
+     "EO4_l",
+     "EO5_l",
+     "EO6_l",
+     "IO1_l",
+     "IO2_l",
+     "IO3_l",
+     "IO4_l",
+     "IO5_l",
+     "IO6_l"
+    ],
+    "Trunk-Quadratus": [
+     "QL_post_I.1-L3_r",
+     "QL_post_I.2-L4_r",
+     "QL_post_I.2-L3_r",
+     "QL_post_I.2-L2_r",
+     "QL_post_I.3-L1_r",
+     "QL_post_I.3-L2_r",
+     "QL_post_I.3-L3_r",
+     "QL_post_I.1-L3_l",
+     "QL_post_I.2-L4_l",
+     "QL_post_I.2-L3_l",
+     "QL_post_I.2-L2_l",
+     "QL_post_I.3-L1_l",
+     "QL_post_I.3-L2_l",
+     "QL_post_I.3-L3_l",
+     "QL_mid_L3-12.3_r",
+     "QL_mid_L3-12.2_r",
+     "QL_mid_L3-12.1_r",
+     "QL_mid_L2-12.1_r",
+     "QL_mid_L4-12.3_r",
+     "QL_mid_L3-12.3_l",
+     "QL_mid_L3-12.2_l",
+     "QL_mid_L3-12.1_l",
+     "QL_mid_L2-12.1_l",
+     "QL_mid_L4-12.3_l",
+     "QL_ant_I.2-T12_r",
+     "QL_ant_I.3-T12_r",
+     "QL_ant_I.2-12.1_r",
+     "QL_ant_I.3-12.1_r",
+     "QL_ant_I.3-12.2_r",
+     "QL_ant_I.3-12.3_r",
+     "QL_ant_I.2-T12_l",
+     "QL_ant_I.3-T12_l",
+     "QL_ant_I.2-12.1_l",
+     "QL_ant_I.3-12.1_l",
+     "QL_ant_I.3-12.2_l",
+     "QL_ant_I.3-12.3_l"
+    ],
+    "Wrist-Extensor-Radial": [
+     "ECRL",
+     "ECRB"
+    ],
+    "Wrist-Extensor-Ulnar": [
+     "ECU"
+    ],
+    "Wrist-Flexor": [
+     "PL"
+    ],
+    "Wrist-Flexor-Radial": [
+     "FCR"
+    ],
+    "Wrist-Flexor-Ulnar": [
+     "FCU"
+    ]
+   },
+   "actions_fitted": [
+    "ankle_dorsiflexion",
+    "ankle_eversion",
+    "ankle_inversion",
+    "ankle_plantarflexion",
+    "elbow_extension",
+    "elbow_flexion",
+    "hip_abduction",
+    "hip_adduction",
+    "hip_extension",
+    "hip_external_rotation",
+    "hip_flexion",
+    "hip_internal_rotation",
+    "knee_extension",
+    "knee_flexion",
+    "shoulder_abduction",
+    "shoulder_adduction",
+    "shoulder_flexion",
+    "trunk_axial_rotation",
+    "trunk_extension",
+    "trunk_flexion",
+    "trunk_lateral_bending",
+    "wrist_extension",
+    "wrist_flexion",
+    "wrist_radial_deviation",
+    "wrist_ulnar_deviation"
+   ],
+   "specific_tension": {
+    "reference_n_per_cm2": 60.0,
+    "reference": "Rajagopal et al. 2016 Sec. II.B: F0 = 60 N/cm^2 x PCSA (leg muscles only)",
+    "reported_range_n_per_cm2": [
+     15.0,
+     100.0
+    ],
+    "leg_groups_n_per_cm2": {
+     "Ankle-Dorsiflexor": 35.76938117282191,
+     "Ankle-Plantarflexor": 19.839661110042275,
+     "Hip-Abductor": 15.094707915548055,
+     "Hip-Adductor": 63.64064751940825,
+     "Hip-Extensor": 15.0,
+     "Hip-Flexor": 38.8107824548009,
+     "Hip-Lateral-Rotator": 119.27308915175841,
+     "Knee-Extensor": 30.688884280716447,
+     "Thigh-Hamstring": 26.285948164368037
+    },
+    "leg_groups_outside_range": [
+     "Hip-Lateral-Rotator"
+    ],
+    "note": "Arm (MoBL-ARMS) and lumbar (Christophy 2012) peak forces come from other sources whose specific tension was not verified here; their multipliers are relative to those sources' F0."
+   },
+   "references": [
+    {
+     "path": "joint_strength/anderson2007/anderson2007_coefficients.csv",
+     "manifest_id": "joint_strength_anderson2007_coefficients",
+     "manifest_sha256": "9d106d8bc422cbcb56053aa74c6d4f00872d46da58d66376b92e450eb1687a1d",
+     "sha256": "9d106d8bc422cbcb56053aa74c6d4f00872d46da58d66376b92e450eb1687a1d",
+     "citation": "Anderson DE, Madigan ML, Nussbaum MA 2007, J Biomech 40(14):3105-3113, doi:10.1016/j.jbiomech.2007.03.022 (author manuscript PMC6820133 / NIHMS33343)",
+     "status": "transcribed"
+    },
+    {
+     "path": "joint_strength/chen2025_moments/chen2025_joint_moments_long.csv",
+     "manifest_id": "joint_strength_chen2025_moments_chen2025_joint_moments_long_csv",
+     "manifest_sha256": "cfcd6c7fdc1e6530ad354d1bcfb1e458451ced5bfb84e1253e4b47a7d34644c9",
+     "sha256": "cfcd6c7fdc1e6530ad354d1bcfb1e458451ced5bfb84e1253e4b47a7d34644c9",
+     "citation": "Chen Z, Franklin DW 2025, J Biomech 183:112621, doi:10.1016/j.jbiomech.2025.112621; data: figshare doi:10.6084/m9.figshare.26018563.v1 (S3_Datasets.mat)",
+     "status": "derived"
+    },
+    {
+     "path": "joint_strength/hussain2016/hussain2016_ankle_peak_torque_long.csv",
+     "manifest_id": "joint_strength_hussain2016_hussain2016_ankle_peak_torque_long_csv",
+     "manifest_sha256": "b81c412bd9188e115fa5ee5f3b9cf48e4bfab83067e2422218ec7a14c7444c26",
+     "sha256": "b81c412bd9188e115fa5ee5f3b9cf48e4bfab83067e2422218ec7a14c7444c26",
+     "citation": "Hussain SJ, Frey-Law L 2016, J Foot Ankle Res 9:43, doi:10.1186/s13047-016-0174-1, PMC5105238",
+     "status": "derived"
+    },
+    {
+     "path": "passive/silder2007_digitized_passive_moments_uhlrich2022.csv",
+     "manifest_id": "silder_2007_digitized_csv",
+     "manifest_sha256": "d558919532719d2834ba052e4b032488095257c19005d2d7dcf3ebc83df79360",
+     "sha256": "d558919532719d2834ba052e4b032488095257c19005d2d7dcf3ebc83df79360",
+     "citation": "Silder A, Whittington B, Heiderscheit B, Thelen DG 2007, J Biomech 40(12):2628-2635, doi:10.1016/j.jbiomech.2006.12.017; digitised by Uhlrich SD, Jackson RW, Seth A, Kolesar JA, Delp SL 2022, Sci Rep 12:9842, doi:10.1038/s41598-022-13386-9",
+     "status": "unverified"
+    }
+   ],
+   "wide_fit": {
+    "derived_from": "ref_male_elastic",
+    "body_toggles": {},
+    "objective_initial": 772.6580725454328,
+    "objective": 360.0604135907918,
+    "evals": 6000,
+    "stop": "max_evals",
+    "points": 2115,
+    "heldout_points": 741,
+    "heldout_studies": [
+     "Anderson et al. (2007)",
+     "Andrade et al. (2016)",
+     "Becker & Awiszus (2001)",
+     "Blazevich et al. (2014)",
+     "Cheng & Rice (2013)",
+     "Cheng et al. (2010)",
+     "Dalton et al. (2013)",
+     "Forrester & Pain (2010)",
+     "Four\u00e9 et al. (2013)",
+     "Freitas et al. (2013)",
+     "Fugl-Meyer et al. (1979)",
+     "Hagen et al. (2015)",
+     "Halbertsma et al. (1999)",
+     "Hirata et al. (2017)",
+     "Holzer et al. (2020)",
+     "Johnson & Hoffman (2010)",
+     "Kaneda et al. (2020)",
+     "Kato et al. (2023)",
+     "Kawakami, Sale, et al. (1998)",
+     "Kellis (2019)",
+     "Kim (1998)",
+     "Koh & Herzog (1995)",
+     "Konrad et al. (2015)",
+     "Le Sant et al. (2017)",
+     "Maffiuletti et al. (2002)",
+     "McFaull & Lamontagne (1998)",
+     "Moltubakk et al. (2018)",
+     "Narici et al. (1996)",
+     "Nordez et al. (2008)",
+     "Palmer et al. (2015)",
+     "Riener & Edrich (1999)",
+     "Shi et al. (2021)",
+     "Thonnard et al. (1996)",
+     "Valamatos et al. (2018)",
+     "Westing et al. (1988)",
+     "van Eijden et al. (1987)"
+    ],
+    "fit_studies": 83,
+    "before": {
+     "fit": {
+      "ankle_dorsiflexion": {
+       "n": 58,
+       "rms": 0.28548393475946215,
+       "mean": -0.03257392774038612,
+       "unit": "log"
+      },
+      "ankle_plantarflexion": {
+       "n": 147,
+       "rms": 0.3886088457696612,
+       "mean": -0.11774944472565023,
+       "unit": "log"
+      },
+      "hip_abduction": {
+       "n": 13,
+       "rms": 0.5958453951168785,
+       "mean": -0.2603138694543021,
+       "unit": "log"
+      },
+      "hip_adduction": {
+       "n": 9,
+       "rms": 0.6628962292067745,
+       "mean": 0.6242010538705836,
+       "unit": "log"
+      },
+      "hip_extension": {
+       "n": 26,
+       "rms": 0.44183380197003275,
+       "mean": 0.05339700957831607,
+       "unit": "log"
+      },
+      "hip_external_rotation": {
+       "n": 8,
+       "rms": 1.141487189322613,
+       "mean": -1.1183999919506062,
+       "unit": "log"
+      },
+      "hip_flexion": {
+       "n": 24,
+       "rms": 0.6702831745293202,
+       "mean": -0.2560068767944857,
+       "unit": "log"
+      },
+      "hip_internal_rotation": {
+       "n": 8,
+       "rms": 1.0119186714082766,
+       "mean": 0.686366644903596,
+       "unit": "log"
+      },
+      "knee_extension": {
+       "n": 152,
+       "rms": 0.5787134180046627,
+       "mean": -0.2963336090214147,
+       "unit": "log"
+      },
+      "knee_flexion": {
+       "n": 65,
+       "rms": 0.3494745359434233,
+       "mean": 0.09509778989834554,
+       "unit": "log"
+      },
+      "passive:ankle_angle": {
+       "n": 540,
+       "rms": 6.523319318724239,
+       "mean": 1.809442359880026,
+       "unit": "N m"
+      },
+      "passive:hip_flexion": {
+       "n": 456,
+       "rms": 14.150388889511833,
+       "mean": -6.627102468916515,
+       "unit": "N m"
+      },
+      "passive:knee_angle": {
+       "n": 609,
+       "rms": 19.73700522527281,
+       "mean": -11.36373340458317,
+       "unit": "N m"
+      }
+     },
+     "heldout": {
+      "ankle_dorsiflexion": {
+       "n": 27,
+       "rms": 0.23109719677838317,
+       "mean": -0.08718888278287344,
+       "unit": "log"
+      },
+      "ankle_eversion": {
+       "n": 5,
+       "rms": 0.5138375524058494,
+       "mean": -0.2575608355124658,
+       "unit": "log"
+      },
+      "ankle_inversion": {
+       "n": 5,
+       "rms": 1.2401422320343114,
+       "mean": 0.9624551799912716,
+       "unit": "log"
+      },
+      "ankle_plantarflexion": {
+       "n": 37,
+       "rms": 0.5547082774835476,
+       "mean": -0.3073306772085829,
+       "unit": "log"
+      },
+      "hip_extension": {
+       "n": 9,
+       "rms": 0.3193326956624656,
+       "mean": 0.14339413541842705,
+       "unit": "log"
+      },
+      "hip_external_rotation": {
+       "n": 3,
+       "rms": 0.7847351627673362,
+       "mean": -0.37452466520628774,
+       "unit": "log"
+      },
+      "hip_flexion": {
+       "n": 9,
+       "rms": 0.06589046527967041,
+       "mean": -0.00938502246022511,
+       "unit": "log"
+      },
+      "hip_internal_rotation": {
+       "n": 3,
+       "rms": 0.48448625493473235,
+       "mean": 0.3950567477487618,
+       "unit": "log"
+      },
+      "knee_extension": {
+       "n": 78,
+       "rms": 0.576946024879936,
+       "mean": -0.3715528538762556,
+       "unit": "log"
+      },
+      "knee_flexion": {
+       "n": 22,
+       "rms": 0.47364184971995515,
+       "mean": -0.2832275463553436,
+       "unit": "log"
+      },
+      "passive:ankle_angle": {
+       "n": 209,
+       "rms": 6.8410649641770505,
+       "mean": 0.4178941420778142,
+       "unit": "N m"
+      },
+      "passive:hip_adduction": {
+       "n": 30,
+       "rms": 11.000555591022138,
+       "mean": 8.491637668922712,
+       "unit": "N m"
+      },
+      "passive:hip_flexion": {
+       "n": 119,
+       "rms": 24.6304570144706,
+       "mean": -16.949687629292026,
+       "unit": "N m"
+      },
+      "passive:knee_angle": {
+       "n": 175,
+       "rms": 40.80825459612956,
+       "mean": -10.962495781243012,
+       "unit": "N m"
+      },
+      "passive:subtalar_angle": {
+       "n": 10,
+       "rms": 0.45784447620949675,
+       "mean": 0.0976490334252742,
+       "unit": "N m"
+      }
+     }
+    },
+    "after": {
+     "fit": {
+      "ankle_dorsiflexion": {
+       "n": 58,
+       "rms": 0.2670016147159818,
+       "mean": 0.031698389574885674,
+       "unit": "log"
+      },
+      "ankle_plantarflexion": {
+       "n": 147,
+       "rms": 0.351289544279816,
+       "mean": -0.006898206595294681,
+       "unit": "log"
+      },
+      "hip_abduction": {
+       "n": 13,
+       "rms": 0.37131819329496785,
+       "mean": 0.02908439004442837,
+       "unit": "log"
+      },
+      "hip_adduction": {
+       "n": 9,
+       "rms": 0.36541827505184415,
+       "mean": 0.27416952724223326,
+       "unit": "log"
+      },
+      "hip_extension": {
+       "n": 26,
+       "rms": 0.6303094714014709,
+       "mean": 0.27575925773144194,
+       "unit": "log"
+      },
+      "hip_external_rotation": {
+       "n": 8,
+       "rms": 0.7182660386961354,
+       "mean": -0.6961975247280832,
+       "unit": "log"
+      },
+      "hip_flexion": {
+       "n": 24,
+       "rms": 0.3388016960396691,
+       "mean": -0.03729917908279581,
+       "unit": "log"
+      },
+      "hip_internal_rotation": {
+       "n": 8,
+       "rms": 1.1089710412397369,
+       "mean": 0.8468590063529569,
+       "unit": "log"
+      },
+      "knee_extension": {
+       "n": 152,
+       "rms": 0.38464423057566893,
+       "mean": 0.09724613340121661,
+       "unit": "log"
+      },
+      "knee_flexion": {
+       "n": 65,
+       "rms": 0.32597312960588815,
+       "mean": 0.08223482111989878,
+       "unit": "log"
+      },
+      "passive:ankle_angle": {
+       "n": 540,
+       "rms": 6.534217790501464,
+       "mean": 2.3946064704706598,
+       "unit": "N m"
+      },
+      "passive:hip_flexion": {
+       "n": 456,
+       "rms": 12.497462899891538,
+       "mean": -5.464131940622192,
+       "unit": "N m"
+      },
+      "passive:knee_angle": {
+       "n": 609,
+       "rms": 5.8175995639134195,
+       "mean": 0.9851715018159959,
+       "unit": "N m"
+      }
+     },
+     "heldout": {
+      "ankle_dorsiflexion": {
+       "n": 27,
+       "rms": 0.24139517573831717,
+       "mean": -0.03006443154254932,
+       "unit": "log"
+      },
+      "ankle_eversion": {
+       "n": 5,
+       "rms": 0.327291606746835,
+       "mean": -0.0360804172382376,
+       "unit": "log"
+      },
+      "ankle_inversion": {
+       "n": 5,
+       "rms": 1.3872229341819031,
+       "mean": 1.109938795667248,
+       "unit": "log"
+      },
+      "ankle_plantarflexion": {
+       "n": 37,
+       "rms": 0.35270288425843677,
+       "mean": -0.1152561625377588,
+       "unit": "log"
+      },
+      "hip_extension": {
+       "n": 9,
+       "rms": 0.534639741905728,
+       "mean": 0.44019531816641166,
+       "unit": "log"
+      },
+      "hip_external_rotation": {
+       "n": 3,
+       "rms": 0.5565721060327374,
+       "mean": -0.06299152473834897,
+       "unit": "log"
+      },
+      "hip_flexion": {
+       "n": 9,
+       "rms": 0.15594972789795197,
+       "mean": -0.0026547704896308275,
+       "unit": "log"
+      },
+      "hip_internal_rotation": {
+       "n": 3,
+       "rms": 0.6717329284045036,
+       "mean": 0.6054253681964391,
+       "unit": "log"
+      },
+      "knee_extension": {
+       "n": 78,
+       "rms": 0.2773423681737415,
+       "mean": -0.020769789127992266,
+       "unit": "log"
+      },
+      "knee_flexion": {
+       "n": 22,
+       "rms": 0.4156080945643266,
+       "mean": -0.301079944708724,
+       "unit": "log"
+      },
+      "passive:ankle_angle": {
+       "n": 209,
+       "rms": 6.799981679936817,
+       "mean": 0.34708692007439124,
+       "unit": "N m"
+      },
+      "passive:hip_adduction": {
+       "n": 30,
+       "rms": 10.338584649481191,
+       "mean": 8.676430017956362,
+       "unit": "N m"
+      },
+      "passive:hip_flexion": {
+       "n": 119,
+       "rms": 15.851995484428176,
+       "mean": -10.596395649695241,
+       "unit": "N m"
+      },
+      "passive:knee_angle": {
+       "n": 175,
+       "rms": 12.567369572689385,
+       "mean": 2.4190152012386057,
+       "unit": "N m"
+      },
+      "passive:subtalar_angle": {
+       "n": 10,
+       "rms": 0.5789617405954693,
+       "mean": 0.5215554282083827,
+       "unit": "N m"
+      }
+     }
+    },
+    "dynamic_points_excluded": true,
+    "builder_check": {
+     "points": 400,
+     "max_abs_nm_angle_points": 7.105427357601002e-13,
+     "max_abs_nm_peak_points": 0.0577938604213557,
+     "max_rel_peak_points": 0.0005912317203999158
+    },
+    "velocity_grid": {
+     "Ankle-Dorsiflexor": [
+      {
+       "factor": 0.4,
+       "loss": 97.38242328115862,
+       "fit": {
+        "n": 54,
+        "rms": 0.370621183430367,
+        "mean": -0.08685989722569126
+       },
+       "heldout": {
+        "n": 10,
+        "rms": 0.30998421583081925,
+        "mean": 0.1517444745271775
+       }
+      },
+      {
+       "factor": 0.5,
+       "loss": 71.87419467702743,
+       "fit": {
+        "n": 54,
+        "rms": 0.32019672486901796,
+        "mean": -0.06971553429548814
+       },
+       "heldout": {
+        "n": 10,
+        "rms": 0.30842279966897806,
+        "mean": 0.16043761824854155
+       }
+      },
+      {
+       "factor": 0.6,
+       "loss": 56.7435508971659,
+       "fit": {
+        "n": 54,
+        "rms": 0.28621118485151237,
+        "mean": -0.05451913353679804
+       },
+       "heldout": {
+        "n": 10,
+        "rms": 0.3138663398991725,
+        "mean": 0.17150368048114112
+       }
+      },
+      {
+       "factor": 0.7,
+       "loss": 47.674924428718946,
+       "fit": {
+        "n": 54,
+        "rms": 0.2637848821399009,
+        "mean": -0.041990613655830185
+       },
+       "heldout": {
+        "n": 10,
+        "rms": 0.32272260148711657,
+        "mean": 0.18655428197871574
+       }
+      },
+      {
+       "factor": 0.85,
+       "loss": 39.047159971380296,
+       "fit": {
+        "n": 54,
+        "rms": 0.24006303000189375,
+        "mean": -0.02358255089884543
+       },
+       "heldout": {
+        "n": 10,
+        "rms": 0.33955983407452184,
+        "mean": 0.20672484306503916
+       }
+      },
+      {
+       "factor": 1.0,
+       "loss": 35.463361833478054,
+       "fit": {
+        "n": 54,
+        "rms": 0.22921237712517817,
+        "mean": -0.008261738263531075
+       },
+       "heldout": {
+        "n": 10,
+        "rms": 0.35809477172003884,
+        "mean": 0.22426702502082335
+       }
+      },
+      {
+       "factor": 1.2,
+       "loss": 35.202527966461496,
+       "fit": {
+        "n": 54,
+        "rms": 0.22776809164393902,
+        "mean": 0.011609356234771788
+       },
+       "heldout": {
+        "n": 10,
+        "rms": 0.3870725182825885,
+        "mean": 0.25260122027505705
+       }
+      },
+      {
+       "factor": 1.5,
+       "loss": 37.624883681608715,
+       "fit": {
+        "n": 54,
+        "rms": 0.23321120452503946,
+        "mean": 0.0346716375336239
+       },
+       "heldout": {
+        "n": 10,
+        "rms": 0.4228373184976331,
+        "mean": 0.28273699431236976
+       }
+      }
+     ],
+     "Ankle-Plantarflexor": [
+      {
+       "factor": 0.4,
+       "loss": 387.84771698021177,
+       "fit": {
+        "n": 99,
+        "rms": 0.5564558376182178,
+        "mean": 0.2985808478421853
+       },
+       "heldout": {
+        "n": 15,
+        "rms": 0.5115091906809738,
+        "mean": 0.4428363918141642
+       }
+      },
+      {
+       "factor": 0.5,
+       "loss": 371.3603802850587,
+       "fit": {
+        "n": 99,
+        "rms": 0.5458317325903168,
+        "mean": 0.31351593353834495
+       },
+       "heldout": {
+        "n": 15,
+        "rms": 0.5070970075725434,
+        "mean": 0.4366294898360121
+       }
+      },
+      {
+       "factor": 0.6,
+       "loss": 363.2856233867579,
+       "fit": {
+        "n": 99,
+        "rms": 0.5407334645170178,
+        "mean": 0.3254179546600249
+       },
+       "heldout": {
+        "n": 15,
+        "rms": 0.503981738935122,
+        "mean": 0.431966664221623
+       }
+      },
+      {
+       "factor": 0.7,
+       "loss": 360.01512145012236,
+       "fit": {
+        "n": 99,
+        "rms": 0.5388415259635745,
+        "mean": 0.3352258529754971
+       },
+       "heldout": {
+        "n": 15,
+        "rms": 0.5017864598018136,
+        "mean": 0.42841743784023584
+       }
+      },
+      {
+       "factor": 0.85,
+       "loss": 360.09659433489827,
+       "fit": {
+        "n": 99,
+        "rms": 0.5393223273145727,
+        "mean": 0.34721184306638575
+       },
+       "heldout": {
+        "n": 15,
+        "rms": 0.49972158671330713,
+        "mean": 0.42460200799540865
+       }
+      },
+      {
+       "factor": 1.0,
+       "loss": 363.4139885477041,
+       "fit": {
+        "n": 99,
+        "rms": 0.5419113115017054,
+        "mean": 0.3569035141015731
+       },
+       "heldout": {
+        "n": 15,
+        "rms": 0.49870196966232716,
+        "mean": 0.42208596842525326
+       }
+      },
+      {
+       "factor": 1.2,
+       "loss": 369.9218610119378,
+       "fit": {
+        "n": 99,
+        "rms": 0.5466054569989187,
+        "mean": 0.36725028914553837
+       },
+       "heldout": {
+        "n": 15,
+        "rms": 0.49789889705738766,
+        "mean": 0.4196458042424399
+       }
+      },
+      {
+       "factor": 1.5,
+       "loss": 381.50674274225145,
+       "fit": {
+        "n": 99,
+        "rms": 0.5545721062708635,
+        "mean": 0.37934713331131614
+       },
+       "heldout": {
+        "n": 15,
+        "rms": 0.498006840759455,
+        "mean": 0.41767822842596036
+       }
+      }
+     ],
+     "Hip-Extensor": [
+      {
+       "factor": 0.4,
+       "loss": 24.728338614047065,
+       "fit": {
+        "n": 36,
+        "rms": 0.21115532417753166,
+        "mean": -0.011642382501684471
+       },
+       "heldout": {
+        "n": 3,
+        "rms": 0.14096167169206456,
+        "mean": -0.05956093655262901
+       }
+      },
+      {
+       "factor": 0.5,
+       "loss": 19.722138095989624,
+       "fit": {
+        "n": 36,
+        "rms": 0.194667549571816,
+        "mean": 0.007191534362246992
+       },
+       "heldout": {
+        "n": 3,
+        "rms": 0.10912052624934819,
+        "mean": -0.033620365952882085
+       }
+      },
+      {
+       "factor": 0.6,
+       "loss": 16.589386236784698,
+       "fit": {
+        "n": 36,
+        "rms": 0.18342242632265698,
+        "mean": 0.02299076537229063
+       },
+       "heldout": {
+        "n": 3,
+        "rms": 0.08731967077792854,
+        "mean": -0.01495369313833301
+       }
+      },
+      {
+       "factor": 0.7,
+       "loss": 14.560844092724835,
+       "fit": {
+        "n": 36,
+        "rms": 0.17546182170843921,
+        "mean": 0.036402904849775736
+       },
+       "heldout": {
+        "n": 3,
+        "rms": 0.0721124185434013,
+        "mean": -0.000627332263451801
+       }
+      },
+      {
+       "factor": 0.85,
+       "loss": 12.876622705760491,
+       "fit": {
+        "n": 36,
+        "rms": 0.1681922652245937,
+        "mean": 0.05343904106085218
+       },
+       "heldout": {
+        "n": 3,
+        "rms": 0.05844004540824778,
+        "mean": 0.015599150813660168
+       }
+      },
+      {
+       "factor": 1.0,
+       "loss": 12.260462054788578,
+       "fit": {
+        "n": 36,
+        "rms": 0.16506202238208373,
+        "mean": 0.06752551895002351
+       },
+       "heldout": {
+        "n": 3,
+        "rms": 0.05292843491860711,
+        "mean": 0.027669042315111695
+       }
+      },
+      {
+       "factor": 1.2,
+       "loss": 12.40559909286546,
+       "fit": {
+        "n": 36,
+        "rms": 0.16479567171305856,
+        "mean": 0.08311540783573285
+       },
+       "heldout": {
+        "n": 3,
+        "rms": 0.053395078351398034,
+        "mean": 0.03962337417349263
+       }
+      },
+      {
+       "factor": 1.5,
+       "loss": 13.734797727699004,
+       "fit": {
+        "n": 36,
+        "rms": 0.1687960869702036,
+        "mean": 0.10133449214076257
+       },
+       "heldout": {
+        "n": 3,
+        "rms": 0.06058774930591022,
+        "mean": 0.05208660218165941
+       }
+      }
+     ],
+     "Hip-Flexor": [
+      {
+       "factor": 0.4,
+       "loss": 31.82374988950183,
+       "fit": {
+        "n": 34,
+        "rms": 0.2527931877027408,
+        "mean": -0.08252197837857392
+       },
+       "heldout": {
+        "n": 3,
+        "rms": 0.05839638153614739,
+        "mean": -0.0036936754190405366
+       }
+      },
+      {
+       "factor": 0.5,
+       "loss": 23.862407314357682,
+       "fit": {
+        "n": 34,
+        "rms": 0.22330787980986888,
+        "mean": -0.05950554319390965
+       },
+       "heldout": {
+        "n": 3,
+        "rms": 0.04653645384469873,
+        "mean": 0.010088305491774571
+       }
+      },
+      {
+       "factor": 0.6,
+       "loss": 18.967515584660966,
+       "fit": {
+        "n": 34,
+        "rms": 0.20302322824519078,
+        "mean": -0.04256953695324256
+       },
+       "heldout": {
+        "n": 3,
+        "rms": 0.04243672788509635,
+        "mean": 0.020067496520829346
+       }
+      },
+      {
+       "factor": 0.7,
+       "loss": 15.79766884515096,
+       "fit": {
+        "n": 34,
+        "rms": 0.18843571315803903,
+        "mean": -0.029473796212980977
+       },
+       "heldout": {
+        "n": 3,
+        "rms": 0.04318253518784279,
+        "mean": 0.027631470715739417
+       }
+      },
+      {
+       "factor": 0.85,
+       "loss": 12.88951410462979,
+       "fit": {
+        "n": 34,
+        "rms": 0.17315602305089123,
+        "mean": -0.01432989896055221
+       },
+       "heldout": {
+        "n": 3,
+        "rms": 0.048282638742181506,
+        "mean": 0.036047102119124534
+       }
+      },
+      {
+       "factor": 1.0,
+       "loss": 11.266572195342865,
+       "fit": {
+        "n": 34,
+        "rms": 0.16281763306257976,
+        "mean": -0.0028898069591457055
+       },
+       "heldout": {
+        "n": 3,
+        "rms": 0.054519187424750024,
+        "mean": 0.04217163051498849
+       }
+      },
+      {
+       "factor": 1.2,
+       "loss": 10.214218328125877,
+       "fit": {
+        "n": 34,
+        "rms": 0.1536194325343264,
+        "mean": 0.008715051580688624
+       },
+       "heldout": {
+        "n": 3,
+        "rms": 0.06224706464919431,
+        "mean": 0.048102000186453185
+       }
+      },
+      {
+       "factor": 1.5,
+       "loss": 9.787027690999167,
+       "fit": {
+        "n": 34,
+        "rms": 0.14449655809215506,
+        "mean": 0.021773027629711787
+       },
+       "heldout": {
+        "n": 3,
+        "rms": 0.07155379503677599,
+        "mean": 0.0541272174974932
+       }
+      }
+     ],
+     "Knee-Extensor": [
+      {
+       "factor": 0.4,
+       "loss": 128.60831254146424,
+       "fit": {
+        "n": 138,
+        "rms": 0.2680514019981778,
+        "mean": 0.004164247636506697
+       },
+       "heldout": {
+        "n": 65,
+        "rms": 0.24656178850363294,
+        "mean": 0.057511556249923906
+       }
+      },
+      {
+       "factor": 0.5,
+       "loss": 83.1618520548034,
+       "fit": {
+        "n": 138,
+        "rms": 0.21601485274235763,
+        "mean": 0.01515856742034517
+       },
+       "heldout": {
+        "n": 65,
+        "rms": 0.21243418367609854,
+        "mean": 0.050117437158844404
+       }
+      },
+      {
+       "factor": 0.6,
+       "loss": 59.60987585152497,
+       "fit": {
+        "n": 138,
+        "rms": 0.1836193187554645,
+        "mean": 0.028145545546672146
+       },
+       "heldout": {
+        "n": 65,
+        "rms": 0.18677392410466434,
+        "mean": 0.051061568344625684
+       }
+      },
+      {
+       "factor": 0.7,
+       "loss": 46.1004287162935,
+       "fit": {
+        "n": 138,
+        "rms": 0.16221951046604297,
+        "mean": 0.042578985685259176
+       },
+       "heldout": {
+        "n": 65,
+        "rms": 0.16788524502120986,
+        "mean": 0.056015780887210334
+       }
+      },
+      {
+       "factor": 0.85,
+       "loss": 37.451068481945676,
+       "fit": {
+        "n": 138,
+        "rms": 0.14705679256432855,
+        "mean": 0.06330325214416485
+       },
+       "heldout": {
+        "n": 65,
+        "rms": 0.1502804916087227,
+        "mean": 0.06596370096548354
+       }
+      },
+      {
+       "factor": 1.0,
+       "loss": 37.07793493285596,
+       "fit": {
+        "n": 138,
+        "rms": 0.1466098735881717,
+        "mean": 0.082362611787628
+       },
+       "heldout": {
+        "n": 65,
+        "rms": 0.14373109769281409,
+        "mean": 0.07761776881330401
+       }
+      },
+      {
+       "factor": 1.2,
+       "loss": 43.29015136390389,
+       "fit": {
+        "n": 138,
+        "rms": 0.15807809170492992,
+        "mean": 0.10389294616893187
+       },
+       "heldout": {
+        "n": 65,
+        "rms": 0.1468465155739747,
+        "mean": 0.09258921653944016
+       }
+      },
+      {
+       "factor": 1.5,
+       "loss": 59.04736365661225,
+       "fit": {
+        "n": 138,
+        "rms": 0.18357799664229424,
+        "mean": 0.12899174334028657
+       },
+       "heldout": {
+        "n": 65,
+        "rms": 0.16075841898259446,
+        "mean": 0.10920979122903486
+       }
+      }
+     ],
+     "Thigh-Hamstring": [
+      {
+       "factor": 0.4,
+       "loss": 67.9792866597436,
+       "fit": {
+        "n": 99,
+        "rms": 0.22619363290439626,
+        "mean": 0.005416328621545484
+       },
+       "heldout": {
+        "n": 28,
+        "rms": 0.21941641979420787,
+        "mean": 0.07434331724429487
+       }
+      },
+      {
+       "factor": 0.5,
+       "loss": 52.552484240099275,
+       "fit": {
+        "n": 99,
+        "rms": 0.20077285185999136,
+        "mean": 0.012247177291560591
+       },
+       "heldout": {
+        "n": 28,
+        "rms": 0.19054779274588476,
+        "mean": 0.05710055803031227
+       }
+      },
+      {
+       "factor": 0.6,
+       "loss": 42.770678068833476,
+       "fit": {
+        "n": 99,
+        "rms": 0.1827312333294244,
+        "mean": 0.017664769407161444
+       },
+       "heldout": {
+        "n": 28,
+        "rms": 0.16846552157155206,
+        "mean": 0.045250672302097894
+       }
+      },
+      {
+       "factor": 0.7,
+       "loss": 36.27886361958629,
+       "fit": {
+        "n": 99,
+        "rms": 0.16954389776691173,
+        "mean": 0.022035398226302783
+       },
+       "heldout": {
+        "n": 28,
+        "rms": 0.1514175542128349,
+        "mean": 0.03580255275034377
+       }
+      },
+      {
+       "factor": 0.85,
+       "loss": 29.918480433114873,
+       "fit": {
+        "n": 99,
+        "rms": 0.15510633658125286,
+        "mean": 0.027530426963530613
+       },
+       "heldout": {
+        "n": 28,
+        "rms": 0.13138737475583614,
+        "mean": 0.024985715158036093
+       }
+      },
+      {
+       "factor": 1.0,
+       "loss": 26.01517624921964,
+       "fit": {
+        "n": 99,
+        "rms": 0.14499091228706043,
+        "mean": 0.03224688988361049
+       },
+       "heldout": {
+        "n": 28,
+        "rms": 0.1161616707744072,
+        "mean": 0.017918499917638202
+       }
+      },
+      {
+       "factor": 1.2,
+       "loss": 23.140237274113495,
+       "fit": {
+        "n": 99,
+        "rms": 0.13619820440578864,
+        "mean": 0.03738504864082768
+       },
+       "heldout": {
+        "n": 28,
+        "rms": 0.10073635817021319,
+        "mean": 0.011995945820722694
+       }
+      },
+      {
+       "factor": 1.5,
+       "loss": 21.04247855047179,
+       "fit": {
+        "n": 99,
+        "rms": 0.12753810082228248,
+        "mean": 0.04217222940501226
+       },
+       "heldout": {
+        "n": 28,
+        "rms": 0.08380116113189108,
+        "mean": 0.005990851283452469
+       }
+      }
+     ]
+    }
+   },
+   "slack_shifts": {
+    "Ankle-Dorsiflexor": -0.038238856399865864,
+    "Ankle-Plantarflexor": 0.1150820062361333,
+    "Hip-Abductor": 0.15211286557359827,
+    "Hip-Adductor": -0.08348115900186377,
+    "Hip-Extensor": 0.2984705892280389,
+    "Hip-Flexor": -0.0041723931059165055,
+    "Hip-Lateral-Rotator": 0.11660408301262054,
+    "Knee-Extensor": 0.2999524228868563,
+    "Thigh-Hamstring": 0.18762324725046742
+   },
+   "passive_strain_shifts": {
+    "Ankle-Dorsiflexor": 0.11419106952826291,
+    "Ankle-Plantarflexor": -0.044789919236027445,
+    "Hip-Abductor": 0.07588589144740127,
+    "Hip-Adductor": -0.03801535223286737,
+    "Hip-Extensor": -0.15004344643997278,
+    "Hip-Flexor": -0.07570833768927183,
+    "Hip-Lateral-Rotator": 0.04693188481906274,
+    "Knee-Extensor": 0.008145590513214928,
+    "Thigh-Hamstring": -0.01093451282421647
+   },
+   "velocity_factors": {
+    "Ankle-Dorsiflexor": 1.2,
+    "Ankle-Plantarflexor": 0.7,
+    "Hip-Abductor": 1.0,
+    "Hip-Adductor": 1.0,
+    "Hip-Extensor": 1.0,
+    "Hip-Flexor": 1.5,
+    "Hip-Lateral-Rotator": 1.0,
+    "Knee-Extensor": 1.0,
+    "Thigh-Hamstring": 1.5
+   }
+  },
+  "ref_male_wide_rigid": {
+   "person": {
+    "sex": "M",
+    "mass": 84.3,
+    "height": 1.7,
+    "age": 25.0,
+    "scaled": false,
+    "note": "Young adult male matched to the model: 84.3 kg is the built model's mass; 1.70 m is the stature of Rajagopal et al. 2016's generic model ('bony geometry and dimensions reflect those of a 75 kg, 170 cm tall male', Sec. II.A, PMC5507211); the built v2 measures 1.69 m from toe to head mesh at qpos0.",
+    "name": "ref_male"
+   },
+   "model_mass_kg": 84.2646678273776,
+   "base_config": {
+    "enable_elastic_muscles": false,
+    "height_scale": 1.0
+   },
+   "region_scales": {
+    "arm": 1.0340796181618748,
+    "leg": 0.44407879055946387,
+    "trunk": 1.1251352301097564
+   },
+   "group_multipliers": {
+    "Ankle-Dorsiflexor": 0.5587100779613499,
+    "Ankle-Plantarflexor": 0.36094179991956704,
+    "Elbow-Extensor": 1.843469272464003,
+    "Elbow-Flexor": 0.7375843174786328,
+    "Elbow-Pronator": 0.9237104267447084,
+    "Hip-Abductor": 0.25675671885500334,
+    "Hip-Adductor": 0.48874204965229434,
+    "Hip-Extensor": 0.49245217332987423,
+    "Hip-Flexor": 1.130339990613217,
+    "Hip-Lateral-Rotator": 0.3753995233320925,
+    "Knee-Extensor": 0.7777614888775166,
+    "Lumbar-Psoas": 0.6225660551326584,
+    "Shoulder-Abductor": 2.188982127666977,
+    "Shoulder-Adductor": 1.0684607555146894,
+    "Shoulder-External-Rotator": 1.0687389411437667,
+    "Shoulder-Internal-Rotator": 1.465175549717798,
+    "Thigh-Hamstring": 0.33828815579729765,
+    "Trunk-Extensor": 1.925796826064353,
+    "Trunk-Flexor": 2.022321660820481,
+    "Trunk-Oblique": 1.1215327239601611,
+    "Trunk-Quadratus": 0.6829145645257859,
+    "Wrist-Extensor-Radial": 0.9523426176688919,
+    "Wrist-Extensor-Ulnar": 0.27264674303272074,
+    "Wrist-Flexor": 0.7934870207167596,
+    "Wrist-Flexor-Radial": 0.852328565065059,
+    "Wrist-Flexor-Ulnar": 1.8663813561860991
+   },
+   "group_muscles": {
+    "Ankle-Dorsiflexor": [
+     "edl_r",
+     "ehl_r",
+     "tibant_r"
+    ],
+    "Ankle-Plantarflexor": [
+     "fdl_r",
+     "fhl_r",
+     "gaslat_r",
+     "gasmed_r",
+     "perbrev_r",
+     "perlong_r",
+     "soleus_r",
+     "tibpost_r"
+    ],
+    "Elbow-Extensor": [
+     "TRIlong",
+     "TRIlat",
+     "TRImed",
+     "ANC"
+    ],
+    "Elbow-Flexor": [
+     "BIClong",
+     "BICshort",
+     "BRA",
+     "BRD"
+    ],
+    "Elbow-Pronator": [
+     "PT"
+    ],
+    "Hip-Abductor": [
+     "glmed2_r",
+     "glmin1_r",
+     "glmin2_r",
+     "glmin3_r"
+    ],
+    "Hip-Adductor": [
+     "addbrev_r",
+     "addlong_r",
+     "addmagDist_r",
+     "addmagIsch_r",
+     "addmagMid_r",
+     "addmagProx_r",
+     "grac_r"
+    ],
+    "Hip-Extensor": [
+     "glmax1_r",
+     "glmax2_r",
+     "glmax3_r",
+     "glmed3_r"
+    ],
+    "Hip-Flexor": [
+     "glmed1_r",
+     "iliacus_r",
+     "psoas_r",
+     "sart_r",
+     "tfl_r"
+    ],
+    "Hip-Lateral-Rotator": [
+     "piri_r"
+    ],
+    "Knee-Extensor": [
+     "recfem_r",
+     "vasint_r",
+     "vaslat_r",
+     "vasmed_r"
+    ],
+    "Lumbar-Psoas": [
+     "Ps_L1_VB_r",
+     "Ps_L1_TP_r",
+     "Ps_L1_L2_IVD_r",
+     "Ps_L2_TP_r",
+     "Ps_L2_L3_IVD_r",
+     "Ps_L3_TP_r",
+     "Ps_L3_L4_IVD_r",
+     "Ps_L4_TP_r",
+     "Ps_L4_L5_IVD_r",
+     "Ps_L5_TP_r",
+     "Ps_L5_VB_r",
+     "Ps_L1_VB_l",
+     "Ps_L1_TP_l",
+     "Ps_L1_L2_IVD_l",
+     "Ps_L2_TP_l",
+     "Ps_L2_L3_IVD_l",
+     "Ps_L3_TP_l",
+     "Ps_L3_L4_IVD_l",
+     "Ps_L4_TP_l",
+     "Ps_L4_L5_IVD_l",
+     "Ps_L5_TP_l",
+     "Ps_L5_VB_l"
+    ],
+    "Shoulder-Abductor": [
+     "DELT1",
+     "DELT2",
+     "DELT3",
+     "SUPSP"
+    ],
+    "Shoulder-Adductor": [
+     "TMAJ",
+     "PECM1",
+     "PECM2",
+     "PECM3",
+     "LAT1",
+     "LAT2",
+     "LAT3",
+     "CORB"
+    ],
+    "Shoulder-External-Rotator": [
+     "INFSP",
+     "TMIN"
+    ],
+    "Shoulder-Internal-Rotator": [
+     "SUBSC"
+    ],
+    "Thigh-Hamstring": [
+     "bflh_r",
+     "bfsh_r",
+     "semimem_r",
+     "semiten_r"
+    ],
+    "Trunk-Extensor": [
+     "IL_L1_r",
+     "IL_L2_r",
+     "IL_L3_r",
+     "IL_L4_r",
+     "IL_L1_l",
+     "IL_L2_l",
+     "IL_L3_l",
+     "IL_L4_l",
+     "IL_R5_r",
+     "IL_R6_r",
+     "IL_R7_r",
+     "IL_R8_r",
+     "IL_R9_r",
+     "IL_R10_r",
+     "IL_R11_r",
+     "IL_R12_r",
+     "IL_R5_l",
+     "IL_R6_l",
+     "IL_R7_l",
+     "IL_R8_l",
+     "IL_R9_l",
+     "IL_R10_l",
+     "IL_R11_l",
+     "IL_R12_l",
+     "LTpT_T2_r",
+     "LTpT_T3_r",
+     "LTpT_T4_r",
+     "LTpT_T5_r",
+     "LTpT_T6_r",
+     "LTpT_T7_r",
+     "LTpT_T8_r",
+     "LTpT_T9_r",
+     "LTpT_T10_r",
+     "LTpT_T11_r",
+     "LTpT_T12_r",
+     "LTpT_R4_r",
+     "LTpT_R5_r",
+     "LTpT_R6_r",
+     "LTpT_R7_r",
+     "LTpT_R8_r",
+     "LTpT_R9_r",
+     "LTpT_R10_r",
+     "LTpT_R11_r",
+     "LTpT_R12_r",
+     "LTpT_T2_l",
+     "LTpT_T3_l",
+     "LTpT_T4_l",
+     "LTpT_T5_l",
+     "LTpT_T6_l",
+     "LTpT_T7_l",
+     "LTpT_T8_l",
+     "LTpT_T9_l",
+     "LTpT_T10_l",
+     "LTpT_T11_l",
+     "LTpT_T12_l",
+     "LTpT_R4_l",
+     "LTpT_R5_l",
+     "LTpT_R6_l",
+     "LTpT_R7_l",
+     "LTpT_R8_l",
+     "LTpT_R9_l",
+     "LTpT_R10_l",
+     "LTpT_R11_l",
+     "LTpT_R12_l",
+     "LTpL_L5_r",
+     "LTpL_L4_r",
+     "LTpL_L3_r",
+     "LTpL_L2_r",
+     "LTpL_L1_r",
+     "LTpL_L5_l",
+     "LTpL_L4_l",
+     "LTpL_L3_l",
+     "LTpL_L2_l",
+     "LTpL_L1_l",
+     "MF_m1s_r",
+     "MF_m1t.1_r",
+     "MF_m1t.2_r",
+     "MF_m1t.3_r",
+     "MF_m2s_r",
+     "MF_m2t.1_r",
+     "MF_m2t.2_r",
+     "MF_m2t.3_r",
+     "MF_m3s_r",
+     "MF_m3t.1_r",
+     "MF_m3t.2_r",
+     "MF_m3t.3_r",
+     "MF_m4s_r",
+     "MF_m4t.1_r",
+     "MF_m4t.2_r",
+     "MF_m4t.3_r",
+     "MF_m5s_r",
+     "MF_m5t.1_r",
+     "MF_m5t.2_r",
+     "MF_m5t.3_r",
+     "MF_m1.laminar_r",
+     "MF_m2.laminar_r",
+     "MF_m3.laminar_r",
+     "MF_m4.laminar_r",
+     "MF_m5.laminar_r",
+     "MF_m1s_l",
+     "MF_m1t.1_l",
+     "MF_m1t.2_l",
+     "MF_m1t.3_l",
+     "MF_m2s_l",
+     "MF_m2t.1_l",
+     "MF_m2t.2_l",
+     "MF_m2t.3_l",
+     "MF_m3s_l",
+     "MF_m3t.1_l",
+     "MF_m3t.2_l",
+     "MF_m3t.3_l",
+     "MF_m4s_l",
+     "MF_m4t.1_l",
+     "MF_m4t.2_l",
+     "MF_m4t.3_l",
+     "MF_m5s_l",
+     "MF_m5t.1_l",
+     "MF_m5t.2_l",
+     "MF_m5t.3_l",
+     "MF_m1.laminar_l",
+     "MF_m2.laminar_l",
+     "MF_m3.laminar_l",
+     "MF_m4.laminar_l",
+     "MF_m5.laminar_l"
+    ],
+    "Trunk-Flexor": [
+     "rect_abd_r",
+     "rect_abd_l"
+    ],
+    "Trunk-Oblique": [
+     "EO1_r",
+     "EO2_r",
+     "EO3_r",
+     "EO4_r",
+     "EO5_r",
+     "EO6_r",
+     "IO1_r",
+     "IO2_r",
+     "IO3_r",
+     "IO4_r",
+     "IO5_r",
+     "IO6_r",
+     "EO1_l",
+     "EO2_l",
+     "EO3_l",
+     "EO4_l",
+     "EO5_l",
+     "EO6_l",
+     "IO1_l",
+     "IO2_l",
+     "IO3_l",
+     "IO4_l",
+     "IO5_l",
+     "IO6_l"
+    ],
+    "Trunk-Quadratus": [
+     "QL_post_I.1-L3_r",
+     "QL_post_I.2-L4_r",
+     "QL_post_I.2-L3_r",
+     "QL_post_I.2-L2_r",
+     "QL_post_I.3-L1_r",
+     "QL_post_I.3-L2_r",
+     "QL_post_I.3-L3_r",
+     "QL_post_I.1-L3_l",
+     "QL_post_I.2-L4_l",
+     "QL_post_I.2-L3_l",
+     "QL_post_I.2-L2_l",
+     "QL_post_I.3-L1_l",
+     "QL_post_I.3-L2_l",
+     "QL_post_I.3-L3_l",
+     "QL_mid_L3-12.3_r",
+     "QL_mid_L3-12.2_r",
+     "QL_mid_L3-12.1_r",
+     "QL_mid_L2-12.1_r",
+     "QL_mid_L4-12.3_r",
+     "QL_mid_L3-12.3_l",
+     "QL_mid_L3-12.2_l",
+     "QL_mid_L3-12.1_l",
+     "QL_mid_L2-12.1_l",
+     "QL_mid_L4-12.3_l",
+     "QL_ant_I.2-T12_r",
+     "QL_ant_I.3-T12_r",
+     "QL_ant_I.2-12.1_r",
+     "QL_ant_I.3-12.1_r",
+     "QL_ant_I.3-12.2_r",
+     "QL_ant_I.3-12.3_r",
+     "QL_ant_I.2-T12_l",
+     "QL_ant_I.3-T12_l",
+     "QL_ant_I.2-12.1_l",
+     "QL_ant_I.3-12.1_l",
+     "QL_ant_I.3-12.2_l",
+     "QL_ant_I.3-12.3_l"
+    ],
+    "Wrist-Extensor-Radial": [
+     "ECRL",
+     "ECRB"
+    ],
+    "Wrist-Extensor-Ulnar": [
+     "ECU"
+    ],
+    "Wrist-Flexor": [
+     "PL"
+    ],
+    "Wrist-Flexor-Radial": [
+     "FCR"
+    ],
+    "Wrist-Flexor-Ulnar": [
+     "FCU"
+    ]
+   },
+   "actions_fitted": [
+    "ankle_dorsiflexion",
+    "ankle_eversion",
+    "ankle_inversion",
+    "ankle_plantarflexion",
+    "elbow_extension",
+    "elbow_flexion",
+    "hip_abduction",
+    "hip_adduction",
+    "hip_extension",
+    "hip_external_rotation",
+    "hip_flexion",
+    "hip_internal_rotation",
+    "knee_extension",
+    "knee_flexion",
+    "shoulder_abduction",
+    "shoulder_adduction",
+    "shoulder_flexion",
+    "trunk_axial_rotation",
+    "trunk_extension",
+    "trunk_flexion",
+    "trunk_lateral_bending",
+    "wrist_extension",
+    "wrist_flexion",
+    "wrist_radial_deviation",
+    "wrist_ulnar_deviation"
+   ],
+   "specific_tension": {
+    "reference_n_per_cm2": 60.0,
+    "reference": "Rajagopal et al. 2016 Sec. II.B: F0 = 60 N/cm^2 x PCSA (leg muscles only)",
+    "reported_range_n_per_cm2": [
+     15.0,
+     100.0
+    ],
+    "leg_groups_n_per_cm2": {
+     "Ankle-Dorsiflexor": 34.46639170606201,
+     "Ankle-Plantarflexor": 16.435621589071005,
+     "Hip-Abductor": 22.877791918768445,
+     "Hip-Adductor": 61.49005601022,
+     "Hip-Extensor": 15.0,
+     "Hip-Flexor": 35.78069821009326,
+     "Hip-Lateral-Rotator": 52.79115145738576,
+     "Knee-Extensor": 30.976836398995115,
+     "Thigh-Hamstring": 21.703195093236445
+    },
+    "leg_groups_outside_range": [],
+    "note": "Arm (MoBL-ARMS) and lumbar (Christophy 2012) peak forces come from other sources whose specific tension was not verified here; their multipliers are relative to those sources' F0."
+   },
+   "references": [
+    {
+     "path": "joint_strength/anderson2007/anderson2007_coefficients.csv",
+     "manifest_id": "joint_strength_anderson2007_coefficients",
+     "manifest_sha256": "9d106d8bc422cbcb56053aa74c6d4f00872d46da58d66376b92e450eb1687a1d",
+     "sha256": "9d106d8bc422cbcb56053aa74c6d4f00872d46da58d66376b92e450eb1687a1d",
+     "citation": "Anderson DE, Madigan ML, Nussbaum MA 2007, J Biomech 40(14):3105-3113, doi:10.1016/j.jbiomech.2007.03.022 (author manuscript PMC6820133 / NIHMS33343)",
+     "status": "transcribed"
+    },
+    {
+     "path": "joint_strength/chen2025_moments/chen2025_joint_moments_long.csv",
+     "manifest_id": "joint_strength_chen2025_moments_chen2025_joint_moments_long_csv",
+     "manifest_sha256": "cfcd6c7fdc1e6530ad354d1bcfb1e458451ced5bfb84e1253e4b47a7d34644c9",
+     "sha256": "cfcd6c7fdc1e6530ad354d1bcfb1e458451ced5bfb84e1253e4b47a7d34644c9",
+     "citation": "Chen Z, Franklin DW 2025, J Biomech 183:112621, doi:10.1016/j.jbiomech.2025.112621; data: figshare doi:10.6084/m9.figshare.26018563.v1 (S3_Datasets.mat)",
+     "status": "derived"
+    },
+    {
+     "path": "joint_strength/hussain2016/hussain2016_ankle_peak_torque_long.csv",
+     "manifest_id": "joint_strength_hussain2016_hussain2016_ankle_peak_torque_long_csv",
+     "manifest_sha256": "b81c412bd9188e115fa5ee5f3b9cf48e4bfab83067e2422218ec7a14c7444c26",
+     "sha256": "b81c412bd9188e115fa5ee5f3b9cf48e4bfab83067e2422218ec7a14c7444c26",
+     "citation": "Hussain SJ, Frey-Law L 2016, J Foot Ankle Res 9:43, doi:10.1186/s13047-016-0174-1, PMC5105238",
+     "status": "derived"
+    },
+    {
+     "path": "passive/silder2007_digitized_passive_moments_uhlrich2022.csv",
+     "manifest_id": "silder_2007_digitized_csv",
+     "manifest_sha256": "d558919532719d2834ba052e4b032488095257c19005d2d7dcf3ebc83df79360",
+     "sha256": "d558919532719d2834ba052e4b032488095257c19005d2d7dcf3ebc83df79360",
+     "citation": "Silder A, Whittington B, Heiderscheit B, Thelen DG 2007, J Biomech 40(12):2628-2635, doi:10.1016/j.jbiomech.2006.12.017; digitised by Uhlrich SD, Jackson RW, Seth A, Kolesar JA, Delp SL 2022, Sci Rep 12:9842, doi:10.1038/s41598-022-13386-9",
+     "status": "unverified"
+    }
+   ],
+   "wide_fit": {
+    "derived_from": "ref_male_rigid",
+    "body_toggles": {},
+    "objective_initial": 1676.338248275582,
+    "objective": 1333.7512729241662,
+    "evals": 6000,
+    "stop": "max_evals",
+    "points": 3224,
+    "heldout_points": 1085,
+    "heldout_studies": [
+     "Alt et al. (2014)",
+     "Alt et al. (2016)",
+     "Alt et al. (2019)",
+     "Anderson et al. (2007)",
+     "Andrade et al. (2016)",
+     "Becker & Awiszus (2001)",
+     "Blazevich et al. (2014)",
+     "Cheng & Rice (2013)",
+     "Cheng et al. (2010)",
+     "Colliander & Tesch (1989)",
+     "Costa et al. (2009)",
+     "Cramer et al. (2006)",
+     "Dalton et al. (2013)",
+     "Forrester & Pain (2010)",
+     "Four\u00e9 et al. (2013)",
+     "Freitas et al. (2013)",
+     "Fugl-Meyer et al. (1979)",
+     "Fugl-Meyer et al. (1980)",
+     "Goharpey et al. (2007)",
+     "Hagen et al. (2015)",
+     "Halbertsma et al. (1999)",
+     "Hiemstra et al. (2007)",
+     "Hirata et al. (2017)",
+     "Holzer et al. (2020)",
+     "Johnson & Hoffman (2010)",
+     "Jones et al. (2009)",
+     "Kaneda et al. (2020)",
+     "Kato et al. (2023)",
+     "Kaufman et al. (1995)",
+     "Kawakami, Sale, et al. (1998)",
+     "Kellis (2019)",
+     "Kim (1998)",
+     "Koh & Herzog (1995)",
+     "Konrad et al. (2015)",
+     "Le Sant et al. (2017)",
+     "Locicero (1991)",
+     "Maffiuletti et al. (2002)",
+     "McFaull & Lamontagne (1998)",
+     "Moltubakk et al. (2018)",
+     "Narici et al. (1996)",
+     "Noork?iv et al. (2015)",
+     "Nordez et al. (2008)",
+     "Palmer et al. (2015)",
+     "Riener & Edrich (1999)",
+     "Schmitt et al. (2005)",
+     "Shi et al. (2021)",
+     "Styf et al. (1995)",
+     "Thonnard et al. (1996)",
+     "Valamatos et al. (2018)",
+     "Vassis et al. (2020)",
+     "Westing et al. (1988)",
+     "di Vico et al. (2013)",
+     "van Eijden et al. (1987)"
+    ],
+    "fit_studies": 124,
+    "before": {
+     "fit": {
+      "ankle_dorsiflexion": {
+       "n": 139,
+       "rms": 0.3088743621980924,
+       "mean": 0.08654786309227719,
+       "unit": "log"
+      },
+      "ankle_eversion": {
+       "n": 18,
+       "rms": 0.4267007161940892,
+       "mean": -0.40550160198805374,
+       "unit": "log"
+      },
+      "ankle_inversion": {
+       "n": 6,
+       "rms": 0.20670578394253603,
+       "mean": 0.006687014986487674,
+       "unit": "log"
+      },
+      "ankle_plantarflexion": {
+       "n": 370,
+       "rms": 0.49797913047546855,
+       "mean": 0.016892900504971532,
+       "unit": "log"
+      },
+      "hip_abduction": {
+       "n": 30,
+       "rms": 0.4139917011443799,
+       "mean": -0.16785174692801816,
+       "unit": "log"
+      },
+      "hip_adduction": {
+       "n": 26,
+       "rms": 0.8052865393498353,
+       "mean": 0.6833584375256265,
+       "unit": "log"
+      },
+      "hip_extension": {
+       "n": 68,
+       "rms": 0.4054196218340463,
+       "mean": 0.07315901423544467,
+       "unit": "log"
+      },
+      "hip_external_rotation": {
+       "n": 20,
+       "rms": 0.6907739907266768,
+       "mean": -0.44806617695433404,
+       "unit": "log"
+      },
+      "hip_flexion": {
+       "n": 63,
+       "rms": 0.26324958034780316,
+       "mean": -0.04023638362288704,
+       "unit": "log"
+      },
+      "hip_internal_rotation": {
+       "n": 20,
+       "rms": 0.8354250424411116,
+       "mean": -0.04916150498905163,
+       "unit": "log"
+      },
+      "knee_extension": {
+       "n": 542,
+       "rms": 0.45746847514875055,
+       "mean": -0.016119245779745342,
+       "unit": "log"
+      },
+      "knee_flexion": {
+       "n": 317,
+       "rms": 0.3991497100132182,
+       "mean": 0.1331078733866601,
+       "unit": "log"
+      },
+      "passive:ankle_angle": {
+       "n": 540,
+       "rms": 10.46007180946322,
+       "mean": 5.820808675124637,
+       "unit": "N m"
+      },
+      "passive:hip_flexion": {
+       "n": 456,
+       "rms": 17.64462264973971,
+       "mean": -4.0179691561073305,
+       "unit": "N m"
+      },
+      "passive:knee_angle": {
+       "n": 609,
+       "rms": 8.408400269672413,
+       "mean": 3.0662201341973137,
+       "unit": "N m"
+      }
+     },
+     "heldout": {
+      "ankle_dorsiflexion": {
+       "n": 63,
+       "rms": 0.3556287309304811,
+       "mean": 0.12348932706073402,
+       "unit": "log"
+      },
+      "ankle_eversion": {
+       "n": 9,
+       "rms": 0.42606463099393777,
+       "mean": -0.3095892388952428,
+       "unit": "log"
+      },
+      "ankle_inversion": {
+       "n": 9,
+       "rms": 0.8363368829481419,
+       "mean": 0.646790247633652,
+       "unit": "log"
+      },
+      "ankle_plantarflexion": {
+       "n": 85,
+       "rms": 0.5265602498094635,
+       "mean": -0.07597368319251749,
+       "unit": "log"
+      },
+      "hip_extension": {
+       "n": 36,
+       "rms": 0.4183932908561657,
+       "mean": 0.30956800318775346,
+       "unit": "log"
+      },
+      "hip_external_rotation": {
+       "n": 3,
+       "rms": 0.5237187537129315,
+       "mean": -0.3738901446273843,
+       "unit": "log"
+      },
+      "hip_flexion": {
+       "n": 36,
+       "rms": 0.09561423964043733,
+       "mean": 0.05341864551259187,
+       "unit": "log"
+      },
+      "hip_internal_rotation": {
+       "n": 3,
+       "rms": 0.47977072379792246,
+       "mean": 0.3831666173568868,
+       "unit": "log"
+      },
+      "knee_extension": {
+       "n": 216,
+       "rms": 0.3991756023513198,
+       "mean": -0.1139738792479766,
+       "unit": "log"
+      },
+      "knee_flexion": {
+       "n": 82,
+       "rms": 0.3506255788805577,
+       "mean": -0.06717789102197859,
+       "unit": "log"
+      },
+      "passive:ankle_angle": {
+       "n": 209,
+       "rms": 10.363517510816319,
+       "mean": 3.681052773950358,
+       "unit": "N m"
+      },
+      "passive:hip_adduction": {
+       "n": 30,
+       "rms": 5.1218190174995515,
+       "mean": 0.06820779744691412,
+       "unit": "N m"
+      },
+      "passive:hip_flexion": {
+       "n": 119,
+       "rms": 14.687522137904656,
+       "mean": 1.2546340549614905,
+       "unit": "N m"
+      },
+      "passive:knee_angle": {
+       "n": 175,
+       "rms": 6.651246396989537,
+       "mean": 1.7489995752099516,
+       "unit": "N m"
+      },
+      "passive:subtalar_angle": {
+       "n": 10,
+       "rms": 1.3623302890481475,
+       "mean": 1.295999079453345,
+       "unit": "N m"
+      }
+     }
+    },
+    "after": {
+     "fit": {
+      "ankle_dorsiflexion": {
+       "n": 139,
+       "rms": 0.301466918998988,
+       "mean": 0.0462224848837285,
+       "unit": "log"
+      },
+      "ankle_eversion": {
+       "n": 18,
+       "rms": 0.2683427358882759,
+       "mean": -0.2175316450819813,
+       "unit": "log"
+      },
+      "ankle_inversion": {
+       "n": 6,
+       "rms": 0.30756509099160473,
+       "mean": 0.22261214538430543,
+       "unit": "log"
+      },
+      "ankle_plantarflexion": {
+       "n": 370,
+       "rms": 0.4833295342738456,
+       "mean": 0.110021850748169,
+       "unit": "log"
+      },
+      "hip_abduction": {
+       "n": 30,
+       "rms": 0.3714848935241664,
+       "mean": -0.026494424314041847,
+       "unit": "log"
+      },
+      "hip_adduction": {
+       "n": 26,
+       "rms": 0.49861658223182037,
+       "mean": 0.26979962528564483,
+       "unit": "log"
+      },
+      "hip_extension": {
+       "n": 68,
+       "rms": 0.4713161444636814,
+       "mean": 0.0522458291762044,
+       "unit": "log"
+      },
+      "hip_external_rotation": {
+       "n": 20,
+       "rms": 0.774854823538716,
+       "mean": -0.4203983024236314,
+       "unit": "log"
+      },
+      "hip_flexion": {
+       "n": 63,
+       "rms": 0.2855539790933788,
+       "mean": 0.09574922676154457,
+       "unit": "log"
+      },
+      "hip_internal_rotation": {
+       "n": 20,
+       "rms": 0.8241972568253361,
+       "mean": 0.17807707502095266,
+       "unit": "log"
+      },
+      "knee_extension": {
+       "n": 542,
+       "rms": 0.3036242856317697,
+       "mean": 0.0017677356623768041,
+       "unit": "log"
+      },
+      "knee_flexion": {
+       "n": 317,
+       "rms": 0.39575277900163264,
+       "mean": 0.13177705648985383,
+       "unit": "log"
+      },
+      "passive:ankle_angle": {
+       "n": 540,
+       "rms": 11.22563269275874,
+       "mean": 7.368574468923925,
+       "unit": "N m"
+      },
+      "passive:hip_flexion": {
+       "n": 456,
+       "rms": 14.425438907503667,
+       "mean": -5.7247843774662295,
+       "unit": "N m"
+      },
+      "passive:knee_angle": {
+       "n": 609,
+       "rms": 9.379210952582106,
+       "mean": 5.319024559178041,
+       "unit": "N m"
+      }
+     },
+     "heldout": {
+      "ankle_dorsiflexion": {
+       "n": 63,
+       "rms": 0.3703486540429572,
+       "mean": 0.1091607931114855,
+       "unit": "log"
+      },
+      "ankle_eversion": {
+       "n": 9,
+       "rms": 0.34219144609539703,
+       "mean": -0.17843349816490997,
+       "unit": "log"
+      },
+      "ankle_inversion": {
+       "n": 9,
+       "rms": 1.0178127264932324,
+       "mean": 0.8480778798477447,
+       "unit": "log"
+      },
+      "ankle_plantarflexion": {
+       "n": 85,
+       "rms": 0.45454815999681014,
+       "mean": 0.10112142909648807,
+       "unit": "log"
+      },
+      "hip_extension": {
+       "n": 36,
+       "rms": 0.5802901051051512,
+       "mean": 0.3562035736537168,
+       "unit": "log"
+      },
+      "hip_external_rotation": {
+       "n": 3,
+       "rms": 0.5958459212891517,
+       "mean": -0.33244153807591964,
+       "unit": "log"
+      },
+      "hip_flexion": {
+       "n": 36,
+       "rms": 0.32593550991417936,
+       "mean": 0.15183417802172508,
+       "unit": "log"
+      },
+      "hip_internal_rotation": {
+       "n": 3,
+       "rms": 0.7102329429161136,
+       "mean": 0.658814717915298,
+       "unit": "log"
+      },
+      "knee_extension": {
+       "n": 216,
+       "rms": 0.30227362029087795,
+       "mean": -0.1144117780186975,
+       "unit": "log"
+      },
+      "knee_flexion": {
+       "n": 82,
+       "rms": 0.3396120179288558,
+       "mean": -0.07915886420282162,
+       "unit": "log"
+      },
+      "passive:ankle_angle": {
+       "n": 209,
+       "rms": 10.777042612465781,
+       "mean": 5.475472755945117,
+       "unit": "N m"
+      },
+      "passive:hip_adduction": {
+       "n": 30,
+       "rms": 7.387451372047396,
+       "mean": 6.163504351086539,
+       "unit": "N m"
+      },
+      "passive:hip_flexion": {
+       "n": 119,
+       "rms": 11.590840369652796,
+       "mean": -1.0986186684922454,
+       "unit": "N m"
+      },
+      "passive:knee_angle": {
+       "n": 175,
+       "rms": 8.207034320438963,
+       "mean": 5.776880733438686,
+       "unit": "N m"
+      },
+      "passive:subtalar_angle": {
+       "n": 10,
+       "rms": 1.513766592552239,
+       "mean": 1.4353228600734251,
+       "unit": "N m"
+      }
+     }
+    },
+    "dynamic_points_excluded": false,
+    "builder_check": {
+     "points": 400,
+     "max_abs_nm_angle_points": 5.684341886080802e-14,
+     "max_abs_nm_peak_points": 0.4006279667581083,
+     "max_rel_peak_points": 0.005195213375933746
+    },
+    "wall_s": 392.15055714012124
+   },
+   "slack_shifts": {
+    "Ankle-Dorsiflexor": -0.14526486804213212,
+    "Ankle-Plantarflexor": 0.08158769397258792,
+    "Hip-Abductor": 0.17420250996274791,
+    "Hip-Adductor": -0.22032490396610205,
+    "Hip-Extensor": -0.014732354691946848,
+    "Hip-Flexor": -0.03473915407323016,
+    "Hip-Lateral-Rotator": 0.10796202254413499,
+    "Knee-Extensor": 0.19247509561585552,
+    "Thigh-Hamstring": -0.1508132501288949
+   },
+   "velocity_factors": {
+    "Ankle-Dorsiflexor": 0.6866987075732727,
+    "Ankle-Plantarflexor": 0.6866987075732727,
+    "Hip-Abductor": 0.6866987075732727,
+    "Hip-Adductor": 0.6866987075732727,
+    "Hip-Extensor": 0.6866987075732727,
+    "Hip-Flexor": 0.6866987075732727,
+    "Hip-Lateral-Rotator": 0.6866987075732727,
+    "Knee-Extensor": 0.6866987075732727,
+    "Thigh-Hamstring": 0.6866987075732727
+   }
   }
  }
 }
