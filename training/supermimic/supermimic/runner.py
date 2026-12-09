@@ -60,7 +60,7 @@ from supermimic.mirror import Mirror
 from supermimic.task import TaskView
 from myosuite.envs.myo.backends.mjlab.tasks.mdp import SYNC_TERM
 from myosuite.envs.myo.tasks.mimic.tracking.config import PRESETS
-from myosuite.envs.myo.tasks.mimic.tracking.models import model_version
+from myosuite.envs.myo.tasks.mimic.tracking.models import current_body_id, model_version
 from supermimic.env import body_identity, body_of_model, subject_of_model
 
 
@@ -1200,7 +1200,8 @@ class SuperMimicRunner:
 
     def _check_contract(self, ck: dict) -> None:
         """Refuse a checkpoint trained on another task contract (unless accept_contract_mismatch). Checkpoints from
-        before contracts are checked on their stored observation widths."""
+        before contracts are checked on their stored observation widths. A body's model name and config hash written
+        under an older naming are translated first (``current_body_id``)."""
         mine = self.task_contract()
         saved = ck.get("contract")
         if saved is None:
@@ -1213,6 +1214,13 @@ class SuperMimicRunner:
                 if v != mine_dims[k]
             ]
         else:
+            saved = {
+                **saved,
+                **{
+                    k: current_body_id(saved.get(k))
+                    for k in ("model", "body_config_hash")
+                },
+            }
             diff = [
                 f"{k}: checkpoint {saved.get(k)!r} != env {mine[k]!r}"
                 for k in mine

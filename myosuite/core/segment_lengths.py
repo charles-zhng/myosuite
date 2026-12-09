@@ -150,9 +150,7 @@ def _opensim_joints(root: ET.Element) -> list[tuple[str, str, np.ndarray, np.nda
             ends: list[_Frame] = []
             for tag in ("socket_parent_frame", "socket_child_frame"):
                 name = (
-                    joint.findtext(tag)
-                    or joint.findtext(f"{tag}_connectee_name")
-                    or ""
+                    joint.findtext(tag) or joint.findtext(f"{tag}_connectee_name") or ""
                 )
                 ends.append(
                     frames.get(name, (name.rsplit("/", 1)[-1], np.zeros(3), np.eye(3)))

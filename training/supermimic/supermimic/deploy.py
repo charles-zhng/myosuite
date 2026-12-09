@@ -17,6 +17,7 @@ from typing import Any
 import numpy as np
 import torch
 
+from myosuite.envs.myo.tasks.mimic.tracking.models import current_body_id
 from supermimic.env import settings_cfg, task_overrides
 from supermimic.networks import ActionMap, Policy
 
@@ -60,8 +61,10 @@ def biomech_policy(path: str, device: str = "cpu") -> dict[str, Any]:
     def policy(obs: np.ndarray, _env: Any) -> np.ndarray:
         o = torch.as_tensor(np.asarray(obs, np.float32), device=device)[None]
         if o.shape[-1] != width:
-            raise ValueError(f"observation of width {o.shape[-1]}, the policy reads {width}")
+            raise ValueError(
+                f"observation of width {o.shape[-1]}, the policy reads {width}"
+            )
         return pi(o[:, :split], o[:, split:])[0].double().cpu().numpy()
 
     return {"preset": task.preset, "overrides": overrides, "ctrl_dt": task.ctrl_dt,
-            "model": ck["contract"]["model"], "body": ck["contract"].get("body", ""), "policy": policy}  # fmt: skip
+            "model": current_body_id(ck["contract"]["model"]), "body": ck["contract"].get("body", ""), "policy": policy}  # fmt: skip

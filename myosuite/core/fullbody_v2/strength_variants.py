@@ -16,8 +16,12 @@ whatever muscles a config builds:
   scale. Neck muscles take the ``trunk`` region scale unless the variant has a
   ``neck`` region; any other unknown muscle takes the geometric mean of the
   region scales.
-* Only peak force is scaled (``strength_factors``); optimal fiber lengths keep
-  their OpenSim values.
+* Peak force is scaled (``strength_factors``); optimal fiber lengths keep
+  their OpenSim values. Wide variants (``*_wide_*``, fitted by
+  ``scripts/fullbody_v2/strength_wide_fit.py`` to torque-angle, torque-velocity
+  and passive data) also carry per-group tendon slack shifts, speed factors and
+  passive strain shifts (:data:`MECHANICS_FIELDS`); records without those keys
+  leave the builder fields at ``None``.
 * Subject variants also scale the body isotropically to the subject's stature
   (:func:`stature_scales`, relative to the model's 1.70 m).
 * Reference-person variants compose with a subject body
@@ -59,6 +63,14 @@ VARIANTS_JSON = Path(__file__).with_name("data") / "strength_variants.json"
 
 REGIONS = ("leg", "arm", "trunk", "neck")
 """Strength regions; each has a fitted scale that groups deviate from."""
+
+MECHANICS_FIELDS = (
+    ("slack_shifts", "tendon_slack_shifts", 0.0),
+    ("velocity_factors", "max_velocity_factors", 1.0),
+    ("passive_strain_shifts", "passive_strain_shifts", 0.0),
+)
+"""Optional per-group record keys (wide variants) -> builder field, neutral value.
+A muscle whose group the record does not list gets the neutral value."""
 
 _SIDE = re.compile(r"_(r|l)$")
 # Wrist movers split by deviation side (the deviation data separate them).
@@ -229,7 +241,8 @@ def strength_variant(
 
     Returns:
         *cfg* with ``strength_factors`` (one per actuator of its build, 1 for
-        non-muscle actuators) and, for a subject variant, ``scales``.
+        non-muscle actuators), for a subject variant ``scales``, and for a wide
+        variant the :data:`MECHANICS_FIELDS` it carries.
 
     Raises:
         KeyError: For an unknown variant.
@@ -252,6 +265,9 @@ def strength_variant(
     cfg = fitted_on if cfg is None else cfg
     if cfg.strength_factors is not None or cfg.optimal_length_factors is not None:
         raise ValueError("cfg already has strength_factors or optimal_length_factors")
+    for key, field, _ in MECHANICS_FIELDS:
+        if record.get(key) is not None and getattr(cfg, field) is not None:
+            raise ValueError(f"cfg already has {field}")
     if cfg.enable_elastic_muscles != elastic:
         raise ValueError(
             f"variant {name!r} was fitted with enable_elastic_muscles={elastic}"
@@ -279,7 +295,26 @@ def strength_variant(
     )
     factors = np.ones(len(names))
     factors[muscle] = k
-    return dataclasses.replace(cfg, strength_factors=tuple(float(x) for x in factors))
+    cfg = dataclasses.replace(cfg, strength_factors=tuple(float(x) for x in factors))
+    mechanics: dict[str, Any] = {}
+    elastic_mask = np.zeros(len(names), dtype=bool)
+    if elastic and record.get("passive_strain_shifts") is not None:
+        from myosuite.physics import elastic_muscle as em  # noqa: PLC0415
+
+        elastic_mask = em.elastic_actuator_mask(
+            em.compile_spec(build_fullbody_v2_spec(cfg))
+        )
+    for key, field, neutral in MECHANICS_FIELDS:
+        per_group = record.get(key)
+        if per_group is None:
+            continue
+        target = elastic_mask if field == "passive_strain_shifts" else muscle
+        out = np.full(len(names), neutral)
+        for i, n in enumerate(names):
+            if target[i]:
+                out[i] = per_group.get(strength_group(n)[1], neutral)
+        mechanics[field] = tuple(float(x) for x in out)
+    return dataclasses.replace(cfg, **mechanics)
 
 
 def body_json(name: str, cfg: FullbodyV2SpecConfig | None = None) -> str:
@@ -312,6 +347,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 __all__ = [
+    "MECHANICS_FIELDS",
     "REGIONS",
     "VARIANTS_JSON",
     "base_body",
