@@ -17,20 +17,28 @@ On a treadmill the belt speed times time is added along the walking direction, s
 body walks forward over flat ground. OpenSim's ground is turned so the mean walking
 direction is the model's heading, independent joints are clamped to their ranges and
 the couplings projected. The model is not scaled to the subject, so the IK's pelvis
-path is refitted to the contacts: per frame the root follows the stance feet (the
-mean sole height of the stance feet to zero, their mean horizontal velocity removed,
-6 Hz low-pass), and is lifted locally where a swing foot would go through the floor.
-The walking speed then follows the model's stride (recorded as
-``root_speed_mps_fitted``), not the belt.
+path is refitted to the contacts: the root translation is shifted by the smooth path
+that keeps the lowest material point of each stance foot still and on the floor,
+each foot weighted by its share of the belt force (least squares; see
+:func:`_fit_root_to_contacts`), and is lifted locally where a swing foot would go
+through the floor. The IK locks the MTP joint, so in push-off the rigid foot's toes
+would rotate into the floor: in stance the MTP is dorsiflexed until the toes point no
+further down than standing (:func:`_flat_toes`). The other joint angles and the timing
+are kept, so the stride length and the
+walking speed scale with the model's leg length (``root_speed_mps_fitted`` against
+``root_speed_mps_ik``, which carries the belt): for a subject with longer legs than
+the model the clip walks slower than the belt. Stance comes from the belts' vertical
+force (or the gait phase overground), with runs shorter than :data:`MIN_PHASE_S`
+merged.
 
 The clip is cropped to whole right-leg gait cycles (right heel strike to right heel
 strike) after ``--skip`` seconds and written with :func:`~myosuite.biomechanics.retarget.save_refit`.
 Its metadata records the source (path, sha256), the time of frame 0 in the trial's
 ``Header`` clock and the gait events (to align force plates and EMG), the body's
 kinematic fingerprint and the fit residuals: limit violations before clamping, the
-coupling residual, foot penetration, stance float and stance foot slip, before and
-after the contact fit (stance from the treadmill belts' force, else the first 60 % of
-each gait cycle). Marker error is not available: the trial's markers were not staged.
+coupling residual, foot penetration, stance float and stance foot slip (of the lowest
+material point), before and after the contact fit. Marker error is not available: the
+trial's markers were not staged.
 """
 
 from __future__ import annotations
@@ -45,7 +53,10 @@ import mujoco
 import numpy as np
 
 STANCE_N = 50.0
-"""Vertical plate force above which a foot counts as in stance (N)."""
+"""Vertical belt force above which a foot counts as in stance (N)."""
+MIN_PHASE_S = 0.1
+"""Stance or swing runs shorter than this (s) are noise: in some trials a belt's
+force spikes past :data:`STANCE_N` during swing (AB06 at 1.25 m/s, left belt)."""
 
 
 def _read_csv(path: Path) -> tuple[list[str], np.ndarray]:
@@ -61,20 +72,32 @@ def _events(time: np.ndarray, phase: np.ndarray) -> np.ndarray:
     return time[idx]
 
 
-def _stance(fp_path: Path, time: np.ndarray) -> np.ndarray | None:
-    """``(T, 2)`` left/right stance from the treadmill belts' vertical force."""
+def _clean_runs(mask: np.ndarray, min_len: int) -> np.ndarray:
+    """Per column of a ``(T, k)`` mask, drop ``True`` runs shorter than *min_len*
+    frames, then fill the interior ``False`` gaps shorter than *min_len*."""
+    out = mask.copy()
+    for col in out.T:
+        for value in (True, False):
+            v = np.r_[False, col == value, False].astype(int)
+            starts = np.flatnonzero(np.diff(v) == 1)
+            ends = np.flatnonzero(np.diff(v) == -1)
+            for a, b in zip(starts, ends):
+                if b - a < min_len and (value or (a > 0 and b < len(col))):
+                    col[a:b] = not value
+    return out
+
+
+def _belt_load(fp_path: Path, time: np.ndarray) -> np.ndarray | None:
+    """``(T, 2)`` left/right vertical treadmill belt force (N); ``None`` without
+    loaded belts (overground trials keep unloaded belt columns)."""
     if not fp_path.is_file():
         return None
     head, fp = _read_csv(fp_path)
-    cols = {"l": "Treadmill_L_vy", "r": "Treadmill_R_vy"}
-    if not all(c in head for c in cols.values()):
+    cols = ("Treadmill_L_vy", "Treadmill_R_vy")
+    if not all(c in head for c in cols):
         return None
-    out = np.zeros((len(time), 2), bool)
-    for s, side in enumerate("lr"):
-        f = np.interp(time, fp[:, 0], fp[:, head.index(cols[side])])
-        out[:, s] = f > STANCE_N
-    # overground trials keep the (unloaded) belt columns
-    return out if out.any(0).all() else None
+    out = np.stack([np.interp(time, fp[:, 0], fp[:, head.index(c)]) for c in cols], 1)
+    return out if (out > STANCE_N).any(0).all() else None
 
 
 STANCE_PHASE = 60.0
@@ -88,102 +111,388 @@ def _gc_stance(gc: np.ndarray, head: list[str], time: np.ndarray) -> np.ndarray:
     return phase < STANCE_PHASE
 
 
+def trial_stance(trial: Path, time: np.ndarray) -> dict[str, Any]:
+    """Left/right stance of a trial at *time* (``Header`` clock, evenly spaced).
+
+    Returns:
+        ``stance`` ``(T, 2)`` (from the belts' force when they carry the feet, else
+        the gait phase), ``gc`` and ``fp`` (``None`` overground) stance, the belts'
+        vertical ``load`` (N, ``None`` overground) and the number of frames the
+        removal of runs under :data:`MIN_PHASE_S` ``changed`` in ``fp``.
+    """
+    min_run = max(1, round(MIN_PHASE_S / float(time[1] - time[0])))
+    cycles = [_read_csv(trial / f"gc{side}_data.csv") for side in ("Left", "Right")]
+    gc = _clean_runs(
+        np.stack([_gc_stance(c, h, time) for h, c in cycles], axis=1), min_run
+    )
+    load = _belt_load(trial / "fp_data.csv", time)
+    fp_raw = None if load is None else load > STANCE_N
+    fp = None if fp_raw is None else _clean_runs(fp_raw, min_run)
+    return {
+        "stance": gc if fp is None else fp,
+        "gc": gc,
+        "fp": fp,
+        "load": load,
+        "changed": 0 if fp is None else int((fp != fp_raw).sum()),
+    }
+
+
+def gait_events(trial: Path) -> tuple[dict[str, np.ndarray], str]:
+    """Heel strikes and toe-offs of both feet (``Header`` times) and their source.
+
+    On the treadmill they are the edges of each belt's stance (vertical force over
+    :data:`STANCE_N`, runs under :data:`MIN_PHASE_S` merged), at the force plates'
+    rate. Their heel strikes fall within 10 ms of the ``gcLeft``/``gcRight`` ones,
+    but the treadmill trials' ``ToeOff`` columns hold the right foot's toe-offs in
+    both files (they match the right belt's force, not the left). Overground the
+    events come from the ``gcLeft``/``gcRight`` columns; should the two ``ToeOff``
+    columns be identical there too, the left toe-offs are put at
+    :data:`STANCE_PHASE` % of each left cycle.
+    """
+    cycles = {side: _read_csv(trial / f"gc{side}_data.csv") for side in ("Left", "Right")}
+    fp_path = trial / "fp_data.csv"
+    if fp_path.is_file():
+        head, fp = _read_csv(fp_path)
+        cols = ("Treadmill_L_vy", "Treadmill_R_vy")
+        if all(c in head for c in cols):
+            rate = 1.0 / float(np.median(np.diff(fp[:, 0])))
+            st = np.stack([fp[:, head.index(c)] > STANCE_N for c in cols], 1)
+            if st.any(0).all():
+                st = _clean_runs(st, max(1, round(MIN_PHASE_S * rate))).astype(int)
+                t = fp[1:, 0]
+                out = {}
+                for s, side in enumerate(("left", "right")):
+                    out[f"{side}_heel_strike"] = t[np.diff(st[:, s]) == 1]
+                    out[f"{side}_toe_off"] = t[np.diff(st[:, s]) == -1]
+                return out, (
+                    f"treadmill belt vertical force > {STANCE_N} N, "
+                    f"runs under {MIN_PHASE_S} s merged"
+                )
+    (hl, gl), (hr, gr) = cycles["Left"], cycles["Right"]
+    out = {
+        "left_heel_strike": _events(gl[:, 0], gl[:, hl.index("HeelStrike")]),
+        "right_heel_strike": _events(gr[:, 0], gr[:, hr.index("HeelStrike")]),
+        "left_toe_off": _events(gl[:, 0], gl[:, hl.index("ToeOff")]),
+        "right_toe_off": _events(gr[:, 0], gr[:, hr.index("ToeOff")]),
+    }
+    if len(gl) != len(gr) or not np.allclose(gl[:, hl.index("ToeOff")], gr[:, hr.index("ToeOff")]):
+        return out, "gcLeft/gcRight HeelStrike and ToeOff"
+    hs = out["left_heel_strike"]
+    out["left_toe_off"] = hs[:-1] + STANCE_PHASE / 100.0 * np.diff(hs)
+    return out, (
+        f"gcLeft/gcRight; left toe-offs at {STANCE_PHASE} % of each left cycle (the "
+        "two ToeOff columns are identical)"
+    )
+
+
+def _support_share(stance: np.ndarray, load: np.ndarray | None) -> np.ndarray:
+    """Per frame and foot, its share of the support (0 in swing): the share of the
+    belt force with force plates, else split evenly between the stance feet."""
+    w = stance * (np.maximum(load, 0.0) if load is not None else 1.0)
+    total = w.sum(1, keepdims=True)
+    return np.divide(w, total, out=np.zeros(w.shape), where=total > 0)
+
+
 FOOT_BODIES = (("calcn_l", "toes_l"), ("calcn_r", "toes_r"))
 
 
-def _contacts(
-    m: mujoco.MjModel, qpos: np.ndarray, dt: float
-) -> tuple[np.ndarray, np.ndarray]:
-    """Per frame and foot (left, right): the sole height ``(T, 2)`` and the horizontal
-    velocity of the foot body nearest the ground (calcaneus or toes), ``(T, 2, 2)``."""
-    from myosuite.core.retargeting import _geom_bottom  # noqa: PLC0415
+def _lowest_point(m: mujoco.MjModel, d: mujoco.MjData, g: int) -> np.ndarray:
+    """Geom *g*'s lowest point in the geom frame, after kinematics."""
+    up = d.geom_xmat[g].reshape(3, 3)[2]  # world z in the geom frame
+    size = m.geom_size[g]
+    kind = int(m.geom_type[g])
+    gt = mujoco.mjtGeom
+    if kind == int(gt.mjGEOM_MESH):
+        a, n = m.mesh_vertadr[m.geom_dataid[g]], m.mesh_vertnum[m.geom_dataid[g]]
+        vert = m.mesh_vert[a : a + n].astype(float)
+        return vert[np.argmin(vert @ up)]
+    end = np.array([0.0, 0.0, -np.copysign(size[1], up[2])])
+    if kind == int(gt.mjGEOM_SPHERE):
+        return -size[0] * up
+    if kind == int(gt.mjGEOM_CAPSULE):
+        return end - size[0] * up
+    if kind == int(gt.mjGEOM_CYLINDER):
+        radial = up * np.array([1.0, 1.0, 0.0])
+        norm = np.linalg.norm(radial)
+        return end - (size[0] * radial / norm if norm > 1e-9 else 0.0)
+    if kind == int(gt.mjGEOM_BOX):
+        return -np.sign(up) * size
+    if kind == int(gt.mjGEOM_ELLIPSOID):
+        return -(size**2) * up / np.linalg.norm(size * up)
+    raise ValueError(f"geom {g}: type {kind} is not supported as a foot contact")
 
+
+def _foot_contacts(
+    m: mujoco.MjModel, qpos: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Per frame and foot (left, right): the height of the lowest point of the foot's
+    collision geoms ``(T, 2)``, and the displacement of that material point to the
+    next frame ``(T - 1, 2, 3)``. The point moves with its body, so a foot that rolls
+    over the floor without sliding has zero displacement."""
     d = mujoco.MjData(m)
-    ids = [[m.body(b).id for b in side] for side in FOOT_BODIES]
-    geoms = {
-        b: [g for g in range(m.ngeom) if m.geom_bodyid[g] == b
-            and (m.geom_contype[g] or m.geom_conaffinity[g])]
-        for side in ids for b in side
-    }  # fmt: skip
-    low = np.empty((len(qpos), 2, 2))
-    org = np.empty((len(qpos), 2, 2, 2))
+    sides = [[m.body(b).id for b in side] for side in FOOT_BODIES]
+    geoms = [
+        [g for g in range(m.ngeom) if m.geom_bodyid[g] in side
+         and (m.geom_contype[g] or m.geom_conaffinity[g])]
+        for side in sides
+    ]  # fmt: skip
+    n = len(qpos)
+    height = np.empty((n, 2))
+    local = np.empty((n, 2, 3))
+    owner = np.empty((n, 2), int)
+    xpos = np.empty((n, m.nbody, 3))
+    xmat = np.empty((n, m.nbody, 3, 3))
     for t, q in enumerate(qpos):
         d.qpos[:] = q
         mujoco.mj_kinematics(m, d)
-        for s, side in enumerate(ids):
-            for k, b in enumerate(side):
-                low[t, s, k] = min(_geom_bottom(m, d, g) for g in geoms[b])
-                org[t, s, k] = d.xpos[b, :2]
-    vel = np.gradient(org, dt, axis=0)
-    pick = np.argmin(low, axis=2)
-    rows = np.arange(len(qpos))[:, None]
-    sides = np.arange(2)[None]
-    return low.min(axis=2), vel[rows, sides, pick]
+        xpos[t], xmat[t] = d.xpos, d.xmat.reshape(-1, 3, 3)
+        for s, side in enumerate(geoms):
+            pts = [d.geom_xpos[g] + d.geom_xmat[g].reshape(3, 3) @ _lowest_point(m, d, g)
+                   for g in side]  # fmt: skip
+            k = int(np.argmin([p[2] for p in pts]))
+            b = m.geom_bodyid[side[k]]
+            height[t, s], owner[t, s] = pts[k][2], b
+            local[t, s] = xmat[t, b].T @ (pts[k] - xpos[t, b])
+    rows = np.arange(n - 1)
+    disp = np.empty((n - 1, 2, 3))
+    for s in range(2):
+        b, p = owner[:-1, s], local[:-1, s]
+        now = xpos[rows, b] + np.einsum("tij,tj->ti", xmat[rows, b], p)
+        nxt = xpos[rows + 1, b] + np.einsum("tij,tj->ti", xmat[rows + 1, b], p)
+        disp[:, s] = nxt - now
+    return height, disp
+
+
+def _stance_part(stance: np.ndarray, lo: float, hi: float) -> np.ndarray:
+    """The frames from *lo* to *hi* (fractions) of each stance phase."""
+    part = np.zeros_like(stance)
+    for s in range(stance.shape[1]):
+        v = np.r_[False, stance[:, s], False].astype(int)
+        for a, b in zip(np.flatnonzero(np.diff(v) == 1), np.flatnonzero(np.diff(v) == -1)):
+            part[a + int(lo * (b - a)) : a + int(hi * (b - a)), s] = True
+    return part
 
 
 def _contact_kinematics(
     m: mujoco.MjModel, qpos: np.ndarray, stance: np.ndarray, dt: float
 ) -> dict[str, Any]:
-    """Penetration, stance float and stance slip of a clip (mm and m/s)."""
-    sole, vel = _contacts(m, qpos, dt)
-    fl = np.maximum(sole[stance], 0.0) * 1e3
-    slip = np.linalg.norm(vel[stance], axis=-1)
+    """Penetration, stance float and stance slip of a clip (mm and m/s).
+
+    Slip is the horizontal speed of the foot's lowest material point (see
+    :func:`_foot_contacts`) over stance (both frames of a step in stance) and over
+    mid-stance (20-80 % of each stance phase); ``stance_slip_fwd_mps_mean`` is its
+    mean along the walking direction (negative: the feet slide back). Float is the
+    height of that point; ``early_stance_float_mm_median`` covers the first 20 % of
+    each stance phase (heel strike and loading).
+    """
+    height, disp = _foot_contacts(m, qpos)
+    both = stance[:-1] & stance[1:]
+    mid = _stance_part(stance, 0.2, 0.8)
+    vel = disp[..., :2] / dt
+    slip = np.linalg.norm(vel, axis=-1)
+    fwd = vel @ _walk_direction(m, qpos)
+    fl = np.maximum(height, 0.0) * 1e3
     return {
-        "penetration_mm": float(max(0.0, -sole.min()) * 1e3),
-        "stance_float_mm_median": float(np.median(fl)),
-        "stance_float_mm_p95": float(np.percentile(fl, 95)),
-        "stance_slip_mps_median": float(np.median(slip)),
-        "stance_slip_mps_p95": float(np.percentile(slip, 95)),
+        "penetration_mm": float(max(0.0, -height.min()) * 1e3),
+        "stance_float_mm_median": float(np.median(fl[stance])),
+        "stance_float_mm_p95": float(np.percentile(fl[stance], 95)),
+        "midstance_float_mm_median": float(np.median(fl[mid])),
+        "early_stance_float_mm_median": float(
+            np.median(fl[_stance_part(stance, 0.0, 0.2)])
+        ),
+        "stance_slip_mps_median": float(np.median(slip[both])),
+        "stance_slip_mps_p95": float(np.percentile(slip[both], 95)),
+        "midstance_slip_mps_median": float(np.median(slip[both & mid[:-1]])),
+        "stance_slip_fwd_mps_mean": float(np.mean(fwd[both])),
     }
+
+
+def _walk_direction(m: mujoco.MjModel, qpos: np.ndarray) -> np.ndarray:
+    """Unit horizontal direction of the root's travel over the clip."""
+    from myosuite.envs.myo.tasks.mimic.tracking.models import ModelInfo  # noqa: PLC0415
+
+    r = ModelInfo(m).root_qadr
+    step = qpos[-1, r : r + 2] - qpos[0, r : r + 2]
+    return step / max(float(np.linalg.norm(step)), 1e-9)
+
+
+SLIP_SD = 0.01
+"""Stance slip (m/s) weighed equal to :data:`ACCEL_SD` of root correction."""
+HEIGHT_SD = 0.005
+"""Stance sole height (m) weighed equal to :data:`ACCEL_SD` of root correction."""
+ACCEL_SD = 1.0
+"""Root acceleration (m/s^2) of the contact fit's correction."""
+
+
+PENETRATION_MM = 2.0
+"""Stance-foot penetration (mm) left to the contact fit; deeper, and any swing-foot
+penetration, lifts the root locally."""
+
+
+def _smooth_path(
+    rows: list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]],
+    n: int,
+    dt: float,
+    start_at_zero: bool,
+) -> np.ndarray:
+    """Least-squares path ``x`` (*n* frames) for weighted data rows ``(w, i, j, y)``:
+    ``w (x[i] - x[j]) = w y``, or ``w x[i] = w y`` where ``j < 0``; plus its
+    acceleration over :data:`ACCEL_SD`. With *start_at_zero* ``x[0]`` is held at zero
+    (for rows of differences only, which leave the offset free)."""
+    from scipy.sparse import coo_matrix  # noqa: PLC0415
+    from scipy.sparse.linalg import spsolve  # noqa: PLC0415
+
+    r, c, v, b = [], [], [], []
+    k = 0
+    for w, i, j, y in rows:
+        idx = np.arange(k, k + len(w))
+        pair = j >= 0
+        r += [idx, idx[pair]]
+        c += [i, j[pair]]
+        v += [w, -w[pair]]
+        b.append(w * y)
+        k += len(w)
+    mid = np.arange(1, n - 1)
+    idx = np.arange(k, k + len(mid))
+    s = 1.0 / (dt * dt * ACCEL_SD)
+    r += [idx, idx, idx]
+    c += [mid - 1, mid, mid + 1]
+    v += [np.full(len(mid), s), np.full(len(mid), -2 * s), np.full(len(mid), s)]
+    b.append(np.zeros(len(mid)))
+    a = coo_matrix(
+        (np.concatenate(v), (np.concatenate(r), np.concatenate(c))),
+        shape=(k + len(mid), n),
+    ).tocsc()
+    first = int(start_at_zero)
+    a = a[:, first:]
+    x = spsolve((a.T @ a).tocsc(), a.T @ np.concatenate(b))
+    return np.r_[np.zeros(first), x]
 
 
 def _fit_root_to_contacts(
     m: mujoco.MjModel,
     qpos: np.ndarray,
-    stance: np.ndarray,
+    support: np.ndarray,
     root_qadr: int,
     dt: float,
-    cutoff_hz: float = 6.0,
 ) -> np.ndarray:
-    """Move the root so the stance feet rest on the floor and do not slide.
+    """Move the root so the loaded feet rest on the floor and do not slide.
 
-    The IK's pelvis path belongs to the subject's (scaled) body; on the unscaled model
-    the same joint angles put the stance feet above or below the floor and let them
-    slide. Per frame the root is lowered by the mean sole height of the stance feet and
-    moved against their mean horizontal velocity (integrated), both low-passed at
-    *cutoff_hz* (zero phase); frames without a stance foot are interpolated.
+    The IK's pelvis path belongs to the subject's body; on a model with other segment
+    lengths the same joint angles put the stance feet above or below the floor and let
+    them slide. The root translation is shifted by the smooth path that best keeps the
+    lowest material point of each stance foot still (:data:`SLIP_SD`) and on the floor
+    (:data:`HEIGHT_SD`), each foot weighted by its share of the support (*support*,
+    ``(T, 2)``, from :func:`_support_share`); joint angles and timing are kept. Where a
+    swing foot would go through the floor, or a stance foot deeper than
+    :data:`PENETRATION_MM`, the root is lifted locally.
     """
-    from scipy.signal import butter, filtfilt  # noqa: PLC0415
-
-    sole, vel = _contacts(m, qpos, dt)
-    n = stance.sum(1)
-    known = n > 0
-    dz = np.where(known, -(sole * stance).sum(1) / np.maximum(n, 1), np.nan)
-    dv = np.where(
-        known[:, None], -(vel * stance[..., None]).sum(1) / np.maximum(n, 1)[:, None],
-        np.nan,
-    )  # fmt: skip
-    idx = np.arange(len(qpos))
-    dz = np.interp(idx, idx[known], dz[known])
-    dv = np.stack([np.interp(idx, idx[known], dv[known, i]) for i in range(2)], 1)
-    b, a = butter(2, cutoff_hz * 2 * dt)
-    dz, dv = filtfilt(b, a, dz), filtfilt(b, a, dv, axis=0)
+    height, disp = _foot_contacts(m, qpos)
+    n = len(qpos)
+    step_w = np.minimum(support[:-1], support[1:])
+    steps, frames = np.arange(n - 1), np.arange(n)
     out = qpos.copy()
-    out[:, root_qadr + 2] += dz
-    shift = np.concatenate(
-        [np.zeros((1, 2)), np.cumsum(0.5 * (dv[1:] + dv[:-1]) * dt, 0)]
-    )
-    out[:, root_qadr : root_qadr + 2] += shift
-    # lift locally where a (swing) foot would go through the floor
-    from scipy.ndimage import maximum_filter1d  # noqa: PLC0415
-
-    sole, _ = _contacts(m, out, dt)
-    pen = np.maximum(0.0, -sole.min(1))
-    lift = filtfilt(b, a, maximum_filter1d(pen, size=max(3, int(0.1 / dt))))
-    out[:, root_qadr + 2] += np.maximum(lift, 0.0)
-    sole, _ = _contacts(m, out, dt)
-    out[:, root_qadr + 2] -= min(0.0, float(sole.min()))
+    for axis in range(2):
+        rows = []
+        for s in range(2):
+            on = step_w[:, s] > 0
+            rows.append((step_w[on, s] / (SLIP_SD * dt), steps[on] + 1, steps[on],
+                         -disp[on, s, axis]))  # fmt: skip
+        out[:, root_qadr + axis] += _smooth_path(rows, n, dt, start_at_zero=True)
+    rows = []
+    for s in range(2):
+        on = support[:, s] > 0
+        rows.append((support[on, s] / HEIGHT_SD, frames[on],
+                     np.full(int(on.sum()), -1), -height[on, s]))  # fmt: skip
+    out[:, root_qadr + 2] += _smooth_path(rows, n, dt, start_at_zero=False)
+    allowed = np.where(support > 0, PENETRATION_MM * 1e-3, 0.0)
+    for _ in range(3):
+        height, _ = _foot_contacts(m, out)
+        pen = np.maximum(0.0, -height - allowed).max(1)
+        if pen.max() < 1e-4:
+            break
+        # a smooth bump (raised cosine over 0.1 s) under every penetrating frame
+        half = max(1, round(0.05 / dt))
+        bump = 0.5 * (1 + np.cos(np.pi * np.arange(-half, half + 1) / half))
+        lift = np.zeros(n)
+        for t in np.flatnonzero(pen > 0):
+            lo, hi = max(0, t - half), min(n, t + half + 1)
+            seg = pen[t] * bump[lo - t + half : hi - t + half]
+            lift[lo:hi] = np.maximum(lift[lo:hi], seg)
+        out[:, root_qadr + 2] += lift
     return out
+
+
+MTP_RELAX_S = 0.05
+"""Time constant (s) of the toes' return to the IK's MTP angle after toe-off."""
+
+
+def _flat_toes(
+    m: mujoco.MjModel, qpos: np.ndarray, stance: np.ndarray, dt: float
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """Dorsiflex the MTP in stance so the toes do not point further down than in the
+    standing pose.
+
+    Camargo's IK locks ``mtp_angle`` at zero, so in push-off the rigid foot's toes
+    would rotate into the floor (by 4 cm at 45 deg of heel rise on myofullbody_v2,
+    whose toe geoms reach 6 cm past the joint). Where a stance foot's toes pitch below
+    their standing pitch, the MTP is dorsiflexed (within its range) until they do not;
+    after toe-off it relaxes back with time constant :data:`MTP_RELAX_S`.
+    """
+    d = mujoco.MjData(m)
+    mujoco.mj_kinematics(m, d)
+    out = qpos.copy()
+    info: dict[str, Any] = {}
+    for s, side in enumerate("lr"):
+        j = m.joint(f"mtp_angle_{side}").id
+        adr, toes, calcn = m.jnt_qposadr[j], m.jnt_bodyid[j], m.body(f"calcn_{side}").id
+        rel = np.empty(9)
+        mujoco.mju_quat2Mat(rel, m.body_quat[toes])
+        rel = rel.reshape(3, 3)
+        axis = m.jnt_axis[j]
+        x0 = d.xmat[toes].reshape(3, 3)[:, 0]
+        target = float(np.arcsin(x0[2]))
+
+        def pitch(rc: np.ndarray, theta: np.ndarray) -> np.ndarray:
+            c, sn = np.cos(theta)[:, None], np.sin(theta)[:, None]
+            ex = np.array([1.0, 0.0, 0.0])
+            rot_x = ex * c + np.cross(axis, ex) * sn + axis * (axis @ ex) * (1 - c)
+            return np.arcsin(np.einsum("tij,jk,tk->ti", rc, rel, rot_x)[:, 2])
+
+        rc = np.empty((len(qpos), 3, 3))
+        for t, q in enumerate(qpos):
+            d.qpos[:] = q
+            mujoco.mj_kinematics(m, d)
+            rc[t] = d.xmat[calcn].reshape(3, 3)
+        lo, hi = m.jnt_range[j]
+        probe = pitch(rc[:1].repeat(2, 0), np.array([0.1, -0.1]))
+        up = 1.0 if probe[0] > probe[1] else -1.0
+        base = qpos[:, adr]
+        limit = np.maximum(hi - base if up > 0 else base - lo, 0.0)
+        a, b = np.zeros(len(qpos)), limit.copy()
+        need = pitch(rc, base) < target
+        for _ in range(40):
+            mid = 0.5 * (a + b)
+            low = pitch(rc, base + up * mid) < target
+            a, b = np.where(low, mid, a), np.where(low, b, mid)
+        extra = np.where(stance[:, s] & need, b, 0.0)
+        decay = np.exp(-dt / MTP_RELAX_S)
+        for t in range(1, len(extra)):
+            extra[t] = max(extra[t], extra[t - 1] * decay)
+        out[:, adr] = base + up * extra
+        info[f"mtp_angle_{side}"] = {
+            "max_added_rad": float(extra.max()),
+            "frames_at_limit": int((stance[:, s] & need & (b >= limit - 1e-6)).sum()),
+        }
+    return out, info
+
+
+def _leg_length(m: mujoco.MjModel) -> float:
+    """Right hip centre height above the lowest foot point at ``qpos0`` (m)."""
+    height, _ = _foot_contacts(m, m.qpos0[None].repeat(2, 0))
+    d = mujoco.MjData(m)
+    mujoco.mj_kinematics(m, d)
+    return float(d.xpos[m.body("femur_r").id, 2] - height[0].min())
 
 
 def _sha256(path: Path) -> str:
@@ -298,14 +607,10 @@ def retarget_trial(
     qpos = proj
 
     ct = mapped.time + t[0]
-    gc_head_l, gc_l = _read_csv(trial / "gcLeft_data.csv")
-    gc_stance = np.stack(
-        [_gc_stance(gc, h, ct) for gc, h in ((gc_l, gc_head_l), (gc_r, gc_head))],
-        axis=1,
-    )
-    fp_stance = _stance(trial / "fp_data.csv", ct)
-    stance = gc_stance if fp_stance is None else fp_stance
     dt = 1.0 / rate
+    st = trial_stance(trial, ct)
+    stance, gc_stance, fp_stance = st["stance"], st["gc"], st["fp"]
+    support = _support_share(stance, st["load"])
     r = info.root_qadr
 
     def speed(q: np.ndarray) -> float:
@@ -314,8 +619,9 @@ def retarget_trial(
         )
 
     raw_speed = speed(qpos)
+    qpos, toes = _flat_toes(m, qpos, stance, dt)
     pre = _contact_kinematics(m, qpos, stance, dt)
-    qpos = _fit_root_to_contacts(m, qpos, stance, info.root_qadr, dt)
+    qpos = _fit_root_to_contacts(m, qpos, support, info.root_qadr, dt)
     post = _contact_kinematics(m, qpos, stance, dt)
 
     residuals: dict[str, Any] = {
@@ -323,9 +629,17 @@ def retarget_trial(
         "limit_violations_before_clamp": limits,
         "limit_violation_count": int(sum(v["frames"] for v in limits.values())),
         "coupling_residual": coupling_residual,
-        "stance_source": f"treadmill belt vertical force > {STANCE_N} N"
-        if fp_stance is not None
-        else f"first {STANCE_PHASE} % of each gcLeft/gcRight cycle",
+        "stance_source": (
+            f"treadmill belt vertical force > {STANCE_N} N"
+            if fp_stance is not None
+            else f"first {STANCE_PHASE} % of each gcLeft/gcRight cycle"
+        )
+        + f"; stance and swing runs under {MIN_PHASE_S} s merged",
+        "stance_frames_changed_by_cleaning": st["changed"],
+        "contact_fit": "root translation least squares: support-weighted slip and "
+        "height of each stance foot's lowest material point, root acceleration "
+        f"(SLIP_SD {SLIP_SD} m/s, HEIGHT_SD {HEIGHT_SD} m, ACCEL_SD {ACCEL_SD} m/s^2)",
+        "flat_toes": toes,
         "stance_fraction": {s: float(stance[:, i].mean()) for i, s in enumerate("lr")},
         "gc_vs_fp_stance_agreement": None
         if fp_stance is None
@@ -334,14 +648,11 @@ def retarget_trial(
         **post,
         "root_speed_mps_ik": raw_speed,
         "root_speed_mps_fitted": speed(qpos),
+        "model_leg_length_m": _leg_length(m),
+        "froude_fitted": speed(qpos) ** 2 / (9.81 * _leg_length(m)),
     }
 
-    events = {
-        "right_heel_strike": _events(gc_r[:, 0], gc_r[:, gc_head.index("HeelStrike")]),
-        "right_toe_off": _events(gc_r[:, 0], gc_r[:, gc_head.index("ToeOff")]),
-        "left_heel_strike": _events(gc_l[:, 0], gc_l[:, gc_head_l.index("HeelStrike")]),
-        "left_toe_off": _events(gc_l[:, 0], gc_l[:, gc_head_l.index("ToeOff")]),
-    }
+    events, event_source = gait_events(trial)
     events = {
         k: [round(float(v - ct[0]), 4) for v in e if ct[0] - 1e-9 <= v <= ct[-1]]
         for k, e in events.items()
@@ -366,11 +677,14 @@ def retarget_trial(
         "header_time_frame0_s": float(ct[0]),
         "header_time_end_s": float(ct[-1]),
         "gait_events_s": events,
+        "gait_event_source": event_source,
         "mapping": {
             "coordinates": list(mapped.coordinates),
             "unmapped": list(mapped.unmapped),
             "signs": dict(om.GAIT2392_SIGNS),
             "unset_joints": "arms and lumbar at qpos0 (no data; lumbar locked in the IK)",
+            "mtp": "locked at 0 in the IK; dorsiflexed in stance so the toes stay "
+            "flat (residuals.flat_toes)",
             "walk_direction_rad_in_opensim_ground": theta,
         },
         "residuals": residuals,
