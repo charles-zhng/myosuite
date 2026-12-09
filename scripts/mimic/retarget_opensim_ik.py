@@ -23,8 +23,10 @@ each foot weighted by its share of the belt force (least squares; see
 :func:`_fit_root_to_contacts`), and is lifted locally where a swing foot would go
 through the floor. The IK locks the MTP joint, so in push-off the rigid foot's toes
 would rotate into the floor: in stance the MTP is dorsiflexed until the toes point no
-further down than standing (:func:`_flat_toes`). The other joint angles and the timing
-are kept, so the stride length and the
+further down than standing (:func:`_flat_toes`). The model's heel reaches lower below
+the ankle than the subject's, so just before heel strike the swing ankle is
+plantarflexed where the foot would skim the floor (:func:`_landing_heel`). The other
+joint angles and the timing are kept, so the stride length and the
 walking speed scale with the model's leg length (``root_speed_mps_fitted`` against
 ``root_speed_mps_ik``, which carries the belt): for a subject with longer legs than
 the model the clip walks slower than the belt. Stance comes from the belts' vertical
@@ -487,6 +489,114 @@ def _flat_toes(
     return out, info
 
 
+LAND_MPS = 0.1
+"""Floor on the swing foot's descent to heel strike (m/s): over the last
+:data:`LAND_S` of swing its lowest point stays at least this speed times the time to
+heel strike above the floor. Camargo AB06/AB07 heel markers descend about 10 mm over
+the last 100 ms before the belt force rises."""
+LAND_S = 0.1
+LAND_MAX_RAD = 0.2
+"""Largest plantarflexion (rad) :func:`_landing_heel` adds."""
+TOE_FLOOR_M = 0.01
+""":func:`_landing_heel` lowers the toes no further than this height (m), or their
+IK height if lower."""
+
+
+def _landing_heel(
+    m: mujoco.MjModel, qpos: np.ndarray, stance: np.ndarray, dt: float
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """Plantarflex the swing ankle just before heel strike so the foot does not skim
+    the floor.
+
+    The IK's ankle path matches the subject's, but the model's heel reaches lower below
+    the ankle than the subject's at the toe-up pitch of terminal swing, so the clip's
+    heel would come within a few mm of the floor about 9 % of a cycle before the force
+    rises. Where the lowest point is below :data:`LAND_MPS` times the time to heel
+    strike, the ankle is plantarflexed (within its range) until it is not; the change
+    is ramped in with time constant :data:`MTP_RELAX_S`. Stance frames are unchanged.
+    """
+    d = mujoco.MjData(m)
+    out = qpos.copy()
+    n_land = round(LAND_S / dt)
+    decay = np.exp(-dt / MTP_RELAX_S)
+    info: dict[str, Any] = {}
+    for s, side in enumerate("lr"):
+        j = m.joint(f"ankle_angle_{side}").id
+        adr, (lo, hi) = m.jnt_qposadr[j], m.jnt_range[j]
+        calcn, toes = m.body(f"calcn_{side}").id, m.body(f"toes_{side}").id
+        heel, front = (
+            [g for g in range(m.ngeom) if m.geom_bodyid[g] == b
+             and (m.geom_contype[g] or m.geom_conaffinity[g])]
+            for b in (calcn, toes)
+        )  # fmt: skip
+
+        def height(q: np.ndarray, geoms: list[int]) -> np.ndarray:
+            h = np.empty(len(q))
+            for t, row in enumerate(q):
+                d.qpos[:] = row
+                mujoco.mj_kinematics(m, d)
+                h[t] = min((d.geom_xpos[g] + d.geom_xmat[g].reshape(3, 3)
+                            @ _lowest_point(m, d, g))[2] for g in geoms)  # fmt: skip
+            return h
+
+        # plantarflexion: the direction that lowers the toes
+        toe_z = []
+        for dq in (0.05, -0.05):
+            d.qpos[:] = m.qpos0
+            d.qpos[adr] += dq
+            mujoco.mj_kinematics(m, d)
+            toe_z.append(d.xpos[toes, 2])
+        up = 1.0 if toe_z[0] < toe_z[1] else -1.0
+        target = np.full(len(qpos), -np.inf)
+        for a in np.flatnonzero(np.diff(stance[:, s].astype(int)) == 1) + 1:
+            for k in range(1, n_land + 1):
+                if a - k < 0 or stance[a - k, s]:
+                    break
+                target[a - k] = LAND_MPS * k * dt
+        frames = np.flatnonzero(np.isfinite(target))
+        info[f"ankle_angle_{side}"] = {"max_added_rad": 0.0, "frames_at_limit": 0}
+        if not len(frames):
+            continue
+        q, goal = out[frames], target[frames]
+        base = q[:, adr].copy()
+        limit = np.clip(hi - base if up > 0 else base - lo, 0.0, LAND_MAX_RAD)
+        a_, b_ = np.zeros(len(frames)), limit.copy()
+        need = height(q, heel) < goal
+        for _ in range(20):
+            mid = 0.5 * (a_ + b_)
+            q[:, adr] = base + up * mid
+            ok = height(q, heel) >= goal
+            a_, b_ = np.where(ok, a_, mid), np.where(ok, mid, b_)
+        at_limit = int((need & (b_ >= limit - 1e-6)).sum())
+        extra = np.zeros(len(qpos))
+        extra[frames] = np.where(need, b_, 0.0)
+        for t in range(len(extra) - 2, -1, -1):
+            if not stance[t, s]:
+                extra[t] = max(extra[t], extra[t + 1] * decay)
+        # the toes may not end below min(their IK height, TOE_FLOOR_M)
+        moved = np.flatnonzero(extra > 0)
+        q = out[moved]
+        base = q[:, adr].copy()
+        floor = np.minimum(height(q, front), TOE_FLOOR_M)
+        a_, b_ = np.zeros(len(moved)), extra[moved].copy()
+        q[:, adr] = base + up * b_
+        ok_all = height(q, front) >= floor - 1e-6
+        for _ in range(20):
+            mid = 0.5 * (a_ + b_)
+            q[:, adr] = base + up * mid
+            ok = height(q, front) >= floor - 1e-6
+            a_, b_ = np.where(ok, mid, a_), np.where(ok, b_, mid)
+        extra[moved] = np.where(ok_all, extra[moved], a_)
+        out[:, adr] += up * extra
+        info[f"ankle_angle_{side}"] = {
+            "plantarflexion_sign": up,
+            "max_added_rad": float(extra.max()),
+            "frames_at_limit": at_limit,
+            "frames_held_by_toes": int((~ok_all).sum()),
+        }
+    return out, info
+
+
 def _leg_length(m: mujoco.MjModel) -> float:
     """Right hip centre height above the lowest foot point at ``qpos0`` (m)."""
     height, _ = _foot_contacts(m, m.qpos0[None].repeat(2, 0))
@@ -622,6 +732,7 @@ def retarget_trial(
     qpos, toes = _flat_toes(m, qpos, stance, dt)
     pre = _contact_kinematics(m, qpos, stance, dt)
     qpos = _fit_root_to_contacts(m, qpos, support, info.root_qadr, dt)
+    qpos, landing = _landing_heel(m, qpos, stance, dt)
     post = _contact_kinematics(m, qpos, stance, dt)
 
     residuals: dict[str, Any] = {
@@ -640,6 +751,7 @@ def retarget_trial(
         "height of each stance foot's lowest material point, root acceleration "
         f"(SLIP_SD {SLIP_SD} m/s, HEIGHT_SD {HEIGHT_SD} m, ACCEL_SD {ACCEL_SD} m/s^2)",
         "flat_toes": toes,
+        "landing_heel": landing,
         "stance_fraction": {s: float(stance[:, i].mean()) for i, s in enumerate("lr")},
         "gc_vs_fp_stance_agreement": None
         if fp_stance is None
@@ -685,6 +797,8 @@ def retarget_trial(
             "unset_joints": "arms and lumbar at qpos0 (no data; lumbar locked in the IK)",
             "mtp": "locked at 0 in the IK; dorsiflexed in stance so the toes stay "
             "flat (residuals.flat_toes)",
+            "ankle": f"plantarflexed in the last {LAND_S} s of swing where the foot "
+            "would skim the floor (residuals.landing_heel)",
             "walk_direction_rad_in_opensim_ground": theta,
         },
         "residuals": residuals,

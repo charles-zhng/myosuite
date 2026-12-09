@@ -108,8 +108,24 @@ def refits(rt: ModuleType) -> dict[float, dict]:
         out[v] = {
             **rt._contact_kinematics(m, qpos, stance, 1.0 / meta["frequency"]),
             "speed_ratio": r["root_speed_mps_fitted"] / r["root_speed_mps_ik"],
+            "touchdown_pct": touchdown_pct(rt._foot_contacts(m, qpos)[0], stance),
         }
     return out
+
+
+def touchdown_pct(height: np.ndarray, stance: np.ndarray) -> float:
+    """Mean time (% of a gait cycle, negative: before) from each heel strike (stance
+    onset) to the first frame from 15 % of a cycle before it at which the striking
+    foot's lowest point is within 5 mm of the floor (0 if none is)."""
+    lags = []
+    for s in range(2):
+        hs = np.flatnonzero(np.diff(stance[:, s].astype(int)) == 1) + 1
+        cycle = np.median(np.diff(hs))
+        for a in hs[hs >= 0.15 * cycle]:
+            lo = a - int(0.15 * cycle)
+            low = np.flatnonzero(height[lo : a + 1, s] < 0.005)
+            lags.append(100.0 * (lo + low[0] - a) / cycle if len(low) else 0.0)
+    return float(np.mean(lags))
 
 
 @pytest.mark.tier2
@@ -128,6 +144,16 @@ def test_camargo_refit_keeps_the_stance_feet_still(rt: ModuleType, refits: dict)
         assert k["midstance_float_mm_median"] < 3.0, (speed, k)
         assert k["early_stance_float_mm_median"] < 15.0, (speed, k)
         assert k["penetration_mm"] < rt.PENETRATION_MM + 0.5, (speed, k)
+
+
+@pytest.mark.tier2
+@pytest.mark.biomech_refs(*(f"{CAMARGO}/{t}" for t in TRIALS.values()))
+def test_camargo_refit_swing_foot_does_not_skim_the_floor(refits: dict) -> None:
+    """The subject's heel marker comes within 5 mm of its height at the belt-force heel
+    strike about 4 % of a cycle before it; the clip's striking foot may come within
+    5 mm of the floor at most 6 % before (without the landing term, 8-9 %)."""
+    for speed, k in refits.items():
+        assert k["touchdown_pct"] > -6.0, (speed, k["touchdown_pct"])
 
 
 @pytest.mark.tier2
