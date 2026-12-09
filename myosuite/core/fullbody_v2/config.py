@@ -90,6 +90,11 @@ class FullbodyV2SpecConfig:
             parameters re-derived from their OpenSim sources on the ``v2`` paths
             (:mod:`~myosuite.core.fullbody_v2.muscle_params`); needs
             ``enable_v4_wraps``.
+        enable_opensim_leg_architecture: Rajagopal 2016 optimal fibre and tendon
+            lengths and within-group force shares for the native (rigid-tendon)
+            leg muscles, each strength group's summed peak force kept
+            (:mod:`~myosuite.core.fullbody_v2.leg_architecture`); needs
+            ``enable_v4_wraps``. No effect on legs made elastic.
         enable_elliptic_contacts: P1.8, elliptic foot/hand contacts.
         enable_fingers: Keep the base model's articulated fingers; ``False``
             removes the finger joints, muscles and tendons as the mimic task does.
@@ -181,6 +186,7 @@ class FullbodyV2SpecConfig:
     elastic_muscle_sources: tuple[str, ...] = ("rajagopal2016",)
     elastic_tendon_strain: tuple[tuple[str, float], ...] = ()
     enable_muscle_params: bool = True
+    enable_opensim_leg_architecture: bool = False
     enable_elliptic_contacts: bool = True
 
     enable_fingers: bool = False
