@@ -118,7 +118,9 @@ of the state; moment arms as the rates of the muscle lengths under unit velociti
 from the muscle force law on the state, an elastic body's from its fiber state. Every body supports it.
 `tests/test_effort.py` checks both terms and the total reward against the env on simulated transitions (wasted torque
 within 1e-4 relative on the rigid-tendon bodies but `myofullbody_v2_native`, 1.2e-2 there, 3.4e-3 on the elastic
-one). Under `fullbody_v2` the evaluation's normalized return includes the penalties.
+one). Under `fullbody_v2` the evaluation's normalized return includes the penalties. `fullbody_v2_activation` is
+`fullbody_v2` with the wasted-torque weight at 0 (the activation penalty only), an ablation of the co-contraction
+penalty with the same observations, actions and failure rule.
 
 ## Train, evaluate, refine, fine-tune
 

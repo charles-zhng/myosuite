@@ -256,9 +256,17 @@ metabolic cost between them. The weights are not tuned: at ``ctrl_dt = 0.01`` a 
 mean squared activation of 0.05 and 1 N·m/kg of wasted torque cost about 4 % and 4 % of
 the largest tracking reward per step."""
 
+FULLBODY_V2_ACTIVATION = dataclasses.replace(
+    FULLBODY_V2, effort=dataclasses.replace(FULLBODY_V2.effort, wasted_torque=0.0)
+)
+""":data:`FULLBODY_V2` with the activation penalty only (wasted-torque weight 0): an
+ablation of the co-contraction penalty. Observations, actions and the failure rule are
+``fullbody_v2``'s."""
+
 PRESETS: dict[str, MimicTaskCfg] = {
     "supermimic": SUPERMIMIC,
     "fullbody_v2": FULLBODY_V2,
+    "fullbody_v2_activation": FULLBODY_V2_ACTIVATION,
 }
 DEFAULT_PRESET = "supermimic"
 

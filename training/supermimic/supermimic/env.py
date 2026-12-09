@@ -146,7 +146,8 @@ class TaskEnvCfg:
     body: Body = "myofullbody"
     """The body (:data:`BODIES`)."""
     preset: str = "supermimic"
-    """The task preset (``fullbody_v2`` adds the effort and co-contraction penalties)."""
+    """The task preset (``fullbody_v2`` adds the effort and co-contraction penalties, ``fullbody_v2_activation`` the
+    effort penalty only)."""
     motion_file: str = "kit_train"
     """A clip, a directory of clips, a ``.txt`` clip list or ``"kit_train"`` (myoMimic-v0's default: MuscleMimic's 972
     KIT training motions)."""

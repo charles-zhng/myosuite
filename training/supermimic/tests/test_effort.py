@@ -123,6 +123,65 @@ def test_the_supermimic_preset_has_no_effort_terms(body_clips: Any) -> None:
     assert runner.env_settings()["preset"] == "supermimic"
 
 
+@pytest.mark.tier2
+def test_the_activation_preset_trains_and_evaluates_like_fullbody_v2(body_clips: Any, tmp_path: Any) -> None:
+    """``fullbody_v2_activation`` against ``fullbody_v2`` on ``myofullbody_v2``: the same task contract (observations,
+    actuators, timing), action and failure terms, checkpoint settings but the preset, and observation options for the
+    evaluation's loader; the trainer has the activation term only, and on the same states the env's reward differs by
+    the wasted-torque penalty alone."""
+    from dataclasses import asdict
+
+    from supermimic.config import fast_runner_cfg
+    from supermimic.deploy import biomech_policy
+    from supermimic.env import TaskEnvCfg, make_task_env
+    from supermimic.runner import SuperMimicRunner
+
+    from tests.test_runner import TINY
+
+    body, presets = "myofullbody_v2", ("fullbody_v2", "fullbody_v2_activation")
+    made = {}
+    for p in presets:
+        torch.manual_seed(0)
+        task = TaskEnvCfg(body=body, preset=p, motion_file=str(body_clips(body) / "clip0.npz"), num_envs=2,
+                          sampling_mode="start")  # fmt: skip
+        env = make_task_env(task, "cpu", seed=0)
+        made[p] = (env, SuperMimicRunner(env, asdict(fast_runner_cfg(**TINY)), device="cpu"))
+    (env2, run2), (enva, runa) = made[presets[0]], made[presets[1]]
+    u2, ua = env2.unwrapped, enva.unwrapped
+    assert run2.task_contract() == runa.task_contract()
+    s2, sa = run2.env_settings(), runa.env_settings()
+    assert (s2.pop("preset"), sa.pop("preset")) == presets and s2 == sa
+    assert u2.cfg.observations == ua.cfg.observations
+    assert u2.cfg.actions == ua.cfg.actions and u2.action_manager.total_action_dim == ua.action_manager.total_action_dim
+    assert u2.cfg.terminations == ua.cfg.terminations
+    assert u2.termination_manager.active_terms == ua.termination_manager.active_terms
+    assert set(run2.reward_names) - set(runa.reward_names) == {"effort_wasted_torque"}
+    assert "effort_activation" in runa.reward_names and runa.heads.wasted_torque is None
+    loaded = {}
+    for p, (_, runner) in made.items():
+        runner.save(str(tmp_path / f"{p}.pt"))
+        loaded[p] = biomech_policy(str(tmp_path / f"{p}.pt"))
+    assert [loaded[p]["preset"] for p in presets] == list(presets)
+    assert loaded[presets[0]]["overrides"] == loaded[presets[1]]["overrides"]
+    assert loaded[presets[0]]["ctrl_dt"] == loaded[presets[1]]["ctrl_dt"]
+
+    rm2 = u2.reward_manager
+    wasted = rm2.active_terms.index("effort_wasted_torque")
+    u2.reset(seed=0)
+    ua.reset(seed=0)
+    gen = torch.Generator().manual_seed(0)
+    for _ in range(4):
+        a = torch.rand(2, run2.cmd.info.num_muscles, generator=gen)
+        o2, r2, d2, _ = env2.step(a)
+        oa, ra, da, _ = enva.step(a)
+        torch.testing.assert_close(oa["policy"], o2["policy"], atol=1e-6, rtol=0)
+        torch.testing.assert_close(oa["goal"], o2["goal"], atol=1e-6, rtol=0)
+        assert torch.equal(d2, da)
+        penalty = rm2._step_reward[:, wasted] * u2.step_dt
+        assert bool((penalty < 0).all())
+        torch.testing.assert_close(ra, r2 - penalty, atol=1e-6, rtol=0)
+
+
 @pytest.mark.tier1
 def test_length_rates_are_moment_arms(body: Any) -> None:
     """``length_velocities``: one velocity gives ``length_velocity``; unit joint velocities give the lengths' central

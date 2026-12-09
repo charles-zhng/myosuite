@@ -21,7 +21,7 @@ from myosuite import make_env
 from myosuite.core.config import EnvConfig
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig
 from myosuite.envs.myo.tasks.mimic.tracking import MIMIC_ENV_ID, MIMIC_V2_ENV_ID
-from myosuite.envs.myo.tasks.mimic.tracking.config import PRESETS
+from myosuite.envs.myo.tasks.mimic.tracking.config import PRESETS, EffortCfg
 from myosuite.envs.myo.tasks.mimic.tracking.models import (
     V2_MODEL,
     V2_NATIVE_MODEL,
@@ -86,6 +86,68 @@ def test_effort_preset_leaves_mimic_v0_alone() -> None:
     # fingerprint of the SuperMimic preset before EffortCfg existed (6eb94b71)
     assert sm.fingerprint() == "99f34245c0ea5cab"
     assert v2.fingerprint() != sm.fingerprint()
+
+
+def test_activation_preset_is_fullbody_v2_without_wasted_torque() -> None:
+    """``fullbody_v2_activation``: ``fullbody_v2`` with the wasted-torque weight at 0;
+    ``fullbody_v2`` keeps both weights."""
+    v2, act, sm = (
+        PRESETS[p] for p in ("fullbody_v2", "fullbody_v2_activation", "supermimic")
+    )
+    assert v2 == dataclasses.replace(
+        sm, effort=EffortCfg(activation=0.1, wasted_torque=0.005)
+    )
+    assert act == dataclasses.replace(
+        v2, effort=dataclasses.replace(v2.effort, wasted_torque=0.0)
+    )
+    assert act.effort.step_weights(0.01, act.reward.ref_dt).keys() == {"activation"}
+    assert len({act.fingerprint(), v2.fingerprint(), sm.fingerprint()}) == 3
+
+
+def test_activation_preset_cpu_and_twin_match_fullbody_v2(
+    clips: dict[str, str],
+) -> None:
+    """Same observations, actions and failure rule as ``fullbody_v2`` on both
+    backends; the reward differs by the wasted-torque penalty alone."""
+    presets = ("fullbody_v2", "fullbody_v2_activation")
+    out = {}
+    for p in presets:
+        tk = {**_task_kwargs(clips[V2_MODEL]), "preset": p}
+        env = make_env(EnvConfig(MIMIC_V2_ENV_ID, task_kwargs=tk), model=V2_MODEL)
+        u = env.unwrapped
+        assert u.task.effort == PRESETS[p].effort
+        obs, _ = env.reset(seed=3)
+        steps = [env.step(np.full(NU, a)) for a in (0.1, 0.6, 0.3)]
+        out[p] = (u, obs, steps)
+    (u2, obs2, steps2), (ua, obsa, stepsa) = out[presets[0]], out[presets[1]]
+    assert u2.observation_space == ua.observation_space
+    assert u2.action_space == ua.action_space
+    np.testing.assert_array_equal(obs2, obsa)
+    w = u2.task.effort.step_weights(u2._ctrl_dt, u2.task.reward.ref_dt)
+    for s2, sa in zip(steps2, stepsa, strict=True):
+        (o2, r2, t2, tr2, i2), (oa, ra, ta, tra, ia) = s2, sa
+        np.testing.assert_array_equal(o2, oa)
+        assert (t2, tr2) == (ta, tra)
+        assert "effort_wasted_torque" not in ia and i2["effort_wasted_torque"] > 0
+        assert ia["effort_activation"] == i2["effort_activation"]
+        assert ra == pytest.approx(
+            r2 + w["wasted_torque"] * i2["effort_wasted_torque"], abs=1e-9
+        )
+    pytest.importorskip("mjlab")
+    from myosuite.envs.myo.backends.mjlab.tasks.registration import rebuild_twin_cfg
+
+    tk = {**_task_kwargs(clips[V2_MODEL]), "model": V2_MODEL}
+    twin = {
+        p: rebuild_twin_cfg(MIMIC_V2_ENV_ID, task_kwargs={**tk, "preset": p})
+        for p in presets
+    }
+    a, b = twin[presets[0]], twin[presets[1]]
+    assert a.observations == b.observations
+    assert a.actions == b.actions
+    assert a.terminations == b.terminations
+    assert (a.decimation, a.episode_length_s) == (b.decimation, b.episode_length_s)
+    assert set(a.rewards) - set(b.rewards) == {"effort_wasted_torque"}
+    assert all(b.rewards[n] == a.rewards[n] for n in b.rewards)
 
 
 @pytest.mark.parametrize("model", MODELS)
