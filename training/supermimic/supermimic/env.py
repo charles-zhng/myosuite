@@ -19,13 +19,21 @@ Body = Literal[
     "myofullbody_v2",
     "myofullbody_v2_calibrated",
     "myofullbody_v2_elastic",
+    "myofullbody_v2_calibrated_elastic",
+    "myofullbody_v2_native_calibrated",
 ]
 BODIES: tuple[str, ...] = Body.__args__
 """Bodies the method trains on: myo_sim's ``myofullbody`` (``myoMimic-v0``) and the ``myofullbody_v2`` family
 (``myoMimicFullbodyV2-v0``): unmodified (every v2 pass off), the default v2, v2 with the ``ref_male_rigid`` strength
-calibration and v2 with elastic leg muscles."""
-CALIBRATION = "ref_male_rigid"
-"""Strength variant of ``myofullbody_v2_calibrated`` (``myosuite.core.fullbody_v2.strength_variants``)."""
+calibration, v2 with elastic leg muscles, v2 with both (``ref_male_elastic``) and the unmodified body with its own
+calibration (``ref_male_native_rigid``)."""
+CALIBRATIONS = {
+    "myofullbody_v2_calibrated": "ref_male_rigid",
+    "myofullbody_v2_calibrated_elastic": "ref_male_elastic",
+    "myofullbody_v2_native_calibrated": "ref_male_native_rigid",
+}
+"""Strength variant (``myosuite.core.fullbody_v2.strength_variants``) of each calibrated body, built on the
+variant's own base body (v2 or native, rigid or elastic tendons)."""
 
 
 def body_task(body: str) -> tuple[str, str, Any]:
@@ -40,12 +48,12 @@ def body_task(body: str) -> tuple[str, str, Any]:
         return MIMIC_V2_ENV_ID, body, None
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
 
-    if body == "myofullbody_v2_calibrated":
+    if body in CALIBRATIONS:
         from myosuite.core.fullbody_v2.strength_variants import (  # noqa: PLC0415
             strength_variant,
         )
 
-        return MIMIC_V2_ENV_ID, "myofullbody_v2", strength_variant(CALIBRATION)
+        return MIMIC_V2_ENV_ID, "myofullbody_v2", strength_variant(CALIBRATIONS[body])
     if body == "myofullbody_v2_elastic":
         return (
             MIMIC_V2_ENV_ID,

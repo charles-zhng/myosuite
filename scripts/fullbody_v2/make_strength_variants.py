@@ -25,6 +25,9 @@ Example::
 
     python scripts/fullbody_v2/make_strength_variants.py --device cuda \
         --out-dir $SCRATCH/myofullbody_v2/calibration/g6_variants
+    # the unmodified body (all passes off), added to the existing file
+    python scripts/fullbody_v2/make_strength_variants.py --base native \
+        --persons ref_male --tendons rigid --merge --check --out-dir <reports>
 """
 
 from __future__ import annotations
@@ -522,9 +525,21 @@ def items_for(person: Person) -> list[Item]:
     return anderson_items(person) + table_items(person)
 
 
-def base_config(person: Person, elastic: bool) -> FullbodyV2SpecConfig:
+def variant_name(person: str, tendon: str, passes: str) -> str:
+    """``<person>_<tendon>`` on the v2 muscles, ``<person>_native_<tendon>`` on the native ones."""
+    return f"{person}_{tendon}" if passes == "v2" else f"{person}_{passes}_{tendon}"
+
+
+def person_key(name: str) -> str:
+    """The :data:`PERSONS` key of variant *name* (inverse of :func:`variant_name`)."""
+    return name.rsplit("_", 1)[0].removesuffix("_native")
+
+
+def base_config(
+    person: Person, elastic: bool, passes: str = "v2"
+) -> FullbodyV2SpecConfig:
     """The body a variant is fitted on."""
-    cfg = FullbodyV2SpecConfig(enable_elastic_muscles=elastic)
+    cfg = sv.base_body(passes, elastic)
     return dataclasses.replace(cfg, scales=sv.stature_scales(cfg, person.height_scale))
 
 
@@ -738,10 +753,11 @@ def fit_variant(
     popsize: int,
     seed: int,
     evaluator: str = "tensor",
+    passes: str = "v2",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Fit one variant; returns ``(record for the variants file, full report)``."""
     t0 = time.perf_counter()
-    cfg = base_config(person, elastic)
+    cfg = base_config(person, elastic, passes)
     model = compile_cfg(cfg)
     items = items_for(person)
     fit = [i for i in items if i.role == "fit"]
@@ -794,11 +810,12 @@ def fit_variant(
     ]
     covered = sorted({i.target.action for i in fit})
     record = {
-        "person": {**dataclasses.asdict(person), "name": name.rsplit("_", 1)[0]},
+        "person": {**dataclasses.asdict(person), "name": person_key(name)},
         "model_mass_kg": float(model.body_subtreemass[0]),
         "base_config": {
             "enable_elastic_muscles": elastic,
             "height_scale": person.height_scale,
+            "passes": passes,
         },
         "region_scales": region,
         "group_multipliers": group_k,
@@ -866,7 +883,7 @@ def check_variant(name: str, record: dict[str, Any], path: Path) -> dict[str, An
     tmp.write_text(json.dumps(variants))
     cfg = sv.strength_variant(name, path=tmp)
     tmp.unlink()
-    person = PERSONS[name.rsplit("_", 1)[0]]
+    person = PERSONS[person_key(name)]
     model = compile_cfg(cfg)
     fit = [i for i in items_for(person) if i.role == "fit"]
     protocol, ratios = refs.normative_protocol(model, [i.target for i in fit])
@@ -889,15 +906,15 @@ def check_variant(name: str, record: dict[str, Any], path: Path) -> dict[str, An
     }
 
 
-def passive_change(name: str) -> dict[str, Any]:
+def passive_change(name: str, path: Path = sv.VARIANTS_JSON) -> dict[str, Any]:
     """Zero-activation muscle torque, base vs variant [N m], at the fit postures and
     at both range-of-motion limits of every fitted coordinate.
 
     Strength factors also multiply passive force, so this is where they change the
     passive body.
     """
-    person = PERSONS[name.rsplit("_", 1)[0]]
-    cfg = sv.strength_variant(name)
+    person = PERSONS[person_key(name)]
+    cfg = sv.strength_variant(name, path=path)
     base = compile_cfg(dataclasses.replace(cfg, strength_factors=None))
     var = compile_cfg(cfg)
     items = [i for i in items_for(person) if i.role == "fit"]
@@ -928,12 +945,16 @@ def passive_change(name: str) -> dict[str, Any]:
     return out
 
 
-def cpu_stability(name: str, seconds: float = 5.0) -> dict[str, Any]:
+def cpu_stability(
+    name: str, seconds: float = 5.0, path: Path = sv.VARIANTS_JSON
+) -> dict[str, Any]:
     """5 s CPU rollouts of the variant and its base: dropped 5 cm, passive and random
     excitation (resampled every 50 ms); peak hip/knee/ankle joint-load sensor force."""
     from myosuite.biomechanics import fullbody_parity as fp  # noqa: PLC0415
 
-    cfg = dataclasses.replace(sv.strength_variant(name), enable_jrf_sensors=True)
+    cfg = dataclasses.replace(
+        sv.strength_variant(name, path=path), enable_jrf_sensors=True
+    )
     out: dict[str, Any] = {}
     for tag, c in (
         ("base", dataclasses.replace(cfg, strength_factors=None)),
@@ -983,7 +1004,7 @@ def cpu_stability(name: str, seconds: float = 5.0) -> dict[str, Any]:
 
 
 def mjlab_stability(
-    name: str, nworld: int, seconds: float, device: str
+    name: str, nworld: int, seconds: float, device: str, path: Path = sv.VARIANTS_JSON
 ) -> dict[str, Any]:
     """The registered task's mjlab twin with *nworld* envs for *seconds*: half zero
     excitation, half random (resampled every 50 ms); no termination or reset."""
@@ -999,7 +1020,7 @@ def mjlab_stability(
         write_synthetic_clip,
     )
 
-    body = sv.strength_variant(name)
+    body = sv.strength_variant(name, path=path)
     model = resolve_model(V2_MODEL, body)
     with _scratch() as tmp:
         clip = Path(tmp) / f"{name}.npz"
@@ -1059,16 +1080,19 @@ def _scratch(root: Path | None = None) -> Any:
     return tempfile.TemporaryDirectory(dir=root)
 
 
-def validate(names: Sequence[str], *, device: str, nworld: int, out_dir: Path) -> None:
-    """Passive change, CPU stability and (on CUDA) mjlab stability of each variant."""
+def validate(
+    names: Sequence[str], *, device: str, nworld: int, out_dir: Path, path: Path
+) -> None:
+    """Passive change, CPU stability and (on CUDA) mjlab stability of each variant of
+    the variants file *path*."""
     for name in names:
         t0 = time.perf_counter()
         rep: dict[str, Any] = {
-            "passive": passive_change(name),
-            "cpu_stability": cpu_stability(name),
+            "passive": passive_change(name, path),
+            "cpu_stability": cpu_stability(name, path=path),
         }
         if device.startswith("cuda"):
-            rep["mjlab_stability"] = mjlab_stability(name, nworld, 5.0, device)
+            rep["mjlab_stability"] = mjlab_stability(name, nworld, 5.0, device, path)
         rep["wall_s"] = time.perf_counter() - t0
         (out_dir / f"{name}_validation.json").write_text(
             json.dumps(jsonable(rep), indent=1)
@@ -1155,6 +1179,16 @@ DESIGN = {
         "muscles (enable_neck) the trunk scale; anything else the geometric mean "
         "of the region scales."
     ),
+    "bases": (
+        "base_config.passes: 'v2' fits FullbodyV2SpecConfig() (variants "
+        "<person>_<tendon>); 'native' fits FullbodyV2SpecConfig.all_passes_off() "
+        "(<person>_native_<tendon>), the unmodified body with myo_sim's muscle "
+        "parameters. The native leg muscles have the same peak forces (Rajagopal "
+        "60 N/cm^2 x PCSA), so the floor holds; their arm and lumbar muscles keep "
+        "myo_sim's per-muscle fits, whose optimal lengths the muscle_params pass "
+        "found far from the OpenSim sources, so on that base the fixed-length "
+        "premise of 'parameters' holds for the legs only."
+    ),
 }
 
 
@@ -1180,16 +1214,35 @@ def main(argv: list[str] | None = None) -> int:
         "--validate", action="store_true", help="validate the variants of --out instead"
     )
     ap.add_argument("--nworld", type=int, default=1024)
+    ap.add_argument(
+        "--base",
+        default="v2",
+        choices=("v2", "native"),
+        help="muscle parameters fitted (DESIGN['bases'])",
+    )
+    ap.add_argument(
+        "--merge",
+        action="store_true",
+        help="add the fitted variants to --out (keeping its others) instead of replacing it",
+    )
     args = ap.parse_args(argv)
     args.out_dir.mkdir(parents=True, exist_ok=True)
     if args.validate:
-        names = [f"{p}_{t}" for p in args.persons for t in args.tendons]
-        validate(names, device=args.device, nworld=args.nworld, out_dir=args.out_dir)
+        names = [
+            variant_name(p, t, args.base) for p in args.persons for t in args.tendons
+        ]
+        validate(
+            names,
+            device=args.device,
+            nworld=args.nworld,
+            out_dir=args.out_dir,
+            path=args.out,
+        )
         return 0
     variants: dict[str, Any] = {}
     for p in args.persons:
         for tendon in args.tendons:
-            name = f"{p}_{tendon}"
+            name = variant_name(p, tendon, args.base)
             print(f"=== {name}", flush=True)
             record, report = fit_variant(
                 name,
@@ -1200,6 +1253,7 @@ def main(argv: list[str] | None = None) -> int:
                 popsize=args.popsize,
                 seed=args.seed,
                 evaluator=args.evaluator,
+                passes=args.base,
             )
             if args.check:
                 report["loader_check"] = check_variant(name, record, args.out)
@@ -1223,18 +1277,31 @@ def main(argv: list[str] | None = None) -> int:
                 f"{report['wall_s']:.0f} s",
                 flush=True,
             )
-    out = {
-        "description": (
-            "Strength-calibrated myofullbody_v2 variants (opt-in). Load with "
-            "myosuite.core.fullbody_v2.strength_variants.strength_variant(name, cfg). "
-            "Regenerate with scripts/fullbody_v2/make_strength_variants.py."
-        ),
-        "design": DESIGN,
+    run = {
         "tool_commit": git_head(),
-        "argv": sys.argv,
+        # absolute paths are site-specific: keep their file names only
+        "argv": [
+            f"<path>/{Path(a).name}" if Path(a).is_absolute() else a for a in sys.argv
+        ],
         "versions": {"mujoco": mujoco.__version__, "torch": torch.__version__},
-        "variants": variants,
     }
+    if args.merge:
+        # the file's own provenance stays; each merged fit records its own
+        out = json.loads(args.out.read_text())
+        out["design"] = DESIGN
+        out["variants"].update(variants)
+        out.setdefault("merged_fits", []).append({"variants": list(variants), **run})
+    else:
+        out = {
+            "description": (
+                "Strength-calibrated myofullbody_v2 variants (opt-in). Load with "
+                "myosuite.core.fullbody_v2.strength_variants.strength_variant(name, cfg). "
+                "Regenerate with scripts/fullbody_v2/make_strength_variants.py."
+            ),
+            "design": DESIGN,
+            **run,
+            "variants": variants,
+        }
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(jsonable(out), indent=1) + "\n")
     print("wrote", args.out)

@@ -7,7 +7,8 @@
   "objective": "0.5 \u03a3 w ((\u03c4-\u03c4*)/(0.05 peak))\u00b2 + prior; CMA-ES, float64.",
   "heldout": "Concentric/eccentric Anderson surfaces and Gonosova 2018 concentric ankle (rigid variants only: elastic muscles are evaluated isometrically); Harbo 2012 youngest male group (postures assumed); Delp 1996 digitised wrist curves; Chen 2026 elbow; Perez 2002 trunk flexion/extension/bending; Goncalves 2021 Biodex hip abduction/adduction; Meyer 2013 hip abduction.",
   "not_used": "Sheikhzadeh 2008 and Gallagher 1997 trunk (no anthropometry; Gallagher digitised), Uritani 2012 hip rotation (mostly women, hip angle not measured), Vasavada 2001 neck (the calibration body has no neck), Peleg 2025 wrist isokinetic, Alfuth 2016 hand-held rows, Harbo 2012 regressions (cross-check only).",
-  "fallbacks": "Groups absent from the calibration body take their region's scale: with enable_fingers the hand intrinsics and the finger extensors (FMG Wrist-Extensor) take the arm scale and the extrinsic finger flexors share palmaris longus' Wrist-Flexor group; neck muscles (enable_neck) the trunk scale; anything else the geometric mean of the region scales."
+  "fallbacks": "Groups absent from the calibration body take their region's scale: with enable_fingers the hand intrinsics and the finger extensors (FMG Wrist-Extensor) take the arm scale and the extrinsic finger flexors share palmaris longus' Wrist-Flexor group; neck muscles (enable_neck) the trunk scale; anything else the geometric mean of the region scales.",
+  "bases": "base_config.passes: 'v2' fits FullbodyV2SpecConfig() (variants <person>_<tendon>); 'native' fits FullbodyV2SpecConfig.all_passes_off() (<person>_native_<tendon>), the unmodified body with myo_sim's muscle parameters. The native leg muscles have the same peak forces (Rajagopal 60 N/cm^2 x PCSA), so the floor holds; their arm and lumbar muscles keep myo_sim's per-muscle fits, whose optimal lengths the muscle_params pass found far from the OpenSim sources, so on that base the fixed-length premise of 'parameters' holds for the legs only."
  },
  "tool_commit": "622e181becab0da935d4f256c70b88591a128515",
  "argv": [
@@ -40,7 +41,8 @@
    "model_mass_kg": 84.2646678273776,
    "base_config": {
     "enable_elastic_muscles": false,
-    "height_scale": 1.0
+    "height_scale": 1.0,
+    "passes": "v2"
    },
    "region_scales": {
     "arm": 1.0340796181618748,
@@ -1770,7 +1772,8 @@
    "model_mass_kg": 84.2646678273776,
    "base_config": {
     "enable_elastic_muscles": true,
-    "height_scale": 1.0
+    "height_scale": 1.0,
+    "passes": "v2"
    },
    "region_scales": {
     "arm": 1.034079522760694,
@@ -3265,7 +3268,8 @@
    "model_mass_kg": 100.02677442891641,
    "base_config": {
     "enable_elastic_muscles": false,
-    "height_scale": 1.0588235294117647
+    "height_scale": 1.0588235294117647,
+    "passes": "v2"
    },
    "region_scales": {
     "arm": 0.920813209848399,
@@ -5000,7 +5004,8 @@
    "model_mass_kg": 100.02677442891641,
    "base_config": {
     "enable_elastic_muscles": true,
-    "height_scale": 1.0588235294117647
+    "height_scale": 1.0588235294117647,
+    "passes": "v2"
    },
    "region_scales": {
     "arm": 0.9208143755185748,
@@ -6500,7 +6505,8 @@
    "model_mass_kg": 77.04608609079149,
    "base_config": {
     "enable_elastic_muscles": false,
-    "height_scale": 0.9705882352941176
+    "height_scale": 0.9705882352941176,
+    "passes": "v2"
    },
    "region_scales": {
     "arm": 0.6861204176515768,
@@ -8243,7 +8249,8 @@
    "model_mass_kg": 77.04608609079149,
    "base_config": {
     "enable_elastic_muscles": true,
-    "height_scale": 0.9705882352941176
+    "height_scale": 0.9705882352941176,
+    "passes": "v2"
    },
    "region_scales": {
     "arm": 0.6861208089600256,
@@ -9731,6 +9738,1770 @@
      "status": "transcribed"
     }
    ]
+  },
+  "ref_male_native_rigid": {
+   "person": {
+    "sex": "M",
+    "mass": 84.3,
+    "height": 1.7,
+    "age": 25.0,
+    "scaled": false,
+    "note": "Young adult male matched to the model: 84.3 kg is the built model's mass; 1.70 m is the stature of Rajagopal et al. 2016's generic model ('bony geometry and dimensions reflect those of a 75 kg, 170 cm tall male', Sec. II.A, PMC5507211); the built v2 measures 1.69 m from toe to head mesh at qpos0.",
+    "name": "ref_male"
+   },
+   "model_mass_kg": 84.2646678273776,
+   "base_config": {
+    "enable_elastic_muscles": false,
+    "height_scale": 1.0,
+    "passes": "native"
+   },
+   "region_scales": {
+    "arm": 1.1862641970674597,
+    "leg": 0.4678086557084629,
+    "trunk": 1.163580128068995
+   },
+   "group_multipliers": {
+    "Ankle-Dorsiflexor": 0.5743101409304532,
+    "Ankle-Plantarflexor": 0.27699480050133996,
+    "Elbow-Extensor": 1.7069515703822837,
+    "Elbow-Flexor": 0.7080780529630428,
+    "Elbow-Pronator": 1.1023534446366288,
+    "Hip-Abductor": 0.365422381942406,
+    "Hip-Adductor": 1.0598801706201209,
+    "Hip-Extensor": 0.25000000000000006,
+    "Hip-Flexor": 0.5850539365570842,
+    "Hip-Lateral-Rotator": 0.8953435539600029,
+    "Knee-Extensor": 0.5572679928077982,
+    "Lumbar-Psoas": 0.6582861998775005,
+    "Shoulder-Abductor": 1.8689952325876829,
+    "Shoulder-Adductor": 1.0200493006986877,
+    "Shoulder-External-Rotator": 0.5130156306053334,
+    "Shoulder-Internal-Rotator": 2.509489613647305,
+    "Thigh-Hamstring": 0.3114085313508262,
+    "Trunk-Extensor": 1.7849086091416282,
+    "Trunk-Flexor": 2.335993976596892,
+    "Trunk-Oblique": 1.1810833535309295,
+    "Trunk-Quadratus": 0.6833569982743375,
+    "Wrist-Extensor-Radial": 1.3137363345297741,
+    "Wrist-Extensor-Ulnar": 1.2444077168265462,
+    "Wrist-Flexor": 0.8001102262432962,
+    "Wrist-Flexor-Radial": 4.481045643525629,
+    "Wrist-Flexor-Ulnar": 0.42281846748588625
+   },
+   "group_muscles": {
+    "Ankle-Dorsiflexor": [
+     "edl_r",
+     "ehl_r",
+     "tibant_r"
+    ],
+    "Ankle-Plantarflexor": [
+     "fdl_r",
+     "fhl_r",
+     "gaslat_r",
+     "gasmed_r",
+     "perbrev_r",
+     "perlong_r",
+     "soleus_r",
+     "tibpost_r"
+    ],
+    "Elbow-Extensor": [
+     "TRIlong",
+     "TRIlat",
+     "TRImed",
+     "ANC"
+    ],
+    "Elbow-Flexor": [
+     "BIClong",
+     "BICshort",
+     "BRA",
+     "BRD"
+    ],
+    "Elbow-Pronator": [
+     "PT"
+    ],
+    "Hip-Abductor": [
+     "glmed2_r",
+     "glmin1_r",
+     "glmin2_r",
+     "glmin3_r"
+    ],
+    "Hip-Adductor": [
+     "addbrev_r",
+     "addlong_r",
+     "addmagDist_r",
+     "addmagIsch_r",
+     "addmagMid_r",
+     "addmagProx_r",
+     "grac_r"
+    ],
+    "Hip-Extensor": [
+     "glmax1_r",
+     "glmax2_r",
+     "glmax3_r",
+     "glmed3_r"
+    ],
+    "Hip-Flexor": [
+     "glmed1_r",
+     "iliacus_r",
+     "psoas_r",
+     "sart_r",
+     "tfl_r"
+    ],
+    "Hip-Lateral-Rotator": [
+     "piri_r"
+    ],
+    "Knee-Extensor": [
+     "recfem_r",
+     "vasint_r",
+     "vaslat_r",
+     "vasmed_r"
+    ],
+    "Lumbar-Psoas": [
+     "Ps_L1_VB_r",
+     "Ps_L1_TP_r",
+     "Ps_L1_L2_IVD_r",
+     "Ps_L2_TP_r",
+     "Ps_L2_L3_IVD_r",
+     "Ps_L3_TP_r",
+     "Ps_L3_L4_IVD_r",
+     "Ps_L4_TP_r",
+     "Ps_L4_L5_IVD_r",
+     "Ps_L5_TP_r",
+     "Ps_L5_VB_r",
+     "Ps_L1_VB_l",
+     "Ps_L1_TP_l",
+     "Ps_L1_L2_IVD_l",
+     "Ps_L2_TP_l",
+     "Ps_L2_L3_IVD_l",
+     "Ps_L3_TP_l",
+     "Ps_L3_L4_IVD_l",
+     "Ps_L4_TP_l",
+     "Ps_L4_L5_IVD_l",
+     "Ps_L5_TP_l",
+     "Ps_L5_VB_l"
+    ],
+    "Shoulder-Abductor": [
+     "DELT1",
+     "DELT2",
+     "DELT3",
+     "SUPSP"
+    ],
+    "Shoulder-Adductor": [
+     "TMAJ",
+     "PECM1",
+     "PECM2",
+     "PECM3",
+     "LAT1",
+     "LAT2",
+     "LAT3",
+     "CORB"
+    ],
+    "Shoulder-External-Rotator": [
+     "INFSP",
+     "TMIN"
+    ],
+    "Shoulder-Internal-Rotator": [
+     "SUBSC"
+    ],
+    "Thigh-Hamstring": [
+     "bflh_r",
+     "bfsh_r",
+     "semimem_r",
+     "semiten_r"
+    ],
+    "Trunk-Extensor": [
+     "IL_L1_r",
+     "IL_L2_r",
+     "IL_L3_r",
+     "IL_L4_r",
+     "IL_L1_l",
+     "IL_L2_l",
+     "IL_L3_l",
+     "IL_L4_l",
+     "IL_R5_r",
+     "IL_R6_r",
+     "IL_R7_r",
+     "IL_R8_r",
+     "IL_R9_r",
+     "IL_R10_r",
+     "IL_R11_r",
+     "IL_R12_r",
+     "IL_R5_l",
+     "IL_R6_l",
+     "IL_R7_l",
+     "IL_R8_l",
+     "IL_R9_l",
+     "IL_R10_l",
+     "IL_R11_l",
+     "IL_R12_l",
+     "LTpT_T2_r",
+     "LTpT_T3_r",
+     "LTpT_T4_r",
+     "LTpT_T5_r",
+     "LTpT_T6_r",
+     "LTpT_T7_r",
+     "LTpT_T8_r",
+     "LTpT_T9_r",
+     "LTpT_T10_r",
+     "LTpT_T11_r",
+     "LTpT_T12_r",
+     "LTpT_R4_r",
+     "LTpT_R5_r",
+     "LTpT_R6_r",
+     "LTpT_R7_r",
+     "LTpT_R8_r",
+     "LTpT_R9_r",
+     "LTpT_R10_r",
+     "LTpT_R11_r",
+     "LTpT_R12_r",
+     "LTpT_T2_l",
+     "LTpT_T3_l",
+     "LTpT_T4_l",
+     "LTpT_T5_l",
+     "LTpT_T6_l",
+     "LTpT_T7_l",
+     "LTpT_T8_l",
+     "LTpT_T9_l",
+     "LTpT_T10_l",
+     "LTpT_T11_l",
+     "LTpT_T12_l",
+     "LTpT_R4_l",
+     "LTpT_R5_l",
+     "LTpT_R6_l",
+     "LTpT_R7_l",
+     "LTpT_R8_l",
+     "LTpT_R9_l",
+     "LTpT_R10_l",
+     "LTpT_R11_l",
+     "LTpT_R12_l",
+     "LTpL_L5_r",
+     "LTpL_L4_r",
+     "LTpL_L3_r",
+     "LTpL_L2_r",
+     "LTpL_L1_r",
+     "LTpL_L5_l",
+     "LTpL_L4_l",
+     "LTpL_L3_l",
+     "LTpL_L2_l",
+     "LTpL_L1_l",
+     "MF_m1s_r",
+     "MF_m1t.1_r",
+     "MF_m1t.2_r",
+     "MF_m1t.3_r",
+     "MF_m2s_r",
+     "MF_m2t.1_r",
+     "MF_m2t.2_r",
+     "MF_m2t.3_r",
+     "MF_m3s_r",
+     "MF_m3t.1_r",
+     "MF_m3t.2_r",
+     "MF_m3t.3_r",
+     "MF_m4s_r",
+     "MF_m4t.1_r",
+     "MF_m4t.2_r",
+     "MF_m4t.3_r",
+     "MF_m5s_r",
+     "MF_m5t.1_r",
+     "MF_m5t.2_r",
+     "MF_m5t.3_r",
+     "MF_m1.laminar_r",
+     "MF_m2.laminar_r",
+     "MF_m3.laminar_r",
+     "MF_m4.laminar_r",
+     "MF_m5.laminar_r",
+     "MF_m1s_l",
+     "MF_m1t.1_l",
+     "MF_m1t.2_l",
+     "MF_m1t.3_l",
+     "MF_m2s_l",
+     "MF_m2t.1_l",
+     "MF_m2t.2_l",
+     "MF_m2t.3_l",
+     "MF_m3s_l",
+     "MF_m3t.1_l",
+     "MF_m3t.2_l",
+     "MF_m3t.3_l",
+     "MF_m4s_l",
+     "MF_m4t.1_l",
+     "MF_m4t.2_l",
+     "MF_m4t.3_l",
+     "MF_m5s_l",
+     "MF_m5t.1_l",
+     "MF_m5t.2_l",
+     "MF_m5t.3_l",
+     "MF_m1.laminar_l",
+     "MF_m2.laminar_l",
+     "MF_m3.laminar_l",
+     "MF_m4.laminar_l",
+     "MF_m5.laminar_l"
+    ],
+    "Trunk-Flexor": [
+     "rect_abd_r",
+     "rect_abd_l"
+    ],
+    "Trunk-Oblique": [
+     "EO1_r",
+     "EO2_r",
+     "EO3_r",
+     "EO4_r",
+     "EO5_r",
+     "EO6_r",
+     "IO1_r",
+     "IO2_r",
+     "IO3_r",
+     "IO4_r",
+     "IO5_r",
+     "IO6_r",
+     "EO1_l",
+     "EO2_l",
+     "EO3_l",
+     "EO4_l",
+     "EO5_l",
+     "EO6_l",
+     "IO1_l",
+     "IO2_l",
+     "IO3_l",
+     "IO4_l",
+     "IO5_l",
+     "IO6_l"
+    ],
+    "Trunk-Quadratus": [
+     "QL_post_I.1-L3_r",
+     "QL_post_I.2-L4_r",
+     "QL_post_I.2-L3_r",
+     "QL_post_I.2-L2_r",
+     "QL_post_I.3-L1_r",
+     "QL_post_I.3-L2_r",
+     "QL_post_I.3-L3_r",
+     "QL_post_I.1-L3_l",
+     "QL_post_I.2-L4_l",
+     "QL_post_I.2-L3_l",
+     "QL_post_I.2-L2_l",
+     "QL_post_I.3-L1_l",
+     "QL_post_I.3-L2_l",
+     "QL_post_I.3-L3_l",
+     "QL_mid_L3-12.3_r",
+     "QL_mid_L3-12.2_r",
+     "QL_mid_L3-12.1_r",
+     "QL_mid_L2-12.1_r",
+     "QL_mid_L4-12.3_r",
+     "QL_mid_L3-12.3_l",
+     "QL_mid_L3-12.2_l",
+     "QL_mid_L3-12.1_l",
+     "QL_mid_L2-12.1_l",
+     "QL_mid_L4-12.3_l",
+     "QL_ant_I.2-T12_r",
+     "QL_ant_I.3-T12_r",
+     "QL_ant_I.2-12.1_r",
+     "QL_ant_I.3-12.1_r",
+     "QL_ant_I.3-12.2_r",
+     "QL_ant_I.3-12.3_r",
+     "QL_ant_I.2-T12_l",
+     "QL_ant_I.3-T12_l",
+     "QL_ant_I.2-12.1_l",
+     "QL_ant_I.3-12.1_l",
+     "QL_ant_I.3-12.2_l",
+     "QL_ant_I.3-12.3_l"
+    ],
+    "Wrist-Extensor-Radial": [
+     "ECRL",
+     "ECRB"
+    ],
+    "Wrist-Extensor-Ulnar": [
+     "ECU"
+    ],
+    "Wrist-Flexor": [
+     "PL"
+    ],
+    "Wrist-Flexor-Radial": [
+     "FCR"
+    ],
+    "Wrist-Flexor-Ulnar": [
+     "FCU"
+    ]
+   },
+   "floored_groups": {
+    "Hip-Extensor": {
+     "fitted": 0.15844588139562252,
+     "shipped": 0.25
+    }
+   },
+   "fit": {
+    "per_action_before": {
+     "ankle_dorsiflexion@0deg/s": {
+      "n": 9,
+      "median_rel_err": 0.6232738549714294,
+      "worst_rel_err": 0.7814827944478776,
+      "median_signed_rel_err": 0.6232738549714294
+     },
+     "ankle_eversion@0deg/s": {
+      "n": 1,
+      "median_rel_err": 1.034504101159236,
+      "worst_rel_err": 1.034504101159236,
+      "median_signed_rel_err": 1.034504101159236
+     },
+     "ankle_inversion@0deg/s": {
+      "n": 1,
+      "median_rel_err": 2.6681339144965763,
+      "worst_rel_err": 2.6681339144965763,
+      "median_signed_rel_err": 2.6681339144965763
+     },
+     "ankle_plantarflexion@0deg/s": {
+      "n": 9,
+      "median_rel_err": 1.977379460837971,
+      "worst_rel_err": 2.435008652665805,
+      "median_signed_rel_err": 1.977379460837971
+     },
+     "elbow_extension@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.4150431198808868,
+      "worst_rel_err": 0.4150431198808868,
+      "median_signed_rel_err": -0.4150431198808868
+     },
+     "elbow_flexion@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.11181861259588971,
+      "worst_rel_err": 0.11181861259588971,
+      "median_signed_rel_err": 0.11181861259588971
+     },
+     "hip_abduction@0deg/s": {
+      "n": 3,
+      "median_rel_err": 1.032058565413799,
+      "worst_rel_err": 1.2007714350657372,
+      "median_signed_rel_err": 1.032058565413799
+     },
+     "hip_adduction@0deg/s": {
+      "n": 3,
+      "median_rel_err": 0.5515230491233306,
+      "worst_rel_err": 0.6703426427881486,
+      "median_signed_rel_err": 0.5515230491233306
+     },
+     "hip_extension@0deg/s": {
+      "n": 9,
+      "median_rel_err": 1.420489133448145,
+      "worst_rel_err": 1.6114961432170734,
+      "median_signed_rel_err": 1.420489133448145
+     },
+     "hip_external_rotation@0deg/s": {
+      "n": 2,
+      "median_rel_err": 0.4204345911953665,
+      "worst_rel_err": 0.4404345911953666,
+      "median_signed_rel_err": -0.4204345911953665
+     },
+     "hip_flexion@0deg/s": {
+      "n": 9,
+      "median_rel_err": 0.36280881126852416,
+      "worst_rel_err": 0.40216216464113874,
+      "median_signed_rel_err": 0.36280881126852416
+     },
+     "hip_internal_rotation@0deg/s": {
+      "n": 2,
+      "median_rel_err": 1.3529930088433986,
+      "worst_rel_err": 1.3750518323728105,
+      "median_signed_rel_err": 1.3529930088433986
+     },
+     "knee_extension@0deg/s": {
+      "n": 9,
+      "median_rel_err": 0.6793606582844511,
+      "worst_rel_err": 0.8033178005925625,
+      "median_signed_rel_err": 0.6793606582844511
+     },
+     "knee_flexion@0deg/s": {
+      "n": 9,
+      "median_rel_err": 1.6094061077405388,
+      "worst_rel_err": 2.000033898697282,
+      "median_signed_rel_err": 1.6094061077405388
+     },
+     "shoulder_abduction@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.6006830654289075,
+      "worst_rel_err": 0.6006830654289075,
+      "median_signed_rel_err": -0.6006830654289075
+     },
+     "shoulder_adduction@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.02556180455800901,
+      "worst_rel_err": 0.02556180455800901,
+      "median_signed_rel_err": 0.02556180455800901
+     },
+     "shoulder_flexion@0deg/s": {
+      "n": 8,
+      "median_rel_err": 0.3061536700613747,
+      "worst_rel_err": 0.3991395808893217,
+      "median_signed_rel_err": -0.3061536700613747
+     },
+     "trunk_axial_rotation@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.3550246178487024,
+      "worst_rel_err": 0.3550246178487024,
+      "median_signed_rel_err": -0.3550246178487024
+     },
+     "trunk_extension@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.47734713367003473,
+      "worst_rel_err": 0.47734713367003473,
+      "median_signed_rel_err": -0.47734713367003473
+     },
+     "trunk_flexion@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.3106387890383176,
+      "worst_rel_err": 0.3106387890383176,
+      "median_signed_rel_err": -0.3106387890383176
+     },
+     "trunk_lateral_bending@0deg/s": {
+      "n": 2,
+      "median_rel_err": 0.11938573727436105,
+      "worst_rel_err": 0.1259216849867794,
+      "median_signed_rel_err": -0.11938573727436105
+     },
+     "wrist_extension@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.5028464466882576,
+      "worst_rel_err": 0.5028464466882576,
+      "median_signed_rel_err": -0.5028464466882576
+     },
+     "wrist_flexion@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.4740141799675591,
+      "worst_rel_err": 0.4740141799675591,
+      "median_signed_rel_err": -0.4740141799675591
+     },
+     "wrist_radial_deviation@0deg/s": {
+      "n": 3,
+      "median_rel_err": 0.28953669395728393,
+      "worst_rel_err": 0.35871562233447396,
+      "median_signed_rel_err": -0.28953669395728393
+     },
+     "wrist_ulnar_deviation@0deg/s": {
+      "n": 3,
+      "median_rel_err": 0.09850431292854903,
+      "worst_rel_err": 0.4098742351510905,
+      "median_signed_rel_err": 0.09850431292854903
+     }
+    },
+    "per_action_after": {
+     "ankle_dorsiflexion@0deg/s": {
+      "n": 9,
+      "median_rel_err": 0.08650802233013692,
+      "worst_rel_err": 0.11294884990337667,
+      "median_signed_rel_err": -0.007504818304520153
+     },
+     "ankle_eversion@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.32698656202819376,
+      "worst_rel_err": 0.32698656202819376,
+      "median_signed_rel_err": -0.32698656202819376
+     },
+     "ankle_inversion@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.16861985414654143,
+      "worst_rel_err": 0.16861985414654143,
+      "median_signed_rel_err": 0.16861985414654143
+     },
+     "ankle_plantarflexion@0deg/s": {
+      "n": 9,
+      "median_rel_err": 0.25096959616268877,
+      "worst_rel_err": 0.393746463517513,
+      "median_signed_rel_err": 0.048322607730778386
+     },
+     "elbow_extension@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.006598221782980823,
+      "worst_rel_err": 0.006598221782980823,
+      "median_signed_rel_err": -0.006598221782980823
+     },
+     "elbow_flexion@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.0076349898755794145,
+      "worst_rel_err": 0.0076349898755794145,
+      "median_signed_rel_err": 0.0076349898755794145
+     },
+     "hip_abduction@0deg/s": {
+      "n": 3,
+      "median_rel_err": 0.1523065274285708,
+      "worst_rel_err": 0.2127701708085702,
+      "median_signed_rel_err": 0.006748909967089076
+     },
+     "hip_adduction@0deg/s": {
+      "n": 3,
+      "median_rel_err": 0.13190566582560567,
+      "worst_rel_err": 0.18141568720297913,
+      "median_signed_rel_err": 0.13190566582560567
+     },
+     "hip_extension@0deg/s": {
+      "n": 9,
+      "median_rel_err": 0.07761218745763873,
+      "worst_rel_err": 0.22796891986734283,
+      "median_signed_rel_err": 0.07761218745763873
+     },
+     "hip_external_rotation@0deg/s": {
+      "n": 2,
+      "median_rel_err": 0.5965997478297967,
+      "worst_rel_err": 0.6165997478297968,
+      "median_signed_rel_err": -0.5965997478297967
+     },
+     "hip_flexion@0deg/s": {
+      "n": 9,
+      "median_rel_err": 0.016266236559993864,
+      "worst_rel_err": 0.08225719957792077,
+      "median_signed_rel_err": -0.002077077859655598
+     },
+     "hip_internal_rotation@0deg/s": {
+      "n": 2,
+      "median_rel_err": 0.129490238661216,
+      "worst_rel_err": 0.15154906219062778,
+      "median_signed_rel_err": 0.129490238661216
+     },
+     "knee_extension@0deg/s": {
+      "n": 9,
+      "median_rel_err": 0.15324685887226552,
+      "worst_rel_err": 0.35934551148755867,
+      "median_signed_rel_err": -0.01153239301605697
+     },
+     "knee_flexion@0deg/s": {
+      "n": 9,
+      "median_rel_err": 0.11623557263014202,
+      "worst_rel_err": 0.23031563159891064,
+      "median_signed_rel_err": 0.052463683372927235
+     },
+     "shoulder_abduction@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.22516484420457195,
+      "worst_rel_err": 0.22516484420457195,
+      "median_signed_rel_err": -0.22516484420457195
+     },
+     "shoulder_adduction@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.016561627287388456,
+      "worst_rel_err": 0.016561627287388456,
+      "median_signed_rel_err": 0.016561627287388456
+     },
+     "shoulder_flexion@0deg/s": {
+      "n": 8,
+      "median_rel_err": 0.0654831125587404,
+      "worst_rel_err": 0.12918457411719853,
+      "median_signed_rel_err": 0.03306945512557044
+     },
+     "trunk_axial_rotation@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.21436319585595928,
+      "worst_rel_err": 0.21436319585595928,
+      "median_signed_rel_err": -0.21436319585595928
+     },
+     "trunk_extension@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.08640068069960692,
+      "worst_rel_err": 0.08640068069960692,
+      "median_signed_rel_err": -0.08640068069960692
+     },
+     "trunk_flexion@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.051423406830143355,
+      "worst_rel_err": 0.051423406830143355,
+      "median_signed_rel_err": -0.051423406830143355
+     },
+     "trunk_lateral_bending@0deg/s": {
+      "n": 2,
+      "median_rel_err": 0.13145301456019468,
+      "worst_rel_err": 0.137988962272613,
+      "median_signed_rel_err": 0.13145301456019468
+     },
+     "wrist_extension@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.3541708505362272,
+      "worst_rel_err": 0.3541708505362272,
+      "median_signed_rel_err": -0.3541708505362272
+     },
+     "wrist_flexion@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.05113250746233973,
+      "worst_rel_err": 0.05113250746233973,
+      "median_signed_rel_err": -0.05113250746233973
+     },
+     "wrist_radial_deviation@0deg/s": {
+      "n": 3,
+      "median_rel_err": 0.07881523357049322,
+      "worst_rel_err": 0.3375165600368036,
+      "median_signed_rel_err": 0.07881523357049322
+     },
+     "wrist_ulnar_deviation@0deg/s": {
+      "n": 3,
+      "median_rel_err": 0.10003681950743613,
+      "worst_rel_err": 0.30730902499516777,
+      "median_signed_rel_err": 0.035766804363848895
+     }
+    },
+    "per_action_after_unfloored": {
+     "ankle_dorsiflexion@0deg/s": {
+      "n": 9,
+      "median_rel_err": 0.08650802233013692,
+      "worst_rel_err": 0.11294884990337667,
+      "median_signed_rel_err": -0.007504818304520153
+     },
+     "ankle_eversion@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.32698656202819376,
+      "worst_rel_err": 0.32698656202819376,
+      "median_signed_rel_err": -0.32698656202819376
+     },
+     "ankle_inversion@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.16861985414654143,
+      "worst_rel_err": 0.16861985414654143,
+      "median_signed_rel_err": 0.16861985414654143
+     },
+     "ankle_plantarflexion@0deg/s": {
+      "n": 9,
+      "median_rel_err": 0.25096959616268877,
+      "worst_rel_err": 0.393746463517513,
+      "median_signed_rel_err": 0.048322607730778386
+     },
+     "elbow_extension@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.006598221782980823,
+      "worst_rel_err": 0.006598221782980823,
+      "median_signed_rel_err": -0.006598221782980823
+     },
+     "elbow_flexion@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.0076349898755794145,
+      "worst_rel_err": 0.0076349898755794145,
+      "median_signed_rel_err": 0.0076349898755794145
+     },
+     "hip_abduction@0deg/s": {
+      "n": 3,
+      "median_rel_err": 0.10551138648703744,
+      "worst_rel_err": 0.24976526378336245,
+      "median_signed_rel_err": -0.03592002357676958
+     },
+     "hip_adduction@0deg/s": {
+      "n": 3,
+      "median_rel_err": 0.11366561036803054,
+      "worst_rel_err": 0.1626348699950269,
+      "median_signed_rel_err": 0.11366561036803054
+     },
+     "hip_extension@0deg/s": {
+      "n": 9,
+      "median_rel_err": 0.08617856196190599,
+      "worst_rel_err": 0.15366442426404164,
+      "median_signed_rel_err": -0.008615057370509967
+     },
+     "hip_external_rotation@0deg/s": {
+      "n": 2,
+      "median_rel_err": 0.6068586749405267,
+      "worst_rel_err": 0.6268586749405268,
+      "median_signed_rel_err": -0.6068586749405267
+     },
+     "hip_flexion@0deg/s": {
+      "n": 9,
+      "median_rel_err": 0.016266236559993864,
+      "worst_rel_err": 0.08225719957792077,
+      "median_signed_rel_err": -0.002077077859655598
+     },
+     "hip_internal_rotation@0deg/s": {
+      "n": 2,
+      "median_rel_err": 0.09204905916997802,
+      "worst_rel_err": 0.1141078826993898,
+      "median_signed_rel_err": 0.09204905916997802
+     },
+     "knee_extension@0deg/s": {
+      "n": 9,
+      "median_rel_err": 0.15324685887226552,
+      "worst_rel_err": 0.35934551148755867,
+      "median_signed_rel_err": -0.01153239301605697
+     },
+     "knee_flexion@0deg/s": {
+      "n": 9,
+      "median_rel_err": 0.11623557263014202,
+      "worst_rel_err": 0.23031563159891064,
+      "median_signed_rel_err": 0.052463683372927235
+     },
+     "shoulder_abduction@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.22516484420457195,
+      "worst_rel_err": 0.22516484420457195,
+      "median_signed_rel_err": -0.22516484420457195
+     },
+     "shoulder_adduction@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.016561627287388456,
+      "worst_rel_err": 0.016561627287388456,
+      "median_signed_rel_err": 0.016561627287388456
+     },
+     "shoulder_flexion@0deg/s": {
+      "n": 8,
+      "median_rel_err": 0.0654831125587404,
+      "worst_rel_err": 0.12918457411719853,
+      "median_signed_rel_err": 0.03306945512557044
+     },
+     "trunk_axial_rotation@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.21436319585595928,
+      "worst_rel_err": 0.21436319585595928,
+      "median_signed_rel_err": -0.21436319585595928
+     },
+     "trunk_extension@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.08640068069960692,
+      "worst_rel_err": 0.08640068069960692,
+      "median_signed_rel_err": -0.08640068069960692
+     },
+     "trunk_flexion@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.051423406830143355,
+      "worst_rel_err": 0.051423406830143355,
+      "median_signed_rel_err": -0.051423406830143355
+     },
+     "trunk_lateral_bending@0deg/s": {
+      "n": 2,
+      "median_rel_err": 0.13145301456019468,
+      "worst_rel_err": 0.137988962272613,
+      "median_signed_rel_err": 0.13145301456019468
+     },
+     "wrist_extension@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.3541708505362272,
+      "worst_rel_err": 0.3541708505362272,
+      "median_signed_rel_err": -0.3541708505362272
+     },
+     "wrist_flexion@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.05113250746233973,
+      "worst_rel_err": 0.05113250746233973,
+      "median_signed_rel_err": -0.05113250746233973
+     },
+     "wrist_radial_deviation@0deg/s": {
+      "n": 3,
+      "median_rel_err": 0.07881523357049322,
+      "worst_rel_err": 0.3375165600368036,
+      "median_signed_rel_err": 0.07881523357049322
+     },
+     "wrist_ulnar_deviation@0deg/s": {
+      "n": 3,
+      "median_rel_err": 0.10003681950743613,
+      "worst_rel_err": 0.30730902499516777,
+      "median_signed_rel_err": 0.035766804363848895
+     }
+    },
+    "worse_after": [
+     "hip_external_rotation@0deg/s",
+     "trunk_lateral_bending@0deg/s",
+     "wrist_ulnar_deviation@0deg/s"
+    ],
+    "objective_initial": 18978.43537424247,
+    "objective": 463.7822395606446,
+    "evals": 30592,
+    "stop": "tol_fun"
+   },
+   "heldout": {
+    "per_action_before": {
+     "ankle_dorsiflexion@-60deg/s": {
+      "n": 9,
+      "median_rel_err": 0.4546008996953142,
+      "worst_rel_err": 0.6261081938135797,
+      "median_signed_rel_err": 0.4546008996953142
+     },
+     "ankle_dorsiflexion@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.6604751333350959,
+      "worst_rel_err": 0.6604751333350959,
+      "median_signed_rel_err": 0.6604751333350959
+     },
+     "ankle_dorsiflexion@120deg/s": {
+      "n": 9,
+      "median_rel_err": 1.553369842600872,
+      "worst_rel_err": 1.805227691293163,
+      "median_signed_rel_err": 1.553369842600872
+     },
+     "ankle_dorsiflexion@60deg/s": {
+      "n": 9,
+      "median_rel_err": 1.1453758011536244,
+      "worst_rel_err": 1.3381709304781726,
+      "median_signed_rel_err": 1.1453758011536244
+     },
+     "ankle_eversion@30deg/s": {
+      "n": 3,
+      "median_rel_err": 0.42439679247464096,
+      "worst_rel_err": 0.4619907774370469,
+      "median_signed_rel_err": 0.42439679247464096
+     },
+     "ankle_inversion@30deg/s": {
+      "n": 3,
+      "median_rel_err": 1.9909664192099548,
+      "worst_rel_err": 2.024024270449624,
+      "median_signed_rel_err": 1.9909664192099548
+     },
+     "ankle_plantarflexion@-60deg/s": {
+      "n": 9,
+      "median_rel_err": 2.3839181948849375,
+      "worst_rel_err": 3.000919763360656,
+      "median_signed_rel_err": 2.3839181948849375
+     },
+     "ankle_plantarflexion@120deg/s": {
+      "n": 9,
+      "median_rel_err": 2.4343769876082084,
+      "worst_rel_err": 2.953159945387851,
+      "median_signed_rel_err": 2.4343769876082084
+     },
+     "ankle_plantarflexion@60deg/s": {
+      "n": 9,
+      "median_rel_err": 2.34526449632769,
+      "worst_rel_err": 2.884119171015643,
+      "median_signed_rel_err": 2.34526449632769
+     },
+     "elbow_flexion@0deg/s": {
+      "n": 5,
+      "median_rel_err": 1.414349583080531,
+      "worst_rel_err": 1.570628837019961,
+      "median_signed_rel_err": 1.414349583080531
+     },
+     "hip_abduction@0deg/s": {
+      "n": 2,
+      "median_rel_err": 1.0778399558843548,
+      "worst_rel_err": 1.1548755835536983,
+      "median_signed_rel_err": 1.0778399558843548
+     },
+     "hip_adduction@0deg/s": {
+      "n": 1,
+      "median_rel_err": 2.5570693788471113,
+      "worst_rel_err": 2.5570693788471113,
+      "median_signed_rel_err": 2.5570693788471113
+     },
+     "hip_extension@-60deg/s": {
+      "n": 9,
+      "median_rel_err": 1.44173341916379,
+      "worst_rel_err": 1.6596453921966465,
+      "median_signed_rel_err": 1.44173341916379
+     },
+     "hip_extension@120deg/s": {
+      "n": 9,
+      "median_rel_err": 2.009678309090458,
+      "worst_rel_err": 2.3082410795029404,
+      "median_signed_rel_err": 2.009678309090458
+     },
+     "hip_extension@60deg/s": {
+      "n": 9,
+      "median_rel_err": 1.6574599622756836,
+      "worst_rel_err": 1.8908837663706228,
+      "median_signed_rel_err": 1.6574599622756836
+     },
+     "hip_flexion@-60deg/s": {
+      "n": 9,
+      "median_rel_err": 0.3512494906915947,
+      "worst_rel_err": 0.38142052393157155,
+      "median_signed_rel_err": 0.3512494906915947
+     },
+     "hip_flexion@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.17065078721037932,
+      "worst_rel_err": 0.17065078721037932,
+      "median_signed_rel_err": -0.17065078721037932
+     },
+     "hip_flexion@120deg/s": {
+      "n": 9,
+      "median_rel_err": 0.5243955295220382,
+      "worst_rel_err": 0.6388884296890502,
+      "median_signed_rel_err": 0.5243955295220382
+     },
+     "hip_flexion@60deg/s": {
+      "n": 9,
+      "median_rel_err": 0.43204618200183187,
+      "worst_rel_err": 0.5040493651732282,
+      "median_signed_rel_err": 0.43204618200183187
+     },
+     "knee_extension@-75deg/s": {
+      "n": 9,
+      "median_rel_err": 1.01346821613225,
+      "worst_rel_err": 1.1232582994476985,
+      "median_signed_rel_err": 1.01346821613225
+     },
+     "knee_extension@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.1570739090334142,
+      "worst_rel_err": 0.1570739090334142,
+      "median_signed_rel_err": -0.1570739090334142
+     },
+     "knee_extension@150deg/s": {
+      "n": 9,
+      "median_rel_err": 1.2255546729171216,
+      "worst_rel_err": 1.4339280002128496,
+      "median_signed_rel_err": 1.2255546729171216
+     },
+     "knee_extension@75deg/s": {
+      "n": 9,
+      "median_rel_err": 1.011168181406658,
+      "worst_rel_err": 1.1003013044095198,
+      "median_signed_rel_err": 1.011168181406658
+     },
+     "knee_flexion@-75deg/s": {
+      "n": 9,
+      "median_rel_err": 1.4545779862218102,
+      "worst_rel_err": 1.8419181745018276,
+      "median_signed_rel_err": 1.4545779862218102
+     },
+     "knee_flexion@150deg/s": {
+      "n": 9,
+      "median_rel_err": 2.1182444337852124,
+      "worst_rel_err": 2.5180216181760855,
+      "median_signed_rel_err": 2.1182444337852124
+     },
+     "knee_flexion@75deg/s": {
+      "n": 9,
+      "median_rel_err": 1.8798993663445993,
+      "worst_rel_err": 2.2791519950600936,
+      "median_signed_rel_err": 1.8798993663445993
+     },
+     "shoulder_abduction@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.4417444872553517,
+      "worst_rel_err": 0.4417444872553517,
+      "median_signed_rel_err": -0.4417444872553517
+     },
+     "trunk_extension@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.44244845189521764,
+      "worst_rel_err": 0.44244845189521764,
+      "median_signed_rel_err": -0.44244845189521764
+     },
+     "trunk_flexion@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.47053439864141783,
+      "worst_rel_err": 0.47053439864141783,
+      "median_signed_rel_err": -0.47053439864141783
+     },
+     "trunk_lateral_bending@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.006992164612169698,
+      "worst_rel_err": 0.006992164612169698,
+      "median_signed_rel_err": -0.006992164612169698
+     },
+     "wrist_extension@0deg/s": {
+      "n": 13,
+      "median_rel_err": 0.20042055838561343,
+      "worst_rel_err": 0.5861197968747897,
+      "median_signed_rel_err": 0.0018786659317759974
+     },
+     "wrist_flexion@0deg/s": {
+      "n": 14,
+      "median_rel_err": 0.4925269503110805,
+      "worst_rel_err": 0.7854355698825466,
+      "median_signed_rel_err": 0.17071426913136442
+     }
+    },
+    "per_action_after": {
+     "ankle_dorsiflexion@-60deg/s": {
+      "n": 9,
+      "median_rel_err": 0.1054049897162887,
+      "worst_rel_err": 0.1932368075170855,
+      "median_signed_rel_err": -0.1054049897162887
+     },
+     "ankle_dorsiflexion@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.04637229216280815,
+      "worst_rel_err": 0.04637229216280815,
+      "median_signed_rel_err": -0.04637229216280815
+     },
+     "ankle_dorsiflexion@120deg/s": {
+      "n": 9,
+      "median_rel_err": 0.5216155444884737,
+      "worst_rel_err": 0.6500530211581877,
+      "median_signed_rel_err": 0.5216155444884737
+     },
+     "ankle_dorsiflexion@60deg/s": {
+      "n": 9,
+      "median_rel_err": 0.2842121277141367,
+      "worst_rel_err": 0.40138052110388794,
+      "median_signed_rel_err": 0.2842121277141367
+     },
+     "ankle_eversion@30deg/s": {
+      "n": 3,
+      "median_rel_err": 0.5042797542989738,
+      "worst_rel_err": 0.5381143407651394,
+      "median_signed_rel_err": -0.5042797542989738
+     },
+     "ankle_inversion@30deg/s": {
+      "n": 3,
+      "median_rel_err": 0.024729220522370657,
+      "worst_rel_err": 0.0536548403570814,
+      "median_signed_rel_err": -0.024729220522370657
+     },
+     "ankle_plantarflexion@-60deg/s": {
+      "n": 9,
+      "median_rel_err": 0.3074913446845538,
+      "worst_rel_err": 0.39404399253209904,
+      "median_signed_rel_err": 0.20204520546908303
+     },
+     "ankle_plantarflexion@120deg/s": {
+      "n": 9,
+      "median_rel_err": 0.21961879110216967,
+      "worst_rel_err": 0.3999313204471546,
+      "median_signed_rel_err": 0.19980663366720497
+     },
+     "ankle_plantarflexion@60deg/s": {
+      "n": 9,
+      "median_rel_err": 0.27413239257372696,
+      "worst_rel_err": 0.3752476237027298,
+      "median_signed_rel_err": 0.17617845464367196
+     },
+     "elbow_flexion@0deg/s": {
+      "n": 5,
+      "median_rel_err": 1.3297465367275294,
+      "worst_rel_err": 1.381708599740954,
+      "median_signed_rel_err": 1.3297465367275294
+     },
+     "hip_abduction@0deg/s": {
+      "n": 2,
+      "median_rel_err": 0.047434174958751976,
+      "worst_rel_err": 0.08258523733932659,
+      "median_signed_rel_err": -0.047434174958751976
+     },
+     "hip_adduction@0deg/s": {
+      "n": 1,
+      "median_rel_err": 1.5526776300667604,
+      "worst_rel_err": 1.5526776300667604,
+      "median_signed_rel_err": 1.5526776300667604
+     },
+     "hip_extension@-60deg/s": {
+      "n": 9,
+      "median_rel_err": 0.09616643039775914,
+      "worst_rel_err": 0.23059702626977296,
+      "median_signed_rel_err": 0.09616643039775914
+     },
+     "hip_extension@120deg/s": {
+      "n": 9,
+      "median_rel_err": 0.3615434469791049,
+      "worst_rel_err": 0.40094958254620394,
+      "median_signed_rel_err": 0.3615434469791049
+     },
+     "hip_extension@60deg/s": {
+      "n": 9,
+      "median_rel_err": 0.19144958653964475,
+      "worst_rel_err": 0.28661290332117023,
+      "median_signed_rel_err": 0.19144958653964475
+     },
+     "hip_flexion@-60deg/s": {
+      "n": 9,
+      "median_rel_err": 0.014716186458297838,
+      "worst_rel_err": 0.09959114878227505,
+      "median_signed_rel_err": -0.010198319058313803
+     },
+     "hip_flexion@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.5302621178723029,
+      "worst_rel_err": 0.5302621178723029,
+      "median_signed_rel_err": -0.5302621178723029
+     },
+     "hip_flexion@120deg/s": {
+      "n": 9,
+      "median_rel_err": 0.12405338570469188,
+      "worst_rel_err": 0.1897169696777633,
+      "median_signed_rel_err": 0.12405338570469188
+     },
+     "hip_flexion@60deg/s": {
+      "n": 9,
+      "median_rel_err": 0.05995141872856091,
+      "worst_rel_err": 0.09624572966666177,
+      "median_signed_rel_err": 0.05995141872856091
+     },
+     "knee_extension@-75deg/s": {
+      "n": 9,
+      "median_rel_err": 0.14632445136442457,
+      "worst_rel_err": 0.4764925185601062,
+      "median_signed_rel_err": 0.14632445136442457
+     },
+     "knee_extension@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.5302096237505882,
+      "worst_rel_err": 0.5302096237505882,
+      "median_signed_rel_err": -0.5302096237505882
+     },
+     "knee_extension@150deg/s": {
+      "n": 9,
+      "median_rel_err": 0.32882476398621685,
+      "worst_rel_err": 0.5947774441100966,
+      "median_signed_rel_err": 0.32882476398621685
+     },
+     "knee_extension@75deg/s": {
+      "n": 9,
+      "median_rel_err": 0.13977068240740076,
+      "worst_rel_err": 0.47523631304443265,
+      "median_signed_rel_err": 0.13977068240740076
+     },
+     "knee_flexion@-75deg/s": {
+      "n": 9,
+      "median_rel_err": 0.08742107043661372,
+      "worst_rel_err": 0.2800596149844923,
+      "median_signed_rel_err": -0.004761463574900741
+     },
+     "knee_flexion@150deg/s": {
+      "n": 9,
+      "median_rel_err": 0.2401562529438099,
+      "worst_rel_err": 0.34172553051409077,
+      "median_signed_rel_err": 0.2401562529438099
+     },
+     "knee_flexion@75deg/s": {
+      "n": 9,
+      "median_rel_err": 0.15285715831521976,
+      "worst_rel_err": 0.2503606103279553,
+      "median_signed_rel_err": 0.15285715831521976
+     },
+     "shoulder_abduction@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.054348992094091664,
+      "worst_rel_err": 0.054348992094091664,
+      "median_signed_rel_err": 0.054348992094091664
+     },
+     "trunk_extension@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.025397644137620468,
+      "worst_rel_err": 0.025397644137620468,
+      "median_signed_rel_err": -0.025397644137620468
+     },
+     "trunk_flexion@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.2714433763444375,
+      "worst_rel_err": 0.2714433763444375,
+      "median_signed_rel_err": -0.2714433763444375
+     },
+     "trunk_lateral_bending@0deg/s": {
+      "n": 1,
+      "median_rel_err": 0.2779764036640606,
+      "worst_rel_err": 0.2779764036640606,
+      "median_signed_rel_err": 0.2779764036640606
+     },
+     "wrist_extension@0deg/s": {
+      "n": 13,
+      "median_rel_err": 0.40353518930917975,
+      "worst_rel_err": 1.706167319791056,
+      "median_signed_rel_err": 0.29749905475910277
+     },
+     "wrist_flexion@0deg/s": {
+      "n": 14,
+      "median_rel_err": 0.9555966141544645,
+      "worst_rel_err": 2.079551564859928,
+      "median_signed_rel_err": 0.9555966141544645
+     }
+    }
+   },
+   "identifiability": {
+    "R:arm": {
+     "multiplier": 1.1862641970674597,
+     "posterior_sd_log": 0.1604440577381253,
+     "shrinkage": 0.9742577043365251,
+     "at_bound": false
+    },
+    "R:leg": {
+     "multiplier": 0.4678086557084629,
+     "posterior_sd_log": 0.16583421604836973,
+     "shrinkage": 0.9724990127876226,
+     "at_bound": false
+    },
+    "R:trunk": {
+     "multiplier": 1.163580128068995,
+     "posterior_sd_log": 0.26181134338049183,
+     "shrinkage": 0.9314548204773022,
+     "at_bound": false
+    },
+    "F:Ankle-Dorsiflexor": {
+     "multiplier": 1.22766035626404,
+     "posterior_sd_log": 0.16672598071770597,
+     "shrinkage": 0.8888097894148765,
+     "at_bound": false
+    },
+    "F:Ankle-Plantarflexor": {
+     "multiplier": 0.5921113197058123,
+     "posterior_sd_log": 0.1668957102259673,
+     "shrinkage": 0.8885832876326798,
+     "at_bound": false
+    },
+    "F:Elbow-Extensor": {
+     "multiplier": 1.4389303618890337,
+     "posterior_sd_log": 0.16700163344011176,
+     "shrinkage": 0.8884418177133382,
+     "at_bound": false
+    },
+    "F:Elbow-Flexor": {
+     "multiplier": 0.5968974320505235,
+     "posterior_sd_log": 0.21268993368739997,
+     "shrinkage": 0.8190519684321976,
+     "at_bound": false
+    },
+    "F:Elbow-Pronator": {
+     "multiplier": 0.9292647012037749,
+     "posterior_sd_log": 0.4933892108384638,
+     "shrinkage": 0.02626834651279153,
+     "at_bound": false
+    },
+    "F:Hip-Abductor": {
+     "multiplier": 0.7811364272193722,
+     "posterior_sd_log": 0.30670673510579405,
+     "shrinkage": 0.6237239145629772,
+     "at_bound": false
+    },
+    "F:Hip-Adductor": {
+     "multiplier": 2.2656275331524336,
+     "posterior_sd_log": 0.168206331379686,
+     "shrinkage": 0.8868265203351491,
+     "at_bound": false
+    },
+    "F:Hip-Extensor": {
+     "multiplier": 0.33869805413426457,
+     "posterior_sd_log": 0.22727358021082938,
+     "shrinkage": 0.7933868789526068,
+     "at_bound": false
+    },
+    "F:Hip-Flexor": {
+     "multiplier": 1.2506265743866187,
+     "posterior_sd_log": 0.1754598159107478,
+     "shrinkage": 0.876855412002266,
+     "at_bound": false
+    },
+    "F:Hip-Lateral-Rotator": {
+     "multiplier": 1.9139097642476683,
+     "posterior_sd_log": 0.4197641968172677,
+     "shrinkage": 0.29519207628141664,
+     "at_bound": false
+    },
+    "F:Knee-Extensor": {
+     "multiplier": 1.191230615354595,
+     "posterior_sd_log": 0.16704089988118684,
+     "shrinkage": 0.8883893510675333,
+     "at_bound": false
+    },
+    "F:Lumbar-Psoas": {
+     "multiplier": 0.5657420438848085,
+     "posterior_sd_log": 0.4907551727270181,
+     "shrinkage": 0.036637441766698586,
+     "at_bound": false
+    },
+    "F:Shoulder-Abductor": {
+     "multiplier": 1.5755303390323918,
+     "posterior_sd_log": 0.18054920997746216,
+     "shrinkage": 0.8696079311060572,
+     "at_bound": false
+    },
+    "F:Shoulder-Adductor": {
+     "multiplier": 0.8598837453076065,
+     "posterior_sd_log": 0.18492396868281893,
+     "shrinkage": 0.8632125032263832,
+     "at_bound": false
+    },
+    "F:Shoulder-External-Rotator": {
+     "multiplier": 0.43246321677207256,
+     "posterior_sd_log": 0.4546752961048381,
+     "shrinkage": 0.17308150044791126,
+     "at_bound": false
+    },
+    "F:Shoulder-Internal-Rotator": {
+     "multiplier": 2.11545591601851,
+     "posterior_sd_log": 0.17246593080685435,
+     "shrinkage": 0.8810220108437014,
+     "at_bound": false
+    },
+    "F:Thigh-Hamstring": {
+     "multiplier": 0.6656750095382911,
+     "posterior_sd_log": 0.1694456192994247,
+     "shrinkage": 0.8851527284009377,
+     "at_bound": false
+    },
+    "F:Trunk-Extensor": {
+     "multiplier": 1.5339799693070997,
+     "posterior_sd_log": 0.26872373448186515,
+     "shrinkage": 0.7111502181044802,
+     "at_bound": false
+    },
+    "F:Trunk-Flexor": {
+     "multiplier": 2.007591845413828,
+     "posterior_sd_log": 0.2904227392863068,
+     "shrinkage": 0.6626185300217515,
+     "at_bound": false
+    },
+    "F:Trunk-Oblique": {
+     "multiplier": 1.0150425613498417,
+     "posterior_sd_log": 0.31318183861613574,
+     "shrinkage": 0.6076685438440668,
+     "at_bound": false
+    },
+    "F:Trunk-Quadratus": {
+     "multiplier": 0.5872883025326275,
+     "posterior_sd_log": 0.4925404341468825,
+     "shrinkage": 0.029615682921602104,
+     "at_bound": false
+    },
+    "F:Wrist-Extensor-Radial": {
+     "multiplier": 1.1074567855773072,
+     "posterior_sd_log": 0.16815385856859844,
+     "shrinkage": 0.8868971193939672,
+     "at_bound": false
+    },
+    "F:Wrist-Extensor-Ulnar": {
+     "multiplier": 1.0490139716791773,
+     "posterior_sd_log": 0.21385566307545392,
+     "shrinkage": 0.8170630214822318,
+     "at_bound": false
+    },
+    "F:Wrist-Flexor": {
+     "multiplier": 0.6744789467820347,
+     "posterior_sd_log": 0.49532583696154087,
+     "shrinkage": 0.0186092609533961,
+     "at_bound": false
+    },
+    "F:Wrist-Flexor-Radial": {
+     "multiplier": 3.7774432159405418,
+     "posterior_sd_log": 0.20274099132442858,
+     "shrinkage": 0.8355843617471519,
+     "at_bound": false
+    },
+    "F:Wrist-Flexor-Ulnar": {
+     "multiplier": 0.35642858355763196,
+     "posterior_sd_log": 0.4485141896145648,
+     "shrinkage": 0.19534008685756088,
+     "at_bound": false
+    }
+   },
+   "unconstrained_groups": [
+    "Elbow-Pronator",
+    "Hip-Lateral-Rotator",
+    "Lumbar-Psoas",
+    "Shoulder-External-Rotator",
+    "Trunk-Quadratus",
+    "Wrist-Flexor",
+    "Wrist-Flexor-Ulnar"
+   ],
+   "pinned_parameters": [],
+   "actions_fitted": [
+    "ankle_dorsiflexion",
+    "ankle_eversion",
+    "ankle_inversion",
+    "ankle_plantarflexion",
+    "elbow_extension",
+    "elbow_flexion",
+    "hip_abduction",
+    "hip_adduction",
+    "hip_extension",
+    "hip_external_rotation",
+    "hip_flexion",
+    "hip_internal_rotation",
+    "knee_extension",
+    "knee_flexion",
+    "shoulder_abduction",
+    "shoulder_adduction",
+    "shoulder_flexion",
+    "trunk_axial_rotation",
+    "trunk_extension",
+    "trunk_flexion",
+    "trunk_lateral_bending",
+    "wrist_extension",
+    "wrist_flexion",
+    "wrist_radial_deviation",
+    "wrist_ulnar_deviation"
+   ],
+   "specific_tension": {
+    "reference_n_per_cm2": 60.0,
+    "reference": "Rajagopal et al. 2016 Sec. II.B: F0 = 60 N/cm^2 x PCSA (leg muscles only)",
+    "reported_range_n_per_cm2": [
+     15.0,
+     100.0
+    ],
+    "leg_groups_n_per_cm2": {
+     "Ankle-Dorsiflexor": 34.45860845582719,
+     "Ankle-Plantarflexor": 16.619688030080397,
+     "Hip-Abductor": 21.92534291654436,
+     "Hip-Adductor": 63.59281023720725,
+     "Hip-Extensor": 15.000000000000004,
+     "Hip-Flexor": 35.10323619342505,
+     "Hip-Lateral-Rotator": 53.72061323760017,
+     "Knee-Extensor": 33.43607956846789,
+     "Thigh-Hamstring": 18.68451188104957
+    },
+    "leg_groups_outside_range": [],
+    "note": "Arm (MoBL-ARMS) and lumbar (Christophy 2012) peak forces come from other sources whose specific tension was not verified here; their multipliers are relative to those sources' F0."
+   },
+   "opensim_leg_parity": {
+    "before": {
+     "ankle_angle_r+": {
+      "uniform_scale": 1.100086384847737,
+      "shape_rms_log": 0.3792912265415824,
+      "n": 53
+     },
+     "ankle_angle_r-": {
+      "uniform_scale": 0.9155098257869155,
+      "shape_rms_log": 0.09856565731435543,
+      "n": 63
+     },
+     "hip_adduction_r+": {
+      "uniform_scale": 1.0859984915925622,
+      "shape_rms_log": 0.17517175381679795,
+      "n": 105
+     },
+     "hip_adduction_r-": {
+      "uniform_scale": 1.031179287516929,
+      "shape_rms_log": 0.4429105968457922,
+      "n": 97
+     },
+     "hip_flexion_r+": {
+      "uniform_scale": 0.978106950628521,
+      "shape_rms_log": 0.37595785638383167,
+      "n": 46
+     },
+     "hip_flexion_r-": {
+      "uniform_scale": 1.0824456515420333,
+      "shape_rms_log": 0.18182149224429023,
+      "n": 63
+     },
+     "hip_rotation_r+": {
+      "uniform_scale": 1.0011724574089653,
+      "shape_rms_log": 0.20855796367706858,
+      "n": 105
+     },
+     "hip_rotation_r-": {
+      "uniform_scale": 1.090967973131524,
+      "shape_rms_log": 0.26617893171560697,
+      "n": 95
+     },
+     "knee_angle_r+": {
+      "uniform_scale": 1.4663963192949754,
+      "shape_rms_log": 0.5019628791411367,
+      "n": 88
+     },
+     "knee_angle_r-": {
+      "uniform_scale": 1.1918207736893027,
+      "shape_rms_log": 0.2869389021415874,
+      "n": 105
+     },
+     "mtp_angle_r+": {
+      "uniform_scale": 0.8323571593308823,
+      "shape_rms_log": 0.022238082103899326,
+      "n": 63
+     },
+     "mtp_angle_r-": {
+      "uniform_scale": 0.9419350293966925,
+      "shape_rms_log": 0.094040627333864,
+      "n": 63
+     },
+     "subtalar_angle_r+": {
+      "uniform_scale": 0.8916378431422238,
+      "shape_rms_log": 0.05624929273409634,
+      "n": 105
+     },
+     "subtalar_angle_r-": {
+      "uniform_scale": 0.9623577596840927,
+      "shape_rms_log": 0.1124783178624841,
+      "n": 105
+     }
+    },
+    "after": {
+     "ankle_angle_r+": {
+      "uniform_scale": 0.6324168174754713,
+      "shape_rms_log": 0.4239866491345998,
+      "n": 53
+     },
+     "ankle_angle_r-": {
+      "uniform_scale": 0.25359146155086315,
+      "shape_rms_log": 0.1032822446583416,
+      "n": 63
+     },
+     "hip_adduction_r+": {
+      "uniform_scale": 0.8607121400067732,
+      "shape_rms_log": 0.23071613273938002,
+      "n": 105
+     },
+     "hip_adduction_r-": {
+      "uniform_scale": 0.47235745067248863,
+      "shape_rms_log": 0.42753978174305934,
+      "n": 97
+     },
+     "hip_flexion_r+": {
+      "uniform_scale": 0.6903701841875352,
+      "shape_rms_log": 0.31704849926739975,
+      "n": 46
+     },
+     "hip_flexion_r-": {
+      "uniform_scale": 0.47073499871633384,
+      "shape_rms_log": 0.1422293487182478,
+      "n": 63
+     },
+     "hip_rotation_r+": {
+      "uniform_scale": 0.5807217992772999,
+      "shape_rms_log": 0.3515638481166707,
+      "n": 105
+     },
+     "hip_rotation_r-": {
+      "uniform_scale": 0.4376703134527052,
+      "shape_rms_log": 0.5035941677101073,
+      "n": 95
+     },
+     "knee_angle_r+": {
+      "uniform_scale": 0.4967617529002604,
+      "shape_rms_log": 0.5342133786553357,
+      "n": 88
+     },
+     "knee_angle_r-": {
+      "uniform_scale": 0.6642768969599709,
+      "shape_rms_log": 0.2832216480952729,
+      "n": 105
+     },
+     "mtp_angle_r+": {
+      "uniform_scale": 0.23008292079720083,
+      "shape_rms_log": 0.038514190882696066,
+      "n": 63
+     },
+     "mtp_angle_r-": {
+      "uniform_scale": 0.5409846908197994,
+      "shape_rms_log": 0.09390645846864432,
+      "n": 63
+     },
+     "subtalar_angle_r+": {
+      "uniform_scale": 0.29065275123218537,
+      "shape_rms_log": 0.0635220490433214,
+      "n": 105
+     },
+     "subtalar_angle_r-": {
+      "uniform_scale": 0.3199448262839648,
+      "shape_rms_log": 0.11107899664156284,
+      "n": 105
+     }
+    }
+   },
+   "references": [
+    {
+     "path": "joint_strength/alfuth2016_ankle/alfuth2016_ankle_strength.csv",
+     "manifest_id": "joint_strength_alfuth2016_ankle_alfuth2016_ankle_strength_csv",
+     "manifest_sha256": "80a55dc4fe904b88e76f706044c453cdab5bcd5159efc5f9021b771a4b61d3f9",
+     "sha256": "80a55dc4fe904b88e76f706044c453cdab5bcd5159efc5f9021b771a4b61d3f9",
+     "citation": "Alfuth & Hahm 2016: maximal isometric foot inversion and eversion torque (Cybex II and hand-held dynamometer)",
+     "status": "transcribed"
+    },
+    {
+     "path": "joint_strength/anderson2007/anderson2007_coefficients.csv",
+     "manifest_id": "joint_strength_anderson2007_coefficients",
+     "manifest_sha256": "9d106d8bc422cbcb56053aa74c6d4f00872d46da58d66376b92e450eb1687a1d",
+     "sha256": "9d106d8bc422cbcb56053aa74c6d4f00872d46da58d66376b92e450eb1687a1d",
+     "citation": "Anderson DE, Madigan ML, Nussbaum MA 2007, J Biomech 40(14):3105-3113, doi:10.1016/j.jbiomech.2007.03.022 (author manuscript PMC6820133 / NIHMS33343)",
+     "status": "transcribed"
+    },
+    {
+     "path": "joint_strength/aronis2026_shoulder_flexion/aronis2026_shoulder_flexion_strength.csv",
+     "manifest_id": "joint_strength_aronis2026_shoulder_flexion_aronis2026_shoulder_flexion_strength_csv",
+     "manifest_sha256": "388c87d09efc38e2c6b7fadc8a2224b7b30886f5f00321a615b9b6c4e78d01b0",
+     "sha256": "388c87d09efc38e2c6b7fadc8a2224b7b30886f5f00321a615b9b6c4e78d01b0",
+     "citation": "Aronis et al. 2026: isometric shoulder flexion torque vs elevation angle (90\u2013160\u00b0), standing",
+     "status": "transcribed"
+    },
+    {
+     "path": "joint_strength/chen2026_elbow_flexion/chen2026_elbow_flexion_strength.csv",
+     "manifest_id": "joint_strength_chen2026_elbow_flexion_chen2026_elbow_flexion_strength_csv",
+     "manifest_sha256": "d8335bdadb3018238cb0559bd483f94a215ef0a2f0faa98844529ee22fd7f12b",
+     "sha256": "d8335bdadb3018238cb0559bd483f94a215ef0a2f0faa98844529ee22fd7f12b",
+     "citation": "Chen et al. 2026: isometric elbow flexion torque by elbow angle \u00d7 forearm rotation",
+     "status": "transcribed"
+    },
+    {
+     "path": "joint_strength/delp1996_wrist/delp1996_wrist_strength.csv",
+     "manifest_id": "joint_strength_delp1996_wrist_delp1996_wrist_strength_csv",
+     "manifest_sha256": "049c84ce9fa5ea136eaf71cdfa2db5ae5a4595e56d20a0419f833b4bdc274f03",
+     "sha256": "049c84ce9fa5ea136eaf71cdfa2db5ae5a4595e56d20a0419f833b4bdc274f03",
+     "citation": "Delp, Grierson & Buchanan 1996: wrist moment\u2013angle curves for flexion\u2013extension and radial\u2013ulnar deviation",
+     "status": "unverified"
+    },
+    {
+     "path": "joint_strength/goncalves2021_hip/goncalves2021_hip_strength.csv",
+     "manifest_id": "joint_strength_goncalves2021_hip_goncalves2021_hip_strength_csv",
+     "manifest_sha256": "60b31c7d444150d8324d62ccd4fea2507fab9d15397c0aeafd6524f8982f9a6a",
+     "sha256": "60b31c7d444150d8324d62ccd4fea2507fab9d15397c0aeafd6524f8982f9a6a",
+     "citation": "Goncalves et al. 2021: isometric hip abduction, adduction, IR and ER torques, Biodex and custom rig",
+     "status": "transcribed"
+    },
+    {
+     "path": "joint_strength/gonosova2018_ankle/gonosova2018_ankle_strength.csv",
+     "manifest_id": "joint_strength_gonosova2018_ankle_gonosova2018_ankle_strength_csv",
+     "manifest_sha256": "130bafe91532f8be86da5afda84e68f4c2697e8544c0fd2190aa1c97e27609dc",
+     "sha256": "130bafe91532f8be86da5afda84e68f4c2697e8544c0fd2190aa1c97e27609dc",
+     "citation": "Gonosova et al. 2018: isokinetic concentric ankle inversion and eversion peak torque at 30 deg/s (IsoMed 2000)",
+     "status": "transcribed"
+    },
+    {
+     "path": "joint_strength/harbo2012/harbo2012_strength.csv",
+     "manifest_id": "joint_strength_harbo2012_harbo2012_strength_csv",
+     "manifest_sha256": "089d3e5681bd9f47f5be292ac8dee555aea8eac5252d4e9ba677e4c918528217",
+     "sha256": "089d3e5681bd9f47f5be292ac8dee555aea8eac5252d4e9ba677e4c918528217",
+     "citation": "Harbo, Brincks & Andersen 2012: whole-body isokinetic and isometric peak torque vs age, height, mass and sex",
+     "status": "transcribed"
+    },
+    {
+     "path": "joint_strength/holzbaur2007_upper_limb/holzbaur2007_upper_limb_strength.csv",
+     "manifest_id": "joint_strength_holzbaur2007_upper_limb_holzbaur2007_upper_limb_strength_csv",
+     "manifest_sha256": "308e62afef861c4f70447943775a0008579df730487f5522ab65f96c7cc68343",
+     "sha256": "308e62afef861c4f70447943775a0008579df730487f5522ab65f96c7cc68343",
+     "citation": "Holzbaur, Delp, Gold & Murray 2007: maximum isometric moments at the shoulder, elbow and wrist",
+     "status": "transcribed"
+    },
+    {
+     "path": "joint_strength/mcneill1980_trunk/mcneill1980_trunk_strength.csv",
+     "manifest_id": "joint_strength_mcneill1980_trunk_mcneill1980_trunk_strength_csv",
+     "manifest_sha256": "04f86be99ac0fac50d36f94edf7823c422c91992bf1931f18055e26f1781b067",
+     "sha256": "04f86be99ac0fac50d36f94edf7823c422c91992bf1931f18055e26f1781b067",
+     "citation": "McNeill et al. 1980: isometric trunk flexion, extension and lateral bending moments about L5-S1, upright standing",
+     "status": "transcribed"
+    },
+    {
+     "path": "joint_strength/meyer2013_hip/meyer2013_hip_strength.csv",
+     "manifest_id": "joint_strength_meyer2013_hip_meyer2013_hip_strength_csv",
+     "manifest_sha256": "fc40488f12b192d76bd398aa84a42bf8891516173875dfa395799a21fb3938ca",
+     "sha256": "fc40488f12b192d76bd398aa84a42bf8891516173875dfa395799a21fb3938ca",
+     "citation": "Meyer et al. 2013: Biodex hip abduction (isometric, isokinetic) and adduction (isokinetic) torques",
+     "status": "transcribed"
+    },
+    {
+     "path": "joint_strength/perez2002_trunk/perez2002_trunk_strength.csv",
+     "manifest_id": "joint_strength_perez2002_trunk_perez2002_trunk_strength_csv",
+     "manifest_sha256": "bc13861aea90b9cccc69b648bf0b8eb6a88ef03be9b39bcfdb7f199081b39490",
+     "sha256": "bc13861aea90b9cccc69b648bf0b8eb6a88ef03be9b39bcfdb7f199081b39490",
+     "citation": "Perez & Nussbaum 2002: trunk MVE moments (flexion, extension, lateral bending, twisting) by sex, upright standing",
+     "status": "transcribed"
+    },
+    {
+     "path": "joint_strength/welsh2020_hip_abduction/welsh2020_hip_abduction_strength.csv",
+     "manifest_id": "joint_strength_welsh2020_hip_abduction_welsh2020_hip_abduction_strength_csv",
+     "manifest_sha256": "5ba7bd60a1ae109ab3ad04b69b43cc04e32961a5843de01afa158db91de182ae",
+     "sha256": "5ba7bd60a1ae109ab3ad04b69b43cc04e32961a5843de01afa158db91de182ae",
+     "citation": "Welsh, Howitt & Howarth 2020: isometric hip abduction and adduction torque at 0\u00b0, 10\u00b0 and 20\u00b0 hip abduction",
+     "status": "transcribed"
+    }
+   ]
   }
- }
+ },
+ "merged_fits": [
+  {
+   "variants": [
+    "ref_male_native_rigid"
+   ],
+   "tool_commit": "0ed3ca12e4734801112a89b89c2af4ac067cc7ea",
+   "argv": [
+    "scripts/fullbody_v2/make_strength_variants.py",
+    "--base",
+    "native",
+    "--persons",
+    "ref_male",
+    "--tendons",
+    "rigid",
+    "--merge",
+    "--check",
+    "--device",
+    "cpu",
+    "--max-evals",
+    "60000",
+    "--popsize",
+    "64",
+    "--out",
+    "<path>/strength_variants.json",
+    "--out-dir",
+    "<path>/fit"
+   ],
+   "versions": {
+    "mujoco": "4.1.0",
+    "torch": "2.14.1+cu130"
+   }
+  }
+ ]
 }
