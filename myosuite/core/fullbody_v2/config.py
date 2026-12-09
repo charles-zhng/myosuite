@@ -80,10 +80,21 @@ class FullbodyV2SpecConfig:
         elastic_muscle_sources: OpenSim source models (keys of
             ``data/opensim_sources.json``) whose muscles become elastic; the
             others stay native. Default: the legs (Rajagopal 2016) only.
+        elastic_tendon_strain: Tendon strain at peak isometric force
+            (``TendonForceLengthCurve`` ``strain_at_one_norm_force``) of the named
+            elastic muscles, as ``(name without side suffix, strain)`` pairs applied to
+            both sides; empty keeps the source value (0.049 for Rajagopal 2016).
+            :data:`~myosuite.core.fullbody_v2.elastic_muscles.COMPLIANT_TRICEPS_SURAE`
+            is the walking- and running-ultrasound fit for the unscaled peak forces.
         enable_muscle_params: Native arm, hand and torso muscle force
             parameters re-derived from their OpenSim sources on the ``v2`` paths
             (:mod:`~myosuite.core.fullbody_v2.muscle_params`); needs
             ``enable_v4_wraps``.
+        enable_opensim_leg_architecture: Rajagopal 2016 optimal fibre and tendon
+            lengths and within-group force shares for the native (rigid-tendon)
+            leg muscles, each strength group's summed peak force kept
+            (:mod:`~myosuite.core.fullbody_v2.leg_architecture`); needs
+            ``enable_v4_wraps``. No effect on legs made elastic.
         enable_elliptic_contacts: P1.8, elliptic foot/hand contacts.
         enable_fingers: Keep the base model's articulated fingers; ``False``
             removes the finger joints, muscles and tendons as the mimic task does.
@@ -142,6 +153,13 @@ class FullbodyV2SpecConfig:
         optimal_length_factors: ``(nu,)`` per-actuator optimal fiber length
             factors of the built model, applied after every other pass
             (:func:`~myosuite.core.muscle_strength.scale_optimal_fiber_length_spec`).
+        tendon_slack_shifts: ``(nu,)`` per-actuator tendon slack length shifts
+            [optimal fibre lengths], applied last
+            (:func:`~myosuite.core.muscle_strength.adjust_muscle_mechanics_spec`).
+        max_velocity_factors: ``(nu,)`` per-actuator factors of the maximum
+            shortening speed, applied last.
+        passive_strain_shifts: ``(nu,)`` per-actuator shifts of the elastic
+            muscles' passive fibre curve [strain], applied last.
     """
 
     variant: Literal["v2", "v2_flex"] = "v2"
@@ -166,7 +184,9 @@ class FullbodyV2SpecConfig:
     enable_elastic_muscles: bool = False
     elastic_muscle_substeps: int = 8
     elastic_muscle_sources: tuple[str, ...] = ("rajagopal2016",)
+    elastic_tendon_strain: tuple[tuple[str, float], ...] = ()
     enable_muscle_params: bool = True
+    enable_opensim_leg_architecture: bool = False
     enable_elliptic_contacts: bool = True
 
     enable_fingers: bool = False
@@ -193,6 +213,9 @@ class FullbodyV2SpecConfig:
     scales: Scales | None = None
     strength_factors: tuple[float, ...] | None = None
     optimal_length_factors: tuple[float, ...] | None = None
+    tendon_slack_shifts: tuple[float, ...] | None = None
+    max_velocity_factors: tuple[float, ...] | None = None
+    passive_strain_shifts: tuple[float, ...] | None = None
 
     def __post_init__(self) -> None:
         if self.integrator not in ("discrete", "implicitfast", "euler"):
@@ -228,6 +251,10 @@ class FullbodyV2SpecConfig:
             raise ValueError("flex pad counts must be at least 2 per axis")
         if self.variant == "v2_flex" and not self.enable_flex_pads:
             raise ValueError("variant 'v2_flex' requires enable_flex_pads=True")
+        strains = tuple((str(n), float(e)) for n, e in self.elastic_tendon_strain)
+        if any(not 0.0 < e < 0.5 for _, e in strains):
+            raise ValueError(f"elastic_tendon_strain must be in (0, 0.5): {strains}")
+        object.__setattr__(self, "elastic_tendon_strain", strains)
 
     @classmethod
     def all_passes_off(cls, **changes: Any) -> FullbodyV2SpecConfig:

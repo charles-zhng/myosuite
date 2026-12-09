@@ -23,10 +23,13 @@ from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig
 from myosuite.envs.myo.tasks.mimic.tracking import MIMIC_ENV_ID, MIMIC_V2_ENV_ID
 from myosuite.envs.myo.tasks.mimic.tracking.config import PRESETS, EffortCfg
 from myosuite.envs.myo.tasks.mimic.tracking.models import (
+    LEGACY_CONFIG_HASHES,
     V2_MODEL,
     V2_NATIVE_MODEL,
+    changed_fields,
     compiled_body,
     compiled_scene,
+    current_body_id,
     kinematic_fingerprint,
     model_cfg,
     native_v2_config,
@@ -77,6 +80,60 @@ def test_body_configs_name_models() -> None:
         resolve_model("myofullbody", elastic)
     # the knee-centre fix moves the shank: v2 core needs its own clips
     assert kinematic_fingerprint(V2_MODEL) != kinematic_fingerprint(V2_NATIVE_MODEL)
+
+
+def _names(cls: type) -> dict[str, str]:
+    bodies = {
+        "default": cls(),
+        "native": cls.all_passes_off(),
+        "elastic": cls(enable_elastic_muscles=True),
+        "strength": cls(strength_factors=(0.5, 2.0)),
+        "native_strength": cls.all_passes_off(strength_factors=(0.5,)),
+        "spine": cls(enable_flexible_spine=True, spine_thoracic=True),
+    }
+    return {k: resolve_model(V2_MODEL, b) for k, b in bodies.items()}
+
+
+def test_body_names_hash_changed_fields_only() -> None:
+    """A body is named from the fields that differ from the defaults: a new field with
+    a default value, at the top level or nested, renames no body."""
+    names = _names(FullbodyV2SpecConfig)
+    assert names["default"] == V2_MODEL and names["native"] == V2_NATIVE_MODEL
+    # pinned: these hashes must not move when a default-valued field is added
+    assert names["elastic"] == f"{V2_MODEL}@8903499be40a"
+    extended = dataclasses.make_dataclass(
+        "Extended",
+        [("new_option", bool, dataclasses.field(default=False))],
+        bases=(FullbodyV2SpecConfig,),
+        frozen=True,
+    )
+    assert _names(extended) == names
+    assert resolve_model(V2_MODEL, extended(new_option=True)) not in names.values()
+
+    inner = dataclasses.make_dataclass("Inner", [("a", int, 0)], frozen=True)
+    inner2 = dataclasses.make_dataclass(
+        "Inner", [("a", int, 0), ("b", int, 0)], frozen=True
+    )
+    outer = dataclasses.make_dataclass(
+        "Outer", [("x", int, 0), ("inner", object, None)], frozen=True
+    )
+    for value in (outer(x=1), outer(inner=inner(a=2)), outer(inner=inner())):
+        new = dataclasses.replace(
+            value, inner=None if value.inner is None else inner2(a=value.inner.a)
+        )
+        assert changed_fields(new) == changed_fields(value)
+    assert changed_fields(outer(inner=inner())) == {"inner": {}}
+    assert changed_fields(outer(inner=inner2(b=1))) == {"inner": {"b": 1}}
+
+
+def test_legacy_body_ids_resolve() -> None:
+    """Every old config hash (and its ``myofullbody_v2@`` name) maps to a current hash;
+    other values pass through."""
+    for old, new in LEGACY_CONFIG_HASHES.items():
+        assert current_body_id(old) == new
+        assert current_body_id(f"{V2_MODEL}@{old}") == f"{V2_MODEL}@{new}"
+    for value in (None, V2_MODEL, V2_NATIVE_MODEL, "myofullbody", f"{V2_MODEL}@x"):
+        assert current_body_id(value) == value
 
 
 def test_effort_preset_leaves_mimic_v0_alone() -> None:
