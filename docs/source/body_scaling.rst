@@ -190,6 +190,50 @@ Where scale factors come from
   licensed for non-commercial use without redistribution, so MyoSuite does not
   ship them or anything derived from them.
 
+Subject bodies of ``myofullbody_v2``
+------------------------------------
+
+``myosuite.core.fullbody_v2.subject_bodies.subject_body`` turns what is known
+about a subject into one isotropic factor per segment (pelvis, thigh, shank,
+foot, trunk, arm), a total mass and a strength factor. It uses the first
+available input:
+
+1. **A scaled OpenSim model** (``scaled_model``). Joint-centre lengths (hip to
+   knee, knee to ankle, ankle to toes, hip to hip) are read from the file's
+   joint offsets and knee translation at zero coordinates, OpenSim 3 or 4; the
+   file's scale factors are not used.
+2. **Segment lengths** (``segment_lengths``), the same lengths given directly.
+3. **Height and mass** (``height``).
+
+Thigh, shank, foot and pelvis take the subject-to-model ratio of their length.
+The trunk takes what is left of the stature (the stature is linear in the
+segment factors), the arms and anything unmeasured take the height ratio. The
+total mass is the subject's, with the model's mass distribution. Muscles whose
+operating range ``check_scaled_model`` flags (and their other-side twins) get
+their ``lengthrange`` refitted (``fit_length_ranges``); only fits with
+R² ≥ 0.9 that then pass are kept, listed in ``length_refit``. Peak isometric
+forces scale by subject mass / 84.3 kg (the model's mass). This rule is our
+choice, motivated by muscle volume scaling with body mass times height
+(Handsfield et al., J Biomech 2014); ``strength=False`` turns it off.
+
+The result is a ``SubjectBody``; ``write_record`` stores it as JSON with the
+factors, mass, strength factor, tier, source-file hashes and code commit, and
+``SubjectBody.config(base)`` applies it to any base body with the same geometry
+(``FullbodyV2SpecConfig`` fields ``scales``, ``total_mass``, ``length_refit``
+and ``strength_scale``, all ``None`` by default). A reference-person strength
+variant (``ref_male_elastic``, ...) composes with it: its group multipliers are
+applied on top of the subject's mass-scaled peak forces. Readers for Camargo
+2021, Dimitrov 2023, Scherpereel 2023 and Gait120 are in
+``myosuite.integrations``; ``scripts/fullbody_v2/make_subject_body.py`` writes
+a record. Records hold data derived from a dataset: keep them with the
+reference data, not in the repository.
+
+Clips of a subject body fit only that body: ``scripts/mimic/retarget_opensim_ik.py
+--subject RECORD`` (and ``retarget_amass.py --subject``) fit them, and they land
+in their own ``myofullbody_v2-<fingerprint>`` family folder. SuperMimic trains on
+one with ``--env.subject RECORD`` (``SUBJECT=`` in
+``scripts/slurm/fullbody_v2/supermimic_train_eval.sh``).
+
 Limits
 ------
 
