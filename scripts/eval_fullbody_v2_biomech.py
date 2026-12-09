@@ -475,6 +475,18 @@ def _sensor(m: mujoco.MjModel, d: mujoco.MjData, name: str) -> np.ndarray | None
     return d.sensordata[adr : adr + dim].copy()
 
 
+def body_origin_state(
+    m: mujoco.MjModel, d: mujoco.MjData, body: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Frame origin of *body* and its 6D velocity ``(angular, linear at the origin)``, world.
+
+    ``mjOBJ_XBODY``: ``mjOBJ_BODY`` gives the linear velocity at the centre of mass.
+    """
+    vel = np.zeros(6)
+    mujoco.mj_objectVelocity(m, d, mujoco.mjtObj.mjOBJ_XBODY, body, vel, 0)
+    return d.xpos[body].copy(), vel
+
+
 def _record_step(m: mujoco.MjModel, d: mujoco.MjData, feet: dict[str, list[int]],
                  jrf: list[str], add: Callable[[str, Any], None],
                  arms: list[np.ndarray]) -> None:  # fmt: skip
@@ -556,10 +568,8 @@ def replay(env: Any, ro: Rollout, record: bool = False) -> Replay:
                 f"grf_{side}",
                 sum(_sensor(m, d, f"foot_touch_{b}_force") for b in bodies),
             )
-            calcn = m.body(bodies[0]).id
-            vel = np.zeros(6)
-            mujoco.mj_objectVelocity(m, d, mujoco.mjtObj.mjOBJ_BODY, calcn, vel, 0)
-            add(f"calcn_pos_{side}", d.xpos[calcn])
+            pos, vel = body_origin_state(m, d, m.body(bodies[0]).id)
+            add(f"calcn_pos_{side}", pos)
             add(f"calcn_vel_{side}", vel)
             if has_plantar:
                 add(f"plantar_{side}", _sensor(m, d, f"plantar_foot_{side}"))
