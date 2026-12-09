@@ -52,6 +52,7 @@ Changes since **v3.1.0** (2026-11-11).
 
 ### Changed
 
+* **AMASS SMPL+H clips keep their stance feet still (`myosuite.biomechanics.retarget_smplh`).** The ground step after the landmark fit refits the root translation so each stance foot's lowest material point stays still on the floor (`myosuite.core.trajectory_contacts.fit_root_to_contacts`, shared with `scripts/mimic/retarget_opensim_ik.py`); before, it only shifted the root height, and the stance feet of the KIT clips slid at 1-7 cm/s. Joint angles are unchanged; the root path, and so the clip's speed, changes. Stance now needs a heel or toe vertex slower than 0.3 m/s (was 0.5 m/s) under 3 cm, with runs under 0.1 s removed; `SMPLHSource.ground_sigma` is gone and `min_phase_s` is new. Clips record `ground_step`, `stance` and `root_shift_m` instead of `ground_shift_m`; `scripts/mimic/retarget_amass.py` refits clips without the current `ground_step`. Policies trained on the earlier KIT clips tracked the sliding feet.
 * **Python 3.11 default across CI, docs and install guides ([#808]).** Workflows (`python-app.yml`, `docs.yml`,
   `pipy_release.yml`), Read the Docs and `uv` setup examples now pin to Python 3.11 instead of 3.10. Package metadata
   keeps `requires-python = ">=3.10"` (tested on Linux CI) until the MuJoCo 4 transition, and the full CI matrix adds
