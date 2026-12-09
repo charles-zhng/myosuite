@@ -12,7 +12,7 @@ parallel and written, in the layout ``myoMimic-v0``'s motion library reads, to
 ``<out-root>/<dataset>/<path relative to the input>`` (default out-root:
 ``~/.cache/myosuite/mimic/<model>-<myo_sim version>``, dataset: the input folder's
 name). Clips whose output already holds a fit of the same source hash, model version,
-maps, trim and solver options are skipped. ``--trim 3`` drops three frames at each end,
+maps, trim, solver options and ground step are skipped. ``--trim 3`` drops three frames at each end,
 as MuscleMimic's KIT clips do. ``--quality-flags`` merges a curation file
 (``{"AMASS/<dataset>/<clip>": {"quality_flags": [...], ...}}``) into the metadata; every
 clip gets ``quality_flags`` (empty when unflagged). The report directory gets ``retarget_summary.json``,
@@ -93,7 +93,8 @@ def _init(model_name: str, version: str, body_models: str, trim: int) -> None:
                                 trim=(trim, trim))  # fmt: skip
     _STATE.update(rt=rt, model=model, lmap=lmap, name=mc.clip_family, version=version,
                   fingerprint=kinematic_fingerprint(body),
-                  ik=rt.LandmarkIK(model, lmap), source=src)  # fmt: skip
+                  ik=rt.LandmarkIK(model, lmap), source=src,
+                  ground_step=rs.GROUND_STEP)  # fmt: skip
 
 
 def _twist(
@@ -126,6 +127,7 @@ def _work(job: tuple[str, str, str, dict[str, Any]]) -> dict[str, Any]:
             extra_checks={
                 "smplh_map_version": s["source"].smap.version,
                 "trim": list(s["source"].trim),
+                "ground_step": s["ground_step"],
             },
         )
         if meta is not None:

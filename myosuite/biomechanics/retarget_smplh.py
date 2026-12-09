@@ -26,9 +26,11 @@ myofullbody once, instead of SMPL+H -> MuscleMimic body (GMR) -> myofullbody.
   weighted down, so the twist the model cannot follow stays at that joint.
 * Hinges (the elbows) follow SMPL+H's segment angle in the model's own convention
   (:class:`SMPLHHinge`): the two bodies' angles at zero flexion differ.
-* Ground: after the fit the root height is shifted per frame, smoothly, so the foot the
-  subject stands on touches the ground (contacts from the subject's heel and toe
-  vertices); flight phases are interpolated.
+* Ground: after the fit the root translation is refitted so the stance feet stay still
+  on the ground (:func:`~myosuite.core.trajectory_contacts.fit_root_to_contacts`, the
+  feet's support split evenly); joint angles are kept. Stance comes from the subject's
+  heel and toe vertices: near the subject's floor and slower than
+  :data:`STANCE_SPEED_MPS`, with runs under :data:`MIN_PHASE_S` removed.
 
 The approach follows GMR (Araujo et al. 2025, "Retargeting Matters") as MuscleMimic
 used it for ``smplh -> myofullbody``: SMPL joint frames as IK targets, a T-pose
@@ -40,6 +42,7 @@ the model's exact couplings.
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -54,9 +57,7 @@ from myosuite.biomechanics.retarget import (
     LandmarkMap,
     _body_landmarks,
     _calibration_pose,
-    _foot_contacts,
     _foot_kinematics,
-    _ground_clip,
     _hinge_table,
     _knee_flexion_meta,
     _mat_to_quat,
@@ -72,10 +73,26 @@ from myosuite.biomechanics.smplh import (
     SMPLH_VERTICES,
     load_amass,
 )
+from myosuite.core.trajectory_contacts import (
+    fit_root_to_contacts,
+    kinematic_stance,
+    root_qpos_address,
+    support_share,
+)
 
 SMPL_TO_MODEL = np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
 """SMPL's canonical frame (x left, y up, z forward) in a model world frame facing +x
 with z up (columns: SMPL x, y, z)."""
+
+STANCE_SPEED_MPS = 0.3
+"""A contact vertex slower than this (horizontal, m/s) can carry the foot. On the 16 KIT
+locomotion clips the vertices move at under 0.1 m/s in mid-stance and over 1 m/s in
+swing; 0.3 m/s puts heel strike and toe-off within 5 and 20 ms of kinematic events
+(Zeni et al. 2008) calibrated against force plates, 0.5 m/s 20 ms early at heel strike."""
+MIN_PHASE_S = 0.1
+"""Stance or swing runs shorter than this (s) are removed."""
+GROUND_STEP = "contact-root-fit-1"
+"""Version of :meth:`SMPLHSource.finish`'s ground step (recorded as ``ground_step``)."""
 
 
 @dataclass(frozen=True)
@@ -475,10 +492,10 @@ class SMPLHSource:
         body_models: Folder with ``{male,female,neutral}/model.npz``.
         trim: Source frames dropped at the start and end (3, 3 matches the GMR KIT
             clips frame for frame).
-        contact_height: A foot is in contact while a contact vertex is this close to
-            the subject's floor (m) ...
+        contact_height: A foot is in stance while a contact vertex is this close to
+            its floor level (m; the floor varies by 1-2 cm over the KIT capture area) ...
         contact_speed: ... and moves slower than this (m/s).
-        ground_sigma: Smoothing (s) of the per-frame root-height correction.
+        min_phase_s: Stance or swing runs shorter than this (s) are removed.
         target_sigma: Gaussian smoothing (s) of the targets: the raw 100 Hz mocap
             jitters by a few degrees per frame at the wrists and feet.
     """
@@ -488,8 +505,8 @@ class SMPLHSource:
     body_models: str | Path
     trim: tuple[int, int] = (0, 0)
     contact_height: float = 0.03
-    contact_speed: float = 0.5
-    ground_sigma: float = 0.05
+    contact_speed: float = STANCE_SPEED_MPS
+    min_phase_s: float = MIN_PHASE_S
     target_sigma: float = 0.01
     name: str = "amass-smplh"
     # the last clip's subject data, for finish() (targets() and finish() run in pairs)
@@ -585,16 +602,18 @@ class SMPLHSource:
                 a, b, e = (pose.joints[:, jidx[j]] for j in h.smplh)
                 theta = _smooth(_segment_angle(a, b, e), self.target_sigma * fps)
                 posture[:, len(smap.posture) + k] = np.interp(theta, tab[1], tab[0])
-        contact = _foot_contacts(
+        contact, cleaned = kinematic_stance(
             sole,
             sole_floor,
-            fps,
+            1.0 / fps,
             len(smap.contact_vertices[0]),
             self.contact_height,
             self.contact_speed,
+            self.min_phase_s,
         )
         seed = _start_pose(model, c.qpos, c.model_pos[0], pos[0, 0], quat[0], lmap)
         self._last = {"floor": floor, "s_root": float(s_root), "contact": contact,
+                      "stance_frames_changed_by_cleaning": cleaned,
                       "gender": s["amass"]["gender"], "frames_source": len(s["amass"]["poses"]),
                       "edge_ratio": {names[k]: float(r) for k, r in ratio.items()},
                       "knee_flexion": knee_flexion(pose.rotations)}  # fmt: skip
@@ -603,12 +622,25 @@ class SMPLHSource:
     def finish(
         self, ik: LandmarkIK, targets: ClipTargets, qpos: np.ndarray
     ) -> tuple[np.ndarray, ClipTargets, dict[str, Any]]:
-        """Ground the fit: shift the root (and the targets) so standing feet touch z = 0."""
+        """Plant the stance feet: refit the root translation (and shift the targets).
+
+        The root follows the subject's mid-hip scaled by the hip height, so on the
+        model's legs the stance feet slide and float. The root translation is
+        refitted so each stance foot's lowest material point stays still on
+        ``z = 0`` (support split evenly between the stance feet); joint angles are
+        kept. The targets move with the root, so the landmark metrics measure the
+        pose; ``root_shift_m`` records the shift.
+        """
         info = self._last
         contact = info["contact"]
-        qpos, targets, dz = _ground_clip(
-            ik.model, ik.lmap, targets, qpos, contact, self.ground_sigma
+        r = root_qpos_address(ik.model)
+        fitted = fit_root_to_contacts(
+            ik.model, qpos, support_share(contact), r, 1.0 / targets.frequency
         )
+        shift = fitted[:, r : r + 3] - qpos[:, r : r + 3]
+        qpos = fitted
+        targets = dataclasses.replace(targets, pos=targets.pos + shift[:, None, :])
+        xy = np.linalg.norm(shift[:, :2], axis=1)
         meta = {
             "smplh_map": self.smap.name,
             "smplh_map_version": self.smap.version,
@@ -618,8 +650,15 @@ class SMPLHSource:
             "subject_floor_m": info["floor"],
             "root_scale": info["s_root"],
             "edge_ratio": info["edge_ratio"],
-            "ground_shift_m": {"mean": float(dz.mean()), "min": float(dz.min()),
-                               "max": float(dz.max())},
+            "ground_step": GROUND_STEP,
+            "stance": f"a heel or toe vertex under {self.contact_height} m above its "
+            f"floor and slower than {self.contact_speed} m/s; runs under "
+            f"{self.min_phase_s} s removed",
+            "stance_frames_changed_by_cleaning": info["stance_frames_changed_by_cleaning"],
+            "root_shift_m": {"z_mean": float(shift[:, 2].mean()),
+                             "z_min": float(shift[:, 2].min()),
+                             "z_max": float(shift[:, 2].max()),
+                             "xy_max": float(xy.max()), "xy_end": float(xy[-1])},
             "contact_fraction": [float(x) for x in contact.mean(0)],
             "source_knee_flexion_deg": _knee_flexion_meta(info["knee_flexion"]),
         }  # fmt: skip
@@ -660,6 +699,8 @@ def map_dict(smap: SMPLHMap) -> dict[str, Any]:
 
 
 __all__ = [
+    "GROUND_STEP",
+    "MIN_PHASE_S",
     "SMPLH_MAPS",
     "SMPLH_MYOFULLBODY",
     "Calibration",
@@ -668,6 +709,7 @@ __all__ = [
     "SMPLHOrientation",
     "SMPLHPoint",
     "SMPLHSource",
+    "STANCE_SPEED_MPS",
     "calibrate",
     "knee_flexion",
     "landmark_bodies",
