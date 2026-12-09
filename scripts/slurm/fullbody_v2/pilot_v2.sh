@@ -21,7 +21,7 @@ MINUTES=${1:-35}
 NUM_ENVS=${2:-4096}
 CLIPS=${MYOSUITE_BIOMECH_REFS:?see scripts/slurm/fullbody_v2/README.md}/clips/camargo2021
 # clip folder per model: the one fitted to the body's current kinematic fingerprint
-declare -A CLIP_DIR=([myofullbody_v2]=myofullbody_v2-5c12d6cdd05920de [myofullbody_v2_native]=myofullbody_v2_native)
+declare -A CLIP_DIR=([myofullbody_v2]=myofullbody_v2-5c12d6cdd05920de [myofullbody_v2_native]=myofullbody_v2_native-ff0dd38ee55784a0)
 OUT=$BASE/pilot/${SLURM_JOB_ID:-local}
 mkdir -p "$OUT"
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
