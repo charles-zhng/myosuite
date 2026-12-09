@@ -57,8 +57,8 @@ report. Every field, with units and frame, is in :data:`ROLLOUT_FIELDS` (also st
 the file as ``field_docs``, JSON). Conventions: SI units; MuJoCo world frame, z up
 (``forward_axis`` is the clip's walking direction); quaternions w-x-y-z; free-joint
 linear velocity in the world frame and angular velocity in the body frame; hinge signs
-follow the joint axes of the model (``myofullbody_v2``: hip, knee and ankle flexion /
-dorsiflexion positive); muscle forces positive in tension; ground forces act on the
+follow the joint axes of the model (see ``jnt_range``); muscle forces positive in
+tension; ground forces act on the
 foot. One sample per control step (``ctrl_dt``, 100 Hz for ``myoMimicFullbodyV2-v0``),
 state ``k`` taken after step ``k + 1``. Joint contact forces (``jrf_*``) need the
 joint-load sensors (``--measure-sensors``); everything else is present on every body.
