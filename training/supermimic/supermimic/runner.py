@@ -60,7 +60,7 @@ from supermimic.mirror import Mirror
 from supermimic.task import TaskView
 from myosuite.envs.myo.backends.mjlab.tasks.mdp import SYNC_TERM
 from myosuite.envs.myo.tasks.mimic.tracking.config import PRESETS
-from myosuite.envs.myo.tasks.mimic.tracking.models import model_version
+from myosuite.envs.myo.tasks.mimic.tracking.models import current_body_id, model_version
 from supermimic.env import body_identity, body_of_model
 
 
@@ -243,7 +243,9 @@ class SuperMimicRunner:
         self.env, self.device, self.log_dir = env, device, log_dir
         self.uenv = u = env.unwrapped
         self.cmd = TaskView(u, cfg.command_name, cfg.fiber_substeps, cfg.fiber_newton)
-        self.fiber = self.cmd.fiber  # an elastic body's fiber dynamics (None for other bodies)
+        self.fiber = (
+            self.cmd.fiber
+        )  # an elastic body's fiber dynamics (None for other bodies)
         self.nf = 0 if self.fiber is None else self.fiber.num
         self.heads, self.muscle, self.motion = (
             self.cmd.heads,
@@ -456,7 +458,9 @@ class SuperMimicRunner:
         preds, touch = [], []
         for j in range(self.cfg.wm_window):
             act1, _ = self.muscle.step(act, a[:, j])
-            S, touch_n = self.wm.step(S, act, act1, None if fiber is None else fiber[:, j])
+            S, touch_n = self.wm.step(
+                S, act, act1, None if fiber is None else fiber[:, j]
+            )
             act = act1
             preds.append(S), touch.append(touch_n)
         return tuple(torch.stack([P[i] for P in preds], 1) for i in range(6)) + (
@@ -1188,13 +1192,16 @@ class SuperMimicRunner:
         out = {"obs": obs, "actuators": list(self.cmd.info.muscle_names), "model": model, **body_identity(model),
                "model_version": model_version(model), "step_dt": round(float(self.uenv.step_dt), 9),
                "stride": self.cmd.stride, "lookahead": self.cmd.lookahead}  # fmt: skip
-        if self.fiber is not None:  # the fiber state's muscles (an elastic body's world-model input)
+        if (
+            self.fiber is not None
+        ):  # the fiber state's muscles (an elastic body's world-model input)
             out["fibers"] = list(self.fiber.names)
         return out
 
     def _check_contract(self, ck: dict) -> None:
         """Refuse a checkpoint trained on another task contract (unless accept_contract_mismatch). Checkpoints from
-        before contracts are checked on their stored observation widths."""
+        before contracts are checked on their stored observation widths. A body's model name and config hash written
+        under an older naming are translated first (``current_body_id``)."""
         mine = self.task_contract()
         saved = ck.get("contract")
         if saved is None:
@@ -1207,6 +1214,13 @@ class SuperMimicRunner:
                 if v != mine_dims[k]
             ]
         else:
+            saved = {
+                **saved,
+                **{
+                    k: current_body_id(saved.get(k))
+                    for k in ("model", "body_config_hash")
+                },
+            }
             diff = [
                 f"{k}: checkpoint {saved.get(k)!r} != env {mine[k]!r}"
                 for k in mine
@@ -1221,7 +1235,9 @@ class SuperMimicRunner:
     def env_settings(self) -> dict:
         """The env settings a policy depends on, stored in each checkpoint so evaluation can match them."""
         effort = self.cmd.task.effort
-        preset = next((k for k, v in PRESETS.items() if v.effort == effort), "supermimic")
+        preset = next(
+            (k for k, v in PRESETS.items() if v.effort == effort), "supermimic"
+        )
         return {"decimation": self.uenv.cfg.decimation, "stride": self.cmd.stride, "lookahead": self.cmd.lookahead,
                 "muscle_obs": self.cmd.observes_muscles, "obs_dim": self.obs_policy.dim, "goal_dim": self.obs_goal.dim,
                 "body": body_of_model(self.cmd.cfg.model), "preset": preset}  # fmt: skip

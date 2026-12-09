@@ -74,7 +74,10 @@ observations, return-based resets with the reset-statistics fix and 30 % of the 
 ## Bodies
 
 `TaskEnvCfg.body` (`--env.body`) selects the body; the checkpoint's task contract records it (name, body-config hash,
-kinematic fingerprint), so loading refuses a checkpoint of another body.
+kinematic fingerprint), so loading refuses a checkpoint of another body. A non-default v2 body's model name is
+`myofullbody_v2@<hash>`, the hash of the config fields that differ from the defaults, so a new option with a default
+value renames no body. Checkpoints written before this rule carry hashes of every field; loading translates them
+through `LEGACY_CONFIG_HASHES` (`myosuite/envs/myo/tasks/mimic/tracking/models.py`).
 
 | `body` | task | |
 |---|---|---|
