@@ -149,7 +149,7 @@ def step_kinematics(
     return float(np.hypot(x[-1] - x[0], z[-1] - z[0]) / dur), dur, ang
 
 
-def _xlsx_rows(path: Path) -> list[list[str]]:
+def xlsx_rows(path: Path) -> list[list[str]]:
     """Cell texts of the first worksheet of an ``.xlsx`` workbook (no formulas evaluated)."""
     ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
     with zipfile.ZipFile(path) as z:
@@ -173,7 +173,7 @@ def _xlsx_rows(path: Path) -> list[list[str]]:
 
 def read_demographics(root: Path) -> dict[str, dict[str, float]]:
     """``subject -> {"age", "height_m", "mass_kg"}`` from ``Subject_Demographics.xlsx``."""
-    rows = _xlsx_rows(Path(root) / "Subject_Demographics.xlsx")
+    rows = xlsx_rows(Path(root) / "Subject_Demographics.xlsx")
     head = [h.strip().lower() for h in rows[0]]
     col = {
         "age": head.index("age"),
