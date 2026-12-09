@@ -31,7 +31,10 @@ with its source, licence and sha256, and `python3 -I validate_manifest.py` check
 | `opensim_models/derived/<model id>/` | Tables OpenSim computes from each model: `muscle_params.csv`, `path_points.csv`, `moment_arms.csv`, `isometric_muscle_force.csv`, `poses.json`, `coordinate_map_myo_sim.json`, Millard curve samples, `joint_reaction/` |
 | `opensim_models/myo_sim_muscle_names.json` | myo_sim muscle names per component |
 | `myosuite_fullbody_v2/` | Tables extracted for the tests (see "Data files") |
-| `joint_strength/`, `joint_loads/`, `passive/`, `gait/`, `tendon/`, `pads/`, `clips/` | Literature tables and datasets used by calibration and evaluation |
+| `joint_strength/`, `joint_loads/`, `passive/`, `gait/`, `tendon/`, `pads/` | Literature tables and datasets used by calibration and evaluation |
+| `clips/` | Reference clips fitted to the `myofullbody_v2` bodies, the set training uses: per body family (`myofullbody_v2`, `myofullbody_v2_native`) 8 Camargo 2021 walking clips and 16 KIT locomotion clips, with the root fitted to the stance-foot contacts. Every clip under this folder whose fit matches a body is trained on |
+| `clips_speed_sweep/` | 11 more Camargo treadmill speeds per family (0.5-1.85 m/s), same fit; not trained on unless selected |
+| `clips_uncorrected/` | The clips installed before the stance-contact refit, kept to reproduce earlier results; select a set by passing it as the clip root or by pointing `MYOSUITE_BIOMECH_REFS` at an overlay whose `clips` links to it (each set's `README.md`) |
 
 ## Source models
 

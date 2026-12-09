@@ -96,7 +96,9 @@ The v2 bodies have no default clips: pass `--env.motion-file`, e.g. the list `sc
 clips fitted to a body (their refit metadata carries the body's kinematic fingerprint). Strength and tendons do not
 change the skeleton, so the calibrated, wide, elastic and compliant bodies use the default body's clips and
 `myofullbody_v2_native_calibrated` uses `myofullbody_v2_native`'s. `evaluate.py` needs `--motion-file` for a v2
-checkpoint.
+checkpoint. Under `$MYOSUITE_BIOMECH_REFS/clips` each of the six v2 bodies resolves 24 clips (8 Camargo walking, 16
+KIT); the speed-sweep and the earlier, uncorrected clips are kept in `clips_speed_sweep/` and `clips_uncorrected/`,
+outside that root (see `myosuite/core/fullbody_v2/README.md`).
 
 The elastic body's compliant-tendon muscles (46 of its 80 elastic leg muscles) carry a fiber length as a second
 activation state. It is part of the method's state: the collector stores it with the tendon force, the world model
