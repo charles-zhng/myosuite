@@ -12,7 +12,7 @@ set -uo pipefail
 BASE=${MYOSUITE_FULLBODY_V2_OUT:?see scripts/slurm/fullbody_v2/README.md}
 REPO=${MYOSUITE_ROOT:?see scripts/slurm/fullbody_v2/README.md}
 cd "$REPO"
-source "${MYOSUITE_VENV:-$REPO/.venv}/bin/activate"
+source "${MYOSUITE_VENV:-$REPO/.venv}/bin/activate" && command -v python >/dev/null || { echo "EXIT rc=1 cannot activate ${MYOSUITE_VENV:-$REPO/.venv} or find python"; exit 1; }
 export MUJOCO_GL=egl
 export WARP_CACHE_PATH=$BASE/warp_cache
 nvidia-smi --query-gpu=name,driver_version --format=csv

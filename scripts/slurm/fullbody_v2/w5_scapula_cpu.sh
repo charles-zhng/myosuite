@@ -18,7 +18,7 @@ PYMOD=${PYMOD:?folder with w5b_models.py}
 MODELS=${MODELS:-v2 w5b_models:coupled w5b_models:spring_contact w5b_models:free_contact}
 CHECKS=${CHECKS:-static,functional,wraps,opensim}
 cd "$REPO"
-source "$VENV/bin/activate"
+source "$VENV/bin/activate" && command -v python >/dev/null || { echo "EXIT rc=1 cannot activate $VENV or find python"; exit 1; }
 export PYTHONPATH=$REPO:$PYMOD
 export MUJOCO_GL=egl
 mkdir -p "$OUT"

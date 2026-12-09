@@ -19,8 +19,9 @@
 # myofullbody_v2_native_calibrated (see training/supermimic/README.md, "Bodies"). HOURS: training
 # budget on the runner's clock, which starts after the env build and the first collection and
 # includes the policy-update compilation (about 17 min with cold caches on a network
-# filesystem; default 0.5). PRESET: supermimic (default) or fullbody_v2 (effort and
-# co-contraction penalties). Raise --time to about HOURS + 1 h for the evaluation.
+# filesystem; default 0.5). PRESET: supermimic (default), fullbody_v2 (effort and
+# co-contraction penalties) or fullbody_v2_activation (effort penalty only). Raise --time to
+# about HOURS + 1 h for the evaluation.
 # SAVE_INTERVAL: iterations between checkpoints (default: the fast recipe's 250); every
 # checkpoint is evaluated afterwards at 15-50 s each. REFINE: test-time-refinement steps for
 # the last checkpoint's evaluation (default 5; 0 skips it, 16-31 min in the pilots).
@@ -42,7 +43,7 @@ ITER_ARGS=(--agent.max-iterations "${ITERATIONS:-10000000}"
     ${ITERATIONS:+--agent.lr-decay-iters "$ITERATIONS"})
 OUT=${OUT:-$BASE/supermimic/${BODY}_${PRESET}_s${SEED}_${SLURM_JOB_ID:-local}}
 cd "$REPO"
-source "$VENV/bin/activate"
+source "$VENV/bin/activate" && command -v python >/dev/null || { echo "EXIT rc=1 cannot activate $VENV or find python"; exit 1; }
 export PYTHONPATH=$REPO:$REPO/training/supermimic MUJOCO_GL=egl
 export WARP_CACHE_PATH=$BASE/warp_cache
 # per-run compile caches: concurrent jobs sharing one on a network filesystem fail with stale

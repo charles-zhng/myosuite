@@ -15,7 +15,7 @@ REPO=${SLURM_SUBMIT_DIR:-$PWD}
 VENV=${MYOSUITE_VENV:-${MYOSUITE_ROOT:?set MYOSUITE_VENV or MYOSUITE_ROOT}/.venv}
 OUT=${OUT:-$BASE/g8/solver_budget_${SLURM_JOB_ID:-local}.jsonl}
 cd "$REPO"
-source "$VENV/bin/activate"
+source "$VENV/bin/activate" && command -v python >/dev/null || { echo "EXIT rc=1 cannot activate $VENV or find python"; exit 1; }
 export PYTHONPATH=$REPO
 export MUJOCO_GL=egl
 export WARP_CACHE_PATH=$BASE/warp_cache

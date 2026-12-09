@@ -19,7 +19,7 @@ TMP=$BASE/pytest_tmp/g8_hands_gpu_${SLURM_JOB_ID:-local}
 STAGES=${STAGES:-"tests throughput"}
 REPEATS=${REPEATS:-3}
 cd "$REPO"
-source "$VENV/bin/activate"
+source "$VENV/bin/activate" && command -v python >/dev/null || { echo "EXIT rc=1 cannot activate $VENV or find python"; exit 1; }
 export PYTHONPATH=$REPO
 export MUJOCO_GL=egl
 export WARP_CACHE_PATH=$BASE/warp_cache

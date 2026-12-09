@@ -16,7 +16,7 @@ VENV=${MYOSUITE_VENV:-${MYOSUITE_ROOT:?set MYOSUITE_VENV or MYOSUITE_ROOT}/.venv
 OUT=${OUT:-$BASE/g6/div_gpu_${SLURM_JOB_ID:-local}.jsonl}
 CONFIGS=${CONFIGS:-v2,native,v2-enable_muscle_params,v2-fix_couplings,v2@it30ls30,v2@it100ls100}
 cd "$REPO"
-source "$VENV/bin/activate"
+source "$VENV/bin/activate" && command -v python >/dev/null || { echo "EXIT rc=1 cannot activate $VENV or find python"; exit 1; }
 export PYTHONPATH=$REPO
 export MYOSUITE_BIOMECH_REFS=${MYOSUITE_BIOMECH_REFS:?see scripts/slurm/fullbody_v2/README.md}
 export MUJOCO_GL=egl
