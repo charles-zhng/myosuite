@@ -92,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps({
         "out": str(args.out), "tier": body.tier, "segment_factors": body.segment_factors,
         "total_mass": body.total_mass, "strength_scale": body.strength_scale,
-        "length_refit": list(body.length_refit),
+        "length_refit": list(body.length_refit), "rejected": body.rejected,
         **{k: rep.get(k) for k in ("segment_error_m", "stature_error_m", "mass_error_rel", "build_s")},
     }, default=float))  # fmt: skip
     return 0

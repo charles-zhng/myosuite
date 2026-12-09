@@ -205,9 +205,16 @@ available input:
 2. **Segment lengths** (``segment_lengths``), the same lengths given directly.
 3. **Height and mass** (``height``).
 
-Thigh, shank, foot and pelvis take the subject-to-model ratio of their length.
-The trunk takes what is left of the stature (the stature is linear in the
-segment factors), the arms and anything unmeasured take the height ratio. The
+Thigh and shank take one factor, the subject-to-model ratio of the hip-to-ankle
+length: where the knee centre sits is a model convention (the datasets'
+gait2392-based models put it 2 % higher on the thigh than this model), so
+separate ratios would mostly measure the convention. Foot and pelvis take their
+length ratio. A measured ratio more than 15 % from the subject's size ratio (the
+height ratio, or the leg ratio without a height;
+``segment_lengths.PLAUSIBLE_BAND``) is rejected and listed in the record, and its
+segments take the size ratio. The trunk takes what is left of the stature (the
+stature is linear in the segment factors), the arms and anything unmeasured take
+the size ratio. The
 total mass is the subject's, with the model's mass distribution. Muscles whose
 operating range ``check_scaled_model`` flags (and their other-side twins) get
 their ``lengthrange`` refitted (``fit_length_ranges``); only fits with

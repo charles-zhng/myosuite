@@ -37,6 +37,7 @@ EXPECTED = {
     "shank": 0.43,
     "foot": float(np.linalg.norm(FOOT)),
     "pelvis_width": 0.16,
+    "leg": 0.83,
 }
 
 
@@ -134,9 +135,23 @@ def test_opensim_rotating_joint_rejected(tmp_path):
         sl.opensim_segment_lengths(path)
 
 
+def test_opensim_rotating_joint_off_the_leg_chain_ignored(tmp_path):
+    patella = _v3_joint("femur_r", "0 -0.4 0").replace(
+        "<value>0</value>", "<value>0.2</value>"
+    )
+    path = tmp_path / "m.osim"
+    path.write_text(
+        _opensim3().replace(
+            "</objects>", f"<Body name='patella_r'>{patella}</Body></objects>"
+        )
+    )
+    assert sl.opensim_segment_lengths(path) == pytest.approx(EXPECTED, abs=1e-6)
+
+
 MODEL = {
     "thigh": 0.4,
     "shank": 0.4,
+    "leg": 0.8,
     "foot": 0.14,
     "pelvis_width": 0.15,
     "stature": 1.7,
@@ -152,34 +167,62 @@ COEF = {
 
 
 def test_segment_factors_height_only():
-    f = sl.segment_factors({}, MODEL, COEF, height=1.87)
+    f, rejected = sl.segment_factors({}, MODEL, COEF, height=1.87)
     assert f == pytest.approx(dict.fromkeys(sl.SEGMENTS, 1.1))
+    assert rejected == {}
 
 
-def test_segment_factors_lengths_and_height():
-    lengths = {"thigh": 0.44, "shank": 0.42, "foot": 0.14, "pelvis_width": 0.18}
-    f = sl.segment_factors(lengths, MODEL, COEF, height=1.75)
-    assert f["thigh"] == pytest.approx(1.1)
-    assert f["shank"] == pytest.approx(1.05)
-    assert f["pelvis"] == pytest.approx(1.2)
+def test_thigh_and_shank_share_the_leg_factor():
+    lengths = {"thigh": 0.44, "shank": 0.40, "foot": 0.15, "pelvis_width": 0.165}
+    f, rejected = sl.segment_factors(lengths, MODEL, COEF, height=1.75)
+    assert rejected == {}
+    assert f["thigh"] == f["shank"] == pytest.approx(0.84 / 0.8)
+    assert f["foot"] == pytest.approx(0.15 / 0.14)
+    assert f["pelvis"] == pytest.approx(1.1)
     assert f["arm"] == pytest.approx(1.75 / 1.7)
     assert sum(c * f[s] for s, c in COEF.items()) == pytest.approx(1.75)
+    same, _ = sl.segment_factors({"leg": 0.84}, MODEL, COEF, height=1.75)
+    assert same["thigh"] == pytest.approx(f["thigh"])
 
 
 def test_segment_factors_without_height():
-    f = sl.segment_factors({"thigh": 0.44, "shank": 0.42}, MODEL, COEF)
+    f, _ = sl.segment_factors({"thigh": 0.44, "shank": 0.42}, MODEL, COEF)
     leg = 0.86 / 0.8
-    assert f["trunk"] == pytest.approx(leg)
-    assert f["arm"] == pytest.approx(leg)
-    assert f["foot"] == pytest.approx(leg)
+    assert f == pytest.approx(dict.fromkeys(sl.SEGMENTS, leg))
+
+
+def test_implausible_lengths_fall_back_to_size_ratio():
+    size = 1.0
+    lengths = {"leg": 0.8, "foot": 0.14 * 1.16, "pelvis_width": 0.15 * 0.84}
+    f, rejected = sl.segment_factors(lengths, MODEL, COEF, height=1.7)
+    assert set(rejected) == {"foot", "pelvis_width"}
+    assert rejected["foot"]["length_m"] == pytest.approx(0.14 * 1.16)
+    assert rejected["foot"]["factor"] == pytest.approx(1.16)
+    assert rejected["pelvis_width"]["size_ratio"] == pytest.approx(size)
+    assert f["foot"] == f["pelvis"] == pytest.approx(size)
+    inside = {"foot": 0.14 * 1.14, "pelvis_width": 0.15 * 0.86}
+    f, rejected = sl.segment_factors(inside, MODEL, COEF, height=1.7)
+    assert rejected == {}
+    assert f["foot"] == pytest.approx(1.14)
+    assert f["pelvis"] == pytest.approx(0.86)
+
+
+def test_band_uses_leg_ratio_without_height():
+    lengths = {"leg": 0.88, "foot": 0.14 * 1.3}
+    f, rejected = sl.segment_factors(lengths, MODEL, COEF)
+    assert set(rejected) == {"foot"}
+    assert f["foot"] == pytest.approx(1.1)
+    _, rejected = sl.segment_factors({"leg": 0.6}, MODEL, COEF, height=1.7)
+    assert set(rejected) == {"leg"}
 
 
 @pytest.mark.parametrize(
     ("lengths", "height", "match"),
     [
         ({"femur": 0.4}, 1.7, "unknown"),
+        ({"thigh": 0.4}, 1.7, "both thigh and shank"),
         ({"foot": 0.14}, None, "need a height"),
-        ({"thigh": 1.0}, 1.7, "outside"),
+        ({}, 3.6, "outside"),
     ],
 )
 def test_segment_factors_errors(lengths, height, match):
@@ -242,7 +285,11 @@ def _body(**kw) -> SubjectBody:
 
 
 def test_record_round_trip(tmp_path):
-    body = _body(length_refit=("soleus_r", "soleus_l"), sources={"refs:x": "00"})
+    body = _body(
+        length_refit=("soleus_r", "soleus_l"),
+        sources={"refs:x": "00"},
+        rejected={"foot": {"length_m": 0.2, "factor": 1.4, "size_ratio": 1.0}},
+    )
     path = write_record(body, tmp_path / "x.json")
     assert json.loads(path.read_text())["format"] == "myosuite.subject_body/1"
     assert load_record(path) == body
@@ -374,6 +421,6 @@ def test_dataset_readers(dataset, subject, tier):
     assert data.height is None or 1.4 < data.height < 2.1
     if data.scaled_model is not None:
         lengths = sl.opensim_segment_lengths(data.scaled_model)
-        assert set(lengths) == set(sl.MEASURED)
+        assert set(sl.MEASURED) <= set(lengths)
         assert 0.3 < lengths["thigh"] < 0.55
         assert 0.3 < lengths["shank"] < 0.55

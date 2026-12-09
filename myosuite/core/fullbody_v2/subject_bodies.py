@@ -18,9 +18,11 @@ A marker-trial tier would go before ``segment_lengths``; it is not implemented.
 
 Rules:
 
-* geometry: :func:`~myosuite.core.segment_lengths.segment_factors` (measured
-  segments take their length ratio, the trunk the rest of the stature, the rest
-  the height ratio); optimal fibre and tendon slack lengths follow the
+* geometry: :func:`~myosuite.core.segment_lengths.segment_factors` (thigh and
+  shank one factor from the hip-to-ankle length, since knee-centre conventions
+  differ between OpenSim models; foot and pelvis their length ratio unless
+  implausible next to the subject's size; the trunk the rest of the stature; the
+  rest the size ratio); optimal fibre and tendon slack lengths follow the
   muscle-tendon length (``myo_sim``);
 * mass: the subject's total, with the model's distribution kept;
 * muscles whose operating range ``myo_sim``'s check flags are refitted
@@ -132,7 +134,10 @@ class SubjectBody:
         strength_scale: Peak-force factor (``None``: unscaled).
         length_refit: Muscles whose operating range is refitted.
         height: Subject stature [m], if known.
-        lengths: Subject's joint-centre lengths used [m].
+        lengths: Subject's joint-centre lengths read or given [m].
+        rejected: Measured lengths outside
+            :data:`~myosuite.core.segment_lengths.PLAUSIBLE_BAND`, with their value
+            and ratio; their segments took the size ratio.
         base: Geometry fields of the base the factors and refit were derived on
             (its non-default fields).
         sources: ``file -> sha256`` of the inputs.
@@ -148,6 +153,7 @@ class SubjectBody:
     length_refit: tuple[str, ...] = ()
     height: float | None = None
     lengths: dict[str, float] = field(default_factory=dict)
+    rejected: dict[str, dict[str, float]] = field(default_factory=dict)
     base: dict[str, Any] = field(default_factory=dict)
     sources: dict[str, str] = field(default_factory=dict)
     report: dict[str, Any] = field(default_factory=dict)
@@ -298,7 +304,7 @@ def subject_body(
         lengths = sl.opensim_segment_lengths(data.scaled_model)
     elif tier == "segment_lengths" and data.segment_lengths is not None:
         lengths = dict(data.segment_lengths)
-    factors = sl.segment_factors(
+    factors, rejected = sl.segment_factors(
         lengths, model_lengths, sl.stature_coefficients(ref, segments), data.height
     )
     files = list(data.sources)
@@ -315,6 +321,7 @@ def subject_body(
         else None,
         height=data.height,
         lengths=lengths,
+        rejected=rejected,
         base=geometry_fields(base),
         sources=_sources(files),
         report={"model_lengths": model_lengths},
@@ -368,7 +375,11 @@ def _checked(
         **body.report,
         "build_s": build_s,
         "built_lengths": built,
-        "segment_error_m": {s: built[s] - v for s, v in body.lengths.items()},
+        "segment_error_m": {
+            s: built[s] - v
+            for s, v in sl.measured_lengths(body.lengths).items()
+            if s not in body.rejected
+        },
         "stature_error_m": None
         if body.height is None
         else built["stature"] - body.height,

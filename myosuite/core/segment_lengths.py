@@ -9,10 +9,20 @@ the gait2392, gait2354 and Rajagopal families, and myo_sim's legs built from the
 each origin at a joint centre): ``thigh`` hip to knee, ``shank`` knee to ankle,
 ``foot`` ankle to MTP and ``pelvis_width`` hip to hip. Left and right are averaged.
 
+Thigh and shank are not measured separately: ``leg`` (hip to knee plus knee to ankle)
+sets one factor for both. The knee centre's height is a model convention. Every
+scaled model of the Camargo, Dimitrov and Scherpereel data is gait2392-based: its
+femur and tibia mass centres, which OpenSim's Scale tool scales with the bodies,
+give generic lengths of 0.3958 m and 0.4300 m for every subject, against 0.4044 m and
+0.4001 m here (Rajagopal-based). Separate ratios would shorten every thigh by 2 % and
+lengthen every shank by 7.5 % whatever the subject's anatomy. The leg sum still
+carries that convention's +2.6 % (0.8258 m against 0.8045 m).
+
 :func:`segment_factors` turns them into one isotropic factor per segment: a measured
-segment takes the ratio of its lengths; ``trunk`` takes what is left of the stature;
-``arm`` and anything else unmeasured take the height ratio. :func:`body_factors`
-hands each segment's factor to its bodies, for ``myo_sim.scaling.scale_spec``.
+length sets its segments' factor unless it is implausible next to the subject's size
+(:data:`PLAUSIBLE_BAND`); ``trunk`` takes what is left of the stature; ``arm`` and
+anything else unmeasured take the size ratio. :func:`body_factors` hands each
+segment's factor to its bodies, for ``myo_sim.scaling.scale_spec``.
 
 These functions are model mechanics and candidates to move to ``myo_sim``.
 """
@@ -26,8 +36,20 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
-MEASURED: tuple[str, ...] = ("thigh", "shank", "foot", "pelvis_width")
-"""Segments with a joint-centre length."""
+MEASURED: tuple[str, ...] = ("leg", "foot", "pelvis_width")
+"""Joint-centre lengths that set segment factors (``leg``: hip to knee plus knee to
+ankle)."""
+MEASURED_SEGMENTS: dict[str, tuple[str, ...]] = {
+    "leg": ("thigh", "shank"),
+    "foot": ("foot",),
+    "pelvis_width": ("pelvis",),
+}
+"""Segments whose factor each measured length sets."""
+PLAUSIBLE_BAND = 0.15
+"""Largest relative difference of a measured length's ratio from the subject's size
+ratio before the measurement is rejected. Our choice: marker-scaled dataset models
+contain implausible segments (hip-centre widths and feet 18-20 % off the legs' size)
+that we cannot check without the markers."""
 SEGMENTS: tuple[str, ...] = ("pelvis", "thigh", "shank", "foot", "trunk", "arm")
 """Segments with a factor; ``pelvis`` takes the ``pelvis_width`` ratio."""
 LENGTH_BODIES: dict[str, tuple[tuple[str, str], ...]] = {
@@ -128,10 +150,13 @@ def _joint_transform(joint: ET.Element) -> np.ndarray:
 
 
 _Frame = tuple[str, np.ndarray, np.ndarray]  # body, translation, rotation
+_LEG_CHAIN = frozenset(
+    f"{b}_{s}" for b in ("femur", "tibia", "talus", "calcn", "toes") for s in "rl"
+)
 
 
-def _opensim_joints(root: ET.Element) -> list[tuple[str, str, np.ndarray, np.ndarray]]:
-    """``(parent, child, position, rotation)`` of each child body in its parent frame."""
+def _opensim_joints(root: ET.Element) -> list[tuple[_Frame, _Frame, ET.Element]]:
+    """``(parent frame, child frame, joint)`` of each joint of an OpenSim model."""
     out: list[tuple[_Frame, _Frame, ET.Element]] = []
     model = root.find("Model")
     if model is None:
@@ -170,11 +195,7 @@ def _opensim_joints(root: ET.Element) -> list[tuple[str, str, np.ndarray, np.nda
                     _rot_xyz(_floats(joint.findtext("orientation"))),
                 )
                 out.append((parent, child, joint))
-    result = []
-    for (pb, p, rp), (cb, c, rc), joint in out:
-        t = _joint_transform(joint)
-        result.append((pb, cb, p + rp @ (t - rc.T @ c), rp @ rc.T))
-    return result
+    return out
 
 
 def opensim_segment_lengths(path: str | Path) -> dict[str, float]:
@@ -191,8 +212,8 @@ def opensim_segment_lengths(path: str | Path) -> dict[str, float]:
         Each segment of :data:`LENGTH_BODIES` whose bodies are in the file [m].
 
     Raises:
-        NotImplementedError: For a joint function the reader does not evaluate, or a
-            joint that rotates at zero coordinates.
+        NotImplementedError: For a joint of the leg chain whose function the reader
+            does not evaluate, or that rotates at zero coordinates.
     """
     joints = _opensim_joints(ET.parse(path).getroot())
     pose: dict[str, tuple[np.ndarray, np.ndarray]] = {
@@ -201,10 +222,11 @@ def opensim_segment_lengths(path: str | Path) -> dict[str, float]:
     added = True
     while added:
         added = False
-        for parent, child, x, r in joints:
-            if parent in pose and child not in pose:
-                rp, xp = pose[parent]
-                pose[child] = (rp @ r, xp + rp @ x)
+        for (pb, p, rp), (cb, c, rc), joint in joints:
+            if pb in pose and cb not in pose and cb in _LEG_CHAIN:
+                t = _joint_transform(joint)
+                r0, x0 = pose[pb]
+                pose[cb] = (r0 @ rp @ rc.T, x0 + r0 @ (p + rp @ (t - rc.T @ c)))
                 added = True
     return _lengths({b: x for b, (_, x) in pose.items()})
 
@@ -219,6 +241,8 @@ def _lengths(origins: Mapping[str, np.ndarray]) -> dict[str, float]:
         ]
         if d:
             out[seg] = float(np.mean(d))
+    if "thigh" in out and "shank" in out:
+        out["leg"] = out["thigh"] + out["shank"]
     return out
 
 
@@ -342,52 +366,75 @@ def stature_coefficients(
     return out
 
 
+def measured_lengths(lengths: Mapping[str, float]) -> dict[str, float]:
+    """The :data:`MEASURED` lengths of *lengths*: ``leg`` given, or ``thigh + shank``.
+
+    Raises:
+        ValueError: For an unknown name, or a thigh or shank without the other.
+    """
+    unknown = set(lengths) - {*MEASURED, "thigh", "shank"}
+    if unknown:
+        raise ValueError(
+            f"unknown segment lengths {sorted(unknown)}; expected {MEASURED}"
+        )
+    out = {s: float(lengths[s]) for s in MEASURED if s in lengths}
+    parts = [s for s in ("thigh", "shank") if s in lengths]
+    if "leg" not in out and parts:
+        if len(parts) == 1:
+            raise ValueError("give both thigh and shank, or leg")
+        out["leg"] = float(lengths["thigh"] + lengths["shank"])
+    return out
+
+
 def segment_factors(
     lengths: Mapping[str, float],
     model_lengths: Mapping[str, float],
     coefficients: Mapping[str, float],
     height: float | None = None,
-) -> dict[str, float]:
-    """One isotropic factor per segment of :data:`SEGMENTS`.
+) -> tuple[dict[str, float], dict[str, dict[str, float]]]:
+    """One isotropic factor per segment of :data:`SEGMENTS`, and the rejected lengths.
 
-    * A measured segment (``thigh``, ``shank``, ``foot``; ``pelvis`` from
-      ``pelvis_width``) takes subject length over model length.
-    * The height ratio is ``height`` over the model's stature; without a height, the
-      thigh-plus-shank ratio of the measured ones.
+    * The size ratio is ``height`` over the model's stature; without a height, the
+      ``leg`` ratio.
+    * A measured length (:data:`MEASURED`) gives its segments (:data:`MEASURED_SEGMENTS`)
+      subject length over model length, unless that ratio is more than
+      :data:`PLAUSIBLE_BAND` from the size ratio: then it is rejected and its
+      segments take the size ratio.
     * ``trunk`` takes what is left of the stature (:func:`stature_coefficients`);
-      without a height, the height ratio.
-    * Every other unmeasured segment takes the height ratio.
+      without a height, the size ratio.
+    * Every other unmeasured segment takes the size ratio.
 
     Args:
-        lengths: Subject's joint-centre lengths (any of :data:`MEASURED`) [m].
+        lengths: Subject's joint-centre lengths [m] (:func:`measured_lengths`).
         model_lengths: The model's (:func:`model_segment_lengths`).
         coefficients: :func:`stature_coefficients` of the model.
         height: Subject's stature [m], if known.
 
     Returns:
-        ``segment -> factor``.
+        ``segment -> factor``, and ``length -> {"length_m", "factor",
+        "size_ratio"}`` of each rejected length.
 
     Raises:
-        ValueError: Without a height and a thigh or shank length, for an unknown
-            segment, or for a factor outside 0.5 to 2.
+        ValueError: Without a height and a leg length, for an unknown length, or
+            for a factor outside 0.5 to 2.
     """
-    unknown = set(lengths) - set(MEASURED)
-    if unknown:
-        raise ValueError(
-            f"unknown segment lengths {sorted(unknown)}; expected {MEASURED}"
-        )
-    ratio = {s: lengths[s] / model_lengths[s] for s in lengths}
+    measured = measured_lengths(lengths)
+    ratio = {s: v / model_lengths[s] for s, v in measured.items()}
     if height is not None:
-        h = height / model_lengths["stature"]
+        size = height / model_lengths["stature"]
+    elif "leg" in ratio:
+        size = ratio["leg"]
     else:
-        leg = [s for s in ("thigh", "shank") if s in lengths]
-        if not leg:
-            raise ValueError("need a height, or a thigh or shank length")
-        h = sum(lengths[s] for s in leg) / sum(model_lengths[s] for s in leg)
-    out = {s: h for s in SEGMENTS}
-    out.update({s: ratio[s] for s in ("thigh", "shank", "foot") if s in ratio})
-    if "pelvis_width" in ratio:
-        out["pelvis"] = ratio["pelvis_width"]
+        raise ValueError("need a height, or a leg (thigh and shank) length")
+    rejected = {
+        s: {"length_m": measured[s], "factor": r, "size_ratio": size}
+        for s, r in ratio.items()
+        if abs(r / size - 1.0) > PLAUSIBLE_BAND
+    }
+    out = dict.fromkeys(SEGMENTS, size)
+    for s, r in ratio.items():
+        if s not in rejected:
+            out.update(dict.fromkeys(MEASURED_SEGMENTS[s], r))
     if height is not None:
         rest = sum(c * out[s] for s, c in coefficients.items() if s != "trunk")
         out["trunk"] = (height - rest) / coefficients["trunk"]
@@ -396,7 +443,7 @@ def segment_factors(
     }
     if bad:
         raise ValueError(f"segment factors outside {_FACTOR_BOUNDS}: {bad}")
-    return out
+    return out, rejected
 
 
 def body_factors(
@@ -414,9 +461,12 @@ def body_factors(
 __all__ = [
     "LENGTH_BODIES",
     "MEASURED",
+    "MEASURED_SEGMENTS",
+    "PLAUSIBLE_BAND",
     "SEGMENTS",
     "SEGMENT_HEADS",
     "body_factors",
+    "measured_lengths",
     "model_segment_lengths",
     "opensim_segment_lengths",
     "segment_factors",
