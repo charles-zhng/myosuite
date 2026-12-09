@@ -293,6 +293,52 @@ User-in-the-Box.
 
 ---
 
+## Rollout recordings (`--save-rollout`)
+
+`scripts/eval_fullbody_v2_biomech.py --save-rollout PATH` writes one
+`np.savez_compressed` file per backend, `<PATH>_<backend>.npz`, next to the unchanged
+JSON report. Read it with `myosuite.biomechanics.rollout_record.load_rollout`. Both
+backends' states are replayed through `mj_forward` on the CPU model, so the two files
+have the same fields. The full table of fields (`ROLLOUT_FIELDS` in the script) is also
+stored in each file as `field_docs`.
+
+- **Sampling:** one sample per control step (`ctrl_dt`; 0.01 s, 100 Hz, for
+  `myoMimicFullbodyV2-v0`). Sample `k` is the state after step `k + 1`:
+  `time = (k + 1) * ctrl_dt` from the clip start. `ref_frame` and `ref_time` give the
+  reference frame on the same time base.
+- **Units and frames:** SI units (m, rad, N, N m, s). Vectors are in the MuJoCo world
+  frame with z up. `forward_axis` is the clip's horizontal walking direction.
+- **Generalised coordinates:** the free joint stores position and a w-x-y-z quaternion.
+  Its linear velocity is in the world frame and its angular velocity in the body frame.
+  Hinge signs follow the model's joint axes. `qpos_names` and `dof_names` label every
+  column.
+- **Muscles:** `excitation` is the applied `data.ctrl`. `activation` lies in [0, 1].
+  Forces are positive in tension. Native MuJoCo muscles have a rigid tendon and no
+  pennation, so `fiber_length = mtu_length - tendon_slack_length`,
+  `fiber_velocity = mtu_velocity` and `active + passive = tendon_force`. Elastic muscles
+  report their own fiber state and pennation.
+- **Joint torques:** `moment_arm` is `-dl/dq` (positive when tension gives a positive
+  generalised force), so `qfrc_muscle = sum(moment_arm * tendon_force)`.
+  `joint_torque_net` is the inverse-dynamics torque `M qacc + qfrc_bias - qfrc_contact`,
+  with the recorded contacts as external loads; its root rows are the residual.
+  `joint_torque_internal` sums muscles, passive elements (ligaments included), limits,
+  coupling equalities and friction loss. The two differ by the implicit terms of the
+  discrete integrator.
+- **Ground reaction:** `grf_*` is the force of the ground on each foot (the talus
+  subtree), taken from the MuJoCo contacts. It comes with its moment about the origin,
+  the CoP on `z = 0` (NaN below 10 N) and the free moment.
+- **Gait events:** heel strike and toe off of each foot. A contact-sensor vertical
+  force crossing 5 % of body weight, after at least 0.1 s on the other side of the
+  threshold, marks an event. `gait_cycles_r` holds the report's right-foot cycles.
+- **Absent fields:** `jrf_*` (joint contact force and moment in the child-body frame)
+  exist only with the joint-load sensors (`--measure-sensors`). The file's `absent`
+  entry lists what is missing and why. Every other field is present on every body
+  variant (native, v2, calibrated, elastic).
+
+`scripts/score_emg_gait120.py` reads these files and scores muscle activity against the
+Gait120 population EMG, using `myosuite.biomechanics.emg_cohort` and
+`myosuite.integrations.gait120`.
+
 ## Export Checklist
 
 - [ ] Obs term key order identical between mjlab and browser config (assert in `test_mjlab_task_builder.py`)

@@ -49,6 +49,19 @@ through ``mj_forward`` on the CPU model, so both backends are scored by the same
 * both backends: a CPU-vs-mjlab playback agreement check.
 
 What cannot be computed is listed with the reason in ``not_computable``.
+
+``--save-rollout PATH`` also writes the replayed rollout of each backend to
+``<PATH without .npz>_<backend>.npz`` (``np.savez_compressed``, read it with
+:func:`myosuite.biomechanics.rollout_record.load_rollout`). It changes no number of the
+report. Every field, with units and frame, is in :data:`ROLLOUT_FIELDS` (also stored in
+the file as ``field_docs``, JSON). Conventions: SI units; MuJoCo world frame, z up
+(``forward_axis`` is the clip's walking direction); quaternions w-x-y-z; free-joint
+linear velocity in the world frame and angular velocity in the body frame; hinge signs
+follow the joint axes of the model (``myofullbody_v2``: hip, knee and ankle flexion /
+dorsiflexion positive); muscle forces positive in tension; ground forces act on the
+foot. One sample per control step (``ctrl_dt``, 100 Hz for ``myoMimicFullbodyV2-v0``),
+state ``k`` taken after step ``k + 1``. Joint contact forces (``jrf_*``) need the
+joint-load sensors (``--measure-sensors``); everything else is present on every body.
 """
 
 from __future__ import annotations
@@ -212,7 +225,9 @@ def make_cpu_env(kw: dict[str, Any], ctrl_dt: float | None = None) -> Any:
     return make_env(EnvConfig(ENV_ID, task_kwargs=kw, ctrl_dt=ctrl_dt))
 
 
-def make_mjlab_env(kw: dict[str, Any], device: str, ctrl_dt: float | None = None) -> Any:
+def make_mjlab_env(
+    kw: dict[str, Any], device: str, ctrl_dt: float | None = None
+) -> Any:
     """The one-env mjlab twin of *kw*, overflow warnings off (flags are counted)."""
     from myosuite import make_env  # noqa: PLC0415
     from myosuite.core.config import EnvConfig  # noqa: PLC0415
@@ -449,6 +464,7 @@ class Replay:
     metabolic_state: list[Any]
     root: np.ndarray
     body_mass: float
+    extra: dict[str, np.ndarray] | None = None
 
 
 def _sensor(m: mujoco.MjModel, d: mujoco.MjData, name: str) -> np.ndarray | None:
@@ -459,8 +475,33 @@ def _sensor(m: mujoco.MjModel, d: mujoco.MjData, name: str) -> np.ndarray | None
     return d.sensordata[adr : adr + dim].copy()
 
 
-def replay(env: Any, ro: Rollout) -> Replay:
-    """Write every recorded state into the CPU env, ``mj_forward`` and collect."""
+def _record_step(m: mujoco.MjModel, d: mujoco.MjData, feet: dict[str, list[int]],
+                 jrf: list[str], add: Callable[[str, Any], None],
+                 arms: list[np.ndarray]) -> None:  # fmt: skip
+    """Collect the ``--save-rollout`` quantities of the current state (reads ``d`` only)."""
+    from myosuite.biomechanics import rollout_record as rr  # noqa: PLC0415
+
+    for k in ("actuator_length", "actuator_velocity", "actuator_force", "qacc",
+              "qfrc_actuator", "qfrc_passive", "qfrc_bias"):  # fmt: skip
+        add("x_" + k, getattr(d, k))
+    mqacc = np.zeros(m.nv)
+    mujoco.mj_mulM(m, d, mqacc, d.qacc)
+    add("x_mqacc", mqacc)
+    for k, v in rr.constraint_qfrc(m, d).items():
+        add("x_qfrc_" + k, v)
+    for side, bodies in feet.items():
+        add(f"x_wrench_{side}", rr.ground_contact_wrench(m, d, bodies))
+    for name in jrf:
+        add("x_" + name, _sensor(m, d, name))
+    arms.append(rr.dense_moment_arms(m, d).astype(np.float64))
+
+
+def replay(env: Any, ro: Rollout, record: bool = False) -> Replay:
+    """Write every recorded state into the CPU env, ``mj_forward`` and collect.
+
+    With *record*, also the per-step ``--save-rollout`` quantities (``Replay.extra``);
+    they only read the state, so every other output is unchanged.
+    """
     from myosuite.biomechanics.metabolics import mujoco_muscle_inputs  # noqa: PLC0415
     from myosuite.envs.myo.tasks.mimic.tracking.metrics import (  # noqa: PLC0415
         tracking_errors,
@@ -485,6 +526,13 @@ def replay(env: Any, ro: Rollout) -> Replay:
     def add(k: str, v: Any) -> None:
         out.setdefault(k, []).append(np.array(v, dtype=float))
 
+    arms: list[np.ndarray] = []
+    if record:
+        from myosuite.biomechanics.rollout_record import subtree_bodies  # noqa: PLC0415
+
+        rec_feet = {s: subtree_bodies(m, m.body(f"talus_{s}").id) for s in "rl"}
+        rec_jrf = [m.sensor(i).name for i in range(m.nsensor)
+                   if m.sensor(i).name.startswith("jrf_")]  # fmt: skip
     states = []
     for k in range(len(ro.frame)):
         d.qpos[:], d.qvel[:], d.act[:], d.ctrl[:] = (
@@ -521,7 +569,13 @@ def replay(env: Any, ro: Rollout) -> Replay:
                     add(f"jrf_{j}_{side}", _sensor(m, d, f"jrf_{j}_{side}_force"))
         add("root", d.qpos[info.root_qadr : info.root_qadr + 3])
         states.append(mujoco_muscle_inputs(m, d))
+        if record:
+            _record_step(m, d, rec_feet, rec_jrf, add, arms)
     arr = {k: np.stack(v) for k, v in out.items()}
+    extra = None
+    if record:
+        extra = {k[2:]: v for k, v in arr.items() if k.startswith("x_")}
+        extra["moment_arms"] = np.stack(arms)
     names = [m.actuator(int(i)).name for i in range(m.nu)]
     return Replay(
         t=(np.arange(len(ro.frame)) + 1) * ro.dt,
@@ -539,6 +593,7 @@ def replay(env: Any, ro: Rollout) -> Replay:
         metabolic_state=states,
         root=arr["root"],
         body_mass=float(mujoco.mj_getTotalmass(m)),
+        extra=extra,
     )
 
 
@@ -981,10 +1036,13 @@ def metabolics_summary(
 
 
 def analyse(env: Any, ro: Rollout, report: Report, cam: CamargoRef | None,
-            t0: float | None, basal: float, standing: float) -> dict[str, Any]:  # fmt: skip
-    """Every metric of one rollout."""
+            t0: float | None, basal: float, standing: float,
+            keep: dict[str, Replay] | None = None) -> dict[str, Any]:  # fmt: skip
+    """Every metric of one rollout (with *keep*, its recording replay is stored there)."""
     b = ro.backend
-    rep = replay(env, ro)
+    rep = replay(env, ro, record=keep is not None)
+    if keep is not None:
+        keep[b] = rep
     fwd = _forward_axis(rep, env)
     out: dict[str, Any] = {
         "tracking": tracking_summary(rep, ro, env),
@@ -1081,6 +1139,194 @@ def agreement(cpu: Rollout, mj: Rollout, env: Any) -> dict[str, Any]:
         "> 5 cm apart",
         "same_termination": cpu.terminated == mj.terminated,
     }  # fmt: skip
+
+
+# --------------------------------------------------------------------------- rollout files
+
+ROLLOUT_FIELDS: dict[str, str] = {
+    "format_version": "int, rollout_record.FORMAT_VERSION",
+    "backend, env_id, env_model, clip, policy": "str: backend that produced the states, "
+    "task, compiled body name, reference clip path, policy label",
+    "body_json, provenance_json": "str (JSON): FullbodyV2SpecConfig fields (or null), "
+    "git commit and package versions",
+    "field_docs": "str (JSON): this table",
+    "ctrl_dt, sample_rate_hz": "s, Hz: control step (one sample per step) and 1/ctrl_dt",
+    "terminated": "bool: the failure rule ended the rollout",
+    "body_mass_kg": "kg, mj_getTotalmass",
+    "leg_length_m": "m, hip-joint-centre height above the right sole in qpos0 "
+    "(rollout_record.leg_length)",
+    "gravity": "(3,) m/s^2, world frame",
+    "forward_axis": "(3,) unit vector of the clip's net horizontal root displacement",
+    "time": "(T,) s from the clip start; state k is after control step k+1, t = (k+1) ctrl_dt",
+    "ref_frame, ref_time": "(T,) reference frame each state is compared with, and its "
+    "clip time ref_frame * ctrl_dt [s] (clip resampled to ctrl_dt, linear/slerp)",
+    "qpos_names, qpos": "(nq,), (T, nq): generalised positions (m, rad; free joint "
+    "position world frame and quaternion w-x-y-z; see rollout_record.joint_coordinate_names)",
+    "dof_names, qvel, qacc": "(nv,), (T, nv): velocities (m/s, rad/s; free joint linear "
+    "world frame, angular body frame) and mj_forward accelerations",
+    "ref_qpos, ref_qvel": "(T, nq), (T, nv): reference kinematics at ref_frame (joint "
+    "angles not clipped to the joint ranges; coupled joints projected)",
+    "muscle_names": "(M,) actuator names; every actuator is a tendon-driven muscle",
+    "excitation": "(T, M) data.ctrl, the excitation applied after the env's action map",
+    "activation": "(T, M) muscle activation in [0, 1]",
+    "mtu_length, mtu_velocity": "(T, M) m, m/s: musculotendon (actuator = tendon) length "
+    "and its rate, lengthening positive",
+    "fiber_length, fiber_velocity": "(T, M) m, m/s (lengthening positive). Native MuJoCo "
+    "muscles have a rigid tendon and no pennation: fiber length = mtu_length - "
+    "tendon_slack_length, fiber velocity = mtu_velocity. Elastic muscles: their own "
+    "fiber state (physics.elastic_muscle.fiber_state)",
+    "tendon_force": "(T, M) N, -actuator_force (tension positive)",
+    "active_fiber_force, passive_fiber_force": "(T, M) N along the fiber, tension "
+    "positive (mju_muscleGain * act and mju_muscleBias for native muscles); rigid native "
+    "muscles: active + passive = tendon_force",
+    "active_force_length": "(T, M) f_L, 1 at the optimal fiber length",
+    "pennation_angle": "(T, M) rad: 0 for native MuJoCo muscles",
+    "max_isometric_force, optimal_fiber_length, tendon_slack_length, "
+    "max_contraction_velocity": "(M,) N, m, m, optimal lengths/s (native muscles: "
+    "tendon_slack_length = lengthrange[0] - range[0] * optimal_fiber_length)",
+    "rigid_tendon": "(M,) bool",
+    "moment_arm_index, moment_arm": "(P, 2) [muscle, dof] pairs nonzero at some step, "
+    "(T, P) moment arms -dl/dq in m (hinge) or dimensionless (slide); "
+    "qfrc_muscle[:, j] = sum over pairs (i, j) of moment_arm * tendon_force[:, i]",
+    "qfrc_muscle": "(T, nv) N m or N: qfrc_actuator, the joint torques of all muscles",
+    "qfrc_passive": "(T, nv) joint and tendon springs/dampers (ligaments included)",
+    "qfrc_limit, qfrc_equality, qfrc_friction, qfrc_contact": "(T, nv) qfrc_constraint "
+    "split by constraint type (joint/tendon limits, joint couplings, friction loss, "
+    "contacts); they sum to qfrc_constraint",
+    "qfrc_bias": "(T, nv) Coriolis, centrifugal and gravity forces",
+    "joint_torque_net": "(T, nv) net joint torque by inverse dynamics with the recorded "
+    "contacts as external loads: M qacc + qfrc_bias - qfrc_contact (root rows: residual)",
+    "joint_torque_internal": "(T, nv) sum of the internal forces: qfrc_muscle + "
+    "qfrc_passive + qfrc_limit + qfrc_equality + qfrc_friction (root rows zero). It "
+    "differs from joint_torque_net by the implicit terms of the discrete integrator "
+    "(qacc is the acceleration the step applies)",
+    "grf_r, grf_l": "(T, 3) N, world frame: force of the ground on the foot (talus "
+    "subtree), from the MuJoCo contacts (rollout_record.ground_contact_wrench)",
+    "grf_moment_r, grf_moment_l": "(T, 3) N m about the world origin",
+    "cop_r, cop_l": "(T, 3) m: centre of pressure on z = 0, NaN when Fz < 10 N",
+    "free_moment_r, free_moment_l": "(T,) N m: vertical moment about the CoP, NaN as CoP",
+    "heel_strike_r, toe_off_r, heel_strike_l, toe_off_l": "(K,) s: gait events "
+    "(gait_event_method)",
+    "gait_event_method": "str: how the events were detected",
+    "gait_cycles_r": "(K, 2) s: right heel strike to the next, 0.6-2.0 s (the report's cycles)",
+    "jrf_<cut>_force, jrf_<cut>_torque": "(T, 3) N, N m: joint contact force/moment the "
+    "parent applies to the child, child-body frame (x anterior, y superior, z right); "
+    "only with the joint-load sensors",
+    "absent": "(n,) str: fields of this table not in the file and why",
+}
+"""The ``--save-rollout`` file contract (key -> shape, units, meaning)."""
+
+
+def rollout_arrays(
+    env: Any, ro: Rollout, rep: Replay, meta: dict[str, Any]
+) -> dict[str, Any]:
+    """The ``--save-rollout`` arrays of one backend (:data:`ROLLOUT_FIELDS`)."""
+    from myosuite.biomechanics import plantar as pl  # noqa: PLC0415
+    from myosuite.biomechanics import rollout_record as rr  # noqa: PLC0415
+    from myosuite.physics import elastic_muscle as em  # noqa: PLC0415
+
+    u = env.unwrapped
+    m, info, x = u.model, u.info, rep.extra
+    fr = u.motion.frames
+    f = ro.frame.astype(int)
+    ref_q = fr["reset_qpos"][f].astype(float)
+    ref_v = fr["reset_qvel"][f].astype(float)
+    ref_q[:, info.joint_qadr] = fr["joint_pos"][f]
+    ref_v[:, info.joint_dadr] = fr["joint_vel"][f]
+    qn, vn = rr.joint_coordinate_names(m)
+    ms = [s[0] for s in rep.metabolic_state]
+    params = rep.metabolic_state[0][1]
+    ids = np.flatnonzero((m.actuator_gaintype == mujoco.mjtGain.mjGAIN_MUSCLE)
+                         | em.elastic_actuator_mask(m))  # fmt: skip
+    if len(ids) != m.nu:
+        raise ValueError("every actuator must be a muscle")
+
+    def stack(k: str) -> np.ndarray:
+        return np.stack([getattr(s, k) for s in ms])
+
+    elastic = em.elastic_actuator_mask(m)
+    gp, lr = m.actuator_gainprm, m.actuator_lengthrange
+    slack = lr[:, 0] - gp[:, 0] * params.optimal_fiber_length
+    rigid = ~elastic
+    penn = np.zeros((len(f), m.nu))
+    if elastic.any():
+        ep = em.ElasticMuscleParams.from_model(m, np.flatnonzero(elastic))
+        slack[elastic] = ep.l_ts
+        rigid[elastic] = ep.rigid
+        lm = stack("fiber_length")[:, elastic] / ep.l_opt
+        penn[:, elastic] = np.arccos(np.clip(em.cos_pennation(lm, ep), -1.0, 1.0))
+    arms = x["moment_arms"]
+    pairs = np.argwhere(np.abs(arms).max(0) > 0)
+    cons = ("limit", "equality", "friction")
+    net = x["qfrc_actuator"] + x["qfrc_passive"] + sum(x[f"qfrc_{c}"] for c in cons)
+    out: dict[str, Any] = {
+        "format_version": rr.FORMAT_VERSION, **meta,
+        "field_docs": json.dumps(ROLLOUT_FIELDS),
+        "ctrl_dt": ro.dt, "sample_rate_hz": 1.0 / ro.dt, "terminated": ro.terminated,
+        "body_mass_kg": rep.body_mass, "leg_length_m": rr.leg_length(m, "r"),
+        "gravity": np.array(m.opt.gravity), "forward_axis": _forward_axis(rep, env),
+        "time": rep.t, "ref_frame": f, "ref_time": f * ro.dt,
+        "qpos_names": np.array(qn), "qpos": ro.qpos, "dof_names": np.array(vn),
+        "qvel": ro.qvel, "qacc": x["qacc"], "ref_qpos": ref_q, "ref_qvel": ref_v,
+        "muscle_names": np.array(rep.names), "excitation": ro.ctrl,
+        "activation": rep.activation,
+        "mtu_length": x["actuator_length"], "mtu_velocity": x["actuator_velocity"],
+        "fiber_length": stack("fiber_length"), "fiber_velocity": stack("fiber_velocity"),
+        "tendon_force": -x["actuator_force"],
+        "active_fiber_force": stack("active_fiber_force"),
+        "passive_fiber_force": stack("passive_fiber_force"),
+        "active_force_length": stack("active_force_length"), "pennation_angle": penn,
+        "max_isometric_force": params.max_isometric_force,
+        "optimal_fiber_length": params.optimal_fiber_length,
+        "tendon_slack_length": slack,
+        "max_contraction_velocity": params.max_contraction_velocity,
+        "rigid_tendon": rigid,
+        "moment_arm_index": pairs, "moment_arm": arms[:, pairs[:, 0], pairs[:, 1]],
+        "qfrc_muscle": x["qfrc_actuator"], "qfrc_passive": x["qfrc_passive"],
+        **{f"qfrc_{c}": x[f"qfrc_{c}"] for c in (*cons, "contact")},
+        "qfrc_bias": x["qfrc_bias"], "joint_torque_internal": net,
+        "joint_torque_net": x["mqacc"] + x["qfrc_bias"] - x["qfrc_contact"],
+    }  # fmt: skip
+    for s in "rl":
+        w = x[f"wrench_{s}"]
+        cop = pl.center_of_pressure(w[:, :3], w[:, 3:])
+        out[f"grf_{s}"], out[f"grf_moment_{s}"] = w[:, :3], w[:, 3:]
+        out[f"cop_{s}"] = cop
+        out[f"free_moment_{s}"] = pl.free_moment(w[:, :3], w[:, 3:], cop)
+        sign = 1.0 if np.nanmean(rep.grf[s][:, 2]) >= 0 else -1.0
+        hs, to = rr.gait_events(
+            sign * rep.grf[s][:, 2], rep.t, 0.05 * rep.body_mass * G
+        )
+        out[f"heel_strike_{s}"], out[f"toe_off_{s}"] = hs, to
+    out["gait_cycles_r"] = _cycles(out["heel_strike_r"])
+    out["gait_event_method"] = (
+        "foot contact sensor (foot_touch_<body>_force, calcaneus + toes, ground on "
+        "foot) vertical force crossing 5 % body weight, after >= 0.1 s on the other "
+        "side of the threshold; heel strike = rising, toe off = falling crossing"
+    )
+    jrf = sorted(k for k in x if k.startswith("jrf_"))
+    for k in jrf:
+        out[k] = x[k]
+    out["absent"] = np.array(
+        [] if jrf else ["jrf_*: no joint-load sensors (run with --measure-sensors)"],
+        dtype=str,
+    )
+    return out
+
+
+def save_rollouts(path: Path, rollouts: dict[str, Rollout], reps: dict[str, Replay],
+                  env: Any, meta: dict[str, Any]) -> list[Path]:  # fmt: skip
+    """Write ``<path stem>_<backend>.npz`` per backend; return the paths."""
+    stem = path.with_suffix("") if path.suffix == ".npz" else path
+    stem.parent.mkdir(parents=True, exist_ok=True)
+    out = []
+    for b, ro in rollouts.items():
+        p = stem.parent / f"{stem.name}_{b}.npz"
+        np.savez_compressed(
+            p, **rollout_arrays(env, ro, reps[b], {**meta, "backend": b})
+        )
+        out.append(p)
+    return out
 
 
 # --------------------------------------------------------------------------- report
@@ -1258,9 +1504,17 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
             )
         else:
             rollouts["mjlab"] = rollout_mjlab(mj_env, policy, steps)
-    backends = {b: analyse(cpu_env, ro, report, cam, t0, args.basal, args.standing)
+    keep: dict[str, Replay] | None = {} if args.save_rollout else None
+    backends = {b: analyse(cpu_env, ro, report, cam, t0, args.basal, args.standing, keep)
                 for b, ro in rollouts.items()}  # fmt: skip
     body_dict = dataclasses.asdict(body) if body is not None else None
+    if keep is not None:
+        meta = {"env_id": ENV_ID, "env_model": cpu_env.unwrapped.model_name,
+                "clip": str(args.clip), "policy": label,
+                "body_json": json.dumps(_jsonable(body_dict)),
+                "provenance_json": json.dumps(provenance())}  # fmt: skip
+        for p in save_rollouts(args.save_rollout, rollouts, keep, cpu_env, meta):
+            print(f"rollout: {p}")
     out: dict[str, Any] = {
         "policy": {"label": label, "trained": bool(args.policy),
                    "loader": args.policy_loader},
@@ -1349,6 +1603,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     p.add_argument("--device", default="cuda:0")
     p.add_argument("--out", required=True, type=Path)
+    p.add_argument(
+        "--save-rollout",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="also write each backend's replayed rollout to <PATH>_<backend>.npz "
+        "(.npz suffix dropped): states, muscle states and forces, joint torques, "
+        "ground reaction wrench, gait events, reference kinematics and (with sensors) "
+        "joint contact forces; see the module docstring and ROLLOUT_FIELDS",
+    )
     return p.parse_args(argv)
 
 
