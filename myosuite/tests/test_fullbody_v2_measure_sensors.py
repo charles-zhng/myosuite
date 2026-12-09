@@ -136,3 +136,42 @@ def test_trained_body_check_sets_only_the_sensors_aside(ev: Any) -> None:
     stronger = FullbodyV2SpecConfig(strength_factors=(0.5,) * 4, **sensed)
     assert V2_MODEL not in _names(ev, stronger)[1]
     assert V2_MODEL not in _names(ev, FullbodyV2SpecConfig(**sensed), measure=False)[1]
+
+
+ROCKING_FOOT = """
+<mujoco>
+  <worldbody>
+    <body name="foot">
+      <freejoint/>
+      <geom type="box" size="0.12 0.04 0.02" pos="0.1 0 0.03" mass="1"/>
+    </body>
+  </worldbody>
+</mujoco>
+"""
+"""A foot whose centre of mass is 0.1 m ahead of and 0.03 m above its frame origin."""
+
+
+def test_slip_of_a_foot_rocking_about_its_origin_is_zero(ev: Any) -> None:
+    """The slip inputs are the origin and the velocity at that origin.
+
+    The foot pitches at 3 rad/s about its (still) frame origin, as a heel rocks; the
+    material point at the origin does not move, so its slip must be 0. A velocity
+    taken at the centre of mass would read 3 rad/s x 0.03 m = 9 cm/s.
+    """
+    import mujoco  # noqa: PLC0415
+
+    from myosuite.biomechanics import plantar as pl  # noqa: PLC0415
+
+    m = mujoco.MjModel.from_xml_string(ROCKING_FOOT)
+    d = mujoco.MjData(m)
+    d.qvel[3:6] = [0.0, 3.0, 0.0]  # free joint: origin velocity 0, body-frame spin
+    mujoco.mj_forward(m, d)
+    body = m.body("foot").id
+    pos, vel = ev.body_origin_state(m, d, body)
+    slip = pl.slip_speed(pos, pos, vel[3:], vel[:3], np.array(1))
+    assert np.allclose(pos, d.xpos[body])
+    assert slip == pytest.approx(0.0, abs=1e-9)
+    ahead = pos + np.array([0.2, 0.0, -0.02])
+    assert pl.slip_speed(ahead, pos, vel[3:], vel[:3], np.array(1)) == pytest.approx(
+        3.0 * 0.02
+    )
