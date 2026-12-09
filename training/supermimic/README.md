@@ -85,10 +85,12 @@ kinematic fingerprint), so loading refuses a checkpoint of another body.
 | `myofullbody_v2_elastic` | `myoMimicFullbodyV2-v0` | v2 with elastic-tendon leg muscles (below) |
 | `myofullbody_v2_calibrated_elastic` | `myoMimicFullbodyV2-v0` | v2 with elastic leg muscles and the `ref_male_elastic` strength variant |
 | `myofullbody_v2_native_calibrated` | `myoMimicFullbodyV2-v0` | every pass off, with the `ref_male_native_rigid` strength variant (fitted to the unmodified muscles) |
+| `myofullbody_v2_wide` | `myoMimicFullbodyV2-v0` | v2 with the `ref_male_wide_rigid` variant: leg strength, tendon slack and shortening speed refitted to joint-moment data |
+| `myofullbody_v2_wide_elastic` | `myoMimicFullbodyV2-v0` | v2 with elastic leg muscles and the `ref_male_wide_elastic` variant (also shifts the passive fiber curve) |
 
 The v2 bodies have no default clips: pass `--env.motion-file`, e.g. the list `scripts/body_clips.py` writes of the
 clips fitted to a body (their refit metadata carries the body's kinematic fingerprint). Strength and tendons do not
-change the skeleton, so the calibrated and elastic bodies use the default body's clips and
+change the skeleton, so the calibrated, wide and elastic bodies use the default body's clips and
 `myofullbody_v2_native_calibrated` uses `myofullbody_v2_native`'s. `evaluate.py` needs `--motion-file` for a v2
 checkpoint.
 
