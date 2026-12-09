@@ -128,6 +128,10 @@ def dataset_checks(pop: dict[str, Any]) -> dict[str, Any]:
     }  # fmt: skip
 
 
+class NoCycleError(ValueError):
+    """A rollout without a right gait cycle to score."""
+
+
 def model_gait(
     r: dict[str, Any], skip_s: float, speed_hint: float | None
 ) -> dict[str, Any]:
@@ -135,7 +139,7 @@ def model_gait(
     cyc = np.asarray(r["gait_cycles_r"], dtype=float).reshape(-1, 2)
     cyc = cyc[cyc[:, 0] >= skip_s]
     if not len(cyc):
-        raise ValueError(f"{r['clip']}: no right gait cycle after {skip_s} s")
+        raise NoCycleError(f"{r['clip']}: no right gait cycle after {skip_s} s")
     t, q = r["time"], r["qpos"]
     fwd = np.asarray(r["forward_axis"])[:2]
     speed = float((q[-1, :2] - q[0, :2]) @ fwd / (t[-1] - t[0]))
@@ -354,6 +358,11 @@ def markdown(rep: dict[str, Any]) -> str:
             "",
             "Unmapped right-leg muscles: " + ", ".join(r["unmapped_right_leg_muscles"]),
         ]
+    if rep.get("skipped"):
+        lines += [
+            "",
+            "Not scored: " + "; ".join(f"{k} ({v})" for k, v in rep["skipped"].items()),
+        ]
     return "\n".join(lines) + "\n"
 
 
@@ -453,14 +462,18 @@ def main(argv: list[str] | None = None) -> int:
            "checks": dataset_checks(pop),
            "settings": {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()
                         if k not in ("rollout", "refs")},
-           "channel_map": CHANNEL_MAP, "runs": {}}  # fmt: skip
+           "channel_map": CHANNEL_MAP, "runs": {}, "skipped": {}}  # fmt: skip
     for name, path in zip(labels, args.rollout):
-        rep["runs"][name] = score_rollout(load_rollout(path), pop, args)
+        try:
+            rep["runs"][name] = score_rollout(load_rollout(path), pop, args)
+        except NoCycleError as e:
+            rep["skipped"][name] = str(e)
+            print(f"skipped {name}: {e}", flush=True)
     rep = _jsonable(rep)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(rep, indent=1))
     args.out.with_suffix(".md").write_text(markdown(rep))
-    if args.figure:
+    if args.figure and rep["runs"]:
         figure(rep, args.figure)
     print(markdown(rep))
     return 0

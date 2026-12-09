@@ -1,0 +1,131 @@
+# Copyright (c) MyoSuite Authors. All rights reserved.
+#
+# This source code is licensed under the Apache 2 license found in the
+# LICENSE file in the root directory of this source tree.
+"""Scorers on subject bodies: each rollout is compared with the Camargo trial its clip
+was fitted to (not always AB06), the subject's own stride time and EMG timing are
+reported, and a rollout without a gait cycle is skipped instead of failing the run."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+
+import numpy as np
+import pytest
+
+pytestmark = pytest.mark.tier2
+
+SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
+TRIAL = "treadmill/treadmill_08_01_speed125"
+
+
+def _script(name: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.fixture(scope="module")
+def jks() -> ModuleType:
+    return _script("score_joint_kinetics")
+
+
+@pytest.fixture(scope="module")
+def ev() -> ModuleType:
+    return _script("eval_fullbody_v2_biomech")
+
+
+def _clip(path: Path, meta: dict | None) -> str:
+    arrays = {"qpos": np.zeros((2, 3))}
+    if meta is not None:
+        arrays["refit_meta"] = np.array(json.dumps(meta))
+    np.savez(path, **arrays)
+    return str(path)
+
+
+def test_camargo_trial_from_clip_metadata(jks: ModuleType, tmp_path: Path) -> None:
+    meta = {"dataset": "camargo2021", "subject": "AB07", "belt_speed_mps": 1.25,
+            "source_file": f"/refs/gait/camargo2021/AB07/{TRIAL}/ik_data.csv"}  # fmt: skip
+    trial = jks.camargo_trial(_clip(tmp_path / "c.npz", meta))
+    assert trial == ("AB07", TRIAL, 1.25)
+    assert jks.camargo_key(trial) == "camargo_AB07_1.25"
+    del meta["belt_speed_mps"]
+    assert jks.camargo_trial(_clip(tmp_path / "d.npz", meta))[2] == 1.25
+
+
+def test_camargo_trial_default_without_metadata(
+    jks: ModuleType, tmp_path: Path
+) -> None:
+    assert jks.camargo_trial(_clip(tmp_path / "c.npz", None)) == jks.CAMARGO_TRIAL
+    kit = {"dataset": "kit", "subject": "x", "source_file": "/a/b.c3d"}
+    assert jks.camargo_trial(_clip(tmp_path / "k.npz", kit)) == jks.CAMARGO_TRIAL
+    assert jks.camargo_key(jks.CAMARGO_TRIAL) == "camargo_AB06_1.25"
+
+
+def test_run_references_take_the_own_trial(jks: ModuleType) -> None:
+    refs = {"camargo_AB06_1.25": "ab06", "camargo_AB07_1.25": "ab07",
+            "scherpereel_1.2": "sch", "vanderzee_1.25": "vz"}  # fmt: skip
+    own = jks.run_references(refs, "camargo_AB07_1.25")
+    assert own == {
+        "camargo_trial": "ab07",
+        "scherpereel_1.2": "sch",
+        "vanderzee_1.25": "vz",
+    }
+    assert next(iter(own)) == "camargo_trial"
+
+
+def test_emg_scorer_skips_a_rollout_without_cycles() -> None:
+    emg = _script("score_emg_gait120")
+    r = {"gait_cycles_r": np.zeros((0, 2)), "clip": "c.npz"}
+    with pytest.raises(emg.NoCycleError):
+        emg.model_gait(r, 1.0, None)
+
+
+def test_emg_summary_lag_against_own_trial(ev: ModuleType) -> None:
+    """A model envelope 10 % of the cycle later than the subject's gives a +10 % lag,
+    100 ms at the subject's 1 s stride."""
+    phase = np.linspace(0.0, 1.0, 101)
+    ref = np.exp(-(((phase - 0.3) / 0.08) ** 2))
+    t = np.arange(0.0, 6.0, 0.005)
+    act = np.exp(-((((t % 1.0) - 0.4) / 0.08) ** 2))
+    rep = SimpleNamespace(names=["soleus_r"], activation=act[:, None], t=t)
+    cam = ev.CamargoRef(trial=f"/x/AB07/{TRIAL}", subject="AB07", mass=55.34, speed=1.25,
+                        n_cycles=5, emg={"soleus": ref}, grf={}, cop_ap_cm=np.zeros(51),
+                        stance_frac=0.6, stride_s=1.0)  # fmt: skip
+    cyc = np.stack([np.arange(0.0, 5.0), np.arange(1.0, 6.0)], 1)
+    out = ev.emg_summary(rep, cyc, cam)
+    sol = out["per_muscle"]["soleus"]
+    assert sol["lag_pct"] == pytest.approx(10.0, abs=1.0)
+    assert sol["r_at_lag"] > 0.99 > sol["r"]
+    assert out["mean_abs_lag_ms"] == pytest.approx(100.0, abs=10.0)
+    assert "AB07" in out["reference"]
+
+
+@pytest.mark.biomech_refs(
+    f"gait/camargo2021/AB06/{TRIAL}/gcRight_data.csv",
+    f"gait/camargo2021/AB07/{TRIAL}/gcRight_data.csv",
+)
+@pytest.mark.parametrize("subject,mass", [("AB06", 74.84), ("AB07", 55.34)])
+def test_camargo_reference_per_subject(ev: ModuleType, jks: ModuleType, subject: str,
+                                       mass: float) -> None:  # fmt: skip
+    """Each subject's own trial resolves: their mass, a plausible stride time at 1.25 m/s,
+    and joint-kinetics cycles normalised by their own mass."""
+    from myosuite.integrations import camargo2021  # noqa: PLC0415
+
+    root = camargo2021.dataset_root(ev.REFS)
+    cam = ev.camargo_reference(root / subject / TRIAL, subject, 1.25)
+    assert cam.mass == pytest.approx(mass)
+    assert 0.9 < cam.stride_s < 1.4 and cam.n_cycles >= 5
+    refs = jks.load_references(ev.REFS, 1.25, [(subject, TRIAL, 1.25)])
+    kc = refs[f"camargo_{subject}_1.25"]["kc"]
+    assert kc.source == f"camargo2021/{subject}/{Path(TRIAL).name}"
+    assert 0.9 < kc.stride_s.mean() < 1.4
+    v, _ = jks.jk.feature_value(kc.channel("moment", "ankle_angle").mean(0),
+                                jks.jk.MOMENT_FEATURES["ankle_angle"][0])  # fmt: skip
+    assert -2.5 < v < -1.0
