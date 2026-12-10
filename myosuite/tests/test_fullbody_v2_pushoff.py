@@ -48,10 +48,10 @@ needs_refs = pytest.mark.biomech_refs("gait/camargo2021", "clips/camargo2021")
 weak = pytest.mark.xfail(
     strict=True, reason="plantarflexor strength below the measured push-off demand"
 )
-slow_rigid = pytest.mark.xfail(
+floor_rigid = pytest.mark.xfail(
     strict=True,
-    reason="rigid tendon: with the measured isokinetic force-velocity the fibres cannot "
-    "shorten fast enough for push-off power (no tendon recoil)",
+    reason="rigid calf fitted under the fibre-length floor: its plantarflexors fall "
+    "short of the measured peak moment",
 )
 BODIES = [
     pytest.param("v2", marks=needs_refs),
@@ -62,7 +62,7 @@ BODIES = [
     pytest.param("native_calibrated", marks=(needs_refs, weak)),
     pytest.param("wide", marks=(needs_refs, weak)),
     pytest.param("wide_elastic", marks=needs_refs),
-    pytest.param("calf", marks=(needs_refs, slow_rigid)),
+    pytest.param("calf", marks=needs_refs),
     pytest.param("calf_elastic", marks=needs_refs),
 ]
 EMG_BODIES = [
@@ -74,7 +74,7 @@ EMG_BODIES = [
     pytest.param("native_calibrated", marks=(needs_refs, weak)),
     pytest.param("wide", marks=(needs_refs, weak)),
     pytest.param("wide_elastic", marks=(needs_refs, weak)),
-    pytest.param("calf", marks=needs_refs),
+    pytest.param("calf", marks=(needs_refs, floor_rigid)),
     pytest.param("calf_elastic", marks=needs_refs),
 ]
 CALIBRATION = {

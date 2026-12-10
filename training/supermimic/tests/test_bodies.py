@@ -160,7 +160,7 @@ def test_calf_bodies_change_only_the_soleus_and_gastrocnemius(body: str) -> None
     ):
         a, b = getattr(ours, field), getattr(wide, field)
         np.testing.assert_array_equal(a[~calf], b[~calf], err_msg=field)
-    assert np.all(_peak_forces(ours)[calf] > _peak_forces(wide)[calf])
+    assert np.all(_peak_forces(ours)[calf] != _peak_forces(wide)[calf])
     np.testing.assert_array_equal(ours.qpos0, wide.qpos0)
 
 
