@@ -150,7 +150,9 @@ def rollout_cycles(path: str) -> dict[str, Any]:
         "AB06's 0.184-0.195 m: the centre of pressure stays about 4 cm closer to the "
         "ankle, so the peak plantarflexor moment is 1.39-1.52 instead of 1.90 N m/kg. "
         "Forward simulation with every right plantarflexor free (incl. toe flexors) "
-        "keeps it at 0.134-0.147 m at the moment peak and the moment at <= 1.77 N m/kg"
+        "keeps it at 0.134-0.147 m at the moment peak and the moment at <= 1.77 N m/kg. "
+        "AB06's treadmill CoP lies ahead of its IK-posed toe marker from about 35 % of "
+        "stance (AB07's does not), so part of AB06's lever is likely CoP registration"
     ),
 )
 @pytest.mark.parametrize("path", _rollouts() or ["none"])

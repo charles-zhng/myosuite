@@ -60,6 +60,32 @@ CAMARGO_TRIAL = ("AB06", "treadmill/treadmill_08_01_speed125", 1.25)
 SCHERPEREEL_TASK = "normal_walk_1_1-2"
 HEADLINE = ("hip_flexion", "hip_adduction", "knee_angle", "ankle_angle")
 """Coordinates averaged into the headline measures (present in every dataset)."""
+A2 = jk.POWER_FEATURES["ankle_angle"][0]
+"""Ankle push-off power peak."""
+
+
+def per_stride_feature(curves: np.ndarray, feature: jk.Feature) -> dict[str, float]:
+    """Mean, SD and count over strides of each stride's own *feature* value.
+
+    The value of the mean curve is lower when strides differ in timing, since
+    their peaks fall at different phases; this one is not.
+
+    Args:
+        curves: ``(K, P)`` cycle curves; strides with NaN are left out.
+        feature: Feature to read from each curve.
+
+    Returns:
+        ``{"mean", "sd", "n"}`` (SD with one degree of freedom; NaN below two strides).
+    """
+    c = np.asarray(curves, dtype=float)
+    vals = np.array(
+        [jk.feature_value(x, feature)[0] for x in c if np.isfinite(x).all()]
+    )
+    return {
+        "mean": float(vals.mean()) if len(vals) else float("nan"),
+        "sd": float(vals.std(ddof=1)) if len(vals) > 1 else float("nan"),
+        "n": len(vals),
+    }
 
 
 # --------------------------------------------------------------------------- model
@@ -321,6 +347,14 @@ def reference_summary(name: str, ref: dict[str, Any]) -> dict[str, Any]:
             out["work"][coord] = {"positive": ec.summarize(pos.tolist()),
                                   "negative": ec.summarize(neg.tolist()),
                                   "positive_per_curve": pos.tolist()}  # fmt: skip
+    if "ankle_angle" in kc.coordinates:
+        strides = kc.channel("power", "ankle_angle")
+        strides = strides[np.isfinite(strides).all(1)]
+        if len(strides):
+            out["ankle_A2"] = {
+                "mean_curve": jk.feature_value(strides.mean(0), A2)[0],
+                "per_stride": per_stride_feature(strides, A2),
+            }
     sag = [c for c in jk.SAGITTAL if c in out["work"]]
     if len(sag) == 3:
         per = np.array([out["work"][c]["positive_per_curve"] for c in sag]).T
@@ -412,6 +446,9 @@ def headline(run: dict[str, Any], a: dict[str, Any]) -> dict[str, float]:
     h["ankle_A2_peak_w_kg"] = jk.feature_value(
         ank["power"].mean(0), jk.POWER_FEATURES["ankle_angle"][0]
     )[0]
+    each = per_stride_feature(ank["power"], A2)
+    h["ankle_A2_per_stride_w_kg"] = each["mean"]
+    h["ankle_A2_per_stride_sd_w_kg"] = each["sd"]
     for c in jk.SAGITTAL:
         h[f"work_share:{c}"] = run["work_share"][c]
         h[f"pos_work_j_kg:{c}"] = run["work"][c]["positive"]
@@ -489,6 +526,7 @@ def markdown(rep: dict[str, Any]) -> str:
             ("clip_phase:camargo:moment:r", "Camargo r (clip phase)"),
             ("clip_phase:camargo:moment:rmse", "Camargo RMSE (clip phase)"),
             ("ankle_plantarflexor_peak_nm_kg", "PF peak N m/kg"), ("ankle_A2_peak_w_kg", "A2 W/kg"),
+            ("ankle_A2_per_stride_w_kg", "A2 per stride W/kg"),
             ("work_share:hip_flexion", "hip +W share"), ("work_share:knee_angle", "knee +W share"),
             ("work_share:ankle_angle", "ankle +W share"),
             ("share_muscle:ankle_angle", "ankle muscle share"), ("cci:knee_angle", "knee CCI"),
@@ -531,6 +569,10 @@ def markdown(rep: dict[str, Any]) -> str:
         for k, p in rs["peaks"].items():
             lines.append(f"- {k}: {_f(p['value']['median'])} ({_f(p['value']['p05'])} to "
                          f"{_f(p['value']['p95'])}) at {_f(p['pct']['median'], '.0f')} %")  # fmt: skip
+        if "ankle_A2" in rs:
+            a2, each = rs["ankle_A2"], rs["ankle_A2"]["per_stride"]
+            lines.append(f"- ankle A2: mean curve {_f(a2['mean_curve'])} W/kg; per stride "
+                         f"{_f(each['mean'])} ± {_f(each['sd'])} W/kg ({each['n']} strides)")  # fmt: skip
         for c, w in rs.get("work_share", {}).items():
             lines.append(
                 f"- positive work share {c}: {_f(w['median'])} ({_f(w['p05'])} to {_f(w['p95'])})"
@@ -755,6 +797,9 @@ def main(argv: list[str] | None = None) -> int:
                 )
         run["headline"]["clip_phase:ankle_A2_peak_w_kg"] = jk.feature_value(
             ac["coords"]["ankle_angle"]["power"].mean(0), jk.POWER_FEATURES["ankle_angle"][0])[0]  # fmt: skip
+        each = per_stride_feature(ac["coords"]["ankle_angle"]["power"], A2)
+        run["headline"]["clip_phase:ankle_A2_per_stride_w_kg"] = each["mean"]
+        run["headline"]["clip_phase:ankle_A2_per_stride_sd_w_kg"] = each["sd"]
         rep["runs"][name] = run
         curves["runs"][name] = {
             c: {"moment": v["moment"]["net"].mean(0), "power": v["power"].mean(0),
