@@ -22,6 +22,11 @@ whatever muscles a config builds:
   and passive data) also carry per-group tendon slack shifts, speed factors and
   passive strain shifts (:data:`MECHANICS_FIELDS`); records without those keys
   leave the builder fields at ``None``.
+* A record may override its groups for single muscles (both sides):
+  ``muscle_multipliers`` and ``muscle_<key>`` for each mechanics key (e.g.
+  ``muscle_slack_shifts``), keyed by the muscle name without side suffix. The calf
+  variants (``*_calf_*``, ``scripts/fullbody_v2/calf_strength_fit.py``) set soleus and
+  gastrocnemius apart from the other plantarflexors this way.
 * Subject variants also scale the body isotropically to the subject's stature
   (:func:`stature_scales`, relative to the model's 1.70 m).
 * Reference-person variants compose with a subject body
@@ -159,6 +164,9 @@ def group_multipliers(
 ) -> tuple[np.ndarray, list[str]]:
     """Peak-force multiplier of each named muscle under one variant.
 
+    A muscle in the record's ``muscle_multipliers`` takes that value, any other its
+    group's.
+
     Args:
         record: One variant record of the variants file.
         names: Muscle actuator names.
@@ -168,6 +176,7 @@ def group_multipliers(
         (region scale or overall mean) instead of a fitted group.
     """
     groups = record["group_multipliers"]
+    muscles = record.get("muscle_multipliers", {})
     regions = dict(record["region_scales"])
     if "neck" not in regions and "trunk" in regions:
         regions["neck"] = regions["trunk"]
@@ -175,7 +184,9 @@ def group_multipliers(
     out, fallback = np.ones(len(names)), []
     for i, n in enumerate(names):
         region, group = strength_group(n)
-        if group in groups:
+        if _SIDE.sub("", n) in muscles:
+            out[i] = muscles[_SIDE.sub("", n)]
+        elif group in groups:
             out[i] = groups[group]
         else:
             out[i] = regions.get(region, overall)
@@ -266,7 +277,7 @@ def strength_variant(
     if cfg.strength_factors is not None or cfg.optimal_length_factors is not None:
         raise ValueError("cfg already has strength_factors or optimal_length_factors")
     for key, field, _ in MECHANICS_FIELDS:
-        if record.get(key) is not None and getattr(cfg, field) is not None:
+        if _has_mechanics(record, key) and getattr(cfg, field) is not None:
             raise ValueError(f"cfg already has {field}")
     if cfg.enable_elastic_muscles != elastic:
         raise ValueError(
@@ -298,23 +309,48 @@ def strength_variant(
     cfg = dataclasses.replace(cfg, strength_factors=tuple(float(x) for x in factors))
     mechanics: dict[str, Any] = {}
     elastic_mask = np.zeros(len(names), dtype=bool)
-    if elastic and record.get("passive_strain_shifts") is not None:
+    if elastic and _has_mechanics(record, "passive_strain_shifts"):
         from myosuite.physics import elastic_muscle as em  # noqa: PLC0415
 
         elastic_mask = em.elastic_actuator_mask(
             em.compile_spec(build_fullbody_v2_spec(cfg))
         )
     for key, field, neutral in MECHANICS_FIELDS:
-        per_group = record.get(key)
-        if per_group is None:
+        if not _has_mechanics(record, key):
             continue
         target = elastic_mask if field == "passive_strain_shifts" else muscle
         out = np.full(len(names), neutral)
         for i, n in enumerate(names):
             if target[i]:
-                out[i] = per_group.get(strength_group(n)[1], neutral)
+                out[i] = mechanics_value(record, key, n, neutral)
         mechanics[field] = tuple(float(x) for x in out)
     return dataclasses.replace(cfg, **mechanics)
+
+
+def _has_mechanics(record: Mapping[str, Any], key: str) -> bool:
+    return record.get(key) is not None or bool(record.get(f"muscle_{key}"))
+
+
+def mechanics_value(
+    record: Mapping[str, Any], key: str, name: str, neutral: float
+) -> float:
+    """A muscle's value of one :data:`MECHANICS_FIELDS` key under a variant record.
+
+    The record's ``muscle_<key>`` entry for the muscle (name without side suffix) if
+    present, else its group's ``<key>`` entry, else *neutral*.
+
+    Args:
+        record: One variant record.
+        key: Record key (``"slack_shifts"``, ``"velocity_factors"`` or
+            ``"passive_strain_shifts"``).
+        name: Actuator name.
+        neutral: Value of a muscle the record does not list.
+    """
+    per_muscle = record.get(f"muscle_{key}") or {}
+    base = _SIDE.sub("", name)
+    if base in per_muscle:
+        return float(per_muscle[base])
+    return float((record.get(key) or {}).get(strength_group(name)[1], neutral))
 
 
 def body_json(name: str, cfg: FullbodyV2SpecConfig | None = None) -> str:
@@ -354,6 +390,7 @@ __all__ = [
     "body_json",
     "group_multipliers",
     "load_strength_variants",
+    "mechanics_value",
     "stature_scales",
     "strength_group",
     "strength_variant",

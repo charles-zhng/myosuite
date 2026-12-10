@@ -26,6 +26,8 @@ BASES = {
     "myofullbody_v2_elastic_compliant": "myofullbody_v2_elastic",
     "myofullbody_v2_wide": "myofullbody_v2",
     "myofullbody_v2_wide_elastic": "myofullbody_v2_elastic",
+    "myofullbody_v2_calf": "myofullbody_v2",
+    "myofullbody_v2_calf_elastic": "myofullbody_v2_elastic",
 }
 """Each comparison body and the body it modifies (same skeleton and actuators)."""
 CALIBRATED = (
@@ -33,7 +35,20 @@ CALIBRATED = (
     "myofullbody_v2_native_calibrated",
     "myofullbody_v2_wide",
     "myofullbody_v2_wide_elastic",
+    "myofullbody_v2_calf",
+    "myofullbody_v2_calf_elastic",
 )
+MECHANICS = (
+    "myofullbody_v2_wide",
+    "myofullbody_v2_wide_elastic",
+    "myofullbody_v2_calf",
+    "myofullbody_v2_calf_elastic",
+)
+CALF = {
+    "myofullbody_v2_calf": "myofullbody_v2_wide",
+    "myofullbody_v2_calf_elastic": "myofullbody_v2_wide_elastic",
+}
+"""Each calf body and the body whose calf it refits."""
 MUSCLES = ("soleus_r", "gasmed_l", "vaslat_r", "glmax1_r", "DELT1", "IL_L1_r")
 
 
@@ -50,8 +65,8 @@ def test_calibrated_peak_forces_are_the_base_times_the_variant(body: str) -> Non
     from supermimic.env import CALIBRATIONS
 
     from myosuite.core.fullbody_v2.strength_variants import (
+        group_multipliers,
         load_strength_variants,
-        strength_group,
     )
     from myosuite.envs.myo.tasks.mimic.tracking.models import compiled_body
 
@@ -61,7 +76,7 @@ def test_calibrated_peak_forces_are_the_base_times_the_variant(body: str) -> Non
     f, f0 = _peak_forces(ours), _peak_forces(base)
     for name in MUSCLES:
         i = ours.actuator(name).id
-        k = record["group_multipliers"][strength_group(name)[1]]
+        k = group_multipliers(record, [name])[0][0]
         assert f[i] == pytest.approx(f0[i] * k, rel=1e-6), name
 
 
@@ -83,14 +98,15 @@ def test_compliant_body_changes_only_the_triceps_surae_tendons() -> None:
     np.testing.assert_array_equal(_peak_forces(ours), _peak_forces(base))
 
 
-@pytest.mark.parametrize("body", ["myofullbody_v2_wide", "myofullbody_v2_wide_elastic"])
+@pytest.mark.parametrize("body", MECHANICS)
 def test_wide_bodies_carry_the_variant_mechanics(body: str) -> None:
-    """Tendon slack, shortening speed and passive curve of the wide bodies are the base's adjusted by the record."""
+    """Tendon slack, shortening speed and passive curve of the wide and calf bodies are the base's adjusted by
+    the record."""
     from supermimic.env import CALIBRATIONS
 
     from myosuite.core.fullbody_v2.strength_variants import (
         load_strength_variants,
-        strength_group,
+        mechanics_value,
     )
     from myosuite.envs.myo.tasks.mimic.tracking.models import compiled_body
     from myosuite.physics.elastic_muscle import elastic_actuator_mask
@@ -100,12 +116,12 @@ def test_wide_bodies_carry_the_variant_mechanics(body: str) -> None:
     elastic = elastic_actuator_mask(ours)
     shifted = 0
     for name in MUSCLES:
-        i, group = ours.actuator(name).id, strength_group(name)[1]
-        s = record["slack_shifts"].get(group, 0.0)
-        k = record["velocity_factors"].get(group, 1.0)
+        i = ours.actuator(name).id
+        s = mechanics_value(record, "slack_shifts", name, 0.0)
+        k = mechanics_value(record, "velocity_factors", name, 1.0)
         g, g0 = ours.actuator_gainprm[i], base.actuator_gainprm[i]
         if elastic[i]:
-            d = record.get("passive_strain_shifts", {}).get(group, 0.0)
+            d = mechanics_value(record, "passive_strain_shifts", name, 0.0)
             assert g[2] == pytest.approx(g0[2] + s * g0[1], rel=1e-9), name
             assert g[4] == pytest.approx(g0[4] * k, rel=1e-9), name
             assert g[9] == pytest.approx(g0[9] + d, abs=1e-12), name
@@ -120,6 +136,32 @@ def test_wide_bodies_carry_the_variant_mechanics(body: str) -> None:
             assert b[6] == pytest.approx(b0[6] * k, rel=1e-9), name
         shifted += s != 0.0
     assert shifted >= 3
+
+
+@pytest.mark.parametrize("body", list(CALF))
+def test_calf_bodies_change_only_the_soleus_and_gastrocnemius(body: str) -> None:
+    """A calf body is its wide body with other soleus and gastrocnemius strength and tendon slack."""
+    from myosuite.envs.myo.tasks.mimic.tracking.models import compiled_body
+
+    ours, wide = compiled_body(body_model(body)), compiled_body(body_model(CALF[body]))
+    assert ours.nu == wide.nu
+    calf = np.array(
+        [
+            ours.actuator(i).name[:-2] in ("soleus", "gasmed", "gaslat")
+            for i in range(ours.nu)
+        ]
+    )
+    assert calf.sum() == 6
+    for field in (
+        "actuator_gainprm",
+        "actuator_biasprm",
+        "actuator_lengthrange",
+        "actuator_dynprm",
+    ):
+        a, b = getattr(ours, field), getattr(wide, field)
+        np.testing.assert_array_equal(a[~calf], b[~calf], err_msg=field)
+    assert np.all(_peak_forces(ours)[calf] > _peak_forces(wide)[calf])
+    np.testing.assert_array_equal(ours.qpos0, wide.qpos0)
 
 
 @pytest.mark.parametrize("body", list(BASES))

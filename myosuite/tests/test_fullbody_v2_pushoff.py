@@ -12,6 +12,9 @@ per kg scales with height at matched joint kinematics).
   ankle muscle is driven along the musculotendon lengths of the AB06 clip with the
   plantarflexors fully excited; the resulting ankle power (capacity torque times the
   clip's ankle velocity) must reach the measured A2.
+* ``test_emg_shaped_drive_reaches_measured_pf_moment``: no training. The plantarflexors
+  follow AB06's soleus / medial gastrocnemius EMG envelopes scaled to peak at maximal
+  excitation; the peak ankle moment along the clip must reach the measured peak.
 * ``test_policy_pushoff_power``: rollouts named by ``$MYOSUITE_FULLBODY_V2_ROLLOUTS``
   (a directory of rollout ``.npz`` files); their A2 must reach the subject's lowest
   per-stride A2.
@@ -19,10 +22,12 @@ per kg scales with height at matched joint kinematics).
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import os
 import sys
 from argparse import Namespace
+from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -37,10 +42,16 @@ SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 SUBJECT, TRIAL, SPEED = "AB06", "treadmill/treadmill_08_01_speed125", 1.25
 CLIP = "AB06_treadmill_speed125.npz"
 A2_WINDOW = (40, 71)
+PF_WINDOW = (20, 66)
 SIM_DT = 0.002
 needs_refs = pytest.mark.biomech_refs("gait/camargo2021", "clips/camargo2021")
 weak = pytest.mark.xfail(
     strict=True, reason="plantarflexor strength below the measured push-off demand"
+)
+slow_rigid = pytest.mark.xfail(
+    strict=True,
+    reason="rigid tendon: with the measured isokinetic force-velocity the fibres cannot "
+    "shorten fast enough for push-off power (no tendon recoil)",
 )
 BODIES = [
     pytest.param("v2", marks=needs_refs),
@@ -49,11 +60,31 @@ BODIES = [
     pytest.param("calibrated", marks=(needs_refs, weak)),
     pytest.param("calibrated_elastic", marks=(needs_refs, weak)),
     pytest.param("native_calibrated", marks=(needs_refs, weak)),
+    pytest.param("wide", marks=(needs_refs, weak)),
+    pytest.param("wide_elastic", marks=needs_refs),
+    pytest.param("calf", marks=(needs_refs, slow_rigid)),
+    pytest.param("calf_elastic", marks=needs_refs),
+]
+EMG_BODIES = [
+    pytest.param("v2", marks=needs_refs),
+    pytest.param("elastic", marks=needs_refs),
+    pytest.param("native", marks=needs_refs),
+    pytest.param("calibrated", marks=(needs_refs, weak)),
+    pytest.param("calibrated_elastic", marks=(needs_refs, weak)),
+    pytest.param("native_calibrated", marks=(needs_refs, weak)),
+    pytest.param("wide", marks=(needs_refs, weak)),
+    pytest.param("wide_elastic", marks=(needs_refs, weak)),
+    pytest.param("calf", marks=needs_refs),
+    pytest.param("calf_elastic", marks=needs_refs),
 ]
 CALIBRATION = {
     "calibrated": "ref_male_rigid",
     "calibrated_elastic": "ref_male_elastic",
     "native_calibrated": "ref_male_native_rigid",
+    "wide": "ref_male_wide_rigid",
+    "wide_elastic": "ref_male_wide_elastic",
+    "calf": "ref_male_calf_rigid",
+    "calf_elastic": "ref_male_calf_elastic",
 }
 
 
@@ -141,11 +172,26 @@ def _ankle_series(
     return lengths, arms
 
 
-def capacity_a2(body: str) -> tuple[float, float]:
-    """A2 [W/kg] of the fully excited plantarflexors along the AB06 clip, and the body stature [m]."""
+@dataclass
+class _Drive:
+    """Right-leg ankle muscles moved along the AB06 clip (samples every ``SIM_DT``)."""
+
+    model: mujoco.MjModel
+    ids: list[int]
+    lengths: np.ndarray
+    arms: np.ndarray
+    angle: np.ndarray
+    plantar: np.ndarray
+    elastic: np.ndarray
+    times: np.ndarray
+    header_t0: float
+    cycles: np.ndarray
+
+
+@functools.cache
+def _drive(body: str) -> _Drive:
     import json
 
-    from myosuite.biomechanics import fascicle_gait as fg
     from myosuite.biomechanics import joint_kinetics as jk
     from myosuite.core.fullbody_v2 import build_fullbody_v2_spec
     from myosuite.physics import elastic_muscle as em
@@ -171,34 +217,127 @@ def capacity_a2(body: str) -> tuple[float, float]:
     def fine(x: np.ndarray) -> np.ndarray:
         return np.interp(ts, tc, jk.lowpass(x, rate, 6.0))
 
-    lengths = np.stack([fine(c) for c in lengths.T], 1)
-    arms = np.stack([fine(c) for c in arms.T], 1)
-    angle = fine(q[:, m.jnt_qposadr[m.joint("ankle_angle_r").id]])
-    plantar = arms.mean(0) > 0
-    elastic = em.elastic_actuator_mask(m)[ids]
-    force = np.zeros_like(lengths)
-    velocity = np.gradient(lengths, SIM_DT, axis=0)
-    for j in np.flatnonzero(~elastic):
-        i = ids[j]
+    hs = np.asarray(meta["gait_events_s"]["right_heel_strike"], float)
+    return _Drive(
+        model=m,
+        ids=ids,
+        lengths=np.stack([fine(c) for c in lengths.T], 1),
+        arms=np.stack([fine(c) for c in arms.T], 1),
+        angle=fine(q[:, m.jnt_qposadr[m.joint("ankle_angle_r").id]]),
+        plantar=arms.mean(0) > 0,
+        elastic=em.elastic_actuator_mask(m)[ids],
+        times=ts,
+        header_t0=float(meta["header_time_frame0_s"]),
+        cycles=np.stack([hs[:-1], hs[1:]], 1),
+    )
+
+
+def _activation(u: np.ndarray, dynprm: np.ndarray) -> np.ndarray:
+    """MuJoCo's muscle activation dynamics (``mju_muscleDynamics``) along excitation *u* ``(T, n)``."""
+    a = np.empty_like(u)
+    a[0] = u[0]
+    tau_act, tau_deact = dynprm[:, 0], dynprm[:, 1]
+    for k in range(1, len(u)):
+        level = np.clip(a[k - 1], 0.0, 1.0)
+        tau = np.where(
+            u[k] > a[k - 1],
+            tau_act * (0.5 + 1.5 * level),
+            tau_deact / (0.5 + 1.5 * level),
+        )
+        a[k] = np.clip(a[k - 1] + SIM_DT * (u[k] - a[k - 1]) / tau, 0.0, 1.0)
+    return a
+
+
+def ankle_curves(d: _Drive, excitation: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Mean-cycle ankle moment [N m/kg] and power [W/kg] for excitation ``(T, n)`` of the drive's muscles."""
+    from myosuite.biomechanics import fascicle_gait as fg
+    from myosuite.biomechanics import joint_kinetics as jk
+    from myosuite.physics import elastic_muscle as em
+
+    m = d.model
+    force = np.zeros_like(d.lengths)
+    velocity = np.gradient(d.lengths, SIM_DT, axis=0)
+    rigid = np.flatnonzero(~d.elastic)
+    act = _activation(
+        excitation[:, rigid], m.actuator_dynprm[[d.ids[j] for j in rigid]]
+    )
+    for c, j in enumerate(rigid):
+        i = d.ids[j]
         lr, acc0 = m.actuator_lengthrange[i], m.actuator_acc0[i]
         gain, bias = m.actuator_gainprm[i][:9].copy(), m.actuator_biasprm[i][:9].copy()
-        act = float(plantar[j])
         force[:, j] = [
-            mujoco.mju_muscleGain(lv, vv, lr, acc0, gain) * act
+            mujoco.mju_muscleGain(lv, vv, lr, acc0, gain) * a
             + mujoco.mju_muscleBias(lv, lr, acc0, bias)
-            for lv, vv in zip(lengths[:, j], velocity[:, j])
+            for lv, vv, a in zip(d.lengths[:, j], velocity[:, j], act[:, c])
         ]
-    cols = np.flatnonzero(elastic)
+    cols = np.flatnonzero(d.elastic)
     if len(cols):
-        p = em.ElasticMuscleParams.from_model(m, [ids[j] for j in cols])
-        exc = np.tile(plantar[cols].astype(float), (len(ts), 1))
-        force[:, cols] = -fg.simulate_mtu(p, lengths[:, cols], exc, SIM_DT).tendon_force
-    torque = (arms * force).sum(1)
-    power = torque * np.gradient(angle, SIM_DT) / float(np.sum(m.body_mass))
-    hs = np.asarray(meta["gait_events_s"]["right_heel_strike"], float)
-    cycles = np.stack([hs[:-1], hs[1:]], 1)
-    curve = np.nanmean(jk.cycle_average(power, ts, cycles)[0], 0)
-    return float(np.nanmax(curve[slice(*A2_WINDOW)])), _stature(m)
+        p = em.ElasticMuscleParams.from_model(m, [d.ids[j] for j in cols])
+        s = fg.simulate_mtu(p, d.lengths[:, cols], excitation[:, cols], SIM_DT)
+        force[:, cols] = -s.tendon_force
+    mass = float(np.sum(m.body_mass))
+    torque = (d.arms * force).sum(1) / mass
+    power = torque * np.gradient(d.angle, SIM_DT)
+    moment = np.nanmean(jk.cycle_average(torque, d.times, d.cycles)[0], 0)
+    return moment, np.nanmean(jk.cycle_average(power, d.times, d.cycles)[0], 0)
+
+
+def capacity_a2(body: str) -> tuple[float, float]:
+    """A2 [W/kg] of the fully excited plantarflexors along the AB06 clip, and the body stature [m]."""
+    d = _drive(body)
+    exc = np.tile(d.plantar.astype(float), (len(d.times), 1))
+    _, power = ankle_curves(d, exc)
+    return float(np.nanmax(power[slice(*A2_WINDOW)])), _stature(d.model)
+
+
+def emg_shapes(times: np.ndarray) -> dict[str, np.ndarray]:
+    """AB06's soleus and medial gastrocnemius EMG envelopes (6 Hz) at *times* [s, trial header], peak 1."""
+    from myosuite.biomechanics.emg import EMGFilterConfig, process_emg
+    from myosuite.core.fullbody_v2.reference_data import biomech_refs_root
+    from myosuite.integrations import camargo2021
+
+    path = camargo2021.dataset_root(biomech_refs_root()) / SUBJECT / TRIAL
+    path = path / "emg_data.csv"
+    with path.open() as f:
+        header = f.readline().strip().split(",")
+    raw = np.loadtxt(path, delimiter=",", skiprows=1)
+    cfg = EMGFilterConfig(bandpass_hz=None, lowpass_hz=6.0, order=2, normalize="none")
+    env = process_emg(np.nan_to_num(raw[:, 1:]), 1000.0, cfg)
+    out = {}
+    for ch in ("soleus", "gastrocmed"):
+        e = np.interp(times, raw[:, 0], env[:, header.index(ch) - 1])
+        out[ch] = e / e.max()
+    return out
+
+
+def measured_pf_moment(stature: float) -> float:
+    """AB06's peak plantarflexion moment [N m/kg] (mean curve, 20-66 % of the cycle; negative), scaled to *stature*."""
+    from myosuite.core.fullbody_v2.reference_data import biomech_refs_root
+    from myosuite.integrations import camargo2021
+
+    root = camargo2021.dataset_root(biomech_refs_root())
+    mass = camargo2021.subject_mass(root, SUBJECT)
+    height = camargo2021.subject_data(root, SUBJECT).height
+    kc = camargo2021.read_kinetic_cycles(root / SUBJECT / TRIAL, SUBJECT, mass, SPEED)
+    curve = np.nanmean(kc.moment[:, :, kc.coordinates.index("ankle_angle")], 0)
+    return float(np.nanmin(curve[slice(*PF_WINDOW)])) * stature / height
+
+
+def emg_driven_pf_moment(body: str) -> float:
+    """Peak plantarflexion moment [N m/kg] when every plantarflexor's excitation is AB06's EMG shape at peak 1.
+
+    Gastrocnemii follow the medial gastrocnemius envelope, every other plantarflexor
+    the soleus envelope; dorsiflexors stay off.
+    """
+    d = _drive(body)
+    shape = emg_shapes(d.times + d.header_t0)
+    names = [d.model.actuator(i).name for i in d.ids]
+    exc = np.zeros_like(d.lengths)
+    for j, name in enumerate(names):
+        if d.plantar[j]:
+            exc[:, j] = shape["gastrocmed" if name.startswith("gas") else "soleus"]
+    moment, _ = ankle_curves(d, exc)
+    return float(np.nanmin(moment[slice(*PF_WINDOW)]))
 
 
 @pytest.mark.parametrize("body", BODIES)
@@ -207,6 +346,18 @@ def test_plantarflexor_capacity_reaches_measured_pushoff(body: str) -> None:
     demand, _ = measured_a2(stature)
     print(f"{body}: capacity A2 {capacity:.2f} W/kg, measured {demand:.2f} W/kg")
     assert capacity >= demand
+
+
+@pytest.mark.parametrize("body", EMG_BODIES)
+def test_emg_shaped_drive_reaches_measured_pf_moment(body: str) -> None:
+    """Calf excitation shaped like AB06's calf EMG, peaking at maximal excitation, gives the measured peak
+    plantarflexion moment along the clip (a stronger condition than capacity at full activation)."""
+    produced = emg_driven_pf_moment(body)
+    demand = measured_pf_moment(_stature(_drive(body).model))
+    print(
+        f"{body}: EMG-shaped peak moment {produced:.2f} N m/kg, measured {demand:.2f} N m/kg"
+    )
+    assert produced <= demand
 
 
 def _rollouts() -> list[str]:

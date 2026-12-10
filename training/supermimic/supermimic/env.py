@@ -24,6 +24,8 @@ Body = Literal[
     "myofullbody_v2_elastic_compliant",
     "myofullbody_v2_wide",
     "myofullbody_v2_wide_elastic",
+    "myofullbody_v2_calf",
+    "myofullbody_v2_calf_elastic",
 ]
 BODIES: tuple[str, ...] = Body.__args__
 """Bodies the method trains on: myo_sim's ``myofullbody`` (``myoMimic-v0``) and the ``myofullbody_v2`` family
@@ -31,13 +33,17 @@ BODIES: tuple[str, ...] = Body.__args__
 calibration, v2 with elastic leg muscles, v2 with both (``ref_male_elastic``), the unmodified body with its own
 calibration (``ref_male_native_rigid``), the elastic body with the more compliant triceps-surae tendons
 (``COMPLIANT_TRICEPS_SURAE``) and v2 with the leg refitted to joint-moment data (``ref_male_wide_rigid``,
-``ref_male_wide_elastic``: strength, tendon slack, shortening speed and, elastic only, the passive curve)."""
+``ref_male_wide_elastic``: strength, tendon slack, shortening speed and, elastic only, the passive curve), and
+those with the calf refitted to plantarflexion strength across knee angle (``ref_male_calf_rigid``,
+``ref_male_calf_elastic``: soleus and gastrocnemius strength and tendon slack)."""
 CALIBRATIONS = {
     "myofullbody_v2_calibrated": "ref_male_rigid",
     "myofullbody_v2_calibrated_elastic": "ref_male_elastic",
     "myofullbody_v2_native_calibrated": "ref_male_native_rigid",
     "myofullbody_v2_wide": "ref_male_wide_rigid",
     "myofullbody_v2_wide_elastic": "ref_male_wide_elastic",
+    "myofullbody_v2_calf": "ref_male_calf_rigid",
+    "myofullbody_v2_calf_elastic": "ref_male_calf_elastic",
 }
 """Strength variant (``myosuite.core.fullbody_v2.strength_variants``) of each calibrated body, built on the
 variant's own base body (v2 or native, rigid or elastic tendons)."""

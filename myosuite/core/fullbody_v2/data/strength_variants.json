@@ -13990,6 +13990,1265 @@
     "Knee-Extensor": 1.0,
     "Thigh-Hamstring": 1.5
    }
+  },
+  "ref_male_calf_rigid": {
+   "person": {
+    "sex": "M",
+    "mass": 84.3,
+    "height": 1.7,
+    "age": 25.0,
+    "scaled": false,
+    "note": "Young adult male matched to the model: 84.3 kg is the built model's mass; 1.70 m is the stature of Rajagopal et al. 2016's generic model ('bony geometry and dimensions reflect those of a 75 kg, 170 cm tall male', Sec. II.A, PMC5507211); the built v2 measures 1.69 m from toe to head mesh at qpos0.",
+    "name": "ref_male"
+   },
+   "model_mass_kg": 84.2646678273776,
+   "base_config": {
+    "enable_elastic_muscles": false,
+    "height_scale": 1.0,
+    "passes": "v2"
+   },
+   "region_scales": {
+    "arm": 1.0340796181618748,
+    "leg": 0.44407879055946387,
+    "trunk": 1.1251352301097564
+   },
+   "group_multipliers": {
+    "Ankle-Dorsiflexor": 0.5587100779613499,
+    "Ankle-Plantarflexor": 0.36094179991956704,
+    "Elbow-Extensor": 1.843469272464003,
+    "Elbow-Flexor": 0.7375843174786328,
+    "Elbow-Pronator": 0.9237104267447084,
+    "Hip-Abductor": 0.25675671885500334,
+    "Hip-Adductor": 0.48874204965229434,
+    "Hip-Extensor": 0.49245217332987423,
+    "Hip-Flexor": 1.130339990613217,
+    "Hip-Lateral-Rotator": 0.3753995233320925,
+    "Knee-Extensor": 0.7777614888775166,
+    "Lumbar-Psoas": 0.6225660551326584,
+    "Shoulder-Abductor": 2.188982127666977,
+    "Shoulder-Adductor": 1.0684607555146894,
+    "Shoulder-External-Rotator": 1.0687389411437667,
+    "Shoulder-Internal-Rotator": 1.465175549717798,
+    "Thigh-Hamstring": 0.33828815579729765,
+    "Trunk-Extensor": 1.925796826064353,
+    "Trunk-Flexor": 2.022321660820481,
+    "Trunk-Oblique": 1.1215327239601611,
+    "Trunk-Quadratus": 0.6829145645257859,
+    "Wrist-Extensor-Radial": 0.9523426176688919,
+    "Wrist-Extensor-Ulnar": 0.27264674303272074,
+    "Wrist-Flexor": 0.7934870207167596,
+    "Wrist-Flexor-Radial": 0.852328565065059,
+    "Wrist-Flexor-Ulnar": 1.8663813561860991
+   },
+   "group_muscles": {
+    "Ankle-Dorsiflexor": [
+     "edl_r",
+     "ehl_r",
+     "tibant_r"
+    ],
+    "Ankle-Plantarflexor": [
+     "fdl_r",
+     "fhl_r",
+     "gaslat_r",
+     "gasmed_r",
+     "perbrev_r",
+     "perlong_r",
+     "soleus_r",
+     "tibpost_r"
+    ],
+    "Elbow-Extensor": [
+     "TRIlong",
+     "TRIlat",
+     "TRImed",
+     "ANC"
+    ],
+    "Elbow-Flexor": [
+     "BIClong",
+     "BICshort",
+     "BRA",
+     "BRD"
+    ],
+    "Elbow-Pronator": [
+     "PT"
+    ],
+    "Hip-Abductor": [
+     "glmed2_r",
+     "glmin1_r",
+     "glmin2_r",
+     "glmin3_r"
+    ],
+    "Hip-Adductor": [
+     "addbrev_r",
+     "addlong_r",
+     "addmagDist_r",
+     "addmagIsch_r",
+     "addmagMid_r",
+     "addmagProx_r",
+     "grac_r"
+    ],
+    "Hip-Extensor": [
+     "glmax1_r",
+     "glmax2_r",
+     "glmax3_r",
+     "glmed3_r"
+    ],
+    "Hip-Flexor": [
+     "glmed1_r",
+     "iliacus_r",
+     "psoas_r",
+     "sart_r",
+     "tfl_r"
+    ],
+    "Hip-Lateral-Rotator": [
+     "piri_r"
+    ],
+    "Knee-Extensor": [
+     "recfem_r",
+     "vasint_r",
+     "vaslat_r",
+     "vasmed_r"
+    ],
+    "Lumbar-Psoas": [
+     "Ps_L1_VB_r",
+     "Ps_L1_TP_r",
+     "Ps_L1_L2_IVD_r",
+     "Ps_L2_TP_r",
+     "Ps_L2_L3_IVD_r",
+     "Ps_L3_TP_r",
+     "Ps_L3_L4_IVD_r",
+     "Ps_L4_TP_r",
+     "Ps_L4_L5_IVD_r",
+     "Ps_L5_TP_r",
+     "Ps_L5_VB_r",
+     "Ps_L1_VB_l",
+     "Ps_L1_TP_l",
+     "Ps_L1_L2_IVD_l",
+     "Ps_L2_TP_l",
+     "Ps_L2_L3_IVD_l",
+     "Ps_L3_TP_l",
+     "Ps_L3_L4_IVD_l",
+     "Ps_L4_TP_l",
+     "Ps_L4_L5_IVD_l",
+     "Ps_L5_TP_l",
+     "Ps_L5_VB_l"
+    ],
+    "Shoulder-Abductor": [
+     "DELT1",
+     "DELT2",
+     "DELT3",
+     "SUPSP"
+    ],
+    "Shoulder-Adductor": [
+     "TMAJ",
+     "PECM1",
+     "PECM2",
+     "PECM3",
+     "LAT1",
+     "LAT2",
+     "LAT3",
+     "CORB"
+    ],
+    "Shoulder-External-Rotator": [
+     "INFSP",
+     "TMIN"
+    ],
+    "Shoulder-Internal-Rotator": [
+     "SUBSC"
+    ],
+    "Thigh-Hamstring": [
+     "bflh_r",
+     "bfsh_r",
+     "semimem_r",
+     "semiten_r"
+    ],
+    "Trunk-Extensor": [
+     "IL_L1_r",
+     "IL_L2_r",
+     "IL_L3_r",
+     "IL_L4_r",
+     "IL_L1_l",
+     "IL_L2_l",
+     "IL_L3_l",
+     "IL_L4_l",
+     "IL_R5_r",
+     "IL_R6_r",
+     "IL_R7_r",
+     "IL_R8_r",
+     "IL_R9_r",
+     "IL_R10_r",
+     "IL_R11_r",
+     "IL_R12_r",
+     "IL_R5_l",
+     "IL_R6_l",
+     "IL_R7_l",
+     "IL_R8_l",
+     "IL_R9_l",
+     "IL_R10_l",
+     "IL_R11_l",
+     "IL_R12_l",
+     "LTpT_T2_r",
+     "LTpT_T3_r",
+     "LTpT_T4_r",
+     "LTpT_T5_r",
+     "LTpT_T6_r",
+     "LTpT_T7_r",
+     "LTpT_T8_r",
+     "LTpT_T9_r",
+     "LTpT_T10_r",
+     "LTpT_T11_r",
+     "LTpT_T12_r",
+     "LTpT_R4_r",
+     "LTpT_R5_r",
+     "LTpT_R6_r",
+     "LTpT_R7_r",
+     "LTpT_R8_r",
+     "LTpT_R9_r",
+     "LTpT_R10_r",
+     "LTpT_R11_r",
+     "LTpT_R12_r",
+     "LTpT_T2_l",
+     "LTpT_T3_l",
+     "LTpT_T4_l",
+     "LTpT_T5_l",
+     "LTpT_T6_l",
+     "LTpT_T7_l",
+     "LTpT_T8_l",
+     "LTpT_T9_l",
+     "LTpT_T10_l",
+     "LTpT_T11_l",
+     "LTpT_T12_l",
+     "LTpT_R4_l",
+     "LTpT_R5_l",
+     "LTpT_R6_l",
+     "LTpT_R7_l",
+     "LTpT_R8_l",
+     "LTpT_R9_l",
+     "LTpT_R10_l",
+     "LTpT_R11_l",
+     "LTpT_R12_l",
+     "LTpL_L5_r",
+     "LTpL_L4_r",
+     "LTpL_L3_r",
+     "LTpL_L2_r",
+     "LTpL_L1_r",
+     "LTpL_L5_l",
+     "LTpL_L4_l",
+     "LTpL_L3_l",
+     "LTpL_L2_l",
+     "LTpL_L1_l",
+     "MF_m1s_r",
+     "MF_m1t.1_r",
+     "MF_m1t.2_r",
+     "MF_m1t.3_r",
+     "MF_m2s_r",
+     "MF_m2t.1_r",
+     "MF_m2t.2_r",
+     "MF_m2t.3_r",
+     "MF_m3s_r",
+     "MF_m3t.1_r",
+     "MF_m3t.2_r",
+     "MF_m3t.3_r",
+     "MF_m4s_r",
+     "MF_m4t.1_r",
+     "MF_m4t.2_r",
+     "MF_m4t.3_r",
+     "MF_m5s_r",
+     "MF_m5t.1_r",
+     "MF_m5t.2_r",
+     "MF_m5t.3_r",
+     "MF_m1.laminar_r",
+     "MF_m2.laminar_r",
+     "MF_m3.laminar_r",
+     "MF_m4.laminar_r",
+     "MF_m5.laminar_r",
+     "MF_m1s_l",
+     "MF_m1t.1_l",
+     "MF_m1t.2_l",
+     "MF_m1t.3_l",
+     "MF_m2s_l",
+     "MF_m2t.1_l",
+     "MF_m2t.2_l",
+     "MF_m2t.3_l",
+     "MF_m3s_l",
+     "MF_m3t.1_l",
+     "MF_m3t.2_l",
+     "MF_m3t.3_l",
+     "MF_m4s_l",
+     "MF_m4t.1_l",
+     "MF_m4t.2_l",
+     "MF_m4t.3_l",
+     "MF_m5s_l",
+     "MF_m5t.1_l",
+     "MF_m5t.2_l",
+     "MF_m5t.3_l",
+     "MF_m1.laminar_l",
+     "MF_m2.laminar_l",
+     "MF_m3.laminar_l",
+     "MF_m4.laminar_l",
+     "MF_m5.laminar_l"
+    ],
+    "Trunk-Flexor": [
+     "rect_abd_r",
+     "rect_abd_l"
+    ],
+    "Trunk-Oblique": [
+     "EO1_r",
+     "EO2_r",
+     "EO3_r",
+     "EO4_r",
+     "EO5_r",
+     "EO6_r",
+     "IO1_r",
+     "IO2_r",
+     "IO3_r",
+     "IO4_r",
+     "IO5_r",
+     "IO6_r",
+     "EO1_l",
+     "EO2_l",
+     "EO3_l",
+     "EO4_l",
+     "EO5_l",
+     "EO6_l",
+     "IO1_l",
+     "IO2_l",
+     "IO3_l",
+     "IO4_l",
+     "IO5_l",
+     "IO6_l"
+    ],
+    "Trunk-Quadratus": [
+     "QL_post_I.1-L3_r",
+     "QL_post_I.2-L4_r",
+     "QL_post_I.2-L3_r",
+     "QL_post_I.2-L2_r",
+     "QL_post_I.3-L1_r",
+     "QL_post_I.3-L2_r",
+     "QL_post_I.3-L3_r",
+     "QL_post_I.1-L3_l",
+     "QL_post_I.2-L4_l",
+     "QL_post_I.2-L3_l",
+     "QL_post_I.2-L2_l",
+     "QL_post_I.3-L1_l",
+     "QL_post_I.3-L2_l",
+     "QL_post_I.3-L3_l",
+     "QL_mid_L3-12.3_r",
+     "QL_mid_L3-12.2_r",
+     "QL_mid_L3-12.1_r",
+     "QL_mid_L2-12.1_r",
+     "QL_mid_L4-12.3_r",
+     "QL_mid_L3-12.3_l",
+     "QL_mid_L3-12.2_l",
+     "QL_mid_L3-12.1_l",
+     "QL_mid_L2-12.1_l",
+     "QL_mid_L4-12.3_l",
+     "QL_ant_I.2-T12_r",
+     "QL_ant_I.3-T12_r",
+     "QL_ant_I.2-12.1_r",
+     "QL_ant_I.3-12.1_r",
+     "QL_ant_I.3-12.2_r",
+     "QL_ant_I.3-12.3_r",
+     "QL_ant_I.2-T12_l",
+     "QL_ant_I.3-T12_l",
+     "QL_ant_I.2-12.1_l",
+     "QL_ant_I.3-12.1_l",
+     "QL_ant_I.3-12.2_l",
+     "QL_ant_I.3-12.3_l"
+    ],
+    "Wrist-Extensor-Radial": [
+     "ECRL",
+     "ECRB"
+    ],
+    "Wrist-Extensor-Ulnar": [
+     "ECU"
+    ],
+    "Wrist-Flexor": [
+     "PL"
+    ],
+    "Wrist-Flexor-Radial": [
+     "FCR"
+    ],
+    "Wrist-Flexor-Ulnar": [
+     "FCU"
+    ]
+   },
+   "actions_fitted": [
+    "ankle_dorsiflexion",
+    "ankle_eversion",
+    "ankle_inversion",
+    "ankle_plantarflexion",
+    "elbow_extension",
+    "elbow_flexion",
+    "hip_abduction",
+    "hip_adduction",
+    "hip_extension",
+    "hip_external_rotation",
+    "hip_flexion",
+    "hip_internal_rotation",
+    "knee_extension",
+    "knee_flexion",
+    "shoulder_abduction",
+    "shoulder_adduction",
+    "shoulder_flexion",
+    "trunk_axial_rotation",
+    "trunk_extension",
+    "trunk_flexion",
+    "trunk_lateral_bending",
+    "wrist_extension",
+    "wrist_flexion",
+    "wrist_radial_deviation",
+    "wrist_ulnar_deviation"
+   ],
+   "specific_tension": {
+    "reference_n_per_cm2": 60.0,
+    "reference": "Rajagopal et al. 2016 Sec. II.B: F0 = 60 N/cm^2 x PCSA (leg muscles only)",
+    "reported_range_n_per_cm2": [
+     15.0,
+     100.0
+    ],
+    "leg_groups_n_per_cm2": {
+     "Ankle-Dorsiflexor": 34.46639170606201,
+     "Ankle-Plantarflexor": 16.435621589071005,
+     "Hip-Abductor": 22.877791918768445,
+     "Hip-Adductor": 61.49005601022,
+     "Hip-Extensor": 15.0,
+     "Hip-Flexor": 35.78069821009326,
+     "Hip-Lateral-Rotator": 52.79115145738576,
+     "Knee-Extensor": 30.976836398995115,
+     "Thigh-Hamstring": 21.703195093236445
+    },
+    "leg_groups_outside_range": [],
+    "note": "Arm (MoBL-ARMS) and lumbar (Christophy 2012) peak forces come from other sources whose specific tension was not verified here; their multipliers are relative to those sources' F0."
+   },
+   "references": [
+    {
+     "path": "joint_strength/anderson2007/anderson2007_coefficients.csv",
+     "manifest_id": "joint_strength_anderson2007_coefficients",
+     "manifest_sha256": "9d106d8bc422cbcb56053aa74c6d4f00872d46da58d66376b92e450eb1687a1d",
+     "sha256": "9d106d8bc422cbcb56053aa74c6d4f00872d46da58d66376b92e450eb1687a1d",
+     "citation": "Anderson DE, Madigan ML, Nussbaum MA 2007, J Biomech 40(14):3105-3113, doi:10.1016/j.jbiomech.2007.03.022 (author manuscript PMC6820133 / NIHMS33343)",
+     "status": "transcribed"
+    },
+    {
+     "path": "joint_strength/chen2025_moments/chen2025_joint_moments_long.csv",
+     "manifest_id": "joint_strength_chen2025_moments_chen2025_joint_moments_long_csv",
+     "manifest_sha256": "cfcd6c7fdc1e6530ad354d1bcfb1e458451ced5bfb84e1253e4b47a7d34644c9",
+     "sha256": "cfcd6c7fdc1e6530ad354d1bcfb1e458451ced5bfb84e1253e4b47a7d34644c9",
+     "citation": "Chen Z, Franklin DW 2025, J Biomech 183:112621, doi:10.1016/j.jbiomech.2025.112621; data: figshare doi:10.6084/m9.figshare.26018563.v1 (S3_Datasets.mat)",
+     "status": "derived"
+    },
+    {
+     "path": "joint_strength/hussain2016/hussain2016_ankle_peak_torque_long.csv",
+     "manifest_id": "joint_strength_hussain2016_hussain2016_ankle_peak_torque_long_csv",
+     "manifest_sha256": "b81c412bd9188e115fa5ee5f3b9cf48e4bfab83067e2422218ec7a14c7444c26",
+     "sha256": "b81c412bd9188e115fa5ee5f3b9cf48e4bfab83067e2422218ec7a14c7444c26",
+     "citation": "Hussain SJ, Frey-Law L 2016, J Foot Ankle Res 9:43, doi:10.1186/s13047-016-0174-1, PMC5105238",
+     "status": "derived"
+    }
+   ],
+   "slack_shifts": {
+    "Ankle-Dorsiflexor": -0.14526486804213212,
+    "Ankle-Plantarflexor": 0.08158769397258792,
+    "Hip-Abductor": 0.17420250996274791,
+    "Hip-Adductor": -0.22032490396610205,
+    "Hip-Extensor": -0.014732354691946848,
+    "Hip-Flexor": -0.03473915407323016,
+    "Hip-Lateral-Rotator": 0.10796202254413499,
+    "Knee-Extensor": 0.19247509561585552,
+    "Thigh-Hamstring": -0.1508132501288949
+   },
+   "velocity_factors": {
+    "Ankle-Dorsiflexor": 0.6866987075732727,
+    "Ankle-Plantarflexor": 0.6866987075732727,
+    "Hip-Abductor": 0.6866987075732727,
+    "Hip-Adductor": 0.6866987075732727,
+    "Hip-Extensor": 0.6866987075732727,
+    "Hip-Flexor": 0.6866987075732727,
+    "Hip-Lateral-Rotator": 0.6866987075732727,
+    "Knee-Extensor": 0.6866987075732727,
+    "Thigh-Hamstring": 0.6866987075732727
+   },
+   "muscle_multipliers": {
+    "soleus": 0.5962393792566764,
+    "gasmed": 0.6207743903747388,
+    "gaslat": 0.6207743903747388
+   },
+   "muscle_slack_shifts": {
+    "soleus": 0.23158769397258783,
+    "gasmed": 0.48158769397258777,
+    "gaslat": 0.48158769397258777
+   },
+   "calf_fit": {
+    "parent": "ref_male_wide_rigid",
+    "method": "The gastrocnemii cross the knee and the soleus does not, so isometric plantarflexion curves measured with the knee extended and with it flexed separate the two. Starting from a variant (``ref_male_wide_rigid`` / ``ref_male_wide_elastic``), the soleus and the medial and lateral gastrocnemius get their own peak-force multipliers and tendon slack shifts; every other muscle keeps the variant's values.",
+    "sources": [
+     "Chen & Franklin 2025 compilation",
+     "Hussain & Frey-Law 2016",
+     "Anderson et al. 2007"
+    ],
+    "curves": 27,
+    "studies": [
+     "Anderson & Pandy (1999)",
+     "Anderson et al. (2007)",
+     "Billot et al. (2011)",
+     "Blazevich et al. (2014)",
+     "Bobbert & van Ingen Schenau (1990)",
+     "Hahn et al. (2011)",
+     "Holzer et al. (2020)",
+     "Hussain & Frey-Law (2016)",
+     "Karamanidis & Arampatzis (2005)",
+     "Kawakami, Ichinose, et al. (1998)",
+     "Kluka et al. (2016)",
+     "Maffiuletti et al. (2002)",
+     "Maganaris (2003)",
+     "Maganaris et al. (1998)",
+     "Miyamoto & Oda (2003)",
+     "Morse et al. (2005)",
+     "Sale et al. (1982)",
+     "Simoneau et al. (2007)",
+     "Winegard et al. (1997)"
+    ],
+    "knee_classes_deg": {
+     "extended": "<= 15",
+     "flexed": ">= 60"
+    },
+    "k_relative_to_parent": {
+     "soleus": 1.651898947114309,
+     "gastrocnemius": 1.7198739256940407
+    },
+    "slack_shift_relative_to_parent": {
+     "soleus": 0.1499999999999999,
+     "gastrocnemius": 0.39999999999999986
+    },
+    "model_over_measured": {
+     "extended": {
+      "curves": 11,
+      "ratio_median": 0.999999999999828,
+      "ratio_iqr": [
+       0.8541718353217429,
+       1.1835286428763925
+      ],
+      "log_rms": 0.30791372805277917,
+      "shape_rms_median": 0.15654153502281587
+     },
+     "intermediate": {
+      "curves": 4,
+      "ratio_median": 1.256426932891391,
+      "ratio_iqr": [
+       1.0929817208006027,
+       1.402913042794786
+      ],
+      "log_rms": 0.26264856676175263,
+      "shape_rms_median": 0.09434560174099568
+     },
+     "flexed": {
+      "curves": 12,
+      "ratio_median": 0.9999999999997885,
+      "ratio_iqr": [
+       0.8549089138700121,
+       1.232905265167728
+      ],
+      "log_rms": 0.27698905982708505,
+      "shape_rms_median": 0.12041275471268396
+     },
+     "all": {
+      "curves": 27,
+      "ratio_median": 1.000151375015151,
+      "ratio_iqr": [
+       0.8587522329575461,
+       1.2768498138857787
+      ],
+      "log_rms": 0.28800281974003444,
+      "shape_rms_median": 0.12671425848848508
+     }
+    },
+    "held_out": {
+     "rule": "strength_wide_fit.held_out (study hash)",
+     "k_fit_set_only": [
+      2.1306209527893816,
+      0.6385129891247707
+     ],
+     "held_out_curves": 5,
+     "summary": {
+      "extended": {
+       "curves": 3,
+       "ratio_median": 0.7704026442208033,
+       "ratio_iqr": [
+        0.7136739831012441,
+        0.7758329776393855
+       ],
+       "log_rms": 0.31911326186945804,
+       "shape_rms_median": 0.21049117599907832
+      },
+      "intermediate": {
+       "curves": 1,
+       "ratio_median": 1.4541027064582914,
+       "ratio_iqr": [
+        1.4541027064582914,
+        1.4541027064582914
+       ],
+       "log_rms": 0.37438901379565703,
+       "shape_rms_median": 0.10896335262661945
+      },
+      "flexed": {
+       "curves": 1,
+       "ratio_median": 1.1616416583736522,
+       "ratio_iqr": [
+        1.1616416583736522,
+        1.1616416583736522
+       ],
+       "log_rms": 0.14983422737031132,
+       "shape_rms_median": 0.1529778812030066
+      },
+      "all": {
+       "curves": 5,
+       "ratio_median": 0.7812633110579678,
+       "ratio_iqr": [
+        0.7704026442208033,
+        1.1616416583736522
+       ],
+       "log_rms": 0.3059794931185548,
+       "shape_rms_median": 0.1529778812030066
+      }
+     }
+    }
+   }
+  },
+  "ref_male_calf_elastic": {
+   "person": {
+    "sex": "M",
+    "mass": 84.3,
+    "height": 1.7,
+    "age": 25.0,
+    "scaled": false,
+    "note": "Young adult male matched to the model: 84.3 kg is the built model's mass; 1.70 m is the stature of Rajagopal et al. 2016's generic model ('bony geometry and dimensions reflect those of a 75 kg, 170 cm tall male', Sec. II.A, PMC5507211); the built v2 measures 1.69 m from toe to head mesh at qpos0.",
+    "name": "ref_male"
+   },
+   "model_mass_kg": 84.2646678273776,
+   "base_config": {
+    "enable_elastic_muscles": true,
+    "height_scale": 1.0,
+    "passes": "v2"
+   },
+   "region_scales": {
+    "arm": 1.034079522760694,
+    "leg": 0.6043512777656318,
+    "trunk": 1.125135279570469
+   },
+   "group_multipliers": {
+    "Ankle-Dorsiflexor": 0.615048570904244,
+    "Ankle-Plantarflexor": 0.4378094415059223,
+    "Elbow-Extensor": 1.843469407446671,
+    "Elbow-Flexor": 0.7375848428248037,
+    "Elbow-Pronator": 0.92370570791575,
+    "Hip-Abductor": 0.28607807245016753,
+    "Hip-Adductor": 0.5559122763209579,
+    "Hip-Extensor": 0.9687703166781706,
+    "Hip-Flexor": 0.9587961276070863,
+    "Hip-Lateral-Rotator": 0.47868475595394644,
+    "Knee-Extensor": 0.8572806248040107,
+    "Lumbar-Psoas": 0.6225666973055197,
+    "Shoulder-Abductor": 2.188982966517285,
+    "Shoulder-Adductor": 1.0684608090680419,
+    "Shoulder-External-Rotator": 1.0687348453270327,
+    "Shoulder-Internal-Rotator": 1.4651752187390157,
+    "Thigh-Hamstring": 0.4181589005156932,
+    "Trunk-Extensor": 1.925797328475873,
+    "Trunk-Flexor": 2.0223206356656687,
+    "Trunk-Oblique": 1.1215328233951931,
+    "Trunk-Quadratus": 0.682914572000809,
+    "Wrist-Extensor-Radial": 0.9523427226311145,
+    "Wrist-Extensor-Ulnar": 0.2726472424440512,
+    "Wrist-Flexor": 0.7934888190957379,
+    "Wrist-Flexor-Radial": 0.852328166636118,
+    "Wrist-Flexor-Ulnar": 1.8663805854930724
+   },
+   "group_muscles": {
+    "Ankle-Dorsiflexor": [
+     "edl_r",
+     "ehl_r",
+     "tibant_r"
+    ],
+    "Ankle-Plantarflexor": [
+     "fdl_r",
+     "fhl_r",
+     "gaslat_r",
+     "gasmed_r",
+     "perbrev_r",
+     "perlong_r",
+     "soleus_r",
+     "tibpost_r"
+    ],
+    "Elbow-Extensor": [
+     "TRIlong",
+     "TRIlat",
+     "TRImed",
+     "ANC"
+    ],
+    "Elbow-Flexor": [
+     "BIClong",
+     "BICshort",
+     "BRA",
+     "BRD"
+    ],
+    "Elbow-Pronator": [
+     "PT"
+    ],
+    "Hip-Abductor": [
+     "glmed2_r",
+     "glmin1_r",
+     "glmin2_r",
+     "glmin3_r"
+    ],
+    "Hip-Adductor": [
+     "addbrev_r",
+     "addlong_r",
+     "addmagDist_r",
+     "addmagIsch_r",
+     "addmagMid_r",
+     "addmagProx_r",
+     "grac_r"
+    ],
+    "Hip-Extensor": [
+     "glmax1_r",
+     "glmax2_r",
+     "glmax3_r",
+     "glmed3_r"
+    ],
+    "Hip-Flexor": [
+     "glmed1_r",
+     "iliacus_r",
+     "psoas_r",
+     "sart_r",
+     "tfl_r"
+    ],
+    "Hip-Lateral-Rotator": [
+     "piri_r"
+    ],
+    "Knee-Extensor": [
+     "recfem_r",
+     "vasint_r",
+     "vaslat_r",
+     "vasmed_r"
+    ],
+    "Lumbar-Psoas": [
+     "Ps_L1_VB_r",
+     "Ps_L1_TP_r",
+     "Ps_L1_L2_IVD_r",
+     "Ps_L2_TP_r",
+     "Ps_L2_L3_IVD_r",
+     "Ps_L3_TP_r",
+     "Ps_L3_L4_IVD_r",
+     "Ps_L4_TP_r",
+     "Ps_L4_L5_IVD_r",
+     "Ps_L5_TP_r",
+     "Ps_L5_VB_r",
+     "Ps_L1_VB_l",
+     "Ps_L1_TP_l",
+     "Ps_L1_L2_IVD_l",
+     "Ps_L2_TP_l",
+     "Ps_L2_L3_IVD_l",
+     "Ps_L3_TP_l",
+     "Ps_L3_L4_IVD_l",
+     "Ps_L4_TP_l",
+     "Ps_L4_L5_IVD_l",
+     "Ps_L5_TP_l",
+     "Ps_L5_VB_l"
+    ],
+    "Shoulder-Abductor": [
+     "DELT1",
+     "DELT2",
+     "DELT3",
+     "SUPSP"
+    ],
+    "Shoulder-Adductor": [
+     "TMAJ",
+     "PECM1",
+     "PECM2",
+     "PECM3",
+     "LAT1",
+     "LAT2",
+     "LAT3",
+     "CORB"
+    ],
+    "Shoulder-External-Rotator": [
+     "INFSP",
+     "TMIN"
+    ],
+    "Shoulder-Internal-Rotator": [
+     "SUBSC"
+    ],
+    "Thigh-Hamstring": [
+     "bflh_r",
+     "bfsh_r",
+     "semimem_r",
+     "semiten_r"
+    ],
+    "Trunk-Extensor": [
+     "IL_L1_r",
+     "IL_L2_r",
+     "IL_L3_r",
+     "IL_L4_r",
+     "IL_L1_l",
+     "IL_L2_l",
+     "IL_L3_l",
+     "IL_L4_l",
+     "IL_R5_r",
+     "IL_R6_r",
+     "IL_R7_r",
+     "IL_R8_r",
+     "IL_R9_r",
+     "IL_R10_r",
+     "IL_R11_r",
+     "IL_R12_r",
+     "IL_R5_l",
+     "IL_R6_l",
+     "IL_R7_l",
+     "IL_R8_l",
+     "IL_R9_l",
+     "IL_R10_l",
+     "IL_R11_l",
+     "IL_R12_l",
+     "LTpT_T2_r",
+     "LTpT_T3_r",
+     "LTpT_T4_r",
+     "LTpT_T5_r",
+     "LTpT_T6_r",
+     "LTpT_T7_r",
+     "LTpT_T8_r",
+     "LTpT_T9_r",
+     "LTpT_T10_r",
+     "LTpT_T11_r",
+     "LTpT_T12_r",
+     "LTpT_R4_r",
+     "LTpT_R5_r",
+     "LTpT_R6_r",
+     "LTpT_R7_r",
+     "LTpT_R8_r",
+     "LTpT_R9_r",
+     "LTpT_R10_r",
+     "LTpT_R11_r",
+     "LTpT_R12_r",
+     "LTpT_T2_l",
+     "LTpT_T3_l",
+     "LTpT_T4_l",
+     "LTpT_T5_l",
+     "LTpT_T6_l",
+     "LTpT_T7_l",
+     "LTpT_T8_l",
+     "LTpT_T9_l",
+     "LTpT_T10_l",
+     "LTpT_T11_l",
+     "LTpT_T12_l",
+     "LTpT_R4_l",
+     "LTpT_R5_l",
+     "LTpT_R6_l",
+     "LTpT_R7_l",
+     "LTpT_R8_l",
+     "LTpT_R9_l",
+     "LTpT_R10_l",
+     "LTpT_R11_l",
+     "LTpT_R12_l",
+     "LTpL_L5_r",
+     "LTpL_L4_r",
+     "LTpL_L3_r",
+     "LTpL_L2_r",
+     "LTpL_L1_r",
+     "LTpL_L5_l",
+     "LTpL_L4_l",
+     "LTpL_L3_l",
+     "LTpL_L2_l",
+     "LTpL_L1_l",
+     "MF_m1s_r",
+     "MF_m1t.1_r",
+     "MF_m1t.2_r",
+     "MF_m1t.3_r",
+     "MF_m2s_r",
+     "MF_m2t.1_r",
+     "MF_m2t.2_r",
+     "MF_m2t.3_r",
+     "MF_m3s_r",
+     "MF_m3t.1_r",
+     "MF_m3t.2_r",
+     "MF_m3t.3_r",
+     "MF_m4s_r",
+     "MF_m4t.1_r",
+     "MF_m4t.2_r",
+     "MF_m4t.3_r",
+     "MF_m5s_r",
+     "MF_m5t.1_r",
+     "MF_m5t.2_r",
+     "MF_m5t.3_r",
+     "MF_m1.laminar_r",
+     "MF_m2.laminar_r",
+     "MF_m3.laminar_r",
+     "MF_m4.laminar_r",
+     "MF_m5.laminar_r",
+     "MF_m1s_l",
+     "MF_m1t.1_l",
+     "MF_m1t.2_l",
+     "MF_m1t.3_l",
+     "MF_m2s_l",
+     "MF_m2t.1_l",
+     "MF_m2t.2_l",
+     "MF_m2t.3_l",
+     "MF_m3s_l",
+     "MF_m3t.1_l",
+     "MF_m3t.2_l",
+     "MF_m3t.3_l",
+     "MF_m4s_l",
+     "MF_m4t.1_l",
+     "MF_m4t.2_l",
+     "MF_m4t.3_l",
+     "MF_m5s_l",
+     "MF_m5t.1_l",
+     "MF_m5t.2_l",
+     "MF_m5t.3_l",
+     "MF_m1.laminar_l",
+     "MF_m2.laminar_l",
+     "MF_m3.laminar_l",
+     "MF_m4.laminar_l",
+     "MF_m5.laminar_l"
+    ],
+    "Trunk-Flexor": [
+     "rect_abd_r",
+     "rect_abd_l"
+    ],
+    "Trunk-Oblique": [
+     "EO1_r",
+     "EO2_r",
+     "EO3_r",
+     "EO4_r",
+     "EO5_r",
+     "EO6_r",
+     "IO1_r",
+     "IO2_r",
+     "IO3_r",
+     "IO4_r",
+     "IO5_r",
+     "IO6_r",
+     "EO1_l",
+     "EO2_l",
+     "EO3_l",
+     "EO4_l",
+     "EO5_l",
+     "EO6_l",
+     "IO1_l",
+     "IO2_l",
+     "IO3_l",
+     "IO4_l",
+     "IO5_l",
+     "IO6_l"
+    ],
+    "Trunk-Quadratus": [
+     "QL_post_I.1-L3_r",
+     "QL_post_I.2-L4_r",
+     "QL_post_I.2-L3_r",
+     "QL_post_I.2-L2_r",
+     "QL_post_I.3-L1_r",
+     "QL_post_I.3-L2_r",
+     "QL_post_I.3-L3_r",
+     "QL_post_I.1-L3_l",
+     "QL_post_I.2-L4_l",
+     "QL_post_I.2-L3_l",
+     "QL_post_I.2-L2_l",
+     "QL_post_I.3-L1_l",
+     "QL_post_I.3-L2_l",
+     "QL_post_I.3-L3_l",
+     "QL_mid_L3-12.3_r",
+     "QL_mid_L3-12.2_r",
+     "QL_mid_L3-12.1_r",
+     "QL_mid_L2-12.1_r",
+     "QL_mid_L4-12.3_r",
+     "QL_mid_L3-12.3_l",
+     "QL_mid_L3-12.2_l",
+     "QL_mid_L3-12.1_l",
+     "QL_mid_L2-12.1_l",
+     "QL_mid_L4-12.3_l",
+     "QL_ant_I.2-T12_r",
+     "QL_ant_I.3-T12_r",
+     "QL_ant_I.2-12.1_r",
+     "QL_ant_I.3-12.1_r",
+     "QL_ant_I.3-12.2_r",
+     "QL_ant_I.3-12.3_r",
+     "QL_ant_I.2-T12_l",
+     "QL_ant_I.3-T12_l",
+     "QL_ant_I.2-12.1_l",
+     "QL_ant_I.3-12.1_l",
+     "QL_ant_I.3-12.2_l",
+     "QL_ant_I.3-12.3_l"
+    ],
+    "Wrist-Extensor-Radial": [
+     "ECRL",
+     "ECRB"
+    ],
+    "Wrist-Extensor-Ulnar": [
+     "ECU"
+    ],
+    "Wrist-Flexor": [
+     "PL"
+    ],
+    "Wrist-Flexor-Radial": [
+     "FCR"
+    ],
+    "Wrist-Flexor-Ulnar": [
+     "FCU"
+    ]
+   },
+   "actions_fitted": [
+    "ankle_dorsiflexion",
+    "ankle_eversion",
+    "ankle_inversion",
+    "ankle_plantarflexion",
+    "elbow_extension",
+    "elbow_flexion",
+    "hip_abduction",
+    "hip_adduction",
+    "hip_extension",
+    "hip_external_rotation",
+    "hip_flexion",
+    "hip_internal_rotation",
+    "knee_extension",
+    "knee_flexion",
+    "shoulder_abduction",
+    "shoulder_adduction",
+    "shoulder_flexion",
+    "trunk_axial_rotation",
+    "trunk_extension",
+    "trunk_flexion",
+    "trunk_lateral_bending",
+    "wrist_extension",
+    "wrist_flexion",
+    "wrist_radial_deviation",
+    "wrist_ulnar_deviation"
+   ],
+   "specific_tension": {
+    "reference_n_per_cm2": 60.0,
+    "reference": "Rajagopal et al. 2016 Sec. II.B: F0 = 60 N/cm^2 x PCSA (leg muscles only)",
+    "reported_range_n_per_cm2": [
+     15.0,
+     100.0
+    ],
+    "leg_groups_n_per_cm2": {
+     "Ankle-Dorsiflexor": 35.76938117282191,
+     "Ankle-Plantarflexor": 19.839661110042275,
+     "Hip-Abductor": 15.094707915548055,
+     "Hip-Adductor": 63.64064751940825,
+     "Hip-Extensor": 15.0,
+     "Hip-Flexor": 38.8107824548009,
+     "Hip-Lateral-Rotator": 119.27308915175841,
+     "Knee-Extensor": 30.688884280716447,
+     "Thigh-Hamstring": 26.285948164368037
+    },
+    "leg_groups_outside_range": [
+     "Hip-Lateral-Rotator"
+    ],
+    "note": "Arm (MoBL-ARMS) and lumbar (Christophy 2012) peak forces come from other sources whose specific tension was not verified here; their multipliers are relative to those sources' F0."
+   },
+   "references": [
+    {
+     "path": "joint_strength/anderson2007/anderson2007_coefficients.csv",
+     "manifest_id": "joint_strength_anderson2007_coefficients",
+     "manifest_sha256": "9d106d8bc422cbcb56053aa74c6d4f00872d46da58d66376b92e450eb1687a1d",
+     "sha256": "9d106d8bc422cbcb56053aa74c6d4f00872d46da58d66376b92e450eb1687a1d",
+     "citation": "Anderson DE, Madigan ML, Nussbaum MA 2007, J Biomech 40(14):3105-3113, doi:10.1016/j.jbiomech.2007.03.022 (author manuscript PMC6820133 / NIHMS33343)",
+     "status": "transcribed"
+    },
+    {
+     "path": "joint_strength/chen2025_moments/chen2025_joint_moments_long.csv",
+     "manifest_id": "joint_strength_chen2025_moments_chen2025_joint_moments_long_csv",
+     "manifest_sha256": "cfcd6c7fdc1e6530ad354d1bcfb1e458451ced5bfb84e1253e4b47a7d34644c9",
+     "sha256": "cfcd6c7fdc1e6530ad354d1bcfb1e458451ced5bfb84e1253e4b47a7d34644c9",
+     "citation": "Chen Z, Franklin DW 2025, J Biomech 183:112621, doi:10.1016/j.jbiomech.2025.112621; data: figshare doi:10.6084/m9.figshare.26018563.v1 (S3_Datasets.mat)",
+     "status": "derived"
+    },
+    {
+     "path": "joint_strength/hussain2016/hussain2016_ankle_peak_torque_long.csv",
+     "manifest_id": "joint_strength_hussain2016_hussain2016_ankle_peak_torque_long_csv",
+     "manifest_sha256": "b81c412bd9188e115fa5ee5f3b9cf48e4bfab83067e2422218ec7a14c7444c26",
+     "sha256": "b81c412bd9188e115fa5ee5f3b9cf48e4bfab83067e2422218ec7a14c7444c26",
+     "citation": "Hussain SJ, Frey-Law L 2016, J Foot Ankle Res 9:43, doi:10.1186/s13047-016-0174-1, PMC5105238",
+     "status": "derived"
+    }
+   ],
+   "slack_shifts": {
+    "Ankle-Dorsiflexor": -0.038238856399865864,
+    "Ankle-Plantarflexor": 0.1150820062361333,
+    "Hip-Abductor": 0.15211286557359827,
+    "Hip-Adductor": -0.08348115900186377,
+    "Hip-Extensor": 0.2984705892280389,
+    "Hip-Flexor": -0.0041723931059165055,
+    "Hip-Lateral-Rotator": 0.11660408301262054,
+    "Knee-Extensor": 0.2999524228868563,
+    "Thigh-Hamstring": 0.18762324725046742
+   },
+   "passive_strain_shifts": {
+    "Ankle-Dorsiflexor": 0.11419106952826291,
+    "Ankle-Plantarflexor": -0.044789919236027445,
+    "Hip-Abductor": 0.07588589144740127,
+    "Hip-Adductor": -0.03801535223286737,
+    "Hip-Extensor": -0.15004344643997278,
+    "Hip-Flexor": -0.07570833768927183,
+    "Hip-Lateral-Rotator": 0.04693188481906274,
+    "Knee-Extensor": 0.008145590513214928,
+    "Thigh-Hamstring": -0.01093451282421647
+   },
+   "velocity_factors": {
+    "Ankle-Dorsiflexor": 1.2,
+    "Ankle-Plantarflexor": 0.7,
+    "Hip-Abductor": 1.0,
+    "Hip-Adductor": 1.0,
+    "Hip-Extensor": 1.0,
+    "Hip-Flexor": 1.5,
+    "Hip-Lateral-Rotator": 1.0,
+    "Knee-Extensor": 1.0,
+    "Thigh-Hamstring": 1.5
+   },
+   "muscle_multipliers": {
+    "soleus": 0.7456340107512244,
+    "gasmed": 0.5375415883200192,
+    "gaslat": 0.5375415883200192
+   },
+   "muscle_slack_shifts": {
+    "soleus": 0.2650820062361332,
+    "gasmed": 0.41508200623613317,
+    "gaslat": 0.41508200623613317
+   },
+   "calf_fit": {
+    "parent": "ref_male_wide_elastic",
+    "method": "The gastrocnemii cross the knee and the soleus does not, so isometric plantarflexion curves measured with the knee extended and with it flexed separate the two. Starting from a variant (``ref_male_wide_rigid`` / ``ref_male_wide_elastic``), the soleus and the medial and lateral gastrocnemius get their own peak-force multipliers and tendon slack shifts; every other muscle keeps the variant's values.",
+    "sources": [
+     "Chen & Franklin 2025 compilation",
+     "Hussain & Frey-Law 2016",
+     "Anderson et al. 2007"
+    ],
+    "curves": 27,
+    "studies": [
+     "Anderson & Pandy (1999)",
+     "Anderson et al. (2007)",
+     "Billot et al. (2011)",
+     "Blazevich et al. (2014)",
+     "Bobbert & van Ingen Schenau (1990)",
+     "Hahn et al. (2011)",
+     "Holzer et al. (2020)",
+     "Hussain & Frey-Law (2016)",
+     "Karamanidis & Arampatzis (2005)",
+     "Kawakami, Ichinose, et al. (1998)",
+     "Kluka et al. (2016)",
+     "Maffiuletti et al. (2002)",
+     "Maganaris (2003)",
+     "Maganaris et al. (1998)",
+     "Miyamoto & Oda (2003)",
+     "Morse et al. (2005)",
+     "Sale et al. (1982)",
+     "Simoneau et al. (2007)",
+     "Winegard et al. (1997)"
+    ],
+    "knee_classes_deg": {
+     "extended": "<= 15",
+     "flexed": ">= 60"
+    },
+    "k_relative_to_parent": {
+     "soleus": 1.7031017151811196,
+     "gastrocnemius": 1.2277980723098403
+    },
+    "slack_shift_relative_to_parent": {
+     "soleus": 0.1499999999999999,
+     "gastrocnemius": 0.2999999999999999
+    },
+    "model_over_measured": {
+     "extended": {
+      "curves": 11,
+      "ratio_median": 1.0000000000002318,
+      "ratio_iqr": [
+       0.8505926140805505,
+       1.2153269101629052
+      ],
+      "log_rms": 0.31309601668849535,
+      "shape_rms_median": 0.0862763506057256
+     },
+     "intermediate": {
+      "curves": 4,
+      "ratio_median": 1.2047312077040702,
+      "ratio_iqr": [
+       1.0617024359725729,
+       1.3354273086407502
+      ],
+      "log_rms": 0.22373882575381548,
+      "shape_rms_median": 0.052910161885342
+     },
+     "flexed": {
+      "curves": 12,
+      "ratio_median": 1.0000000000005982,
+      "ratio_iqr": [
+       0.8548718126176953,
+       1.2231487920346389
+      ],
+      "log_rms": 0.23194807756714378,
+      "shape_rms_median": 0.06521039634923714
+     },
+     "all": {
+      "curves": 27,
+      "ratio_median": 1.0618327437945856,
+      "ratio_iqr": [
+       0.855087587205948,
+       1.2766398625863866
+      ],
+      "log_rms": 0.2669550835552773,
+      "shape_rms_median": 0.07859990724740269
+     }
+    },
+    "held_out": {
+     "rule": "strength_wide_fit.held_out (study hash)",
+     "k_fit_set_only": [
+      2.067248921371954,
+      0.3829214015466771
+     ],
+     "held_out_curves": 5,
+     "summary": {
+      "extended": {
+       "curves": 3,
+       "ratio_median": 0.756181195896392,
+       "ratio_iqr": [
+        0.6968388081940204,
+        0.7607516578832001
+       ],
+       "log_rms": 0.34269806228692135,
+       "shape_rms_median": 0.13108353431926661
+      },
+      "intermediate": {
+       "curves": 1,
+       "ratio_median": 1.3938960030541674,
+       "ratio_iqr": [
+        1.3938960030541674,
+        1.3938960030541674
+       ],
+       "log_rms": 0.33210270629437144,
+       "shape_rms_median": 0.05501151481302916
+      },
+      "flexed": {
+       "curves": 1,
+       "ratio_median": 1.219015611265252,
+       "ratio_iqr": [
+        1.219015611265252,
+        1.219015611265252
+       ],
+       "log_rms": 0.1980436570334159,
+       "shape_rms_median": 0.06141202205689983
+      },
+      "all": {
+       "curves": 5,
+       "ratio_median": 0.7653221198700081,
+       "ratio_iqr": [
+        0.756181195896392,
+        1.219015611265252
+       ],
+       "log_rms": 0.31680889612030994,
+       "shape_rms_median": 0.07333298146124449
+      }
+     }
+    }
+   }
   }
  },
  "merged_fits": [

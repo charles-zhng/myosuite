@@ -91,10 +91,12 @@ through `LEGACY_CONFIG_HASHES` (`myosuite/envs/myo/tasks/mimic/tracking/models.p
 | `myofullbody_v2_elastic_compliant` | `myoMimicFullbodyV2-v0` | `myofullbody_v2_elastic` with the `COMPLIANT_TRICEPS_SURAE` tendons (gastrocnemii and soleus tendon strain 0.10 at peak force instead of 0.049) |
 | `myofullbody_v2_wide` | `myoMimicFullbodyV2-v0` | v2 with the `ref_male_wide_rigid` variant: leg strength, tendon slack and shortening speed refitted to joint-moment data |
 | `myofullbody_v2_wide_elastic` | `myoMimicFullbodyV2-v0` | v2 with elastic leg muscles and the `ref_male_wide_elastic` variant (also shifts the passive fiber curve) |
+| `myofullbody_v2_calf` | `myoMimicFullbodyV2-v0` | `myofullbody_v2_wide` with the `ref_male_calf_rigid` variant: soleus and gastrocnemius strength and tendon slack refitted to plantarflexion strength with the knee extended and flexed |
+| `myofullbody_v2_calf_elastic` | `myoMimicFullbodyV2-v0` | `myofullbody_v2_wide_elastic` with the calf refitted the same way (`ref_male_calf_elastic`) |
 
 The v2 bodies have no default clips: pass `--env.motion-file`, e.g. the list `scripts/body_clips.py` writes of the
 clips fitted to a body (their refit metadata carries the body's kinematic fingerprint). Strength and tendons do not
-change the skeleton, so the calibrated, wide, elastic and compliant bodies use the default body's clips and
+change the skeleton, so the calibrated, wide, calf, elastic and compliant bodies use the default body's clips and
 `myofullbody_v2_native_calibrated` uses `myofullbody_v2_native`'s. `evaluate.py` needs `--motion-file` for a v2
 checkpoint. Under `$MYOSUITE_BIOMECH_REFS/clips` each of the six v2 bodies resolves 24 clips (8 Camargo walking, 16
 KIT); the speed-sweep and the earlier, uncorrected clips are kept in `clips_speed_sweep/` and `clips_uncorrected/`,
