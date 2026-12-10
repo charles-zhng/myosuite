@@ -81,6 +81,9 @@ class TrackRef:
         site_rpos: ``(..., B-1, 3)`` see :func:`relative_sites`.
         site_rangles: ``(..., B-1, 3)``.
         site_rvel: ``(..., B-1, 6)``.
+        foot_contact: ``(..., 2)`` stance (1) or swing (0) of the two feet whose heel and
+            toe forces are consecutive pairs of ``TrackState.touch``, from the clip's
+            measured gait events; -1 where the clip has none.
     """
 
     root_pos: Any
@@ -92,6 +95,7 @@ class TrackRef:
     site_rpos: Any
     site_rangles: Any
     site_rvel: Any
+    foot_contact: Any = None
 
 
 @dataclass
@@ -334,6 +338,26 @@ def _qvel(xp: Any, s: TrackState, f: TrackFeatures, r: TrackRef, kernel: float) 
     return _exp_mse(xp, err, kernel)
 
 
+CONTACT_FORCE_N = 50.0
+"""Force scale of a loaded foot in the ``contact`` component: ``tanh(F / CONTACT_FORCE_N)``
+(the belt-force threshold the Camargo clips take their stance from)."""
+
+
+def _contact(
+    xp: Any, s: TrackState, f: TrackFeatures, r: TrackRef, kernel: float
+) -> Any:
+    """Each foot loaded when the clip's measured gait events put it in stance, unloaded in
+    swing; feet without events score 0 error."""
+    t = s.touch
+    load = t[..., 0::2] + t[..., 1::2]
+    err = xp.where(
+        r.foot_contact >= 0,
+        r.foot_contact - xp.tanh(load / CONTACT_FORCE_N),
+        0.0 * load,
+    )
+    return _exp_mse(xp, err, kernel)
+
+
 REWARDS = {
     "qpos": _qpos,
     "qvel": _qvel,
@@ -351,11 +375,13 @@ REWARDS = {
     "rvel_lin": lambda xp, s, f, r, k: _exp_mse(
         xp, r.site_rvel[..., 3:] - f.site_rvel[..., 3:], k, (-1, -2)
     ),
+    "contact": _contact,
 }
 """MimicReward's components ``name -> fn(xp, state, features, ref, kernel)`` in [0, 1]:
 ``qpos`` (root position, every joint and the root angle), ``qvel`` (free-joint qvel and
 joints), ``root_pos``, ``root_vel`` (``[R^T v, w body]``), ``rpos`` / ``rquat`` /
-``rvel_rot`` / ``rvel_lin`` (relative sites)."""
+``rvel_rot`` / ``rvel_lin`` (relative sites), and ``contact`` (each foot loaded in the
+clip's measured stance and unloaded in its swing, not part of MimicReward)."""
 
 
 def reward(

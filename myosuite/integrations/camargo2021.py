@@ -9,8 +9,9 @@ The data are not distributed with MyoSuite; they live under
 module reads the OpenSim IK (``ik_data.csv``, deg, 200 Hz) and ID (``id_data.csv``,
 absolute N m, 200 Hz; the authors' ID setup low-passes the coordinates at 6 Hz) and the
 right/left gait phase (``gcRight_data.csv``, ``gcLeft_data.csv``: percent since the last
-heel strike), the subject heights and masses (``SubjectInfo.csv``) and the scaled
-OpenSim models (``<subject>/osimxml``, for :func:`subject_data`).
+heel strike), the subject heights and masses (``SubjectInfo.csv``), the scaled
+OpenSim models (``<subject>/osimxml``, for :func:`subject_data`) and the treadmill belts'
+vertical forces (``fp_data.csv``, for :func:`belt_contact_timing`).
 
 Conventions returned (:class:`~myosuite.biomechanics.joint_kinetics.KineticCycles`): the
 authors' model is gait2392-derived, whose knee angle is negative in flexion; the knee
@@ -30,6 +31,7 @@ import numpy as np
 from myosuite.biomechanics import joint_kinetics as jk
 
 if TYPE_CHECKING:
+    from myosuite.biomechanics.contact_timing import ContactTiming
     from myosuite.core.fullbody_v2.subject_bodies import SubjectData
 
 SIGN: dict[str, float] = {"knee_angle": -1.0}
@@ -161,3 +163,42 @@ def read_kinetic_cycles(
                "power": "ID moment x d(IK angle)/dt, both low-passed",
                "lumbar": "IK locks the lumbar coordinates; moments only"},
     )  # fmt: skip
+
+
+BELT_LOWPASS_HZ = 15.0
+"""Low-pass of the belt forces before contact timing (removes the swing-phase spikes)."""
+
+
+def belt_contact_timing(
+    trial: Path,
+    subject: str,
+    window: tuple[float, float] | None = None,
+    trailing: str = "r",
+) -> ContactTiming:
+    """Weight-transfer timing of a treadmill trial from the belts' vertical force.
+
+    Args:
+        trial: Treadmill trial folder (``fp_data.csv``, 1000 Hz, ``Header`` clock).
+        subject: Subject id (its mass sets the contact threshold).
+        window: ``(t0, t1)`` in the ``Header`` clock (e.g. a clip's frames); ``None``: all.
+        trailing: The foot whose cycles the timing is a percentage of.
+
+    Returns:
+        :func:`~myosuite.biomechanics.contact_timing.contact_timing` of the trial.
+    """
+    from myosuite.biomechanics.contact_timing import contact_timing  # noqa: PLC0415
+
+    trial = Path(trial)
+    fp = read_table(trial / "fp_data.csv")
+    t = fp["Header"]
+    rate = 1.0 / float(np.median(np.diff(t)))
+    force = {
+        s: jk.lowpass(fp[f"Treadmill_{s.upper()}_vy"], rate, BELT_LOWPASS_HZ)
+        for s in "lr"
+    }
+    sel = (
+        np.ones(len(t), bool) if window is None else (t >= window[0]) & (t <= window[1])
+    )
+    lead = "l" if trailing == "r" else "r"
+    weight = subject_mass(trial.parents[2], subject) * 9.81
+    return contact_timing(force[trailing][sel], force[lead][sel], t[sel], weight)

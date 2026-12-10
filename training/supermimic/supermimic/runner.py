@@ -1234,9 +1234,14 @@ class SuperMimicRunner:
 
     def env_settings(self) -> dict:
         """The env settings a policy depends on, stored in each checkpoint so evaluation can match them."""
-        effort = self.cmd.task.effort
+        task = self.cmd.task
         preset = next(
-            (k for k, v in PRESETS.items() if v.effort == effort), "supermimic"
+            (
+                k
+                for k, v in PRESETS.items()
+                if (v.effort, v.reward) == (task.effort, task.reward)
+            ),
+            "supermimic",
         )
         return {"decimation": self.uenv.cfg.decimation, "stride": self.cmd.stride, "lookahead": self.cmd.lookahead,
                 "muscle_obs": self.cmd.observes_muscles, "obs_dim": self.obs_policy.dim, "goal_dim": self.obs_goal.dim,
