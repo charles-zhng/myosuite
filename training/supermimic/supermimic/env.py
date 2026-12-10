@@ -103,7 +103,11 @@ def _base_task(body: str) -> tuple[str, str, Any]:
 
     if body in TOE_BODIES:
         env_id, model, cfg = _base_task(TOE_BODIES[body])
-        return env_id, model, dataclasses.replace(cfg, fix_toe_range=True, fix_windlass_pulley=True)
+        return (
+            env_id,
+            model,
+            dataclasses.replace(cfg, fix_toe_range=True, fix_windlass_pulley=True),
+        )
     if body in CALIBRATIONS:
         from myosuite.core.fullbody_v2.strength_variants import (  # noqa: PLC0415
             strength_variant,

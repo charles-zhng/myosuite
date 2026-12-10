@@ -203,7 +203,11 @@ def test_mjlab_task_has_its_base_sizes_and_contract(
     assert ours["body"] == body and theirs["body"] == BASES[body]
     assert ours["obs"] == theirs["obs"] and ours["actuators"] == theirs["actuators"]
     assert ours.get("fibers") == theirs.get("fibers")
-    assert ours["kinematic_fingerprint"] == theirs["kinematic_fingerprint"]
+    from supermimic.env import TOE_BODIES
+
+    # the forefoot-corrected bodies have another toe range, so their clips are fitted apart
+    same_clips = body not in TOE_BODIES
+    assert (ours["kinematic_fingerprint"] == theirs["kinematic_fingerprint"]) == same_clips
     um, ub = env.unwrapped, base_env.unwrapped
     assert um.action_manager.total_action_dim == ub.action_manager.total_action_dim
     runner.log_dir = str(tmp_path)
@@ -213,7 +217,9 @@ def test_mjlab_task_has_its_base_sizes_and_contract(
         base_runner.load(str(tmp_path / "model.pt"))
 
 
-@pytest.mark.parametrize("body", ["myofullbody_v2_elastic_toe", "myofullbody_v2_calf_elastic_toe"])
+@pytest.mark.parametrize(
+    "body", ["myofullbody_v2_elastic_toe", "myofullbody_v2_calf_elastic_toe"]
+)
 def test_toe_bodies_change_only_the_toe_limit_and_fascia_path(body: str) -> None:
     """The ``_toe`` bodies are their base with the measured toe limit and the windlass pulley; muscles unchanged."""
     from myosuite.envs.myo.tasks.mimic.tracking.models import compiled_body
