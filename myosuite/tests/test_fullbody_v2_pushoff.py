@@ -15,6 +15,9 @@ per kg scales with height at matched joint kinematics).
 * ``test_emg_shaped_drive_reaches_measured_pf_moment``: no training. The plantarflexors
   follow AB06's soleus / medial gastrocnemius EMG envelopes scaled to peak at maximal
   excitation; the peak ankle moment along the clip must reach the measured peak.
+* ``test_emg_driven_gastrocnemius_fascicles_match_walking_ultrasound``: under the same
+  drive, the elastic calf body's medial gastrocnemius fascicle range over the mean
+  cycle lies within Hamard et al. 2021's subjects (level walking).
 * ``test_policy_pushoff_power``: rollouts named by ``$MYOSUITE_FULLBODY_V2_ROLLOUTS``
   (a directory of rollout ``.npz`` files); their A2 must reach the subject's lowest
   per-stride A2.
@@ -48,11 +51,6 @@ needs_refs = pytest.mark.biomech_refs("gait/camargo2021", "clips/camargo2021")
 weak = pytest.mark.xfail(
     strict=True, reason="plantarflexor strength below the measured push-off demand"
 )
-floor_rigid = pytest.mark.xfail(
-    strict=True,
-    reason="rigid calf fitted under the fibre-length floor: its plantarflexors fall "
-    "short of the measured peak moment",
-)
 BODIES = [
     pytest.param("v2", marks=needs_refs),
     pytest.param("elastic", marks=needs_refs),
@@ -62,7 +60,6 @@ BODIES = [
     pytest.param("native_calibrated", marks=(needs_refs, weak)),
     pytest.param("wide", marks=(needs_refs, weak)),
     pytest.param("wide_elastic", marks=needs_refs),
-    pytest.param("calf", marks=needs_refs),
     pytest.param("calf_elastic", marks=needs_refs),
 ]
 EMG_BODIES = [
@@ -74,7 +71,6 @@ EMG_BODIES = [
     pytest.param("native_calibrated", marks=(needs_refs, weak)),
     pytest.param("wide", marks=(needs_refs, weak)),
     pytest.param("wide_elastic", marks=(needs_refs, weak)),
-    pytest.param("calf", marks=(needs_refs, floor_rigid)),
     pytest.param("calf_elastic", marks=needs_refs),
 ]
 CALIBRATION = {
@@ -83,7 +79,6 @@ CALIBRATION = {
     "native_calibrated": "ref_male_native_rigid",
     "wide": "ref_male_wide_rigid",
     "wide_elastic": "ref_male_wide_elastic",
-    "calf": "ref_male_calf_rigid",
     "calf_elastic": "ref_male_calf_elastic",
 }
 
@@ -358,6 +353,47 @@ def test_emg_shaped_drive_reaches_measured_pf_moment(body: str) -> None:
         f"{body}: EMG-shaped peak moment {produced:.2f} N m/kg, measured {demand:.2f} N m/kg"
     )
     assert produced <= demand
+
+
+HAMARD = "ultrasound/hamard2021/data/JEB_2021/Data.mat"
+"""Hamard R, Aeles J, Kelp NY, Feigean R, Hug F, Dick TJM 2021, J Exp Biol 224:jeb242626
+(doi:10.1242/jeb.242626); data figshare doi:10.6084/m9.figshare.14251130.v4 (CC BY 4.0)."""
+
+
+def emg_driven_fascicle_range(body: str, muscle: str) -> tuple[float, float]:
+    """Shortest and longest fascicle length [mm] of the mean gait cycle under the EMG-shaped drive."""
+    from myosuite.biomechanics import fascicle_gait as fg
+    from myosuite.biomechanics import joint_kinetics as jk
+    from myosuite.physics import elastic_muscle as em
+
+    d = _drive(body)
+    names = [d.model.actuator(i).name for i in d.ids]
+    j = names.index(muscle)
+    shape = emg_shapes(d.times + d.header_t0)
+    p = em.ElasticMuscleParams.from_model(d.model, [d.ids[j]])
+    u = shape["gastrocmed" if muscle.startswith("gas") else "soleus"][:, None]
+    s = fg.simulate_mtu(p, d.lengths[:, j : j + 1], u, SIM_DT)
+    cycle = np.nanmean(jk.cycle_average(s.fiber_length[:, 0], d.times, d.cycles)[0], 0)
+    return float(np.nanmin(cycle) * 1e3), float(np.nanmax(cycle) * 1e3)
+
+
+@pytest.mark.biomech_refs("gait/camargo2021", "clips/camargo2021", HAMARD)
+def test_emg_driven_gastrocnemius_fascicles_match_walking_ultrasound() -> None:
+    """The elastic calf body's medial gastrocnemius fascicle minimum and maximum over the cycle each lie within
+    the 5th-95th percentile of Hamard 2021's subjects' minima and maxima in level walking."""
+    from myosuite.core.fullbody_v2.reference_data import biomech_refs_path
+    from myosuite.integrations import fascicle_ultrasound as fu
+
+    lo, hi = emg_driven_fascicle_range("calf_elastic", "gasmed_r")
+    mm = fu.read_hamard2021(biomech_refs_path(HAMARD))[("MG", "level")].length_mm
+    mins, maxs = mm.min(1), mm.max(1)
+    print(
+        f"model {lo:.1f}-{hi:.1f} mm; subjects' minima "
+        f"{np.percentile(mins, 5):.1f}-{np.percentile(mins, 95):.1f}, maxima "
+        f"{np.percentile(maxs, 5):.1f}-{np.percentile(maxs, 95):.1f} mm"
+    )
+    assert np.percentile(mins, 5) <= lo <= np.percentile(mins, 95)
+    assert np.percentile(maxs, 5) <= hi <= np.percentile(maxs, 95)
 
 
 def _rollouts() -> list[str]:

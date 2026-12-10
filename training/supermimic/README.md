@@ -91,8 +91,11 @@ through `LEGACY_CONFIG_HASHES` (`myosuite/envs/myo/tasks/mimic/tracking/models.p
 | `myofullbody_v2_elastic_compliant` | `myoMimicFullbodyV2-v0` | `myofullbody_v2_elastic` with the `COMPLIANT_TRICEPS_SURAE` tendons (gastrocnemii and soleus tendon strain 0.10 at peak force instead of 0.049) |
 | `myofullbody_v2_wide` | `myoMimicFullbodyV2-v0` | v2 with the `ref_male_wide_rigid` variant: leg strength, tendon slack and shortening speed refitted to joint-moment data |
 | `myofullbody_v2_wide_elastic` | `myoMimicFullbodyV2-v0` | v2 with elastic leg muscles and the `ref_male_wide_elastic` variant (also shifts the passive fiber curve) |
-| `myofullbody_v2_calf` | `myoMimicFullbodyV2-v0` | `myofullbody_v2_wide` with the `ref_male_calf_rigid` variant: soleus and gastrocnemius strength and tendon slack refitted to plantarflexion strength with the knee extended and flexed, keeping every calf fibre at 0.5 optimal lengths or longer (it misses the measured strength at both knee angles) |
-| `myofullbody_v2_calf_elastic` | `myoMimicFullbodyV2-v0` | `myofullbody_v2_wide_elastic` with the calf refitted the same way, without the fibre floor (`ref_male_calf_elastic`) |
+| `myofullbody_v2_calf_elastic` | `myoMimicFullbodyV2-v0` | `myofullbody_v2_wide_elastic` with the `ref_male_calf_elastic` variant: soleus and gastrocnemius peak forces refitted so plantarflexion strength matches measurements with the knee extended and flexed |
+
+There is no rigid calf body: with a rigid tendon, no choice of soleus and gastrocnemius strength and tendon
+slack meets the measured plantarflexion strength at both knee angles while keeping the fibres above 0.5 optimal
+lengths over the ankle and knee range (`myosuite/tests/test_fullbody_v2_calf_strength.py`).
 
 The v2 bodies have no default clips: pass `--env.motion-file`, e.g. the list `scripts/body_clips.py` writes of the
 clips fitted to a body (their refit metadata carries the body's kinematic fingerprint). Strength and tendons do not
