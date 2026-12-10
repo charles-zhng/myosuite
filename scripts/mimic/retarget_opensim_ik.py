@@ -26,7 +26,8 @@ each foot weighted by its share of the belt force (least squares; see
 locally where a swing foot would go through the floor. The IK locks the MTP joint,
 so in push-off the rigid foot's toes would rotate into the floor: in stance the MTP
 is dorsiflexed until the toes point no further down than standing
-(:func:`_flat_toes`). The model's heel reaches lower below the ankle than the
+(:func:`_flat_toes`). With ``--level-feet`` each stance ankle is first offset so the
+foot is flat in midstance (:func:`_level_feet`). The model's heel reaches lower below the ankle than the
 subject's, so just before heel strike the swing ankle is plantarflexed where the
 foot would skim the floor (:func:`_landing_heel`). The other joint angles and the
 timing are kept, so the stride length and the walking speed scale with the model's
@@ -245,6 +246,75 @@ def _flat_toes(
     return out, info
 
 
+def _level_feet(
+    m: mujoco.MjModel, qpos: np.ndarray, stance: np.ndarray, dt: float
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """Offset each stance ankle so the foot is flat in midstance.
+
+    In midstance (20-50 % of each stance run) the foot rests flat: heel and forefoot
+    load the floor, and the subject's MTP stays within a few mm of the floor from
+    midstance to heel-off. On AB06 the IK leaves the model's calcaneus 4-7 deg toe-up
+    there, so its heel alone sets the floor, and in late stance the forefoot ends
+    7-15 mm above that level: the root fit then lowers the pelvis while the other foot
+    swings. Per side, the ankle change that puts the calcaneus at its standing pitch
+    is solved in every midstance frame; the median is added in stance and relaxes
+    into swing with :data:`MTP_RELAX_S` (the swing foot keeps the IK's pitch, which
+    sets its clearance).
+    """
+    d = mujoco.MjData(m)
+    mujoco.mj_kinematics(m, d)
+    out = qpos.copy()
+    info: dict[str, Any] = {}
+    for s, side in enumerate("lr"):
+        j = m.joint(f"ankle_angle_{side}").id
+        adr, (lo, hi) = m.jnt_qposadr[j], m.jnt_range[j]
+        calcn = m.body(f"calcn_{side}").id
+        d.qpos[:] = m.qpos0
+        mujoco.mj_kinematics(m, d)
+        target = float(d.xmat[calcn].reshape(3, 3)[2, 0])
+
+        def pitch(q: np.ndarray, delta: np.ndarray) -> np.ndarray:
+            p = np.empty(len(q))
+            for t, (row, dq) in enumerate(zip(q, delta)):
+                d.qpos[:] = row
+                d.qpos[adr] += dq
+                mujoco.mj_kinematics(m, d)
+                p[t] = d.xmat[calcn].reshape(3, 3)[2, 0]
+            return p - target
+
+        mid = tc.stance_part(stance[:, s : s + 1], 0.2, 0.5)[:, 0]
+        q = qpos[mid]
+        a, b = np.full(len(q), -0.4), np.full(len(q), 0.4)
+        fa = pitch(q, a)
+        for _ in range(30):
+            c = 0.5 * (a + b)
+            fc = pitch(q, c)
+            same = np.sign(fc) == np.sign(fa)
+            a, fa = np.where(same, c, a), np.where(same, fc, fa)
+            b = np.where(same, b, c)
+        offset = float(np.median(0.5 * (a + b)))
+        # full in stance, relaxing into swing with MTP_RELAX_S on both sides of it
+        w = stance[:, s].astype(float)
+        decay = np.exp(-dt / MTP_RELAX_S)
+        for t in range(1, len(w)):
+            w[t] = max(w[t], w[t - 1] * decay)
+        for t in range(len(w) - 2, -1, -1):
+            w[t] = max(w[t], w[t + 1] * decay)
+        out[:, adr] = np.clip(qpos[:, adr] + w * offset, lo, hi)
+        info[f"ankle_angle_{side}"] = {
+            "offset_rad": offset,
+            "midstance_pitch_deg_before": float(
+                np.degrees(np.arcsin(np.median(pitch(q, np.zeros(len(q))) + target)))
+            ),
+            "frames_clamped": int(
+                (
+                    (qpos[:, adr] + w * offset < lo) | (qpos[:, adr] + w * offset > hi)
+                ).sum()
+            ),
+        }
+    return out, info
+
+
 LAND_MPS = 0.1
 """Floor on the swing foot's descent to heel strike (m/s): over the last
 :data:`LAND_S` of swing its lowest point stays at least this speed times the time to
@@ -376,6 +446,7 @@ def retarget_trial(
     skip: float = 3.0,
     duration: float = 10.0,
     window: tuple[float, float] | None = None,
+    level_feet: bool = False,
 ) -> tuple[mujoco.MjModel, np.ndarray, dict[str, Any]]:
     """Clip qpos and metadata of one trial on model *model_name*.
 
@@ -388,6 +459,8 @@ def retarget_trial(
         duration: Longest clip (s), cut to whole right gait cycles.
         window: ``(t0, t1)`` in ``Header`` time to take the clip from (e.g. a
             straight walking segment); ``None``: the whole file.
+        level_feet: Offset each stance ankle so the foot is flat in midstance
+            (:func:`_level_feet`) before the stance toes and the root are fitted.
 
     Returns:
         ``(model, qpos, meta)``.
@@ -485,6 +558,9 @@ def retarget_trial(
         )
 
     raw_speed = speed(qpos)
+    level = None
+    if level_feet:
+        qpos, level = _level_feet(m, qpos, stance, dt)
     qpos, toes = _flat_toes(m, qpos, stance, dt)
     pre = tc.contact_kinematics(m, qpos, stance, dt)
     qpos = tc.fit_root_to_contacts(m, qpos, support, info.root_qadr, dt)
@@ -506,6 +582,7 @@ def retarget_trial(
         "contact_fit": "root translation least squares: support-weighted slip and "
         "height of each stance foot's lowest material point, root acceleration "
         f"(SLIP_SD {tc.SLIP_SD} m/s, HEIGHT_SD {tc.HEIGHT_SD} m, ACCEL_SD {tc.ACCEL_SD} m/s^2)",
+        "level_feet": level,
         "flat_toes": toes,
         "landing_heel": landing,
         "stance_fraction": {s: float(stance[:, i].mean()) for i, s in enumerate("lr")},
@@ -581,6 +658,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--skip", type=float, default=3.0)
     p.add_argument("--duration", type=float, default=10.0)
     p.add_argument("--window", type=float, nargs=2, default=None)
+    p.add_argument(
+        "--level-feet",
+        action="store_true",
+        help="offset each stance ankle so the foot is flat in midstance (off by default)",
+    )
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args(argv)
     from myosuite.biomechanics.retarget import save_refit  # noqa: PLC0415
@@ -595,6 +677,7 @@ def main(argv: list[str] | None = None) -> int:
     m, qpos, meta = retarget_trial(
         args.trial, model, args.belt_speed, rate=args.rate, skip=args.skip,
         duration=args.duration, window=tuple(args.window) if args.window else None,
+        level_feet=args.level_feet,
     )  # fmt: skip
     if args.subject is not None:
         meta["subject_body"] = {
