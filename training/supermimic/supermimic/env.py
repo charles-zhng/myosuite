@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 from pathlib import Path
 from dataclasses import dataclass
@@ -25,6 +26,8 @@ Body = Literal[
     "myofullbody_v2_wide",
     "myofullbody_v2_wide_elastic",
     "myofullbody_v2_calf_elastic",
+    "myofullbody_v2_elastic_toe",
+    "myofullbody_v2_calf_elastic_toe",
 ]
 BODIES: tuple[str, ...] = Body.__args__
 """Bodies the method trains on: myo_sim's ``myofullbody`` (``myoMimic-v0``) and the ``myofullbody_v2`` family
@@ -34,7 +37,13 @@ calibration (``ref_male_native_rigid``), the elastic body with the more complian
 (``COMPLIANT_TRICEPS_SURAE``) and v2 with the leg refitted to joint-moment data (``ref_male_wide_rigid``,
 ``ref_male_wide_elastic``: strength, tendon slack, shortening speed and, elastic only, the passive curve), and
 the elastic one with soleus and gastrocnemius strength refitted to plantarflexion strength across knee angle
-(``ref_male_calf_elastic``)."""
+(``ref_male_calf_elastic``); the ``_toe`` bodies are the elastic and calf bodies with the measured toe
+dorsiflexion limit and the plantar-fascia windlass pulley (``fix_toe_range``, ``fix_windlass_pulley``)."""
+TOE_BODIES = {
+    "myofullbody_v2_elastic_toe": "myofullbody_v2_elastic",
+    "myofullbody_v2_calf_elastic_toe": "myofullbody_v2_calf_elastic",
+}
+"""Each forefoot-corrected body and the body it modifies."""
 CALIBRATIONS = {
     "myofullbody_v2_calibrated": "ref_male_rigid",
     "myofullbody_v2_calibrated_elastic": "ref_male_elastic",
@@ -92,6 +101,9 @@ def _base_task(body: str) -> tuple[str, str, Any]:
         return MIMIC_V2_ENV_ID, body, None
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
 
+    if body in TOE_BODIES:
+        env_id, model, cfg = _base_task(TOE_BODIES[body])
+        return env_id, model, dataclasses.replace(cfg, fix_toe_range=True, fix_windlass_pulley=True)
     if body in CALIBRATIONS:
         from myosuite.core.fullbody_v2.strength_variants import (  # noqa: PLC0415
             strength_variant,
@@ -145,7 +157,6 @@ def biomech_eval_args(body: str, subject: str = "") -> list[str]:
     Raises:
         ValueError: For ``myofullbody`` (the script evaluates the v2 family only).
     """
-    import dataclasses  # noqa: PLC0415
     import json  # noqa: PLC0415
 
     _, model, cfg = body_task(body, subject)

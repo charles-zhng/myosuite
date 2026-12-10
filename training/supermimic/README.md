@@ -92,6 +92,8 @@ through `LEGACY_CONFIG_HASHES` (`myosuite/envs/myo/tasks/mimic/tracking/models.p
 | `myofullbody_v2_wide` | `myoMimicFullbodyV2-v0` | v2 with the `ref_male_wide_rigid` variant: leg strength, tendon slack and shortening speed refitted to joint-moment data |
 | `myofullbody_v2_wide_elastic` | `myoMimicFullbodyV2-v0` | v2 with elastic leg muscles and the `ref_male_wide_elastic` variant (also shifts the passive fiber curve) |
 | `myofullbody_v2_calf_elastic` | `myoMimicFullbodyV2-v0` | `myofullbody_v2_wide_elastic` with the `ref_male_calf_elastic` variant: soleus and gastrocnemius peak forces refitted so plantarflexion strength matches measurements with the knee extended and flexed |
+| `myofullbody_v2_elastic_toe` | `myoMimicFullbodyV2-v0` | `myofullbody_v2_elastic` with the measured toe dorsiflexion limit (`fix_toe_range`, -72 deg instead of -30 deg) and the plantar-fascia windlass pulley (`fix_windlass_pulley`); needs clips fitted to its toe range |
+| `myofullbody_v2_calf_elastic_toe` | `myoMimicFullbodyV2-v0` | `myofullbody_v2_calf_elastic` with the same two forefoot options |
 
 There is no rigid calf body: with a rigid tendon, no choice of soleus and gastrocnemius strength and tendon
 slack meets the measured plantarflexion strength at both knee angles while keeping the fibres above 0.5 optimal

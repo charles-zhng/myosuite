@@ -27,6 +27,8 @@ BASES = {
     "myofullbody_v2_wide": "myofullbody_v2",
     "myofullbody_v2_wide_elastic": "myofullbody_v2_elastic",
     "myofullbody_v2_calf_elastic": "myofullbody_v2_elastic",
+    "myofullbody_v2_elastic_toe": "myofullbody_v2_elastic",
+    "myofullbody_v2_calf_elastic_toe": "myofullbody_v2_calf_elastic",
 }
 """Each comparison body and the body it modifies (same skeleton and actuators)."""
 CALIBRATED = (
@@ -209,3 +211,18 @@ def test_mjlab_task_has_its_base_sizes_and_contract(
     runner.load(str(tmp_path / "model.pt"))
     with pytest.raises(ValueError, match="body"):
         base_runner.load(str(tmp_path / "model.pt"))
+
+
+@pytest.mark.parametrize("body", ["myofullbody_v2_elastic_toe", "myofullbody_v2_calf_elastic_toe"])
+def test_toe_bodies_change_only_the_toe_limit_and_fascia_path(body: str) -> None:
+    """The ``_toe`` bodies are their base with the measured toe limit and the windlass pulley; muscles unchanged."""
+    from myosuite.envs.myo.tasks.mimic.tracking.models import compiled_body
+
+    ours, base = compiled_body(body_model(body)), compiled_body(body_model(BASES[body]))
+    assert (ours.nq, ours.nu, ours.ntendon) == (base.nq, base.nu, base.ntendon)
+    assert ours.ngeom == base.ngeom + 2
+    changed = np.flatnonzero(np.any(ours.jnt_range != base.jnt_range, axis=1))
+    assert sorted(ours.joint(j).name for j in changed) == ["mtp_angle_l", "mtp_angle_r"]
+    assert np.degrees(ours.joint("mtp_angle_r").range[0]) == pytest.approx(-72.0)
+    np.testing.assert_array_equal(_peak_forces(ours), _peak_forces(base))
+    np.testing.assert_array_equal(ours.body_mass, base.body_mass)
