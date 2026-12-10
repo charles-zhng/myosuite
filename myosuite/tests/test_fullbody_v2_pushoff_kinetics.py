@@ -2,17 +2,26 @@
 #
 # This source code is licensed under the Apache 2 license found in the
 # LICENSE file in the root directory of this source tree.
-"""Why trained myofullbody_v2 policies push off at half of AB06's ankle power.
+"""Push-off lever of trained myofullbody_v2 policies against a valid measured target.
 
 Each cycle's push-off is split into ankle moment, ankle velocity and their overlap
-(``A2 = M_pk * w_pk * eta``). Measured values come from Camargo et al. 2021, subject
-AB06, treadmill 1.25 m/s; model values from rollouts named by
-``$MYOSUITE_FULLBODY_V2_ROLLOUTS`` (a directory of ``scripts/eval_fullbody_v2_biomech.py
---save-rollout`` files). Each rollout cycle starts at the model's own right heel strike.
+(``A2 = M_pk * w_pk * eta``); the lever is the moment per unit vertical ground force at
+peak push-off (``-M / F_z``, the centre-of-pressure lever plus the fore-aft force term).
+Model values come from rollouts named by ``$MYOSUITE_FULLBODY_V2_ROLLOUTS`` (a directory
+of ``scripts/eval_fullbody_v2_biomech.py --save-rollout`` files), each cycle starting at
+the model's own right heel strike.
 
-* ``test_policy_pushoff_lever_reaches_measured``: the moment per unit vertical ground
-  force at peak push-off (``-M / F_z``, the centre-of-pressure lever plus the
-  fore-aft force term) reaches AB06's shortest stride.
+The measured lever is Camargo et al. 2021 AB07 (treadmill 1.25 m/s), whose CoP stays on
+the foot, from the belt force alone: the force at its CoP about the ankle axis of the
+subject's scaled model posed by the IK (foot inertia ignored). The published ID is not
+used: AB07's is reproduced only with AB06's model, and AB06's CoP lies ahead of the foot
+for most of stance (``test_camargo_reference_validity.py``), which inflates its lever
+from about 0.15 to 0.19-0.20 m. The feet are of similar size (heel to MTP: model 0.189 m,
+AB07's posed model 0.193 m).
+
+Against AB07 (0.148-0.161 m per stride) the calf and wide rollouts of the pushoff2 set
+reach the target (0.155-0.158 m) and the elastic and elastic+contact ones fall 1-7 mm
+short (0.141-0.147 m).
 """
 
 from __future__ import annotations
@@ -31,7 +40,7 @@ import pytest
 pytestmark = pytest.mark.tier2
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
-SUBJECT, TRIAL = "AB06", "treadmill/treadmill_08_01_speed125"
+SUBJECT, TRIAL = "AB07", "treadmill/treadmill_08_01_speed125"
 G = 9.81
 A2_WINDOW = (40, 71)
 needs_refs = pytest.mark.biomech_refs("gait/camargo2021", "clips/camargo2021")
@@ -80,34 +89,55 @@ def pushoff_measures(
 
 
 @functools.cache
-def subject_strides() -> dict[str, Any]:
-    """AB06's right-leg push-off measures per stride."""
+def subject_strides(subject: str = SUBJECT, cop_back_m: float = 0.0) -> dict[str, Any]:
+    """A Camargo subject's right-leg push-off measures per stride, from the belt force alone.
+
+    Args:
+        subject: Subject id.
+        cop_back_m: Move the belt CoP this far backward (lab +z, against walking) [m].
+    """
     from myosuite.biomechanics import joint_kinetics as jk
     from myosuite.core.fullbody_v2.reference_data import biomech_refs_root
-    from myosuite.integrations import camargo2021
+    from myosuite.integrations import camargo2021 as cm
 
-    root = camargo2021.dataset_root(biomech_refs_root())
-    trial = root / SUBJECT / TRIAL
-    mass = camargo2021.subject_mass(root, SUBJECT)
-    ik = camargo2021.read_table(trial / "ik_data.csv")
-    idd = camargo2021.read_table(trial / "id_data.csv")
-    fp = camargo2021.read_table(trial / "fp_data.csv")
-    gc = camargo2021.read_table(trial / "gcRight_data.csv")
-    hs = camargo2021.heel_strikes(gc["HeelStrike"], gc["Header"])
+    root = cm.dataset_root(biomech_refs_root())
+    trial = root / subject / TRIAL
+    (osim,) = sorted((root / subject / "osimxml").glob("*.osim"))
+    mass = cm.subject_mass(root, subject)
+    ik, fp = cm.read_table(trial / "ik_data.csv"), cm.read_table(trial / "fp_data.csv")
+    gc = cm.read_table(trial / "gcRight_data.csv")
+    t, tf = ik["Header"], fp["Header"]
+    q = {k: jk.lowpass(v, cm.RATE_HZ, 6.0) for k, v in cm.ik_coordinates(ik).items()}
+    eps = 1e-6
+    p0, r0 = cm.opensim_body_poses(osim, q)["calcn_r"]
+    p1, r1 = cm.opensim_body_poses(
+        osim, {**q, "ankle_angle_r": q["ankle_angle_r"] + eps}
+    )["calcn_r"]
+    dp = (p1 - p0) / eps
+    rel = r1 @ r0.transpose(0, 2, 1)
+    dth = 0.5 * np.stack([rel[:, 2, 1] - rel[:, 1, 2], rel[:, 0, 2] - rel[:, 2, 0],
+                          rel[:, 1, 0] - rel[:, 0, 1]], 1) / eps  # fmt: skip
+    force = np.stack([fp[f"Treadmill_R_v{a}"] for a in "xyz"], 1)
+    cop = np.stack([fp[f"Treadmill_R_p{a}"] for a in "xyz"], 1) + [0.0, 0.0, cop_back_m]
+
+    def on_ik(x):
+        return np.stack([np.interp(t, tf, c) for c in jk.lowpass(x, 1000.0, 6.0).T], 1)  # noqa: E731
+
+    f, mo = on_ik(force), on_ik(np.cross(cop, force))
+    moment = (
+        -(
+            np.einsum("ti,ti->t", dp, f)
+            + np.einsum("ti,ti->t", dth, mo - np.cross(p0, f))
+        )
+        / mass
+    )
+    velocity = np.gradient(q["ankle_angle_r"], t)
+    hs = cm.heel_strikes(gc["HeelStrike"], gc["Header"])
     cyc = np.stack([hs[:-1], hs[1:]], 1)
     dur = np.diff(cyc, axis=1)[:, 0]
     cyc = cyc[(dur > 0.6) & (dur < 2.0)][3:]
-    t = ik["Header"]
-    moment = jk.lowpass(idd["ankle_angle_r_moment"], 200.0, 6.0) / mass
-    angle = jk.lowpass(np.radians(ik["ankle_angle_r"]), 200.0, 6.0)
-    velocity = np.gradient(angle, t)
-    fz = jk.lowpass(fp["Treadmill_R_vy"], 1000.0, 6.0) / (mass * G)
-    curves = {
-        "M": jk.cycle_average(moment, t, cyc)[0],
-        "w": jk.cycle_average(velocity, t, cyc)[0],
-        "P": jk.cycle_average(moment * velocity, t, cyc)[0],
-        "fz": jk.cycle_average(fz, fp["Header"], cyc)[0],
-    }
+    curves = {k: jk.cycle_average(v, t, cyc)[0]
+              for k, v in (("M", moment), ("w", velocity), ("P", moment * velocity), ("fz", f[:, 1] / (mass * G)))}  # fmt: skip
     return pushoff_measures(curves["M"], curves["w"], curves["P"], curves["fz"])
 
 
@@ -142,24 +172,27 @@ def rollout_cycles(path: str) -> dict[str, Any]:
 
 @needs_refs
 @pytest.mark.skipif(not _rollouts(), reason="set MYOSUITE_FULLBODY_V2_ROLLOUTS")
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "moment per unit vertical force at peak push-off is 0.141-0.158 m on all 12 "
-        "trained rollouts (calf, wide, elastic, elastic+contact; 3 seeds each) against "
-        "AB06's 0.184-0.195 m: the centre of pressure stays about 4 cm closer to the "
-        "ankle, so the peak plantarflexor moment is 1.39-1.52 instead of 1.90 N m/kg. "
-        "Forward simulation with every right plantarflexor free (incl. toe flexors) "
-        "keeps it at 0.134-0.147 m at the moment peak and the moment at <= 1.77 N m/kg. "
-        "AB06's treadmill CoP lies ahead of its IK-posed toe marker from about 35 % of "
-        "stance (AB07's does not), so part of AB06's lever is likely CoP registration"
-    ),
-)
 @pytest.mark.parametrize("path", _rollouts() or ["none"])
 def test_policy_pushoff_lever_reaches_measured(path: str) -> None:
     lever = float(np.nanmean(rollout_cycles(path)["lever"]))
     measured = subject_strides()["lever"]
     print(
-        f"{Path(path).name}: lever {lever:.3f} m, AB06 {measured.min():.3f}-{measured.max():.3f} m"
+        f"{Path(path).name}: lever {lever:.3f} m, {SUBJECT} {measured.min():.3f}-{measured.max():.3f} m"
     )
     assert lever >= measured.min()
+
+
+@pytest.mark.biomech_refs(
+    f"gait/camargo2021/AB06/{TRIAL}", f"gait/camargo2021/AB07/{TRIAL}"
+)
+def test_ab06_lever_is_a_cop_artefact() -> None:
+    """Data-quality check: AB06's lever at peak push-off exceeds AB07's by over 3 cm, and
+    moving AB06's belt CoP 5 cm backward (its loading-phase offset from AB07's normalised CoP
+    path) brings it inside AB07's stride range."""
+    ab06, ab07 = subject_strides("AB06")["lever"], subject_strides("AB07")["lever"]
+    moved = subject_strides("AB06", 0.05)["lever"]
+    print(
+        f"lever AB06 {ab06.mean():.3f}, moved {moved.mean():.3f}, AB07 {ab07.min():.3f}-{ab07.max():.3f} m"
+    )
+    assert ab06.mean() - ab07.mean() > 0.03
+    assert ab07.min() <= moved.mean() <= ab07.max()
