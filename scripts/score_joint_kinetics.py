@@ -33,7 +33,12 @@ Method (conventions in :mod:`myosuite.biomechanics.joint_kinetics`):
   whose centre of pressure lies outside the subject's posed foot
   (:func:`~myosuite.integrations.camargo2021.cop_outside_foot`); its inverse dynamics
   inherit that CoP. Above :data:`COP_OUTSIDE_WARN` the trial is listed under
-  ``warnings`` (scores are still reported).
+  ``warnings``; its scores are still reported but marked: ``valid_target`` false on the
+  reference, ``camargo_trial_valid_target`` false and ``camargo_invalid_keys`` on each run,
+  ``invalid_camargo_groups``, and a :data:`INVALID` suffix in the Markdown table.
+* Population push-off targets (``population_pushoff``): per-stride plantarflexor peak and
+  A2 of each population set, mean and range over subjects, beside the model's per-stride
+  values.
 * Measures per coordinate (:func:`~myosuite.biomechanics.joint_kinetics.score_kinetic_curve`):
   Pearson r and best circular lag, RMSE in N m/kg (W/kg) and as a fraction of the
   reference peak, fraction of the cycle inside the mean +/- 2 SD band, value and timing
@@ -67,6 +72,10 @@ HEADLINE = ("hip_flexion", "hip_adduction", "knee_angle", "ankle_angle")
 """Coordinates averaged into the headline measures (present in every dataset)."""
 A2 = jk.POWER_FEATURES["ankle_angle"][0]
 """Ankle push-off power peak."""
+PF = jk.MOMENT_FEATURES["ankle_angle"][0]
+"""Ankle plantarflexor moment peak."""
+INVALID = " †"
+"""Suffix of own-trial Camargo values whose reference trial fails the CoP check."""
 COP_OUTSIDE_WARN = 0.10
 """Fraction of loaded stance with the reference CoP outside the foot above which the
 Camargo trial's inverse dynamics are flagged. AB07: 0.02-0.08 (the CoP reaches the toes
@@ -403,6 +412,40 @@ def reference_warnings(refs: dict[str, dict[str, Any]]) -> list[str]:
     return out
 
 
+def cop_check_failed(ref: dict[str, Any]) -> bool:
+    """Whether a reference set's CoP check exceeds :data:`COP_OUTSIDE_WARN`."""
+    cop = ref.get("cop_check")
+    return bool(cop) and cop["fraction_outside"] > COP_OUTSIDE_WARN
+
+
+def population_pushoff_targets(refs: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Per-stride plantarflexor peak and A2 of each population set (``unit == "subject"``).
+
+    Each subject's value is the mean over its strides of each stride's own peak; the set's
+    value is the mean over subjects, with the subject range.
+    """
+    out = {}
+    for name, ref in refs.items():
+        kc = ref["kc"]
+        if ref["unit"] != "subject" or "ankle_angle" not in kc.coordinates:
+            continue
+        subj = {}
+        for s in dict.fromkeys(kc.subject.tolist()):
+            sel = kc.subject == s
+            pf = per_stride_feature(kc.channel("moment", "ankle_angle")[sel], PF)[
+                "mean"
+            ]
+            a2 = per_stride_feature(kc.channel("power", "ankle_angle")[sel], A2)["mean"]
+            subj[str(s)] = (pf, a2)
+        v = np.array(list(subj.values()), dtype=float)
+        out[name] = {"source": kc.source, "n_subjects": len(subj),
+                     **{key: {"mean": float(np.nanmean(v[:, i])), "min": float(np.nanmin(v[:, i])),
+                              "max": float(np.nanmax(v[:, i]))}
+                        for i, key in enumerate(("pf_peak_per_stride_nm_kg", "a2_per_stride_w_kg"))},
+                     "per_subject": {k: {"pf": a, "a2": b} for k, (a, b) in subj.items()}}  # fmt: skip
+    return out
+
+
 def score_run(a: dict[str, Any], refs: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """Every comparison of one analysed rollout (*refs* from :func:`run_references`)."""
     out: dict[str, Any] = {"vs": {}, "muscle": {}, "work": {}}
@@ -475,6 +518,9 @@ def headline(run: dict[str, Any], a: dict[str, Any]) -> dict[str, float]:
     each = per_stride_feature(ank["power"], A2)
     h["ankle_A2_per_stride_w_kg"] = each["mean"]
     h["ankle_A2_per_stride_sd_w_kg"] = each["sd"]
+    pf = per_stride_feature(ank["moment"]["net"], PF)
+    h["ankle_plantarflexor_per_stride_nm_kg"] = pf["mean"]
+    h["ankle_plantarflexor_per_stride_sd_nm_kg"] = pf["sd"]
     for c in jk.SAGITTAL:
         h[f"work_share:{c}"] = run["work_share"][c]
         h[f"pos_work_j_kg:{c}"] = run["work"][c]["positive"]
@@ -569,13 +615,40 @@ def markdown(rep: dict[str, Any]) -> str:
             ("speed_m_s", "speed m/s")]  # fmt: skip
     lines += ["| group | n | " + " | ".join(c[1] for c in cols) + " |",
               "|---|---|" + "---|" * len(cols)]  # fmt: skip
+    bad = set(rep.get("invalid_camargo_groups", []))
+    own = lambda k: k.startswith(("camargo_trial:", "clip_phase:camargo"))  # noqa: E731
     for g, v in agg.items():
         n = next(iter(v.values()))["n"]
         cells = [
-            f"{_f(v[k]['mean'])} ± {_f(v[k]['sd'])}" if k in v else "n/a"
+            (f"{_f(v[k]['mean'])} ± {_f(v[k]['sd'])}" + (INVALID if g in bad and own(k) else ""))
+            if k in v else "n/a"
             for k, _ in cols
-        ]
+        ]  # fmt: skip
         lines.append(f"| {g} | {n} | " + " | ".join(cells) + " |")
+    if bad:
+        lines += ["", f"{INVALID.strip()} Own-trial Camargo value against a reference trial that fails the "
+                  "centre-of-pressure check (see warnings): not a valid target. Groups: "
+                  + ", ".join(sorted(bad)) + "."]  # fmt: skip
+    pop = rep.get("population_pushoff", {})
+    lines += ["", "## Push-off per stride (each stride's own peak)", "",
+              "| source | PF peak N m/kg | A2 W/kg | n |", "|---|---|---|---|"]  # fmt: skip
+    for g, v in agg.items():
+        m, a = (
+            v.get("ankle_plantarflexor_per_stride_nm_kg"),
+            v.get("ankle_A2_per_stride_w_kg"),
+        )
+        if m and a:
+            lines.append(f"| model {g} | {_f(m['mean'])} ± {_f(m['sd'])} | {_f(a['mean'])} ± {_f(a['sd'])} "
+                         f"| {m['n']} runs |")  # fmt: skip
+    for name, t in pop.items():
+        m, a = t["pf_peak_per_stride_nm_kg"], t["a2_per_stride_w_kg"]
+        lines.append(f"| {name} ({t['source']}) | {_f(m['mean'])} ({_f(m['min'])} to {_f(m['max'])}) | "
+                     f"{_f(a['mean'])} ({_f(a['min'])} to {_f(a['max'])}) | {t['n_subjects']} subjects |")  # fmt: skip
+    if pop:
+        lines.append("")
+        lines.append(
+            "Population values: mean over subjects of each subject's per-stride mean (range over subjects)."
+        )
     lines += ["", "Camargo: each run against the trial its clip was fitted to (its subject's own "
               "measurement): " + ", ".join(sorted({f"{r['group']}: {r['camargo_trial']}"
                                                   for r in rep["runs"].values()})), ""]  # fmt: skip
@@ -615,9 +688,12 @@ def markdown(rep: dict[str, Any]) -> str:
     lines += ["## Runs", ""]
     for name, run in rep["runs"].items():
         lines += [
-            f"### {name} ({run['group']}, Camargo trial {run['camargo_trial']})",
+            f"### {name} ({run['group']}, Camargo trial {run['camargo_trial']}"
+            + ("" if run.get("camargo_trial_valid_target", True)
+               else f"; fails the CoP check, camargo_trial rows not a valid target{INVALID}")
+            + ")",
             "",
-        ]
+        ]  # fmt: skip
         lines += ["| coordinate | ref | kind | r | lag % | RMSE | RMSE/peak | in-band | ceiling r | ceiling in-band |",
                   "|---|---|---|---|---|---|---|---|---|---|"]  # fmt: skip
         for ref, res in run["vs"].items():
@@ -780,6 +856,8 @@ def main(argv: list[str] | None = None) -> int:
     curves: dict[str, Any] = {"refs": {}, "runs": {}}
     for name, ref in refs.items():
         rep["references"][name] = reference_summary(name, ref)
+        if name.startswith("camargo_"):
+            rep["references"][name]["valid_target"] = not cop_check_failed(ref)
         curves["refs"][name] = {}
         for coord in ref["kc"].coordinates:
             for kind in ("moment", "power"):
@@ -836,6 +914,13 @@ def main(argv: list[str] | None = None) -> int:
         each = per_stride_feature(ac["coords"]["ankle_angle"]["power"], A2)
         run["headline"]["clip_phase:ankle_A2_per_stride_w_kg"] = each["mean"]
         run["headline"]["clip_phase:ankle_A2_per_stride_sd_w_kg"] = each["sd"]
+        run["camargo_trial_valid_target"] = not cop_check_failed(own["camargo_trial"])
+        if not run["camargo_trial_valid_target"]:
+            run["camargo_invalid_keys"] = sorted(
+                k
+                for k in run["headline"]
+                if k.startswith(("camargo_trial:", "clip_phase:camargo"))
+            )
         rep["runs"][name] = run
         curves["runs"][name] = {
             c: {"moment": v["moment"]["net"].mean(0), "power": v["power"].mean(0),
@@ -843,6 +928,14 @@ def main(argv: list[str] | None = None) -> int:
             for c, v in a["coords"].items()}  # fmt: skip
         rep["runs"][name]["curves"] = curves["runs"][name]
     rep["groups"] = aggregate(heads, groups)
+    rep["invalid_camargo_groups"] = sorted(
+        {
+            r["group"]
+            for r in rep["runs"].values()
+            if not r["camargo_trial_valid_target"]
+        }
+    )
+    rep["population_pushoff"] = population_pushoff_targets(refs)
     rep["reference_curves"] = curves["refs"]
     rep = _jsonable(rep)
     args.out.parent.mkdir(parents=True, exist_ok=True)

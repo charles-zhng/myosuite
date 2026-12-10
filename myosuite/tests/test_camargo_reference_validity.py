@@ -15,7 +15,7 @@ from __future__ import annotations
 import importlib.util
 import sys
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import numpy as np
 import pytest
@@ -157,6 +157,38 @@ def test_reference_warnings_flag_only_bad_trials() -> None:
     w = sjk.reference_warnings({"camargo_A_1.25": {"cop_check": good}, "camargo_B_1.25": {"cop_check": bad},
                                 "scherpereel_1.2": {}})  # fmt: skip
     assert len(w) == 1 and w[0].startswith("camargo_B_1.25") and "60%" in w[0]
+
+
+def test_population_pushoff_targets_average_subjects() -> None:
+    sjk = _scorer()
+    pct = np.linspace(0.0, 100.0, 101)
+    bump = lambda c, w: np.exp(-0.5 * ((pct - c) / w) ** 2)  # noqa: E731
+    pf = {"A": [1.4, 1.6], "B": [2.0, 2.0, 2.0]}
+    a2 = {"A": [3.0, 3.0], "B": [4.0, 5.0, 6.0]}
+    subj = np.array([s for s in pf for _ in pf[s]])
+    moment = np.array([-p * bump(45, 6) for s in pf for p in pf[s]])
+    power = np.array([p * bump(55, 4) for s in a2 for p in a2[s]])
+    kc = SimpleNamespace(source="syn", subject=subj, coordinates=("ankle_angle",),
+                         channel=lambda kind, c: moment if kind == "moment" else power)  # fmt: skip
+    out = sjk.population_pushoff_targets(
+        {"pop": {"kc": kc, "unit": "subject"}, "own": {"kc": kc, "unit": "stride"}}
+    )
+    assert list(out) == ["pop"] and out["pop"]["n_subjects"] == 2
+    t = out["pop"]["pf_peak_per_stride_nm_kg"]
+    assert (t["mean"], t["min"], t["max"]) == pytest.approx(
+        (-1.75, -2.0, -1.5), abs=1e-6
+    )
+    t = out["pop"]["a2_per_stride_w_kg"]
+    assert (t["mean"], t["min"], t["max"]) == pytest.approx((4.0, 3.0, 5.0), abs=1e-6)
+
+
+def test_cop_check_failed_threshold() -> None:
+    sjk = _scorer()
+    assert not sjk.cop_check_failed({})
+    assert not sjk.cop_check_failed(
+        {"cop_check": {"fraction_outside": sjk.COP_OUTSIDE_WARN}}
+    )
+    assert sjk.cop_check_failed({"cop_check": {"fraction_outside": 0.6}})
 
 
 TRIALS = (
