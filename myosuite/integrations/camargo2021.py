@@ -17,11 +17,19 @@ authors' model is gait2392-derived, whose knee angle is negative in flexion; the
 angle and moment are negated to the Rajagopal/model convention (flexion positive). All
 other coordinates keep their sign. Moments are divided by the subject mass. Power is
 the ID moment times the IK coordinate velocity, both low-passed at the ID's 6 Hz.
+
+The authors' scaled models can be posed by their IK (:func:`opensim_body_poses`,
+:func:`posed_markers`), which :func:`cop_outside_foot` uses to check a treadmill trial's
+centre of pressure against the foot. The published ID applies each belt's force at its
+CoP, so a misplaced CoP carries into the joint moments (AB06's treadmill CoP is ahead of
+the foot for most of stance; AB07's is not).
 """
 
 from __future__ import annotations
 
 import csv
+import xml.etree.ElementTree as ET
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -161,3 +169,204 @@ def read_kinetic_cycles(
                "power": "ID moment x d(IK angle)/dt, both low-passed",
                "lumbar": "IK locks the lumbar coordinates; moments only"},
     )  # fmt: skip
+
+
+# --------------------------------------------------------------------------- posed model
+
+
+def _vec(el: ET.Element, tag: str) -> np.ndarray:
+    return np.array([float(x) for x in el.find(tag).text.split()])
+
+
+def _axis_rotation(axis: np.ndarray, angle: np.ndarray) -> np.ndarray:
+    """``(T, 3, 3)`` rotations about *axis* by each *angle* [rad] (Rodrigues)."""
+    a = axis / np.linalg.norm(axis)
+    k = np.array([[0, -a[2], a[1]], [a[2], 0, -a[0]], [-a[1], a[0], 0]])
+    angle = np.asarray(angle, float)[..., None, None]
+    return np.eye(3) + np.sin(angle) * k + (1 - np.cos(angle)) * (k @ k)
+
+
+def _function(el: ET.Element) -> Callable[[np.ndarray], np.ndarray]:
+    kinds = ("LinearFunction", "Constant", "SimmSpline", "MultiplierFunction")
+    f = next(c for c in el if c.tag in kinds)
+    if f.tag == "LinearFunction":
+        a, b = _vec(f, "coefficients")
+        return lambda x: a * x + b
+    if f.tag == "Constant":
+        v = float(f.find("value").text)
+        return lambda x: np.full_like(x, v)
+    if f.tag == "SimmSpline":
+        from scipy.interpolate import CubicSpline  # noqa: PLC0415
+
+        return CubicSpline(_vec(f, "x"), _vec(f, "y"))
+    inner, scale = _function(f.find("function")), float(f.find("scale").text)
+    return lambda x: scale * inner(x)
+
+
+def opensim_body_poses(
+    osim: Path, q: Mapping[str, np.ndarray]
+) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """Ground pose of every body of an OpenSim 4 model built from ``CustomJoint`` s.
+
+    Args:
+        osim: ``.osim`` file (the authors' scaled gait2392 models).
+        q: Coordinate name -> ``(T,)`` values [rad, m]; every joint coordinate.
+
+    Returns:
+        Body name -> (origin ``(T, 3)``, rotation body-to-ground ``(T, 3, 3)``).
+    """
+    root = ET.parse(osim).getroot()
+    n = len(next(iter(q.values())))
+    out = {"ground": (np.zeros((n, 3)), np.tile(np.eye(3), (n, 1, 1)))}
+    joints = []
+    for j in root.iter("CustomJoint"):
+        frames = {}
+        for pf in j.find("frames").iter("PhysicalOffsetFrame"):
+            o = _vec(pf, "orientation")
+            e = np.eye(3)
+            rot = (
+                _axis_rotation(e[0], o[0])
+                @ _axis_rotation(e[1], o[1])
+                @ _axis_rotation(e[2], o[2])
+            )
+            parent = pf.find("socket_parent").text.split("/")[-1]
+            frames[pf.get("name")] = (parent, _vec(pf, "translation"), rot)
+        axes = []
+        for ta in j.find("SpatialTransform").iter("TransformAxis"):
+            coords = (ta.find("coordinates").text or "").split()
+            axes.append(
+                (
+                    ta.get("name"),
+                    _vec(ta, "axis"),
+                    coords[0] if coords else None,
+                    _function(ta),
+                )
+            )
+        joints.append((frames[j.find("socket_parent_frame").text],
+                       frames[j.find("socket_child_frame").text], axes))  # fmt: skip
+    while joints:
+        ready = [jt for jt in joints if jt[0][0] in out]
+        if not ready:
+            raise ValueError(f"{osim}: joints not connected to ground")
+        for jt in ready:
+            (pb, pt, pr), (cb, ct, cr), axes = jt
+            p, r = out[pb]
+            pj, rj = p + np.einsum("tij,j->ti", r, pt), r @ pr
+            trans, rot = np.zeros((n, 3)), np.tile(np.eye(3), (n, 1, 1))
+            for name, axis, coord, fn in axes:
+                v = fn(q[coord] if coord is not None else np.zeros(n))
+                if name.startswith("translation"):
+                    trans += v[:, None] * axis
+                else:
+                    rot = rot @ _axis_rotation(axis, v)
+            rb = rj @ rot @ cr.T
+            out[cb] = (
+                pj
+                + np.einsum("tij,tj->ti", rj, trans)
+                - np.einsum("tij,j->ti", rb, ct),
+                rb,
+            )
+            joints.remove(jt)
+    return out
+
+
+def opensim_markers(osim: Path) -> dict[str, tuple[str, np.ndarray]]:
+    """Marker name -> (body, location in the body frame [m]) of an OpenSim model."""
+    return {
+        mk.get("name"): (
+            mk.find("socket_parent_frame").text.split("/")[-1],
+            _vec(mk, "location"),
+        )
+        for mk in ET.parse(osim).getroot().iter("Marker")
+    }
+
+
+def ik_coordinates(ik: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
+    """IK table columns as model coordinates: degrees to radians, pelvis translations in m."""
+    metres = ("pelvis_tx", "pelvis_ty", "pelvis_tz")
+    return {k: np.asarray(v, float) * (1.0 if k in metres else np.pi / 180)
+            for k, v in ik.items() if k != "Header"}  # fmt: skip
+
+
+def posed_markers(
+    osim: Path, q: Mapping[str, np.ndarray], names: tuple[str, ...]
+) -> dict[str, np.ndarray]:
+    """Ground positions ``(T, 3)`` of model markers *names* at coordinates *q* [rad, m]."""
+    bodies, mk = opensim_body_poses(osim, q), opensim_markers(osim)
+    out = {}
+    for name in names:
+        body, loc = mk[name]
+        p, r = bodies[body]
+        out[name] = p + np.einsum("tij,j->ti", r, loc)
+    return out
+
+
+COP_TOLERANCE_M = 0.02
+"""Allowance beyond the heel and toe-tip markers before the CoP counts as outside the foot [m].
+
+Covers the shoe sole past the markers, marker and IK error (about 1 cm) and the treadmill's
+CoP error (a few mm). With it, AB07's loaded CoP is outside in 2-8 % of samples (the
+end of push-off, under the toes) and AB06's in 58-64 %."""
+
+COP_MIN_LOAD_BW = 0.1
+"""Vertical force below which the CoP is not checked [body weights] (CoP is noisy at low load)."""
+
+
+def cop_outside_foot(
+    trial: Path,
+    root: Path,
+    subject: str,
+    side: str = "r",
+    tolerance_m: float = COP_TOLERANCE_M,
+    min_load_bw: float = COP_MIN_LOAD_BW,
+) -> dict[str, float]:
+    """How often a treadmill trial's centre of pressure lies outside the subject's foot.
+
+    The foot is the horizontal segment from the heel marker to the toe-tip marker of the
+    authors' scaled model posed by their IK (``osimxml/*.osim``, ``ik_data.csv``); the
+    CoP is that belt's (``fp_data.csv``). Loaded samples (vertical force above
+    *min_load_bw*) whose CoP projects more than *tolerance_m* behind the heel marker or
+    ahead of the toe-tip marker count as outside. The toe-tip marker sits about 1 cm in
+    front of the posed MTP joint, so "ahead" means under or beyond the toes.
+
+    Args:
+        trial: Treadmill trial folder.
+        root: Camargo dataset root (for ``SubjectInfo.csv`` and the model).
+        subject: Subject id.
+        side: ``"r"`` or ``"l"`` (belt and foot).
+        tolerance_m: Allowance beyond the markers [m].
+        min_load_bw: Load threshold [body weights].
+
+    Returns:
+        ``fraction_outside``, ``fraction_ahead``, ``fraction_behind`` (of loaded samples),
+        ``ahead_p95_m`` (95th percentile of the CoP's distance past the toe-tip marker),
+        ``foot_length_m`` (heel to toe-tip marker), ``n_loaded``, ``tolerance_m``.
+    """
+    trial, root = Path(trial), Path(root)
+    (osim,) = sorted((root / subject / "osimxml").glob("*.osim"))
+    ik, fp = read_table(trial / "ik_data.csv"), read_table(trial / "fp_data.csv")
+    tk, tf = ik["Header"], fp["Header"]
+    keep = (tf >= tk[0]) & (tf <= tk[-1])
+    tf = tf[keep]
+    pre, mk = f"Treadmill_{side.upper()}", f"{side.upper()}_"
+    pos = posed_markers(osim, ik_coordinates(ik), (f"{mk}Heel", f"{mk}Toe_Tip"))
+    heel, toe = (np.stack([np.interp(tf, tk, pos[f"{mk}{n}"][:, i]) for i in range(3)], 1)
+                 for n in ("Heel", "Toe_Tip"))  # fmt: skip
+    u = toe - heel
+    u[:, 1] = 0.0
+    length = np.linalg.norm(u, axis=1)
+    cop = np.stack([fp[f"{pre}_p{a}"][keep] for a in "xyz"], 1)
+    along = np.einsum("ti,ti->t", cop - heel, u / length[:, None])
+    loaded = fp[f"{pre}_vy"][keep] > min_load_bw * subject_mass(root, subject) * 9.81
+    ahead = along[loaded] - length[loaded]
+    is_ahead, is_behind = ahead > tolerance_m, along[loaded] < -tolerance_m
+    n = int(loaded.sum())
+    return {
+        "fraction_outside": float(np.mean(is_ahead | is_behind)) if n else float("nan"),
+        "fraction_ahead": float(np.mean(is_ahead)) if n else float("nan"),
+        "fraction_behind": float(np.mean(is_behind)) if n else float("nan"),
+        "ahead_p95_m": float(np.percentile(ahead, 95)) if n else float("nan"),
+        "foot_length_m": float(np.median(length)),
+        "n_loaded": n,
+        "tolerance_m": float(tolerance_m),
+    }

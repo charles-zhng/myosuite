@@ -29,6 +29,11 @@ Method (conventions in :mod:`myosuite.biomechanics.joint_kinetics`):
   2023 treadmill 1.2 m/s (left leg, band and ceiling over subjects), van der Zee 2022
   preferred walking at the speed nearest the model's and at 1.25 m/s (right leg, over
   subjects). A rollout without a right gait cycle is listed under ``skipped``.
+* Reference quality: for each Camargo trial, the fraction of loaded right-belt stance
+  whose centre of pressure lies outside the subject's posed foot
+  (:func:`~myosuite.integrations.camargo2021.cop_outside_foot`); its inverse dynamics
+  inherit that CoP. Above :data:`COP_OUTSIDE_WARN` the trial is listed under
+  ``warnings`` (scores are still reported).
 * Measures per coordinate (:func:`~myosuite.biomechanics.joint_kinetics.score_kinetic_curve`):
   Pearson r and best circular lag, RMSE in N m/kg (W/kg) and as a fraction of the
   reference peak, fraction of the cycle inside the mean +/- 2 SD band, value and timing
@@ -62,6 +67,10 @@ HEADLINE = ("hip_flexion", "hip_adduction", "knee_angle", "ankle_angle")
 """Coordinates averaged into the headline measures (present in every dataset)."""
 A2 = jk.POWER_FEATURES["ankle_angle"][0]
 """Ankle push-off power peak."""
+COP_OUTSIDE_WARN = 0.10
+"""Fraction of loaded stance with the reference CoP outside the foot above which the
+Camargo trial's inverse dynamics are flagged. AB07: 0.02-0.08 (the CoP reaches the toes
+only at the end of push-off); AB06: 0.58-0.64, on every installed speed and both belts."""
 
 
 def per_stride_feature(curves: np.ndarray, feature: jk.Feature) -> dict[str, float]:
@@ -292,7 +301,8 @@ def load_references(
             raise ValueError(f"two Camargo trials share the name {key}")
         cam = camargo2021.read_kinetic_cycles(
             croot / subj / trial, subj, camargo2021.subject_mass(croot, subj), speed)  # fmt: skip
-        out[key] = {"kc": cam, "unit": "stride"}
+        cop = camargo2021.cop_outside_foot(croot / subj / trial, croot, subj, SIDE)
+        out[key] = {"kc": cam, "unit": "stride", "cop_check": cop}
     sch = scherpereel2023.read_task(
         scherpereel2023.dataset_root(refs), SCHERPEREEL_TASK
     )
@@ -323,6 +333,7 @@ def reference_summary(name: str, ref: dict[str, Any]) -> dict[str, Any]:
     """Convention checks and the measured work distribution of one reference set."""
     kc = ref["kc"]
     out: dict[str, Any] = {"source": kc.source, "unit": ref["unit"], "notes": kc.notes,
+                           "cop_check": ref.get("cop_check"),
                            "n_cycles": len(kc.subject),
                            "n_subjects": len(set(kc.subject.tolist())),
                            "speed_m_s": float(np.mean(kc.speed_m_s)),
@@ -375,6 +386,21 @@ def run_references(
     then the population sets."""
     return {"camargo_trial": refs[key],
             **{k: v for k, v in refs.items() if not k.startswith("camargo_")}}  # fmt: skip
+
+
+def reference_warnings(refs: dict[str, dict[str, Any]]) -> list[str]:
+    """Warnings for reference sets whose CoP check exceeds :data:`COP_OUTSIDE_WARN`."""
+    out = []
+    for name, ref in refs.items():
+        cop = ref.get("cop_check")
+        if cop and cop["fraction_outside"] > COP_OUTSIDE_WARN:
+            out.append(
+                f"{name}: centre of pressure outside the foot in {cop['fraction_outside']:.0%} of "
+                f"loaded stance (ahead {cop['fraction_ahead']:.0%}, behind {cop['fraction_behind']:.0%}; "
+                f"95th percentile {100 * cop['ahead_p95_m']:.1f} cm past the toe-tip marker, "
+                f"tolerance {100 * cop['tolerance_m']:.0f} cm); its joint moments and powers inherit it"
+            )
+    return out
 
 
 def score_run(a: dict[str, Any], refs: dict[str, dict[str, Any]]) -> dict[str, Any]:
@@ -514,6 +540,10 @@ def _f(x: Any, s: str = ".2f") -> str:
 def markdown(rep: dict[str, Any]) -> str:
     """Group table (mean +/- SD over seeds), reference checks and per-run details."""
     lines = ["# Joint kinetics against gait inverse dynamics", ""]
+    if rep.get("warnings"):
+        lines += (
+            ["**Reference warnings:**", ""] + [f"- {w}" for w in rep["warnings"]] + [""]
+        )
     agg = rep["groups"]
     vz = [k for k in rep["references"] if k.startswith("vanderzee_")]
     refs = ["camargo_trial", "scherpereel_1.2", *vz]
@@ -566,6 +596,10 @@ def markdown(rep: dict[str, Any]) -> str:
     for name, rs in rep["references"].items():
         lines.append(f"### {name}: {rs['source']} ({rs['n_subjects']} subj., {rs['n_cycles']} cycles, "
                      f"{_f(rs['speed_m_s'])} m/s, stride {_f(rs['stride_s'])} s)")  # fmt: skip
+        if rs.get("cop_check"):
+            c = rs["cop_check"]
+            lines.append(f"- CoP outside the foot: {_f(c['fraction_outside'])} of loaded stance "
+                         f"(ahead {_f(c['fraction_ahead'])}, behind {_f(c['fraction_behind'])})")  # fmt: skip
         for k, p in rs["peaks"].items():
             lines.append(f"- {k}: {_f(p['value']['median'])} ({_f(p['value']['p05'])} to "
                          f"{_f(p['value']['p95'])}) at {_f(p['pct']['median'], '.0f')} %")  # fmt: skip
@@ -739,8 +773,10 @@ def main(argv: list[str] | None = None) -> int:
     rep: dict[str, Any] = {
         "settings": {"skip_s": args.skip_s, "lowpass_hz": args.lowpass_hz, "side": SIDE},
         "conventions": jk.__doc__, "references": {}, "runs": {}, "groups": {},
-        "skipped": skipped,
+        "skipped": skipped, "warnings": reference_warnings(refs),
     }  # fmt: skip
+    for w in rep["warnings"]:
+        print(f"WARNING {w}", flush=True)
     curves: dict[str, Any] = {"refs": {}, "runs": {}}
     for name, ref in refs.items():
         rep["references"][name] = reference_summary(name, ref)
