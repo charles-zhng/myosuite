@@ -78,7 +78,7 @@ _NOT_GEOMETRY = frozenset({
     "jrf_sensor_groups", "integrator", "sim_dt", "iterations", "ls_iterations",
     "njmax", "nconmax", "disable_eulerdamp", "elastic_tendon_strain",
     "enable_opensim_leg_architecture", "tendon_slack_shifts", "max_velocity_factors",
-    "passive_strain_shifts", *_SUBJECT_FIELDS,
+    "passive_strain_shifts", "enable_leg_inertia", *_SUBJECT_FIELDS,
 })  # fmt: skip
 
 

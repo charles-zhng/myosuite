@@ -272,7 +272,7 @@ def test_elastic_mechanics_fields_and_torch_evaluator() -> None:
 
 def test_shipped_variants_carry_no_mechanics() -> None:
     for name in sv.strength_variant_names():
-        if name in WIDE:
+        if name in WIDE or "_calf_" in name:
             continue
         cfg = sv.strength_variant(name)
         assert cfg.tendon_slack_shifts is None

@@ -22,6 +22,10 @@ whatever muscles a config builds:
   and passive data) also carry per-group tendon slack shifts, speed factors and
   passive strain shifts (:data:`MECHANICS_FIELDS`); records without those keys
   leave the builder fields at ``None``.
+* A record may set single muscles (both sides) apart from their group with
+  ``muscle_multipliers``, keyed by the muscle name without side suffix
+  (``ref_male_calf_elastic``: soleus and gastrocnemii,
+  ``scripts/fullbody_v2/calf_strength_fit.py``).
 * Subject variants also scale the body isotropically to the subject's stature
   (:func:`stature_scales`, relative to the model's 1.70 m).
 * Reference-person variants compose with a subject body
@@ -159,6 +163,9 @@ def group_multipliers(
 ) -> tuple[np.ndarray, list[str]]:
     """Peak-force multiplier of each named muscle under one variant.
 
+    A muscle in the record's ``muscle_multipliers`` takes that value, any other its
+    group's.
+
     Args:
         record: One variant record of the variants file.
         names: Muscle actuator names.
@@ -168,6 +175,7 @@ def group_multipliers(
         (region scale or overall mean) instead of a fitted group.
     """
     groups = record["group_multipliers"]
+    muscles = record.get("muscle_multipliers", {})
     regions = dict(record["region_scales"])
     if "neck" not in regions and "trunk" in regions:
         regions["neck"] = regions["trunk"]
@@ -175,7 +183,9 @@ def group_multipliers(
     out, fallback = np.ones(len(names)), []
     for i, n in enumerate(names):
         region, group = strength_group(n)
-        if group in groups:
+        if _SIDE.sub("", n) in muscles:
+            out[i] = muscles[_SIDE.sub("", n)]
+        elif group in groups:
             out[i] = groups[group]
         else:
             out[i] = regions.get(region, overall)
