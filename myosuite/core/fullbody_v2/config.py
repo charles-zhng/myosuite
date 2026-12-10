@@ -125,6 +125,8 @@ class FullbodyV2SpecConfig:
             and ``torso`` with one lumped T1-T12 spring-damper joint
             (``T7_T8_FE``/``_LB``/``_AR``), stiffness from the intact rib cage
             (``spine_params.json`` ``thoracic``).
+        enable_leg_inertia: de Leva 1996 thigh, shank and foot inertia, the
+            difference taken from the trunk (:mod:`~myosuite.core.fullbody_v2.leg_inertia`).
         enable_jrf_sensors: P2.12, joint-contact-force and plantar sensors
             (:mod:`~myosuite.core.fullbody_v2.sensors`).
         jrf_sensor_groups: Sensor groups of P2.12: ``"joint_loads"`` (force and
@@ -210,6 +212,7 @@ class FullbodyV2SpecConfig:
     spine_compliant_axes: tuple[str, ...] = ("FE", "LB", "AR")
     spine_ligaments: bool = False
     spine_thoracic: bool = False
+    enable_leg_inertia: bool = False
     enable_jrf_sensors: bool = False
     jrf_sensor_groups: tuple[str, ...] = ("joint_loads", "plantar")
 

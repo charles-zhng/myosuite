@@ -9,7 +9,7 @@ population), not from the clip. What is a defect of the body is its leg inertia,
 follows no published anthropometry: the thigh holds 10.0 % of body mass (de Leva 14.16 %)
 with its centre of mass at 0.484 of its length (0.4095), and the shank's radius of
 gyration is 0.356 of its length (0.251). These assertions are strict expected failures
-on the default body.
+on the default body and pass with ``enable_leg_inertia``.
 
 The data test checks the clip's own terminal-swing moments (87-100 % of the cycle,
 inverse dynamics of the clip's kinematics, exact in swing without ground load) against
@@ -20,6 +20,8 @@ de Leva P (1996) J Biomech 29(9):1223-1230, Table 4 (males).
 """
 
 from __future__ import annotations
+
+import dataclasses
 
 import mujoco
 import numpy as np
@@ -33,6 +35,7 @@ scaling = pytest.importorskip("myo_sim.scaling")
 pytestmark = pytest.mark.tier2
 
 DEFAULT = FullbodyV2SpecConfig()
+OPTION = dataclasses.replace(DEFAULT, enable_leg_inertia=True)
 DE_LEVA_THIGH_MASS = 0.1416
 """Thigh mass over body mass (de Leva 1996, Table 4, males)."""
 DE_LEVA_THIGH_COM = 0.4095
@@ -81,6 +84,7 @@ def _segment(model: mujoco.MjModel, root: str, distal: str) -> dict[str, float]:
 def models() -> dict[str, mujoco.MjModel]:
     return {
         "default": build_fullbody_v2_spec(DEFAULT).compile(),
+        "leg_inertia": build_fullbody_v2_spec(OPTION).compile(),
     }
 
 
@@ -109,6 +113,8 @@ def _check_shank_gyration(model: mujoco.MjModel) -> None:
         )
 
 
+CHECKS = (_check_thigh_mass, _check_thigh_com, _check_shank_gyration)
+
 
 @pytest.mark.xfail(
     strict=True,
@@ -132,6 +138,62 @@ def test_default_thigh_com_matches_de_leva(models) -> None:
 )
 def test_default_shank_gyration_matches_de_leva(models) -> None:
     _check_shank_gyration(models["default"])
+
+
+@pytest.mark.parametrize(
+    "check", CHECKS, ids=lambda f: f.__name__.removeprefix("_check_")
+)
+def test_option_matches_de_leva(models, check) -> None:
+    check(models["leg_inertia"])
+
+
+def test_option_keeps_total_mass_and_kinematics(models) -> None:
+    a, b = models["default"], models["leg_inertia"]
+    np.testing.assert_allclose(b.body_subtreemass[0], a.body_subtreemass[0], rtol=1e-12)
+    for f in ("jnt_pos", "jnt_axis", "jnt_range", "body_pos", "body_quat", "geom_size",
+              "geom_pos", "eq_data", "actuator_lengthrange", "actuator_gainprm"):  # fmt: skip
+        np.testing.assert_array_equal(getattr(a, f), getattr(b, f), err_msg=f)
+
+
+def test_option_trunk_and_foot_fractions(models) -> None:
+    from myosuite.biomechanics import fullbody_parity as fp  # noqa: PLC0415
+
+    rows = {
+        r["segment"]: r
+        for r in fp.segment_mass_audit(models["leg_inertia"]).details["segments"]
+    }
+    assert abs(rows["trunk"]["rel_err_de_leva_male"]) < 0.03
+    for side in "rl":
+        assert abs(rows[f"foot_{side}"]["rel_err_de_leva_male"]) < 1e-9
+
+
+def test_option_is_idempotent(models) -> None:
+    from myosuite.core.fullbody_v2 import leg_inertia  # noqa: PLC0415
+
+    twice = leg_inertia.apply(build_fullbody_v2_spec(OPTION), OPTION).compile()
+    once = models["leg_inertia"]
+    np.testing.assert_allclose(twice.body_mass, once.body_mass, rtol=1e-12)
+    np.testing.assert_allclose(
+        twice.body_inertia, once.body_inertia, rtol=1e-9, atol=1e-12
+    )
+    np.testing.assert_allclose(twice.body_ipos, once.body_ipos, atol=1e-12)
+
+
+def test_default_body_unchanged() -> None:
+    a = build_fullbody_v2_spec(DEFAULT).compile()
+    b = build_fullbody_v2_spec(
+        dataclasses.replace(DEFAULT, enable_leg_inertia=False)
+    ).compile()
+    assert scaling.model_digest(a) == scaling.model_digest(b)
+    assert not DEFAULT.enable_leg_inertia
+
+
+def test_option_passive_rollout_is_finite(models) -> None:
+    m = models["leg_inertia"]
+    d = mujoco.MjData(m)
+    for _ in range(250):
+        mujoco.mj_step(m, d)
+    assert np.isfinite(d.qpos).all() and np.isfinite(d.qvel).all()
 
 
 # --------------------------------------------------------------------------- swing demand
@@ -199,10 +261,10 @@ def population_terminal_swing() -> dict[str, np.ndarray]:
     "gait/scherpereel2023",
     "gait/vanderzee2022",
 )
+@pytest.mark.parametrize("body", ["default", "leg_inertia"])
 def test_clip_terminal_swing_demand_within_population(
-    models, population_terminal_swing
+    models, population_terminal_swing, body
 ) -> None:
-    body = "default"
     got = _clip_terminal_swing(models[body])
     for c, v in got.items():
         pop = population_terminal_swing[c]
