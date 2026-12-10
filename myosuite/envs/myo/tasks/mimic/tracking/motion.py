@@ -172,6 +172,38 @@ def _angular_velocity(R: np.ndarray, dt: float) -> np.ndarray:
     return w
 
 
+FOOT_SIDES = (("right", "calcn_r"), ("left", "calcn_l"))
+"""Side and heel body of each foot whose stance ``foot_contact`` holds (ordered by body id,
+as the touch sensors are)."""
+
+
+def foot_contact(path: str, m: mujoco.MjModel, n: int, dt: float) -> np.ndarray:
+    """``(n, 2)`` stance (1) / swing (0) of the feet at frames ``k * dt`` of a clip, from the
+    heel strikes and toe-offs of its refit metadata (``gait_events_s``, clip time), with the
+    feet in body-id order; -1 for a clip without events or a model without the feet."""
+    from myosuite.biomechanics.retarget import read_refit_meta  # noqa: PLC0415
+
+    out = np.full((n, 2), -1.0)
+    events = (read_refit_meta(path) or {}).get("gait_events_s")
+    ids = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, b) for _, b in FOOT_SIDES]
+    if not isinstance(events, dict) or min(ids) < 0:
+        return out
+    sides = [s for _, s in sorted(zip(ids, (s for s, _ in FOOT_SIDES)))]
+    t = np.arange(n) * dt
+    for col, side in enumerate(sides):
+        on = np.asarray(events.get(f"{side}_heel_strike", []), float)
+        off = np.asarray(events.get(f"{side}_toe_off", []), float)
+        times = np.concatenate([on, off])
+        if not len(times):
+            continue
+        kind = np.concatenate([np.ones(len(on)), np.zeros(len(off))])
+        order = np.argsort(times, kind="stable")
+        times, kind = times[order], kind[order]
+        last = np.searchsorted(times, t, side="right") - 1
+        out[:, col] = np.where(last >= 0, kind[np.maximum(last, 0)], 1.0 - kind[0])
+    return out
+
+
 def _process_clip(
     path: str, m: mujoco.MjModel, info: ModelInfo, R_off: np.ndarray,
     tracked: np.ndarray, dt: float,
@@ -235,6 +267,7 @@ def _process_clip(
         "site_rpos": rpos,
         "site_rangles": rangles,
         "site_rvel": rvel,
+        "foot_contact": foot_contact(path, m, n, dt),
         "body_pos": P,
         "body_lin_vel": V,
         "reset_qpos": reset_qpos,
@@ -244,7 +277,7 @@ def _process_clip(
 
 
 REF_FIELDS = tuple(f.name for f in dataclasses.fields(mt.TrackRef))
-_CACHE_SCHEMA = 2
+_CACHE_SCHEMA = 3
 
 
 @dataclass
@@ -449,6 +482,7 @@ def _frame_shapes(m: mujoco.MjModel, n_tracked: int) -> dict[str, tuple[int, ...
         "site_rpos": (n_tracked - 1, 3),
         "site_rangles": (n_tracked - 1, 3),
         "site_rvel": (n_tracked - 1, 6),
+        "foot_contact": (2,),
         "body_pos": (n_tracked, 3),
         "body_lin_vel": (n_tracked, 3),
         "reset_qpos": (m.nq,),

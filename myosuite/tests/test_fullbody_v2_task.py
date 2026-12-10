@@ -13,6 +13,7 @@ The task is ``myoMimic-v0``'s on a ``myofullbody_v2`` body picked by a
 from __future__ import annotations
 
 import dataclasses
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -21,7 +22,11 @@ from myosuite import make_env
 from myosuite.core.config import EnvConfig
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig
 from myosuite.envs.myo.tasks.mimic.tracking import MIMIC_ENV_ID, MIMIC_V2_ENV_ID
-from myosuite.envs.myo.tasks.mimic.tracking.config import PRESETS, EffortCfg
+from myosuite.envs.myo.tasks.mimic.tracking.config import (
+    PRESETS,
+    EffortCfg,
+    RewardTermCfg,
+)
 from myosuite.envs.myo.tasks.mimic.tracking.models import (
     LEGACY_CONFIG_HASHES,
     V2_MODEL,
@@ -205,6 +210,83 @@ def test_activation_preset_cpu_and_twin_match_fullbody_v2(
     assert (a.decimation, a.episode_length_s) == (b.decimation, b.episode_length_s)
     assert set(a.rewards) - set(b.rewards) == {"effort_wasted_torque"}
     assert all(b.rewards[n] == a.rewards[n] for n in b.rewards)
+
+
+def test_contact_preset_is_fullbody_v2_with_the_contact_term() -> None:
+    """``fullbody_v2_contact``: ``fullbody_v2`` plus the ``contact`` reward component;
+    the other presets are unchanged."""
+    v2, contact = PRESETS["fullbody_v2"], PRESETS["fullbody_v2_contact"]
+    terms = contact.reward.terms
+    assert terms[:-1] == v2.reward.terms and terms[-1] == RewardTermCfg(
+        "contact", 0.3, 2.0
+    )
+    assert contact == dataclasses.replace(
+        v2, reward=dataclasses.replace(v2.reward, terms=terms)
+    )
+    assert contact.fingerprint() != v2.fingerprint()
+    assert all(t.name != "contact" for p in PRESETS.values() if p is not contact
+               for t in p.reward.terms)  # fmt: skip
+
+
+def _with_gait_events(src: str, dst: Path) -> str:
+    """*src* with gait events in its metadata: right stance 0-0.7 s, left 0.5-1.2 s."""
+    import json
+
+    from myosuite.biomechanics.retarget import REFIT_META_KEY
+
+    data = dict(np.load(src))
+    meta = json.loads(str(data[REFIT_META_KEY]))
+    meta["gait_events_s"] = {
+        "right_heel_strike": [0.0], "right_toe_off": [0.7],
+        "left_heel_strike": [0.5], "left_toe_off": [0.1, 1.2],
+    }  # fmt: skip
+    data[REFIT_META_KEY] = np.array(json.dumps(meta))
+    np.savez(dst, **data)
+    return str(dst)
+
+
+def test_contact_preset_cpu_and_twin_match_fullbody_v2(
+    clips: dict[str, str], tmp_path: Path
+) -> None:
+    """Same observations, actions and failure rule as ``fullbody_v2`` on both backends;
+    the reward differs by the weighted ``contact`` component alone."""
+    clip = _with_gait_events(clips[V2_MODEL], tmp_path / "events.npz")
+    presets = ("fullbody_v2", "fullbody_v2_contact")
+    out = {}
+    for p in presets:
+        tk = {**_task_kwargs(clip), "preset": p}
+        env = make_env(EnvConfig(MIMIC_V2_ENV_ID, task_kwargs=tk), model=V2_MODEL)
+        obs, _ = env.reset(seed=3)
+        out[p] = (
+            env.unwrapped,
+            obs,
+            [env.step(np.full(NU, a)) for a in (0.1, 0.6, 0.3)],
+        )
+    (u2, obs2, steps2), (uc, obsc, stepsc) = out[presets[0]], out[presets[1]]
+    assert u2.observation_space == uc.observation_space
+    assert u2.action_space == uc.action_space
+    np.testing.assert_array_equal(obs2, obsc)
+    w = uc._step_weights["contact"]
+    assert uc.max_step_reward == pytest.approx(u2.max_step_reward + w)
+    for s2, sc in zip(steps2, stepsc, strict=True):
+        (o2, r2, t2, tr2, i2), (oc, rc, tc_, trc, ic) = s2, sc
+        np.testing.assert_array_equal(o2, oc)
+        assert (t2, tr2) == (tc_, trc) and "r_contact" not in i2
+        assert 0.0 < ic["r_contact"] <= 1.0
+        assert rc == pytest.approx(r2 + w * ic["r_contact"], abs=1e-9)
+    pytest.importorskip("mjlab")
+    from myosuite.envs.myo.backends.mjlab.tasks.registration import rebuild_twin_cfg
+
+    tk = {**_task_kwargs(clip), "model": V2_MODEL}
+    twin = {
+        p: rebuild_twin_cfg(MIMIC_V2_ENV_ID, task_kwargs={**tk, "preset": p})
+        for p in presets
+    }
+    a, b = twin[presets[0]], twin[presets[1]]
+    assert a.observations == b.observations and a.actions == b.actions
+    assert a.terminations == b.terminations
+    assert set(b.rewards) - set(a.rewards) == {"mimic_contact"}
+    assert all(a.rewards[n] == b.rewards[n] for n in a.rewards)
 
 
 @pytest.mark.parametrize("model", MODELS)

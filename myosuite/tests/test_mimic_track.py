@@ -171,6 +171,7 @@ def test_pure_terms_torch_differentiable(golden) -> None:
         **{
             k: torch.tensor(np.asarray(v), dtype=torch.float64)
             for k, v in vars(ref).items()
+            if v is not None
         }
     )
     feats = mt.features(torch, s)
@@ -180,6 +181,63 @@ def test_pure_terms_torch_differentiable(golden) -> None:
     )
     grads = torch.autograd.grad(total, (s.body_pos, s.joint_pos, s.root_quat))
     assert all(torch.isfinite(x).all() and x.abs().sum() > 0 for x in grads)
+
+
+def _contact_reward(xp, touch, foot_contact) -> object:
+    s = mt.TrackState(*([None] * 11), touch=touch)
+    r = mt.TrackRef(*([None] * 9), foot_contact=foot_contact)
+    return mt.reward(xp, s, None, r, "contact", 2.0)
+
+
+def test_contact_reward_scores_the_measured_stance() -> None:
+    """``contact``: 1 with each foot loaded exactly in its measured stance; a loaded swing
+    foot or an unloaded stance foot lowers it; feet without events (-1) do not count;
+    the gradient reaches the touch forces in torch."""
+    stance = np.array([[1.0, 0.0]])
+    loaded_r = np.array([[300.0, 200.0, 0.0, 0.0]])  # right heel + toes, left unloaded
+    assert _contact_reward(np, loaded_r, stance)[0] == pytest.approx(1.0, abs=1e-6)
+    both = np.array([[300.0, 200.0, 300.0, 0.0]])
+    assert _contact_reward(np, both, stance)[0] == pytest.approx(np.exp(-1.0), abs=1e-3)
+    scuff = np.array([[300.0, 200.0, 0.0, 20.0]])
+    assert np.exp(-1.0) < _contact_reward(np, scuff, stance)[0] < 1.0
+    assert _contact_reward(np, both, np.array([[1.0, -1.0]]))[0] == pytest.approx(1.0)
+    torch = pytest.importorskip("torch")
+    t = torch.tensor(scuff, dtype=torch.float64, requires_grad=True)
+    out = _contact_reward(torch, t, torch.tensor(stance, dtype=torch.float64))
+    (g,) = torch.autograd.grad(out.sum(), t)
+    assert float(g[0, 3]) < 0 and float(g[0, 2]) < 0 and torch.isfinite(g).all()
+
+
+def test_foot_contact_follows_the_clip_gait_events(tmp_path: Path) -> None:
+    """The motion library's ``foot_contact`` is each foot's stance from the clip's heel
+    strikes and toe-offs (feet in body-id order: right first); -1 without events."""
+    import json
+
+    from myosuite.biomechanics.retarget import REFIT_META_KEY
+
+    m = compiled_body("myofullbody")
+    plain = tmp_path / "plain.npz"
+    write_synthetic_clip(plain, m, 1.5, 1.0, 0.3, 0)
+    data = dict(np.load(plain))
+    meta = json.loads(str(data[REFIT_META_KEY]))
+    meta["gait_events_s"] = {
+        "right_heel_strike": [0.0, 1.1], "right_toe_off": [0.68],
+        "left_heel_strike": [0.55], "left_toe_off": [0.12, 1.23],
+    }  # fmt: skip
+    data[REFIT_META_KEY] = np.array(json.dumps(meta))
+    events = tmp_path / "events.npz"
+    np.savez(events, **data)
+    tracked = model_cfg("myofullbody").tracked_bodies
+    assert m.body("calcn_r").id < m.body("calcn_l").id
+    lib = build_motion_lib([str(plain), str(events)], m, tracked, 0.02)
+    fc = lib.frames["foot_contact"]
+    a, b = lib.clip_start
+    assert (fc[a:b] == -1).all()
+    t = np.arange(lib.clip_len[1]) * 0.02
+    right = (t < 0.68) | (t >= 1.1)
+    left = ((t >= 0.55) & (t < 1.23)) | (t < 0.12)
+    np.testing.assert_array_equal(fc[b:], np.stack([right, left], 1).astype(np.float32))
+    assert lib.ref(np.array([b]) + 10).foot_contact.shape == (1, 2)
 
 
 # --------------------------------------------------------------------------- config
