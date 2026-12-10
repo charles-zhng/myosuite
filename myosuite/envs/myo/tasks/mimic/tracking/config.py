@@ -263,10 +263,25 @@ FULLBODY_V2_ACTIVATION = dataclasses.replace(
 ablation of the co-contraction penalty. Observations, actions and the failure rule are
 ``fullbody_v2``'s."""
 
+FULLBODY_V2_CONTACT = dataclasses.replace(
+    FULLBODY_V2,
+    reward=dataclasses.replace(
+        FULLBODY_V2.reward,
+        terms=(*FULLBODY_V2.reward.terms, RewardTermCfg("contact", 0.3, 2.0)),
+    ),
+)
+""":data:`FULLBODY_V2` that also tracks the measured foot contacts: the ``contact``
+component (:data:`~myosuite.terms.mimic_track.REWARDS`) pays for each foot being loaded
+when the clip's gait events (Camargo: the belt force) put it in stance and unloaded in
+swing. Clips without events (KIT) score it 1. A foot loaded through a whole swing step
+costs about 0.19 of the 1.51 largest step reward. Observations, actions and the failure
+rule are ``fullbody_v2``'s."""
+
 PRESETS: dict[str, MimicTaskCfg] = {
     "supermimic": SUPERMIMIC,
     "fullbody_v2": FULLBODY_V2,
     "fullbody_v2_activation": FULLBODY_V2_ACTIVATION,
+    "fullbody_v2_contact": FULLBODY_V2_CONTACT,
 }
 DEFAULT_PRESET = "supermimic"
 
