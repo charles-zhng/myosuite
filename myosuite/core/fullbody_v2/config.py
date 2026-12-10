@@ -103,6 +103,13 @@ class FullbodyV2SpecConfig:
             side suffixes, goniometric joint ranges and hand self-collision; no
             effect while ``enable_fingers`` is off.
         enable_midfoot: P2.10, Chopart midfoot joint.
+        fix_toe_range: Toe (MTP) dorsiflexion limit at the measured passive
+            range instead of -30 deg
+            (:data:`~myosuite.core.fullbody_v2.anatomy_midfoot_neck.TOE_DORSIFLEXION_LIMIT_DEG`).
+        fix_windlass_pulley: Plantar fascia wrapped over a metatarsal-head
+            pulley of measured radius on the MTP axis, so its windlass moment arm
+            does not vanish as the toes dorsiflex
+            (:data:`~myosuite.core.fullbody_v2.anatomy_midfoot_neck.METATARSAL_HEAD_RADIUS`).
         enable_neck: P2.10, muscled cervical spine.
         enable_flexible_spine: P2.11, the lumbar spine pass
             (:mod:`~myosuite.core.fullbody_v2.anatomy_spine`); its stages are
@@ -205,6 +212,8 @@ class FullbodyV2SpecConfig:
     enable_fingers: bool = False
     fix_hands: bool = True
     enable_midfoot: bool = False
+    fix_toe_range: bool = False
+    fix_windlass_pulley: bool = False
     enable_neck: bool = False
     enable_flexible_spine: bool = False
     spine_reconcile_kinematics: bool = True
