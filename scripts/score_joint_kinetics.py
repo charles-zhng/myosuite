@@ -80,6 +80,13 @@ COP_OUTSIDE_WARN = 0.10
 """Fraction of loaded stance with the reference CoP outside the foot above which the
 Camargo trial's inverse dynamics are flagged. AB07: 0.02-0.08 (the CoP reaches the toes
 only at the end of push-off); AB06: 0.58-0.64, on every installed speed and both belts."""
+LATE_SWING = (87.0, 98.0)
+"""Late swing, % of the gait cycle (ends before the next heel strike's contact sample)."""
+LATE_SWING_MOMENTS = {
+    "hip_extension": ("hip_flexion", -1.0),
+    "knee_flexion": ("knee_angle", 1.0),
+}
+"""Late-swing braking moments: name -> (coordinate, sign turning the model convention into it)."""
 
 
 def per_stride_feature(curves: np.ndarray, feature: jk.Feature) -> dict[str, float]:
@@ -418,6 +425,45 @@ def cop_check_failed(ref: dict[str, Any]) -> bool:
     return bool(cop) and cop["fraction_outside"] > COP_OUTSIDE_WARN
 
 
+def window_mean(curve: np.ndarray, window: tuple[float, float] = LATE_SWING) -> float:
+    """Mean of a cycle curve over the samples whose phase lies in *window* (% of the cycle).
+
+    Args:
+        curve: ``(P,)`` curve sampled evenly from 0 to 100 % of the cycle.
+        window: Phase bounds, inclusive.
+    """
+    c = np.asarray(curve, dtype=float)
+    pct = np.linspace(0.0, 100.0, len(c))
+    return float(np.nanmean(c[(pct >= window[0]) & (pct <= window[1])]))
+
+
+def population_late_swing(refs: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Late-swing net hip-extension and knee-flexion moments of each population set.
+
+    Each subject's value is :func:`window_mean` of its mean curve over strides; the set's
+    value is the mean over subjects, with the subject range (N m/kg).
+    """
+    out = {}
+    for name, ref in refs.items():
+        kc = ref["kc"]
+        coords = {c for c, _ in LATE_SWING_MOMENTS.values()}
+        if ref["unit"] != "subject" or not coords <= set(kc.coordinates):
+            continue
+        subj = {}
+        for s in dict.fromkeys(kc.subject.tolist()):
+            sel = kc.subject == s
+            subj[str(s)] = [
+                sign * window_mean(np.nanmean(kc.channel("moment", c)[sel], 0))
+                for c, sign in LATE_SWING_MOMENTS.values()
+            ]
+        v = np.array(list(subj.values()), dtype=float)
+        out[name] = {"source": kc.source, "n_subjects": len(subj), "window_pct": list(LATE_SWING),
+                     **{f"{k}_nm_kg": {"mean": float(np.nanmean(v[:, i])), "min": float(np.nanmin(v[:, i])),
+                                       "max": float(np.nanmax(v[:, i]))}
+                        for i, k in enumerate(LATE_SWING_MOMENTS)}}  # fmt: skip
+    return out
+
+
 def population_pushoff_targets(refs: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """Per-stride plantarflexor peak and A2 of each population set (``unit == "subject"``).
 
@@ -540,6 +586,11 @@ def headline(run: dict[str, Any], a: dict[str, Any]) -> dict[str, float]:
     h["check:root_residual_force_bw"] = a["checks"]["root_residual"][
         "force_rms_bw_filtered"
     ]
+    for k, (c, sign) in LATE_SWING_MOMENTS.items():
+        for src in ("net", "muscle"):
+            h[f"late_swing_{src}:{k}_nm_kg"] = sign * window_mean(
+                a["coords"][c]["moment"][src].mean(0)
+            )
     h["speed_m_s"] = a["speed_m_s"]
     h["stride_s"] = a["stride_s"]
     return h
@@ -649,6 +700,24 @@ def markdown(rep: dict[str, Any]) -> str:
         lines.append(
             "Population values: mean over subjects of each subject's per-stride mean (range over subjects)."
         )
+    lo, hi = LATE_SWING
+    lines += ["", f"## Late swing ({lo:g}-{hi:g} % of the cycle), N m/kg", "",
+              "| source | hip extension net | hip extension muscles | knee flexion net | knee flexion muscles | n |",
+              "|---|---|---|---|---|---|"]  # fmt: skip
+    for g, v in agg.items():
+        cells = [
+            v.get(f"late_swing_{s}:{k}_nm_kg")
+            for k in LATE_SWING_MOMENTS
+            for s in ("net", "muscle")
+        ]
+        if all(cells):
+            n = cells[0]["n"]
+            lines.append(f"| model {g} | " + " | ".join(f"{_f(c['mean'])} ± {_f(c['sd'])}" for c in cells)
+                         + f" | {n} runs |")  # fmt: skip
+    for name, t in rep.get("population_late_swing", {}).items():
+        h, k = t["hip_extension_nm_kg"], t["knee_flexion_nm_kg"]
+        lines.append(f"| {name} ({t['source']}) | {_f(h['mean'])} ({_f(h['min'])} to {_f(h['max'])}) | | "
+                     f"{_f(k['mean'])} ({_f(k['min'])} to {_f(k['max'])}) | | {t['n_subjects']} subjects |")  # fmt: skip
     lines += ["", "Camargo: each run against the trial its clip was fitted to (its subject's own "
               "measurement): " + ", ".join(sorted({f"{r['group']}: {r['camargo_trial']}"
                                                   for r in rep["runs"].values()})), ""]  # fmt: skip
@@ -936,6 +1005,7 @@ def main(argv: list[str] | None = None) -> int:
         }
     )
     rep["population_pushoff"] = population_pushoff_targets(refs)
+    rep["population_late_swing"] = population_late_swing(refs)
     rep["reference_curves"] = curves["refs"]
     rep = _jsonable(rep)
     args.out.parent.mkdir(parents=True, exist_ok=True)

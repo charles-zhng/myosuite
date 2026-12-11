@@ -182,6 +182,34 @@ def test_population_pushoff_targets_average_subjects() -> None:
     assert (t["mean"], t["min"], t["max"]) == pytest.approx((4.0, 3.0, 5.0), abs=1e-6)
 
 
+def test_window_mean_uses_late_swing_only() -> None:
+    sjk = _scorer()
+    pct = np.linspace(0.0, 100.0, 101)
+    c = np.where((pct >= 87) & (pct <= 98), 2.0, 0.0)
+    c[99:] = 50.0
+    assert sjk.window_mean(c) == pytest.approx(2.0)
+
+
+def test_population_late_swing_signs_and_subjects() -> None:
+    sjk = _scorer()
+    pct = np.linspace(0.0, 100.0, 101)
+    late = ((pct >= 87) & (pct <= 98)).astype(float)
+    hip_ext = {"A": [0.2, 0.4], "B": [0.5]}
+    subj = np.array([s for s in hip_ext for _ in hip_ext[s]])
+    hip = np.array([-v * late for s in hip_ext for v in hip_ext[s]])
+    knee = np.array([0.25 * late for s in hip_ext for _ in hip_ext[s]])
+    chans = {"hip_flexion": hip, "knee_angle": knee}
+    kc = SimpleNamespace(source="syn", subject=subj, coordinates=tuple(chans),
+                         channel=lambda kind, c: chans[c])  # fmt: skip
+    out = sjk.population_late_swing(
+        {"pop": {"kc": kc, "unit": "subject"}, "own": {"kc": kc, "unit": "stride"}}
+    )
+    assert list(out) == ["pop"] and out["pop"]["n_subjects"] == 2
+    h = out["pop"]["hip_extension_nm_kg"]
+    assert (h["mean"], h["min"], h["max"]) == pytest.approx((0.4, 0.3, 0.5))
+    assert out["pop"]["knee_flexion_nm_kg"]["mean"] == pytest.approx(0.25)
+
+
 def test_cop_check_failed_threshold() -> None:
     sjk = _scorer()
     assert not sjk.cop_check_failed({})
