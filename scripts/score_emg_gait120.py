@@ -72,11 +72,22 @@ CHANNEL_MAP: dict[str, tuple[str, ...]] = {
 skipped. Surface BF electrodes record the long head; the model has one soleus, so both
 soleus channels map to it."""
 
+GROUP_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
+    "ST+SM": ("ST", ("semiten_r", "semimem_r")),
+}
+"""Extra muscle groups scored against a Gait120 channel, reported next to the channels and
+left out of the overall means. A surface electrode at the SENIAM semitendinosus site lies
+over both medial hamstrings, so ST+SM (weighted by maximum isometric force) is scored
+against the ST channel as well as semitendinosus alone."""
+
 RIGHT_LEG_DOFS = ("hip_flexion_r", "hip_adduction_r", "hip_rotation_r", "knee_angle_r",
                   "ankle_angle_r", "subtalar_angle_r", "mtp_angle_r")  # fmt: skip
 """DoFs whose crossing muscles count as right-leg muscles for the unmapped list."""
 
 CHECK_ANGLES = ("hip_flexion_r", "knee_angle_r", "ankle_angle_r")
+
+PHASE_WINDOWS = {"early_stance": (0, 12), "terminal_swing": (87, 100)}
+"""Gait-phase windows [% cycle, inclusive] whose mean activation and EMG are reported."""
 
 
 # --------------------------------------------------------------------------- data
@@ -153,14 +164,27 @@ def model_gait(
 
 
 def model_curves(
-    r: dict[str, Any], cycles: np.ndarray, signal: str
+    r: dict[str, Any],
+    cycles: np.ndarray,
+    signal: str,
+    mapping: dict[str, tuple[str, ...]] | None = None,
 ) -> tuple[dict, dict, list]:
-    """Per-channel cycle-mean model curve, the muscles used, and the unmapped leg muscles."""
+    """Per-channel cycle-mean model curve, the muscles used, and the unmapped leg muscles.
+
+    Args:
+        r: Rollout.
+        cycles: ``(K, 2)`` right gait cycles [s].
+        signal: ``activation`` or ``excitation``.
+        mapping: Name -> model muscles (default :data:`CHANNEL_MAP`).
+
+    Returns:
+        Curves, muscles used per name and right-leg muscles absent from *mapping*.
+    """
     names = [str(n) for n in r["muscle_names"]]
     x = r[signal]
     fmax = r["max_isometric_force"]
     curves, used = {}, {}
-    for ch, muscles in CHANNEL_MAP.items():
+    for ch, muscles in (CHANNEL_MAP if mapping is None else mapping).items():
         idx = [names.index(m) for m in muscles if m in names]
         if not idx:
             continue
@@ -212,6 +236,56 @@ def _strip(d: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def score_channel(
+    curve: np.ndarray, raw: np.ndarray, cycle_s: float, args: argparse.Namespace
+) -> dict[str, Any]:
+    """Measures of one ``(101,)`` model curve against ``(S, 101)`` subject curves.
+
+    Args:
+        curve: Model activation over the cycle.
+        raw: Matched subjects' EMG of one channel (dataset normalisation).
+        cycle_s: Mean subject stride time [s].
+        args: Scoring options (``threshold``).
+
+    Returns:
+        Shape and MVC-scale scores, between-subject ceiling, window means and curves.
+    """
+    peak = ec.peak_normalize(raw)
+    bp, bm = ec.band(peak), ec.band(raw)
+    sp = ec.score_curve(ec.peak_normalize(curve), bp, cycle_s, args.threshold)
+    sm = ec.score_curve(curve, bm, cycle_s, args.threshold)
+    loo = ec.leave_one_out(peak, cycle_s, threshold=args.threshold)
+    loo_m = ec.leave_one_out(raw, cycle_s, threshold=args.threshold)
+    ceil = {k: ec.summarize([s[k] for s in loo])
+            for k in ("r", "r_at_lag", "rmse", "in_band", "max_onset_offset_ms")}  # fmt: skip
+    ceil["abs_lag_ms"] = ec.summarize([abs(s["lag_ms"]) for s in loo])
+    ceil["frac_lag_within_tol"] = float(np.mean([s["lag_within_tol"] for s in loo]))
+    ceil["frac_timing_within_tol"] = float(
+        np.mean([s["timing_within_tol"] for s in loo])
+    )
+    ceil["in_band_mvc"] = ec.summarize([s["in_band"] for s in loo_m])
+    windows = {
+        w: {"model": float(curve[lo : hi + 1].mean()),
+            "population": ec.summarize(raw[:, lo : hi + 1].mean(1).tolist())}
+        for w, (lo, hi) in PHASE_WINDOWS.items()
+    }  # fmt: skip
+    return {
+        "peak": sp, "mvc": _strip(sm),
+        "model_mean_activation": float(curve[:-1].mean()),
+        "model_peak_activation": float(curve.max()),
+        "population_mean_emg": ec.summarize(raw[:, :-1].mean(1).tolist()),
+        "population_peak_emg": ec.summarize(raw.max(1).tolist()),
+        "windows": windows,
+        "ceiling": ceil,
+        "model_r_percentile": float(np.mean([s["r"] < sp["r"] for s in loo]) * 100),
+        "model_in_band_percentile": float(
+            np.mean([s["in_band"] < sp["in_band"] for s in loo]) * 100),
+        "curves": {"model_peak": ec.peak_normalize(curve).tolist(),
+                   "model": curve.tolist(), "pop_mean_peak": bp.mean.tolist(),
+                   "pop_lo_peak": bp.lo.tolist(), "pop_hi_peak": bp.hi.tolist()},
+    }  # fmt: skip
+
+
 def score_rollout(
     r: dict[str, Any], pop: dict[str, Any], args: argparse.Namespace
 ) -> dict[str, Any]:
@@ -235,37 +309,20 @@ def score_rollout(
         "mapping": used, "unmapped_right_leg_muscles": unmapped, "channels": {},
     }  # fmt: skip
     for ch, curve in curves.items():
-        i = st.muscles.index(ch)
-        raw = subj[:, :, i]
-        peak = ec.peak_normalize(raw)
-        bp, bm = ec.band(peak), ec.band(raw)
-        sp = ec.score_curve(ec.peak_normalize(curve), bp, cycle_s, args.threshold)
-        sm = ec.score_curve(curve, bm, cycle_s, args.threshold)
-        loo = ec.leave_one_out(peak, cycle_s, threshold=args.threshold)
-        loo_m = ec.leave_one_out(raw, cycle_s, threshold=args.threshold)
-        ceil = {k: ec.summarize([s[k] for s in loo])
-                for k in ("r", "r_at_lag", "rmse", "in_band", "max_onset_offset_ms")}  # fmt: skip
-        ceil["abs_lag_ms"] = ec.summarize([abs(s["lag_ms"]) for s in loo])
-        ceil["frac_lag_within_tol"] = float(np.mean([s["lag_within_tol"] for s in loo]))
-        ceil["frac_timing_within_tol"] = float(
-            np.mean([s["timing_within_tol"] for s in loo])
+        out["channels"][ch] = score_channel(
+            curve, subj[:, :, st.muscles.index(ch)], cycle_s, args
         )
-        ceil["in_band_mvc"] = ec.summarize([s["in_band"] for s in loo_m])
-        out["channels"][ch] = {
-            "muscle": gait120.MUSCLES[ch],
-            "peak": sp, "mvc": _strip(sm),
-            "model_mean_activation": float(curve[:-1].mean()),
-            "model_peak_activation": float(curve.max()),
-            "population_mean_emg": ec.summarize(raw[:, :-1].mean(1).tolist()),
-            "population_peak_emg": ec.summarize(raw.max(1).tolist()),
-            "ceiling": ceil,
-            "model_r_percentile": float(np.mean([s["r"] < sp["r"] for s in loo]) * 100),
-            "model_in_band_percentile": float(
-                np.mean([s["in_band"] < sp["in_band"] for s in loo]) * 100),
-            "curves": {"model_peak": ec.peak_normalize(curve).tolist(),
-                       "model": curve.tolist(), "pop_mean_peak": bp.mean.tolist(),
-                       "pop_lo_peak": bp.lo.tolist(), "pop_hi_peak": bp.hi.tolist()},
-        }  # fmt: skip
+        out["channels"][ch]["muscle"] = gait120.MUSCLES[ch]
+    groups, gused, _ = model_curves(
+        r, gait["cycles"], args.signal, {g: m for g, (_, m) in GROUP_MAP.items()}
+    )
+    out["groups"] = {}
+    for g, curve in groups.items():
+        ch = GROUP_MAP[g][0]
+        out["groups"][g] = score_channel(
+            curve, subj[:, :, st.muscles.index(ch)], cycle_s, args
+        )
+        out["groups"][g].update(channel=ch, muscles=gused[g])
     chans = [c for c in out["channels"] if c != "SL"]
     ov = {}
     for key in ("r", "r_at_lag", "in_band"):
@@ -320,11 +377,14 @@ def _jsonable(x: Any) -> Any:
 
 def markdown(rep: dict[str, Any]) -> str:
     """Overall and per-channel tables."""
-    f = lambda x, s=".2f": (
-        "n/a"
-        if x is None or (isinstance(x, float) and not math.isfinite(x))
-        else format(x, s)
-    )  # noqa: E731
+
+    def f(x, s=".2f"):
+        return (
+            "n/a"
+            if x is None or (isinstance(x, float) and not math.isfinite(x))
+            else format(x, s)
+        )  # noqa: E731
+
     lines = ["# EMG against Gait120 level walking", "",
              "| run | matched subj. | speed model/subj. (m/s) | stride model/subj. (s) | mean r | ceiling r | "
              "mean in-band | ceiling in-band | mean abs lag (ms) | ceiling abs lag (ms) | "
@@ -354,6 +414,23 @@ def markdown(rep: dict[str, Any]) -> str:
                 f"{f(c['mvc']['in_band'])} | {f(c['model_mean_activation'], '.3f')} | "
                 f"{f(c['population_mean_emg']['median'], '.3f')} |"
             )
+        rows = [(ch, c) for ch, c in r["channels"].items() if ch in ("ST", "BF")]
+        rows += [
+            (f"{g} (vs {c['channel']})", c) for g, c in r.get("groups", {}).items()
+        ]
+        if rows:
+            lines += ["", "| channel or group | model early stance | pop. early stance median (p05-p95) | "
+                      "model terminal swing | pop. terminal swing median (p05-p95) | r |",
+                      "|---|---|---|---|---|---|"]  # fmt: skip
+            for name, c in rows:
+                es, ts = c["windows"]["early_stance"], c["windows"]["terminal_swing"]
+                lines.append(
+                    f"| {name} | {f(es['model'], '.3f')} | {f(es['population']['median'], '.3f')} "
+                    f"({f(es['population']['p05'], '.3f')}-{f(es['population']['p95'], '.3f')}) | "
+                    f"{f(ts['model'], '.3f')} | {f(ts['population']['median'], '.3f')} "
+                    f"({f(ts['population']['p05'], '.3f')}-{f(ts['population']['p95'], '.3f')}) | "
+                    f"{f(c['peak']['r'])} |"
+                )
         lines += [
             "",
             "Unmapped right-leg muscles: " + ", ".join(r["unmapped_right_leg_muscles"]),

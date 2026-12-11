@@ -87,6 +87,34 @@ def test_emg_scorer_skips_a_rollout_without_cycles() -> None:
         emg.model_gait(r, 1.0, None)
 
 
+def test_emg_scorer_scores_st_sm_group_next_to_st() -> None:
+    """ST+SM is the force-weighted mean of both medial hamstrings and is scored against the
+    ST channel in its own section; the ST channel itself stays semitendinosus alone."""
+    emg = _script("score_emg_gait120")
+    t = np.arange(0.0, 4.0, 0.01)
+    act = np.stack([np.zeros_like(t), np.full_like(t, 0.4), np.full_like(t, 0.1)], 1)
+    r = {"muscle_names": np.array(["semiten_r", "semimem_r", "bflh_r"]), "activation": act,
+         "max_isometric_force": np.array([100.0, 300.0, 200.0]), "time": t,
+         "dof_names": np.array(["knee_angle_r"]),
+         "moment_arm_index": np.array([[0, 0], [1, 0], [2, 0]])}  # fmt: skip
+    cyc = np.stack([np.arange(0.0, 3.0), np.arange(1.0, 4.0)], 1)
+    groups, used, _ = emg.model_curves(
+        r, cyc, "activation", {g: m for g, (_, m) in emg.GROUP_MAP.items()}
+    )
+    assert emg.GROUP_MAP["ST+SM"][0] == "ST"
+    assert used["ST+SM"] == ["semiten_r", "semimem_r"]
+    np.testing.assert_allclose(groups["ST+SM"], 0.3)
+    channels, _, _ = emg.model_curves(r, cyc, "activation")
+    np.testing.assert_allclose(channels["ST"], 0.0)
+    pct = np.arange(101.0)
+    curve = 0.2 + 0.1 * np.sin(2 * np.pi * pct / 100.0)
+    raw = np.stack([curve * (1.0 + 0.1 * k) for k in range(5)])
+    out = emg.score_channel(curve, raw, 1.0, SimpleNamespace(threshold=0.3))
+    ts = out["windows"]["terminal_swing"]
+    assert ts["model"] == pytest.approx(curve[87:].mean())
+    assert ts["population"]["n"] == 5
+
+
 def test_emg_summary_lag_against_own_trial(ev: ModuleType) -> None:
     """A model envelope 10 % of the cycle later than the subject's gives a +10 % lag,
     100 ms at the subject's 1 s stride."""
