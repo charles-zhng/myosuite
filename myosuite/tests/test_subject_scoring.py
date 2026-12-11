@@ -129,3 +129,40 @@ def test_camargo_reference_per_subject(ev: ModuleType, jks: ModuleType, subject:
     v, _ = jks.jk.feature_value(kc.channel("moment", "ankle_angle").mean(0),
                                 jks.jk.MOMENT_FEATURES["ankle_angle"][0])  # fmt: skip
     assert -2.5 < v < -1.0
+
+
+def _a2_strides(shifts_pct: list[float], peaks: list[float]) -> np.ndarray:
+    pct = np.linspace(0.0, 100.0, 101)
+    return np.array(
+        [
+            p * np.exp(-0.5 * ((pct - 53.0 - s) / 4.0) ** 2)
+            for s, p in zip(shifts_pct, peaks)
+        ]
+    )
+
+
+def test_per_stride_a2_is_each_strides_own_peak(jks: ModuleType) -> None:
+    shifts, peaks = [-6.0, -2.0, 2.0, 6.0], [3.0, 3.4, 3.8, 4.2]
+    strides = _a2_strides(shifts, peaks)
+    each = jks.per_stride_feature(strides, jks.A2)
+    assert each["n"] == 4
+    assert each["mean"] == pytest.approx(np.mean(peaks), abs=1e-9)
+    assert each["sd"] == pytest.approx(np.std(peaks, ddof=1), abs=1e-9)
+    assert jks.jk.feature_value(strides.mean(0), jks.A2)[0] < each["mean"] - 0.5
+    with_nan = np.vstack([strides, np.full(101, np.nan)])
+    assert jks.per_stride_feature(with_nan, jks.A2)["n"] == 4
+
+
+def test_reference_summary_reports_both_a2_values(jks: ModuleType) -> None:
+    strides = _a2_strides([-5.0, 0.0, 5.0], [3.0, 3.5, 4.0])
+    zeros = np.zeros_like(strides)
+    kc = SimpleNamespace(source="synthetic", notes="", subject=np.array(["S1"] * 3),
+                         speed_m_s=np.full(3, 1.25), stride_s=np.full(3, 1.1),
+                         coordinates=("ankle_angle",),
+                         channel=lambda kind, c: strides if kind == "power" else zeros)  # fmt: skip
+    a2 = jks.reference_summary("syn", {"kc": kc, "unit": "stride"})["ankle_A2"]
+    assert a2["per_stride"]["mean"] == pytest.approx(3.5, abs=1e-9)
+    assert a2["mean_curve"] == pytest.approx(
+        jks.jk.feature_value(strides.mean(0), jks.A2)[0]
+    )
+    assert a2["mean_curve"] < a2["per_stride"]["mean"]

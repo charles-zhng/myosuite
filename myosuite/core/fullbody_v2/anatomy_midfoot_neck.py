@@ -27,7 +27,16 @@ Mortensen et al. (2018)'s HYOID 1.2 neck (:mod:`~myosuite.core.fullbody_v2.data.
   body mass is unchanged (records ``skull_mass``, ``neck_mass_budget``,
   ``vertebra_inertia``); the cervical mesh is split among the vertebrae.
 
-With both toggles off the pass does not run and the model is unchanged.
+Forefoot corrections (``fix_toe_range``, ``fix_windlass_pulley``), opt-in:
+
+- the toe (MTP) joint's dorsiflexion limit at the measured passive range
+  (:data:`TOE_DORSIFLEXION_LIMIT_DEG`) instead of myo_sim's -30 deg, which
+  walking exceeds;
+- the plantar fascia (``lig_PF``) wrapped over a metatarsal-head pulley of the
+  measured radius (:data:`METATARSAL_HEAD_RADIUS`) on the MTP axis; on a straight
+  path its moment arm about the MTP falls to zero as the toes dorsiflex.
+
+With every toggle off the pass does not run and the model is unchanged.
 """
 
 from __future__ import annotations
@@ -1085,17 +1094,100 @@ def tendon_jacobian(
     return out
 
 
+# ----------------------------------------------------------- forefoot fixes
+
+TOE_JOINT = "mtp_angle"
+
+TOE_DORSIFLEXION_LIMIT_DEG = 72.0
+"""Toe (MTP) dorsiflexion limit [deg]: the mean of the four passive first-MTP
+dorsiflexion ranges of Frimenko et al. (2012) as tabulated in the review "First
+metatarsophalangeal joint: embryology, anatomy and biomechanics" (World J Orthop
+2025, 16:102506, Table 1): Joseph 1954 73,
+Shereff et al. 1986 76, Buell et al. 1988 82, Nawoczenski et al. 1999 57.
+Walking uses 40.2 +- 5.5 deg barefoot at 1.3 m/s (Williams, Arch & Bruening
+2023, J Foot Ankle Res 16:44, Table 1), 42 deg (Nawoczenski et al. 1999, J Bone
+Joint Surg Am 81:370, abstract) and 54 / 49 / 44 / 42 / 32 deg at MTP 1-5 at
+push-off at 1.59 m/s (Caravaggi et al. 2009, J Exp Biol 212:2491, Table 4),
+all beyond myo_sim's -30 deg. Negative ``mtp_angle`` is dorsiflexion."""
+
+METATARSAL_HEAD_RADIUS = 0.0074
+"""Radius [m] of the plantar-fascia pulley: the metatarsal-head radii 9.2 / 7.5 /
+6.9 / 6.7 / 5.9 mm (MH1-5, ultrasound, Caravaggi et al. 2009, Table 2) weighted
+by the tension shares of the fascia slips (27 % medial, 19 % for each central,
+15 % lateral; same paper), which the one ``lig_PF`` strand stands for."""
+
+PULLEY_HALF_LENGTH = 0.04
+"""Half-length [m] of the pulley cylinder along the MTP axis (spans the forefoot)."""
+
+
+def pulley_geom(side: str) -> str:
+    """Name of the plantar-fascia pulley cylinder on *side*."""
+    return f"{PLANTAR_FASCIA}_pulley_{side}"
+
+
+def _apply_toe_range(spec: mujoco.MjSpec) -> None:
+    lo = -np.radians(TOE_DORSIFLEXION_LIMIT_DEG)
+    for side in SIDES:
+        joint = spec.joint(f"{TOE_JOINT}_{side}")
+        if joint is None:
+            raise ValueError(f"{TOE_JOINT}_{side} not found")
+        joint.range = [lo, float(joint.range[1])]
+
+
+def _apply_windlass_pulley(spec: mujoco.MjSpec) -> None:
+    model, _ = _compiled(spec)
+    for side in SIDES:
+        name = f"{PLANTAR_FASCIA}_{side}"
+        old = spec.tendon(name)
+        toes = spec.body(f"toes_{side}")
+        if old is None or toes is None:
+            raise ValueError(f"{name} or toes_{side} not found")
+        if not np.allclose(toes.quat, [1.0, 0.0, 0.0, 0.0]):
+            raise ValueError(f"toes_{side} is rotated against its parent")
+        parent = toes.parent
+        jid = model.joint(f"{TOE_JOINT}_{side}").id
+        centre = np.asarray(toes.pos) + model.jnt_pos[jid]
+        axis = model.jnt_axis[jid]
+        quat = np.zeros(4)
+        mujoco.mju_quatZ2Vec(quat, axis)
+        parent.add_geom(
+            name=pulley_geom(side),
+            type=mujoco.mjtGeom.mjGEOM_CYLINDER,
+            size=[METATARSAL_HEAD_RADIUS, PULLEY_HALF_LENGTH, 0.0],
+            pos=centre.tolist(),
+            quat=quat.tolist(),
+            contype=0,
+            conaffinity=0,
+            group=3,
+            density=0.0,
+            rgba=[0.8, 0.8, 0.6, 0.3],
+        )
+        side_site = parent.add_site(
+            name=f"{pulley_geom(side)}_side",
+            pos=(centre - [0.0, 2.0 * METATARSAL_HEAD_RADIUS, 0.0]).tolist(),
+        )
+        new = spec.add_tendon()
+        copy_attrs(old, new)
+        for k in range(2):
+            new.wrap_site(f"{name}_p{k}")
+        new.wrap_geom(pulley_geom(side), side_site.name)
+        new.wrap_site(f"{name}_p2")
+        spec.delete(old)
+        new.name = name
+
+
 # ---------------------------------------------------------------------- pass
 
 
 def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
-    """Add the midfoot joints and/or the muscled neck of *cfg* to *spec* in place.
+    """Add the midfoot joints, the muscled neck and/or the forefoot fixes of *cfg* in place.
 
     Idempotent: a spec that already has the edits is returned unchanged.
 
     Args:
         spec: Uncompiled full-body spec (before subject scaling).
-        cfg: Builder config (``enable_midfoot``, ``enable_neck``).
+        cfg: Builder config (``enable_midfoot``, ``enable_neck``,
+            ``fix_toe_range``, ``fix_windlass_pulley``).
 
     Returns:
         *spec*.
@@ -1107,4 +1199,8 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
         _apply_neck(spec, cfg)
     if cfg.enable_midfoot and spec.body(forefoot_body("r")) is None:
         _apply_midfoot(spec, cfg)
+    if cfg.fix_toe_range:
+        _apply_toe_range(spec)
+    if cfg.fix_windlass_pulley and spec.geom(pulley_geom("r")) is None:
+        _apply_windlass_pulley(spec)
     return spec
