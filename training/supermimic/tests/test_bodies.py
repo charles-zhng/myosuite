@@ -207,7 +207,9 @@ def test_mjlab_task_has_its_base_sizes_and_contract(
 
     # the forefoot-corrected bodies have another toe range, so their clips are fitted apart
     same_clips = body not in TOE_BODIES
-    assert (ours["kinematic_fingerprint"] == theirs["kinematic_fingerprint"]) == same_clips
+    assert (
+        ours["kinematic_fingerprint"] == theirs["kinematic_fingerprint"]
+    ) == same_clips
     um, ub = env.unwrapped, base_env.unwrapped
     assert um.action_manager.total_action_dim == ub.action_manager.total_action_dim
     runner.log_dir = str(tmp_path)
