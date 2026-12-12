@@ -77,6 +77,7 @@ from myosuite.core.trajectory_contacts import (
     fit_root_to_contacts,
     kinematic_stance,
     root_qpos_address,
+    stance_events,
     support_share,
 )
 
@@ -629,7 +630,8 @@ class SMPLHSource:
         refitted so each stance foot's lowest material point stays still on
         ``z = 0`` (support split evenly between the stance feet); joint angles are
         kept. The targets move with the root, so the landmark metrics measure the
-        pose; ``root_shift_m`` records the shift.
+        pose; ``root_shift_m`` records the shift, ``gait_events_s`` the stance's heel
+        strikes and toe-offs (:func:`~myosuite.core.trajectory_contacts.stance_events`).
         """
         info = self._last
         contact = info["contact"]
@@ -655,6 +657,8 @@ class SMPLHSource:
             f"floor and slower than {self.contact_speed} m/s; runs under "
             f"{self.min_phase_s} s removed",
             "stance_frames_changed_by_cleaning": info["stance_frames_changed_by_cleaning"],
+            "gait_events_s": stance_events(contact, 1.0 / targets.frequency),
+            "gait_event_source": "edges of the stance the ground step plants (stance)",
             "root_shift_m": {"z_mean": float(shift[:, 2].mean()),
                              "z_min": float(shift[:, 2].min()),
                              "z_max": float(shift[:, 2].max()),

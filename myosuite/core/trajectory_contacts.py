@@ -107,6 +107,29 @@ def kinematic_stance(
     return stance, int((stance != raw).sum())
 
 
+def stance_events(stance: np.ndarray, dt: float) -> dict[str, list[float]]:
+    """Heel strikes and toe-offs of a left/right stance, in seconds from frame 0.
+
+    A heel strike is the first frame of a stance run, a toe-off the first frame of a
+    swing run; frame 0 is never an event. The keys and rounding are those of the
+    clips' ``gait_events_s``.
+
+    Args:
+        stance: ``(T, 2)`` boolean left/right stance.
+        dt: Frame time (s).
+
+    Returns:
+        ``{left,right}_heel_strike`` and ``{left,right}_toe_off`` times (s).
+    """
+    out = {}
+    for s, side in enumerate(("left", "right")):
+        step = np.diff(np.asarray(stance[:, s], int))
+        for key, edge in (("heel_strike", 1), ("toe_off", -1)):
+            frames = np.flatnonzero(step == edge) + 1
+            out[f"{side}_{key}"] = [round(float(k * dt), 4) for k in frames]
+    return out
+
+
 def support_share(stance: np.ndarray, load: np.ndarray | None = None) -> np.ndarray:
     """Per frame and foot, its share of the support (0 in swing).
 
