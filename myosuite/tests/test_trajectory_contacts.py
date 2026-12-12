@@ -163,6 +163,39 @@ def test_smplh_ground_step_plants_the_stance_feet() -> None:
     np.testing.assert_allclose(moved.pos[:, 0], out[:, :3] - qpos[:, :3], atol=1e-12)
 
 
+@pytest.mark.tier1
+def test_smplh_clip_records_the_gait_events_of_its_stance(tmp_path: Path) -> None:
+    """An SMPL+H clip records the heel strikes (first stance frame) and toe-offs (first
+    swing frame) of the stance its ground step plants, in clip time, so
+    ``motion.foot_contact`` gives the contact reward that stance instead of -1."""
+    from myosuite.biomechanics import retarget as rt
+    from myosuite.biomechanics import retarget_smplh as rs
+    from myosuite.envs.myo.tasks.mimic.tracking.motion import foot_contact
+
+    m = _walker()
+    qpos, stance = _sliding_walk(m)
+    n = len(qpos)
+    src = rs.SMPLHSource(rs.SMPLH_MYOFULLBODY, None, "")
+    src._last = {"floor": 0.0, "s_root": 1.0, "contact": stance, "gender": "neutral",
+                 "frames_source": n, "edge_ratio": {}, "stance_frames_changed_by_cleaning": 0,
+                 "knee_flexion": {"l": np.zeros(n), "r": np.zeros(n)}}  # fmt: skip
+    ik = SimpleNamespace(model=m, lmap=rt.LandmarkMap("", "", (), feet=tc.FOOT_BODIES))
+    targets = rt.ClipTargets(1.0 / DT, np.zeros((n, 1, 3)), np.zeros((n, 1, 4)),
+                             qpos[0], stance)  # fmt: skip
+    out, _, meta = src.finish(ik, targets, qpos)
+    assert "gait_events_s" in meta, sorted(meta)
+    assert meta["gait_event_source"]
+    ev = meta["gait_events_s"]
+    for s, side in enumerate(("left", "right")):
+        on, off = _runs(stance[:, s])
+        assert ev[f"{side}_heel_strike"] == pytest.approx(DT * on[on > 0])
+        assert ev[f"{side}_toe_off"] == pytest.approx(DT * off[off < n])
+    path = tmp_path / "clip.npz"
+    rt.save_refit(path, m, out, 1.0 / DT, meta)
+    flags = foot_contact(str(path), m, n, DT)
+    np.testing.assert_array_equal(flags, stance.astype(float))
+
+
 def _zeni_midstance(m: mujoco.MjModel, qpos: np.ndarray, dt: float) -> np.ndarray:
     """20-80 % of each stance phase, heel strike and toe-off where the calcaneus is
     furthest ahead of and behind the pelvis (Zeni et al. 2008)."""
