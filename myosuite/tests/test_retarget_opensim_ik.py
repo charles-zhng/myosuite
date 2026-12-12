@@ -113,7 +113,7 @@ def test_camargo_treadmill_gait_events_per_foot(rt: ModuleType) -> None:
     from myosuite.core.fullbody_v2 import reference_data as rd
 
     trial = rd.biomech_refs_path(CAMARGO, TRIALS[1.25])
-    ev, _ = rt.gait_events(trial)
+    ev, _ = rt.gait_events(trial, rt._read_csv(trial / "gcRight_data.csv")[1][:, 0])
     for side, name in (("left", "gcLeft"), ("right", "gcRight")):
         head, gc = rt._read_csv(trial / f"{name}_data.csv")
         ref = rt._events(gc[:, 0], gc[:, head.index("HeelStrike")])
@@ -165,7 +165,7 @@ def test_overground_gait_events_follow_the_gait_phase(
     t = np.arange(6.2, 12.2 + 1e-9, 0.01)
     st = rt.trial_stance(trial, t)
     assert st["fp"] is None
-    ev, source = rt.gait_events(trial)
+    ev, source = rt.gait_events(trial, t)
     ev = {k: [x for x in e if t[0] - 1e-9 <= x <= t[-1]] for k, e in ev.items()}
     for side, i, off in (("right", 1, 0.0), ("left", 0, 0.5)):
         hs, to = ev[f"{side}_heel_strike"], ev[f"{side}_toe_off"]
@@ -197,8 +197,8 @@ LEVELGROUND = "gait/camargo2021/AB06/levelground/levelground_ccw_normal_01_01"
 @pytest.mark.biomech_refs(LEVELGROUND)
 def test_camargo_levelground_refit_has_gait_events(rt: ModuleType) -> None:
     """The level-ground clip (walking segment, as the installed clips are cut) records
-    both feet's heel strikes and toe-offs; its right heel strikes are the clip's
-    gait-cycle bounds."""
+    both feet's heel strikes and toe-offs; the clip starts at a right heel strike and
+    every later heel strike is a stance onset of the fit (within one frame)."""
     from myosuite.core.fullbody_v2 import reference_data as rd
 
     trial = rd.biomech_refs_path(*LEVELGROUND.split("/"))
@@ -210,7 +210,13 @@ def test_camargo_levelground_refit_has_gait_events(rt: ModuleType) -> None:
     for k in ("left_heel_strike", "left_toe_off", "right_heel_strike", "right_toe_off"):
         assert len(ev[k]), (k, meta["gait_event_source"])
     assert ev["right_heel_strike"][0] < 0.01
-    assert ev["right_heel_strike"][-1] > meta["duration_s"] - 0.01
+    t = np.arange(len(qpos)) / meta["frequency"]
+    stance = rt.trial_stance(trial, meta["header_time_frame0_s"] + t)["stance"]
+    for i, side in enumerate(("left", "right")):
+        onsets = t[np.flatnonzero(np.diff(stance[:, i].astype(int)) == 1) + 1]
+        for hs in ev[f"{side}_heel_strike"]:
+            if hs > 0.01:
+                assert np.abs(onsets - hs).min() < 0.011, (side, hs, onsets)
 
 
 @pytest.mark.tier2

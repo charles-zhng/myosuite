@@ -81,8 +81,9 @@ def _events(time: np.ndarray, phase: np.ndarray) -> np.ndarray:
 
 
 def _belt_load(fp_path: Path, time: np.ndarray) -> np.ndarray | None:
-    """``(T, 2)`` left/right vertical treadmill belt force (N); ``None`` without
-    loaded belts (overground trials keep unloaded belt columns)."""
+    """``(T, 2)`` left/right vertical treadmill belt force (N); ``None`` unless both
+    belts carry a foot at some of *time* (overground the belts are part of the
+    walkway and carry the feet only in parts of the trial)."""
     if not fp_path.is_file():
         return None
     head, fp = _read_csv(fp_path)
@@ -130,39 +131,45 @@ def trial_stance(trial: Path, time: np.ndarray) -> dict[str, Any]:
     }
 
 
-def gait_events(trial: Path) -> tuple[dict[str, np.ndarray], str]:
+def gait_events(trial: Path, time: np.ndarray) -> tuple[dict[str, np.ndarray], str]:
     """Heel strikes and toe-offs of both feet (``Header`` times) and their source.
 
-    On the treadmill they are the edges of each belt's stance (vertical force over
-    :data:`STANCE_N`, runs under :data:`MIN_PHASE_S` merged), at the force plates'
-    rate. Their heel strikes fall within 10 ms of the ``gcLeft``/``gcRight`` ones,
-    but the treadmill trials' ``ToeOff`` columns hold the right foot's toe-offs in
-    both files (they match the right belt's force, not the left). Overground the
-    events come from the ``gcLeft``/``gcRight`` columns; should the two ``ToeOff``
-    columns be identical there too, the left toe-offs are put at
+    The source is the one :func:`trial_stance` takes the clip's stance from. When the
+    belts carry the feet at *time* they are the edges of each belt's stance (vertical
+    force over :data:`STANCE_N`, runs under :data:`MIN_PHASE_S` merged), at the force
+    plates' rate. Their heel strikes fall within 10 ms of the ``gcLeft``/``gcRight``
+    ones, but the treadmill trials' ``ToeOff`` columns hold the right foot's toe-offs
+    in both files (they match the right belt's force, not the left). Otherwise
+    (overground) the events come from the ``gcLeft``/``gcRight`` columns; should the
+    two ``ToeOff`` columns be identical there too, the left toe-offs are put at
     :data:`STANCE_PHASE` % of each left cycle.
+
+    Args:
+        trial: Trial folder.
+        time: The clip's frames (``Header`` clock).
+
+    Returns:
+        ``({side}_heel_strike / {side}_toe_off: times}, source)`` over the whole trial.
     """
     cycles = {
         side: _read_csv(trial / f"gc{side}_data.csv") for side in ("Left", "Right")
     }
     fp_path = trial / "fp_data.csv"
-    if fp_path.is_file():
+    if _belt_load(fp_path, time) is not None:
         head, fp = _read_csv(fp_path)
         cols = ("Treadmill_L_vy", "Treadmill_R_vy")
-        if all(c in head for c in cols):
-            rate = 1.0 / float(np.median(np.diff(fp[:, 0])))
-            st = np.stack([fp[:, head.index(c)] > STANCE_N for c in cols], 1)
-            if st.any(0).all():
-                st = tc.clean_runs(st, max(1, round(MIN_PHASE_S * rate))).astype(int)
-                t = fp[1:, 0]
-                out = {}
-                for s, side in enumerate(("left", "right")):
-                    out[f"{side}_heel_strike"] = t[np.diff(st[:, s]) == 1]
-                    out[f"{side}_toe_off"] = t[np.diff(st[:, s]) == -1]
-                return out, (
-                    f"treadmill belt vertical force > {STANCE_N} N, "
-                    f"runs under {MIN_PHASE_S} s merged"
-                )
+        rate = 1.0 / float(np.median(np.diff(fp[:, 0])))
+        st = np.stack([fp[:, head.index(c)] > STANCE_N for c in cols], 1)
+        st = tc.clean_runs(st, max(1, round(MIN_PHASE_S * rate))).astype(int)
+        t = fp[1:, 0]
+        out = {}
+        for s, side in enumerate(("left", "right")):
+            out[f"{side}_heel_strike"] = t[np.diff(st[:, s]) == 1]
+            out[f"{side}_toe_off"] = t[np.diff(st[:, s]) == -1]
+        return out, (
+            f"treadmill belt vertical force > {STANCE_N} N, "
+            f"runs under {MIN_PHASE_S} s merged"
+        )
     (hl, gl), (hr, gr) = cycles["Left"], cycles["Right"]
     out = {
         "left_heel_strike": _events(gl[:, 0], gl[:, hl.index("HeelStrike")]),
@@ -699,7 +706,7 @@ def retarget_trial(
         "froude_fitted": speed(qpos) ** 2 / (9.81 * _leg_length(m)),
     }
 
-    events, event_source = gait_events(trial)
+    events, event_source = gait_events(trial, ct)
     events = {
         k: [round(float(v - ct[0]), 4) for v in e if ct[0] - 1e-9 <= v <= ct[-1]]
         for k, e in events.items()

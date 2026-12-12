@@ -48,6 +48,7 @@ Changes since **v3.1.0** (2026-11-11).
 
 ### Fixed
 
+* `scripts/mimic/retarget_opensim_ik.py` records the gait events of Camargo level-ground clips. Overground the walkway's treadmill belts carry the feet in parts of the trial, so `gait_events` took the events from the belt force although the clip's walking segment is off the belts, and the clip's `gait_events_s` lists were empty (its stance, and so `TrackRef.foot_contact`, was -1 throughout). `gait_events(trial, time)` now takes the source the clip's stance comes from (`trial_stance`): the belts when they carry the feet within the clip, else the `gcLeft`/`gcRight` columns. Treadmill clips refit bit-identically; the installed level-ground clips must be refitted to gain their events.
 * The directional SAR config (`_make_directional_sar_env_cfg`) no longer compiles the body at config time when no compiled model is passed: the forward-velocity reward reads the pelvis axis from the env's model on first use (fixes `test_directional_sar_penalty_is_a_reward_rate`). Registered tasks pass the model and are unchanged.
 * Models with elastic muscles: the directional full-body CPU observation, the clip env's observation and the directional SAR activation penalty read the activations only, not the fiber lengths in `data.act`. Native-muscle models are unchanged.
 * `myoMimic-v0` clips from `$MYOSUITE_MIMIC_DATASET` fall back like the local cache: without a
