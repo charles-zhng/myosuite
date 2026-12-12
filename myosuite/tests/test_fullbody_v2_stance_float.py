@@ -77,9 +77,11 @@ def fit_stages(
     cap: dict[str, Any] = {}
     flat, fit = rt._flat_toes, rt.tc.fit_root_to_contacts
 
-    def flat_spy(m: Any, q: np.ndarray, stance: np.ndarray, dt: float) -> Any:
+    def flat_spy(
+        m: Any, q: np.ndarray, stance: np.ndarray, dt: float, *args: Any
+    ) -> Any:
         cap["stance"] = stance.copy()
-        return flat(m, q, stance, dt)
+        return flat(m, q, stance, dt, *args)
 
     def fit_spy(m: Any, q: np.ndarray, *args: Any) -> np.ndarray:
         cap["pre"] = q.copy()
