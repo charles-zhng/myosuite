@@ -128,6 +128,91 @@ def test_camargo_treadmill_gait_events_per_foot(rt: ModuleType) -> None:
     assert not np.allclose(ev["left_toe_off"][:5], ev["right_toe_off"][:5], atol=0.05)
 
 
+def _write_csv(path: Path, head: list[str], data: np.ndarray) -> None:
+    np.savetxt(path, data, delimiter=",", header=",".join(head), comments="")
+
+
+def _overground_trial(path: Path) -> Path:
+    """A level-ground trial in the Camargo layout: 1 s gait cycles (right heel strikes
+    at whole seconds, left half a cycle later, toe-offs 0.62 s after them), standing on
+    the walkway's treadmill belts for the first 4 s, then walking off them."""
+    t = np.arange(0.0, 20.0, 0.005)
+    for side, off in (("Right", 0.0), ("Left", 0.5)):
+        hs = 100.0 * ((t - off) % 1.0)
+        to = 100.0 * ((t - off - 0.62) % 1.0)
+        _write_csv(
+            path / f"gc{side}_data.csv",
+            ["Header", "HeelStrike", "ToeOff"],
+            np.stack([t, hs, to], 1),
+        )
+    tf = np.arange(0.0, 20.0, 0.001)
+    belt = np.where(tf < 4.0, 400.0, 0.0)
+    _write_csv(
+        path / "fp_data.csv",
+        ["Header", "Treadmill_R_vy", "Treadmill_L_vy", "FP1_vy"],
+        np.stack([tf, belt, belt, np.zeros_like(tf)], 1),
+    )
+    return path
+
+
+@pytest.mark.tier1
+def test_overground_gait_events_follow_the_gait_phase(
+    rt: ModuleType, tmp_path: Path
+) -> None:
+    """Off the belts the fit takes stance from the gait phase, and the clip's gait
+    events must come from it too: belt force outside the clip gives it no events."""
+    trial = _overground_trial(tmp_path)
+    t = np.arange(6.2, 12.2 + 1e-9, 0.01)
+    st = rt.trial_stance(trial, t)
+    assert st["fp"] is None
+    ev, source = rt.gait_events(trial)
+    ev = {k: [x for x in e if t[0] - 1e-9 <= x <= t[-1]] for k, e in ev.items()}
+    for side, i, off in (("right", 1, 0.0), ("left", 0, 0.5)):
+        hs, to = ev[f"{side}_heel_strike"], ev[f"{side}_toe_off"]
+        assert len(hs) and len(to), (side, source, ev)
+        onsets = t[np.flatnonzero(np.diff(st["stance"][:, i].astype(int)) == 1) + 1]
+        np.testing.assert_allclose(hs, onsets, atol=0.011)
+        lag = np.subtract(to, off + 0.62)
+        np.testing.assert_allclose(lag, np.round(lag), atol=0.006)
+
+
+def _walk_window(trial: Path) -> tuple[float, float]:
+    """Longest run of ``walk`` labels in ``conditions_labels.csv`` (``Header`` times)."""
+    import csv  # noqa: PLC0415
+
+    with (trial / "conditions_labels.csv").open() as fh:
+        rows = list(csv.reader(fh))[1:]
+    t = np.array([float(r[0]) for r in rows])
+    walk = np.append([r[1] == "walk" for r in rows], False).astype(int)
+    edges = np.flatnonzero(np.diff(np.append(0, walk)))
+    starts, ends = edges[0::2], edges[1::2] - 1
+    k = int(np.argmax(ends - starts))
+    return float(t[starts[k]]), float(t[ends[k]])
+
+
+LEVELGROUND = "gait/camargo2021/AB06/levelground/levelground_ccw_normal_01_01"
+
+
+@pytest.mark.tier2
+@pytest.mark.biomech_refs(LEVELGROUND)
+def test_camargo_levelground_refit_has_gait_events(rt: ModuleType) -> None:
+    """The level-ground clip (walking segment, as the installed clips are cut) records
+    both feet's heel strikes and toe-offs; its right heel strikes are the clip's
+    gait-cycle bounds."""
+    from myosuite.core.fullbody_v2 import reference_data as rd
+
+    trial = rd.biomech_refs_path(*LEVELGROUND.split("/"))
+    _, qpos, meta = rt.retarget_trial(
+        trial, "myofullbody_v2", 0.0, window=_walk_window(trial), skip=0.2
+    )
+    ev = meta["gait_events_s"]
+    print(meta["gait_event_source"], ev)
+    for k in ("left_heel_strike", "left_toe_off", "right_heel_strike", "right_toe_off"):
+        assert len(ev[k]), (k, meta["gait_event_source"])
+    assert ev["right_heel_strike"][0] < 0.01
+    assert ev["right_heel_strike"][-1] > meta["duration_s"] - 0.01
+
+
 @pytest.mark.tier2
 @pytest.mark.biomech_refs(*(f"{CAMARGO}/{t}" for t in TRIALS.values()))
 def test_camargo_refit_speed_follows_the_belt(refits: dict) -> None:
