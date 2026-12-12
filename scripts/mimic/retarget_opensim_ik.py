@@ -187,7 +187,11 @@ MTP_RELAX_S = 0.05
 
 
 def _flat_toes(
-    m: mujoco.MjModel, qpos: np.ndarray, stance: np.ndarray, dt: float
+    m: mujoco.MjModel,
+    qpos: np.ndarray,
+    stance: np.ndarray,
+    dt: float,
+    standing_target: bool = False,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Dorsiflex the MTP in stance so the toes do not point further down than in the
     standing pose.
@@ -197,12 +201,21 @@ def _flat_toes(
     whose toe geoms reach 6 cm past the joint). Where a stance foot's toes pitch below
     their standing pitch, the MTP is dorsiflexed (within its range) until they do not;
     after toe-off it relaxes back with time constant :data:`MTP_RELAX_S`.
+
+    Without *standing_target* (as the installed clips were made) the right foot's
+    target is not its standing pitch but its toes' pitch in the clip's last frame (a
+    right heel strike, toes up about 19 deg on AB06): the kinematics of the left
+    side's frames are not reset to ``qpos0`` before the right target is read.
+    *standing_target* reads both targets at ``qpos0``.
     """
     d = mujoco.MjData(m)
     mujoco.mj_kinematics(m, d)
     out = qpos.copy()
     info: dict[str, Any] = {}
     for s, side in enumerate("lr"):
+        if standing_target:
+            d.qpos[:] = m.qpos0
+            mujoco.mj_kinematics(m, d)
         j = m.joint(f"mtp_angle_{side}").id
         adr, toes, calcn = m.jnt_qposadr[j], m.jnt_bodyid[j], m.body(f"calcn_{side}").id
         rel = np.empty(9)
@@ -243,6 +256,10 @@ def _flat_toes(
             "max_added_rad": float(extra.max()),
             "frames_at_limit": int((stance[:, s] & need & (b >= limit - 1e-6)).sum()),
         }
+        if standing_target:
+            info[f"mtp_angle_{side}"]["target_toe_pitch_deg"] = float(
+                np.degrees(target)
+            )
     return out, info
 
 
@@ -423,6 +440,72 @@ def _landing_heel(
     return out, info
 
 
+LUMBAR_COLUMNS = ("lumbar_extension", "lumbar_bending", "lumbar_rotation")
+"""OpenSim lumbar coordinates (Camargo's IK holds them at zero)."""
+ARM_COLUMNS = ("arm_flex", "arm_add", "arm_rot", "elbow_flex", "pro_sup", "wrist")
+"""Prefixes of OpenSim arm coordinates."""
+
+
+def _require_unmeasured(
+    motion: Any, used: tuple[str, ...], joints: list[str], columns: tuple[str, ...]
+) -> None:
+    """Raise if the source sets any of *joints* or has a varying column named in *columns*."""
+    mapped = sorted(set(joints) & set(used))
+    varying = [
+        c
+        for i, c in enumerate(motion.labels)
+        if c.startswith(columns) and np.ptp(motion.values[:, i]) > 1e-9
+    ]
+    if mapped or varying:
+        raise ValueError(
+            f"the source measured {mapped + varying}; fills apply to unmeasured joints only"
+        )
+
+
+def _fill_unmeasured(
+    m: mujoco.MjModel,
+    qpos: np.ndarray,
+    motion: Any,
+    used: tuple[str, ...],
+    stance: np.ndarray,
+    speed: float,
+    trunk: tuple[str, ...],
+    arms: bool,
+    dt: float,
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """Trunk and arm fills of :func:`retarget_trial` and their metadata."""
+    from myosuite.biomechanics import unmeasured_joints as uj  # noqa: PLC0415
+    from myosuite.core.segment_lengths import model_segment_lengths  # noqa: PLC0415
+
+    fills: dict[str, Any] = {}
+    if trunk:
+        _require_unmeasured(
+            motion, used, [uj.LUMBAR_JOINTS[a] for a in trunk], LUMBAR_COLUMNS
+        )
+        qpos, info = uj.hold_thorax_orientation(m, qpos, trunk)
+        fills["trunk"] = {"axes": list(trunk), "body": "torso", **info}
+    if arms:
+        aj = uj.ArmJoints()
+        joints = [
+            f.format(side=s) for f in (aj.plane, aj.elevation, aj.elbow) for s in "rl"
+        ]
+        _require_unmeasured(motion, used, joints, ARM_COLUMNS)
+        stature = float(model_segment_lengths(m)["stature"])
+        mass = float(m.body_mass.sum())
+        swing = uj.hejrati2016_arm_swing(speed, stature, mass)
+        # heel strikes: stance onsets (belt force on the treadmill, gait phase overground)
+        hs = {
+            side: (np.flatnonzero(np.diff(stance[:, i].astype(int)) == 1) + 1) * dt
+            for i, side in enumerate("lr")
+        }
+        qpos, info = uj.apply_arm_swing(m, qpos, np.arange(len(qpos)) * dt, hs, swing)
+        fills["arms"] = {
+            "speed_mps": speed, "stature_m": stature, "mass_kg": mass,
+            "heel_strikes": "stance onsets of the fitted stance", **info,
+        }  # fmt: skip
+    return qpos, fills
+
+
 def _leg_length(m: mujoco.MjModel) -> float:
     """Right hip centre height above the lowest foot point at ``qpos0`` (m)."""
     height, _ = tc.foot_contacts(m, m.qpos0[None].repeat(2, 0))
@@ -447,6 +530,9 @@ def retarget_trial(
     duration: float = 10.0,
     window: tuple[float, float] | None = None,
     level_feet: bool = False,
+    standing_toes: bool = False,
+    trunk_fill: tuple[str, ...] = (),
+    arm_swing: bool = False,
 ) -> tuple[mujoco.MjModel, np.ndarray, dict[str, Any]]:
     """Clip qpos and metadata of one trial on model *model_name*.
 
@@ -461,6 +547,16 @@ def retarget_trial(
             straight walking segment); ``None``: the whole file.
         level_feet: Offset each stance ankle so the foot is flat in midstance
             (:func:`_level_feet`) before the stance toes and the root are fitted.
+        standing_toes: Hold each stance foot's toes at their standing pitch
+            (``_flat_toes(standing_target=True)``); off, the right foot's target is
+            its pitch at the clip's last frame, as in the installed clips.
+        trunk_fill: Thorax axes (``pitch``, ``list``, ``rotation``) held at their
+            cycle-mean world orientation through the lumbar joints, which the
+            source must not have measured
+            (:func:`~myosuite.biomechanics.unmeasured_joints.hold_thorax_orientation`).
+        arm_swing: Swing the shoulders and elbows, which the source must not have
+            measured, at the published pattern for the trial's walking speed
+            (:func:`~myosuite.biomechanics.unmeasured_joints.hejrati2016_arm_swing`).
 
     Returns:
         ``(model, qpos, meta)``.
@@ -561,10 +657,16 @@ def retarget_trial(
     level = None
     if level_feet:
         qpos, level = _level_feet(m, qpos, stance, dt)
-    qpos, toes = _flat_toes(m, qpos, stance, dt)
+    qpos, toes = _flat_toes(m, qpos, stance, dt, standing_toes)
     pre = tc.contact_kinematics(m, qpos, stance, dt)
     qpos = tc.fit_root_to_contacts(m, qpos, support, info.root_qadr, dt)
     qpos, landing = _landing_heel(m, qpos, stance, dt)
+    fills: dict[str, Any] = {}
+    if trunk_fill or arm_swing:
+        qpos, fills = _fill_unmeasured(
+            m, qpos, motion, tuple(mapped.coordinates), stance,
+            raw_speed, tuple(trunk_fill), arm_swing, dt,
+        )  # fmt: skip
     post = tc.contact_kinematics(m, qpos, stance, dt)
 
     residuals: dict[str, Any] = {
@@ -602,6 +704,7 @@ def retarget_trial(
         k: [round(float(v - ct[0]), 4) for v in e if ct[0] - 1e-9 <= v <= ct[-1]]
         for k, e in events.items()
     }
+
     ik_path = trial / "ik_data.csv"
     meta: dict[str, Any] = {
         "source": "opensim_ik",
@@ -637,6 +740,8 @@ def retarget_trial(
         "residuals": residuals,
         "quality_flags": [],
     }
+    if fills:
+        meta["unmeasured_fills"] = fills
     return m, qpos, meta
 
 
@@ -663,6 +768,23 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="offset each stance ankle so the foot is flat in midstance (off by default)",
     )
+    p.add_argument(
+        "--standing-toes",
+        action="store_true",
+        help="hold both stance feet's toes at their standing pitch (off by default)",
+    )
+    p.add_argument(
+        "--trunk-fill",
+        nargs="+",
+        default=(),
+        choices=("pitch", "list", "rotation"),
+        help="thorax axes held at their cycle-mean world orientation via the lumbar joints",
+    )
+    p.add_argument(
+        "--arm-swing",
+        action="store_true",
+        help="swing the unmeasured shoulders and elbows at the published pattern",
+    )
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args(argv)
     from myosuite.biomechanics.retarget import save_refit  # noqa: PLC0415
@@ -677,7 +799,8 @@ def main(argv: list[str] | None = None) -> int:
     m, qpos, meta = retarget_trial(
         args.trial, model, args.belt_speed, rate=args.rate, skip=args.skip,
         duration=args.duration, window=tuple(args.window) if args.window else None,
-        level_feet=args.level_feet,
+        level_feet=args.level_feet, standing_toes=args.standing_toes,
+        trunk_fill=tuple(args.trunk_fill), arm_swing=args.arm_swing,
     )  # fmt: skip
     if args.subject is not None:
         meta["subject_body"] = {
