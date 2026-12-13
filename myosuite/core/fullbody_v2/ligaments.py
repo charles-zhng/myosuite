@@ -17,12 +17,18 @@ linear above slack length. Joint ranges and limit ``solref``/``solimp`` are left
 as myo_sim has them: every enabled strand engages inside the range, so the bony
 limit still acts only beyond it.
 
+Knee posterior capsule (``enable_knee_capsule``, off by default): a pull-only
+fixed tendon ``L = -knee_angle`` per knee whose polynomial stiffness reproduces
+Silder et al.'s (2007) uniarticular knee-flexor moment over the last 30 deg of
+extension (:func:`knee_capsule_polynomial`).
+
 The passive joint damping/armature scheme is the separate pass
 :mod:`~myosuite.core.fullbody_v2.passive_params`.
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Mapping
 
 import mujoco
@@ -32,6 +38,7 @@ from scipy.optimize import nnls
 from myosuite.core.fullbody_v2.config import FullbodyV2SpecConfig
 from myosuite.core.fullbody_v2.data.ligament_params import (
     LIGAMENTS,
+    Cited,
     LigamentStrand,
     add_ligament_tendons,
     coupled_qpos,
@@ -43,6 +50,30 @@ PREFIX = "lig_"
 
 TOE_FIT_POINTS = 200
 """Strain samples of the toe-region polynomial fit."""
+
+_SILDER = (
+    "Silder A, Whittington B, Heiderscheit B, Thelen DG (2007) J Biomech 40:2628, "
+    "doi:10.1016/j.jbiomech.2006.12.017, Table 4 (KF) and Eq. A.6; NIH author manuscript "
+    "PMC2020832"
+)
+KNEE_CAPSULE_GAIN = Cited(
+    5.8, _SILDER, "verified", "beta of KF, mean (s.d. 4.2) of 20 young adults [1/rad]"
+)
+KNEE_CAPSULE_OFFSET = Cited(
+    12.8, _SILDER, "verified", "alpha of KF, mean (s.d. 13.1) [deg]"
+)
+"""Knee posterior capsule: Silder's uniarticular knee-flexor term ``M = exp(-beta (theta - alpha))`` [N m].
+
+The model's muscles and collateral/cruciate strands give almost no extension resistance over the
+last 10 deg (0.5 N m at full extension with the gastrocnemius slack), where Silder's and Riener &
+Edrich's (1999) measured curves rise by 2.6-8 N m. Silder's KF term is that rise: the posterior
+structures that tighten as the knee extends. The uniarticular flexor muscle, the short head of
+biceps femoris, has its own passive curve and adds little near extension.
+"""
+KNEE_CAPSULE_ENGAGE_DEG = 30.0
+"""Knee flexion [deg] below which the capsule pulls; Silder's term is 0.18 N m there."""
+KNEE_CAPSULE_JOINTS = ("knee_angle_r", "knee_angle_l")
+KNEE_CAPSULE_PREFIX = "lig_knee_capsule_"
 
 
 def enabled_strands(
@@ -96,6 +127,40 @@ def toe_polynomial(strand: LigamentStrand) -> tuple[float, float, float]:
     w = 1.0 / (force + 0.1 * blankevoort_force(np.array(e_t), k_strain, e_t))
     coef, _ = nnls(np.stack([x, x**2, x**3], axis=1) * w[:, None], force * w)
     return float(coef[0]), float(coef[1]), float(coef[2])
+
+
+def knee_capsule_moment(knee: np.ndarray) -> np.ndarray:
+    """Silder's knee posterior-capsule moment [N m, flexion +] at knee flexion *knee* [rad]."""
+    alpha = math.radians(KNEE_CAPSULE_OFFSET.value)
+    return np.exp(-KNEE_CAPSULE_GAIN.value * (np.asarray(knee, dtype=float) - alpha))
+
+
+def knee_capsule_polynomial() -> tuple[float, float, float]:
+    """``(a, b, c)`` of ``M = a x + b x^2 + c x^3``, ``x = theta_engage - theta`` [rad].
+
+    Least-squares fit with non-negative coefficients (MuJoCo's sign-preservation condition) to
+    :func:`knee_capsule_moment` from full extension to :data:`KNEE_CAPSULE_ENGAGE_DEG`.
+    """
+    engage = math.radians(KNEE_CAPSULE_ENGAGE_DEG)
+    x = np.linspace(0.0, engage, TOE_FIT_POINTS)
+    coef, _ = nnls(np.stack([x, x**2, x**3], axis=1), knee_capsule_moment(engage - x))
+    return float(coef[0]), float(coef[1]), float(coef[2])
+
+
+def _add_knee_capsule(spec: mujoco.MjSpec) -> None:
+    """A pull-only fixed tendon ``L = -theta`` per knee, taut below the engagement angle."""
+    stiffness = list(knee_capsule_polynomial())
+    engage = math.radians(KNEE_CAPSULE_ENGAGE_DEG)
+    for joint in KNEE_CAPSULE_JOINTS:
+        if spec.joint(joint) is None:
+            raise ValueError(f"knee capsule: joint {joint!r} not found in the spec")
+        name = KNEE_CAPSULE_PREFIX + joint[-1]
+        tendon = spec.tendon(name)
+        if tendon is None:
+            tendon = spec.add_tendon(name=name)
+            tendon.wrap_joint(joint, -1.0)
+        tendon.stiffness = stiffness
+        tendon.springlength = [-2.0 * math.pi, -engage]
 
 
 def _check_strand_targets(
@@ -183,7 +248,7 @@ def passive_moment(
 
 
 def ligament_tendon_ids(model: mujoco.MjModel) -> list[int]:
-    """Ids of the ligament tendons :data:`LIGAMENTS` defines that *model* has.
+    """Ids of the ligament tendons (:data:`LIGAMENTS` and the knee capsule) that *model* has.
 
     Args:
         model: Compiled model.
@@ -192,25 +257,28 @@ def ligament_tendon_ids(model: mujoco.MjModel) -> list[int]:
         Tendon ids in model order.
     """
     names = {tendon_name(s) for s in LIGAMENTS}
+    names |= {KNEE_CAPSULE_PREFIX + j[-1] for j in KNEE_CAPSULE_JOINTS}
     return [t for t in range(model.ntendon) if model.tendon(t).name in names]
 
 
 def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
-    """Add the enabled ligaments to *spec* in place.
+    """Add the enabled ligaments (``enable_ligaments``) and knee capsule (``enable_knee_capsule``) in place.
 
     Idempotent: existing ``lig_*`` tendons are reused, and stiffness and slack
     lengths are rewritten from the data.
 
     Args:
         spec: Uncompiled full-body spec (before subject scaling).
-        cfg: Builder config (unused; the pass reads the ligament data).
+        cfg: Builder config.
 
     Returns:
         *spec*.
 
     Raises:
-        ValueError: If a strand's bodies or myo_sim tendon are missing.
+        ValueError: If a strand's bodies, a myo_sim tendon or a knee joint are missing.
     """
-    del cfg
-    _add_ligaments(spec)
+    if cfg.enable_ligaments:
+        _add_ligaments(spec)
+    if cfg.enable_knee_capsule:
+        _add_knee_capsule(spec)
     return spec
