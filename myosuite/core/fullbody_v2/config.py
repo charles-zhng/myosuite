@@ -69,6 +69,9 @@ class FullbodyV2SpecConfig:
             equalities when ``fix_couplings`` (myo_sim: 0.02).
         enable_v4_wraps: P1.4, MuJoCo 4 tendon wrapping.
         enable_ligaments: P1.5, pull-only ligaments.
+        enable_knee_capsule: Passive knee flexion moment near full extension from
+            the posterior capsule (:data:`~myosuite.core.fullbody_v2.ligaments.KNEE_CAPSULE`,
+            Silder et al. 2007's uniarticular knee-flexor term).
         segment_passive_params: P1.5, segment-scaled joint damping/armature
             and joint-limit parameters (``passive_params`` pass).
         enable_elastic_muscles: P1.6, elastic-tendon muscles (OpenSim's damped
@@ -200,6 +203,7 @@ class FullbodyV2SpecConfig:
 
     enable_v4_wraps: bool = True
     enable_ligaments: bool = True
+    enable_knee_capsule: bool = False
     segment_passive_params: bool = True
     enable_elastic_muscles: bool = False
     elastic_muscle_substeps: int = 8
