@@ -366,6 +366,147 @@ def belt_speed(trial: RawTrial, lowpass_hz: float = 15.0) -> float:
     return float(np.median(np.concatenate(speeds)))
 
 
+TRIADS = tuple(f"{s}{seg}" for seg in ("TH", "SH") for s in "LR")
+"""Rigid three-marker clusters (``LTH`` = ``LTH1``-``LTH3``)."""
+TRIAD_TOL_M = 0.008
+"""Largest change of a triad's inter-marker distance from the standing trial [m]
+(measured: 0-5 mm on clean trials; a moved or swapped marker 17-39 mm)."""
+SPAN_TOL_M = 0.015
+"""Largest change of the acromion span from the standing trial [m] (measured: 1-12 mm
+on p3, p4, p6-p8; 20-60 mm where the upper-body markers were moved, p1, p2, p5)."""
+MIN_DURATION_S = 20.0
+"""Shortest usable walking trial [s]."""
+BALANCE_TOL_BW = (0.02, 0.95, 1.10)
+"""Belt balance limits: ``|mean fore-aft|`` and the mean vertical force range [BW]."""
+
+
+def _median_distances(trial: RawTrial, names: tuple[str, ...]) -> np.ndarray:
+    pairs = [(0, 1), (0, 2), (1, 2)]
+    with np.errstate(invalid="ignore"):
+        return np.array([
+            np.nanmedian(np.linalg.norm(trial.marker(names[a]) - trial.marker(names[b]), axis=1))
+            for a, b in pairs
+        ])  # fmt: skip
+
+
+def triad_relabels(standing: RawTrial, walking: RawTrial) -> dict[str, str]:
+    """``label -> correct label`` of triads whose labels are permuted against *standing*.
+
+    A permutation is returned only when the triad's distances miss the standing ones
+    by over :data:`TRIAD_TOL_M` and exactly one permutation brings them within it.
+    """
+    import itertools  # noqa: PLC0415
+
+    out: dict[str, str] = {}
+    for tri in TRIADS:
+        names = tuple(f"{tri}{i}" for i in (1, 2, 3))
+        if not all(
+            n in standing.marker_names and n in walking.marker_names for n in names
+        ):
+            continue
+        ref = _median_distances(standing, names)
+        if np.abs(_median_distances(walking, names) - ref).max() <= TRIAD_TOL_M:
+            continue
+        fits = [pm for pm in itertools.permutations(names) if pm != names
+                and np.abs(_median_distances(walking, pm) - ref).max() <= TRIAD_TOL_M]  # fmt: skip
+        if len(fits) == 1:
+            out |= {
+                got: want
+                for got, want in zip(fits[0], names, strict=True)
+                if got != want
+            }
+    return out
+
+
+def relabel(trial: RawTrial, mapping: dict[str, str]) -> RawTrial:
+    """*trial* with its marker labels renamed by *mapping* (``old -> new``)."""
+    import dataclasses  # noqa: PLC0415
+
+    names = tuple(mapping.get(n, n) for n in trial.marker_names)
+    return dataclasses.replace(trial, marker_names=names)
+
+
+@dataclass(frozen=True)
+class TrialCheck:
+    """Outcome of :func:`check_trial`.
+
+    Attributes:
+        usable: The trial may be fitted.
+        reasons: Why it may not (empty when usable).
+        relabel: Label repairs to apply before the fit (:func:`relabel`).
+        measures: The measured quantities (mm, s, body weights).
+    """
+
+    usable: bool
+    reasons: tuple[str, ...]
+    relabel: dict[str, str]
+    measures: dict[str, float]
+
+
+def check_trial(
+    root: Path, subject: int, trial: int, max_gap_s: float = 0.1
+) -> TrialCheck:
+    """Consistency of a walking trial with the subject's standing trial, before a fit.
+
+    Checks the rigid triads (after any unambiguous label repair), the acromion span,
+    marker gaps longer than *max_gap_s*, the duration and the belts' force balance.
+    """
+    from myosuite.biomechanics import clip_consistency as cc  # noqa: PLC0415
+
+    standing = raw_trial(root, subject, "standing")
+    walking = raw_trial(root, subject, trial)
+    fix = triad_relabels(standing, walking)
+    walking = relabel(walking, fix)
+    reasons, meas = [], {}
+    for tri in TRIADS:
+        names = tuple(f"{tri}{i}" for i in (1, 2, 3))
+        if all(n in walking.marker_names and n in standing.marker_names for n in names):
+            dev = float(
+                np.abs(
+                    _median_distances(walking, names)
+                    - _median_distances(standing, names)
+                ).max()
+            )
+            meas[f"{tri}_triad_change_mm"] = 1e3 * dev
+            if dev > TRIAD_TOL_M:
+                reasons.append(f"{tri} triad distances change by {1e3 * dev:.0f} mm")
+    if all(
+        n in walking.marker_names and n in standing.marker_names for n in ("LAC", "RAC")
+    ):
+        span = [float(np.nanmedian(np.linalg.norm(t.marker("LAC") - t.marker("RAC"), axis=1)))
+                for t in (standing, walking)]  # fmt: skip
+        meas["acromion_span_change_mm"] = 1e3 * (span[1] - span[0])
+        if abs(span[1] - span[0]) > SPAN_TOL_M:
+            reasons.append(
+                f"acromion span {1e3 * span[0]:.0f} -> {1e3 * span[1]:.0f} mm (markers moved)"
+            )
+    else:
+        reasons.append("no acromion markers")
+    longest = 0
+    for i in range(len(walking.marker_names)):
+        miss = np.r_[False, np.isnan(walking.markers[:, i, 0]), False].astype(int)
+        runs = np.flatnonzero(np.diff(miss) == -1) - np.flatnonzero(np.diff(miss) == 1)
+        longest = max(longest, int(runs.max()) if len(runs) else 0)
+    meas["longest_gap_s"] = longest / walking.marker_rate
+    if longest / walking.marker_rate > max_gap_s:
+        reasons.append(f"marker gap of {longest / walking.marker_rate:.2f} s")
+    meas["duration_s"] = len(walking.markers) / walking.marker_rate
+    if meas["duration_s"] < MIN_DURATION_S:
+        reasons.append(f"trial lasts {meas['duration_s']:.1f} s")
+    mass, _ = subject_mass_height(root, subject)
+    tot = walking.force.sum(axis=1) / (mass * cc.GRAVITY)
+    meas["fore_aft_mean_bw"], meas["vertical_mean_bw"] = (
+        float(tot[:, 0].mean()),
+        float(tot[:, 2].mean()),
+    )
+    fa, lo, hi = BALANCE_TOL_BW
+    if abs(meas["fore_aft_mean_bw"]) > fa or not lo <= meas["vertical_mean_bw"] <= hi:
+        reasons.append(
+            f"belt balance fore-aft {meas['fore_aft_mean_bw']:+.3f}, vertical {meas['vertical_mean_bw']:.3f} BW"
+        )
+    return TrialCheck(not reasons, tuple(reasons), fix, meas)
+
+
 MARKER_BODIES: dict[str, str] = {
     "SACR": "pelvis", "LASI": "pelvis", "RASI": "pelvis",
     "{s}GTR": "femur_{side}", "{s}TH1": "femur_{side}", "{s}TH2": "femur_{side}",
@@ -390,14 +531,44 @@ STATIC_POSTURE: tuple[tuple[str, float, float], ...] = tuple(
 carry no marker; subtalar and forearm rotation are weakly set by the markers."""
 
 
-STANDING_POSTURE: tuple[tuple[str, float, float], ...] = (
-    ("hip_flexion_l", 0.0, 1.0),
-    ("hip_flexion_r", 0.0, 1.0),
-)
-"""Priors of the standing calibration only: hips straight in quiet stance. The pelvic
-markers alone set the pelvis's tilt poorly (the SACR-ASIS line tilts -3 to -31 deg
-across p1, p3, p4 and p7; fitted to the mesh landmarks they gave standing hip angles
-from -30 to +41 deg)."""
+PLANTAR_PAD_M = 0.010
+"""Assumed loaded thickness of the plantar soft tissue under the heel and the fifth
+metatarsal head in quiet standing [m]; the sole landmarks of the standing calibration
+sit this high above the floor (not measured in this data set)."""
+
+
+def sole_landmarks(side: str) -> dict[str, Any]:
+    """Plantar bone landmarks of one side: the lowest calcaneus and fifth-metatarsal-head vertices."""
+    from myosuite.biomechanics.marker_ik import MeshLandmark as L  # noqa: PLC0415
+
+    s, sg = side.upper(), 1.0 if side == "l" else -1.0
+    return {
+        f"{s}HEEL_SOLE": L(f"calcn_{side}", (0.0, 0.0, -1.0), (0, -0.03, 0.04)),
+        f"{s}MT5_SOLE": L(
+            f"calcn_{side}",
+            (0.0, 0.0, -1.0),
+            (0, -0.03, 0.0),
+            (1, sg),
+            ref=f"toes_{side}",
+        ),
+    }
+
+
+def pelvis_frame(
+    lasi: np.ndarray, rasi: np.ndarray, back: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """``(origin, R)`` of the pelvis frame of two ASIS points and a posterior point.
+
+    Origin at the ASIS midpoint; y toward the left ASIS; x forward, perpendicular to y,
+    in the plane of the three points; z up.
+    """
+    o = 0.5 * (np.asarray(lasi) + np.asarray(rasi))
+    y = np.asarray(lasi) - np.asarray(rasi)
+    y = y / np.linalg.norm(y)
+    x = o - np.asarray(back)
+    x = x - (x @ y) * y
+    x = x / np.linalg.norm(x)
+    return o, np.stack([x, y, np.cross(x, y)], axis=1)
 
 
 def marker_bodies(labels: tuple[str, ...]) -> dict[str, str]:
@@ -430,6 +601,7 @@ def _mesh_landmarks(side: str) -> dict[str, Any]:
         f"{s}5TH": L(f"calcn_{side}", lat, (0, -0.06, 0.0), ref=f"toes_{side}"),
         f"{s}AC": L(f"scapula_{side}", (0.0, 0.5 * sg, 1.0), None, (1, sg)),
         f"{s}EP": L(f"humerus_{side}", lat, (2, -0.04, 0.04), ref=f"ulna_{side}"),
+        f"{s}WR": L(f"radius_{side}", (0.0, 0.0, -1.0)),
     }
 
 
@@ -438,8 +610,9 @@ def anatomical_offsets(model: Any, labels: tuple[str, ...]) -> dict[str, np.ndar
 
     Each is the extreme vertex of its bone's meshes at ``qpos0`` along a direction
     (:func:`~myosuite.biomechanics.marker_ik.mesh_landmark`); the sacral marker is the
-    mid-point of the two posterior superior iliac spines. Cluster and wrist markers have
-    none (they are placed by the static calibration only).
+    mid-point of the two posterior superior iliac spines; the wrist marker is the distal
+    end of the radius. Cluster markers have none (they are placed by the static
+    calibration only).
     """
     from myosuite.biomechanics.marker_ik import mesh_landmark  # noqa: PLC0415
 

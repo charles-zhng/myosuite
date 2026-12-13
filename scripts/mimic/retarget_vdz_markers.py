@@ -12,8 +12,8 @@ height from the dataset) with :func:`~myosuite.core.fullbody_v2.subject_bodies.s
 on the ``myofullbody_v2_calf_elastic_toe`` body, strength scaled with mass. The static
 pose is fitted to the markers on bony landmarks (their model positions from the bone
 meshes, :data:`~myosuite.integrations.vanderzee2022.MESH_LANDMARKS`) and the hip
-centres, with the hips held straight (:data:`~myosuite.integrations.vanderzee2022.STANDING_POSTURE`),
-and every marker is placed where it was in that pose
+centres, the pelvis by its anatomical frame and the feet flat on the floor
+(:func:`calibrate`), and every marker is placed where it was in that pose
 (:func:`~myosuite.biomechanics.marker_ik.calibrate_markers`). The walking trial's
 markers (gaps up to :data:`MAX_GAP_S` filled, low-passed at ``--lowpass-hz``) are fitted
 frame by frame on the free root and every independent joint (trunk on all three axes,
@@ -151,8 +151,25 @@ def subject_model(
     )
 
 
+PELVIS_WEIGHT = 5.0
+"""Weight of the pelvis-frame targets of the standing calibration."""
+SOLE_WEIGHT = 5.0
+"""Weight of the sole-on-the-floor targets of the standing calibration."""
+
+
 def calibrate(m: mujoco.MjModel, static: dict[str, np.ndarray]) -> Any:
-    """Static calibration of the van der Zee markers on model *m*."""
+    """Static calibration of the van der Zee markers on model *m*.
+
+    The pelvis is posed by its anatomical frame: the model's frame of its two ASIS and
+    mid-PSIS mesh landmarks is aligned with the markers' frame of the ASIS and sacral
+    markers (orientation and ASIS midpoint, not the landmark distances, which differ
+    by the soft tissue). The hip centres come from Harrington's regression, the knee,
+    ankle, elbow and wrist from their bony landmarks, and each foot stands flat: its
+    plantar heel and fifth-metatarsal-head vertices
+    (:func:`~myosuite.integrations.vanderzee2022.sole_landmarks`) at
+    :data:`~myosuite.integrations.vanderzee2022.PLANTAR_PAD_M` above the floor, below
+    where a first fit put them.
+    """
     from myosuite.biomechanics import marker_ik as mik  # noqa: PLC0415
     from myosuite.biomechanics.retarget import Landmark  # noqa: PLC0415
     from myosuite.integrations import vanderzee2022 as vdz  # noqa: PLC0415
@@ -162,15 +179,44 @@ def calibrate(m: mujoco.MjModel, static: dict[str, np.ndarray]) -> Any:
         for n, b in vdz.marker_bodies(tuple(static)).items()
     ]
     anat = vdz.anatomical_offsets(m, tuple(static))
-    jc = joint_centres(static)
+    om, rm = vdz.pelvis_frame(anat.pop("LASI"), anat.pop("RASI"), anat.pop("SACR"))
+    ok, rk = vdz.pelvis_frame(static["LASI"], static["RASI"], static["SACR"])
+    pel = vdz.anatomical_offsets(m, ("LASI", "RASI", "SACR"))
     extra = [
+        (Landmark(f"PELVIS_{n}", "pelvis", pos=tuple(map(float, x)), weight=PELVIS_WEIGHT),
+         ok + rk @ (rm.T @ (x - om)))
+        for n, x in pel.items()
+    ]  # fmt: skip
+    jc = joint_centres(static)
+    extra += [
         (Landmark(f"HJC_{s}", f"femur_{s.lower()}", weight=2.0), jc[f"HJC_{s}"])
         for s in "LR"
     ]
+    first = mik.calibrate_markers(
+        m, static, markers, anat, extra, posture=vdz.STATIC_POSTURE
+    )
+    d = mujoco.MjData(m)
+    d.qpos[:] = first.qpos
+    mujoco.mj_kinematics(m, d)
+    for side in "lr":
+        for n, rule in vdz.sole_landmarks(side).items():
+            off = mik.mesh_landmark(m, rule)
+            b = m.body(rule.body).id
+            x = d.xpos[b] + d.xmat[b].reshape(3, 3) @ off
+            extra.append((Landmark(n, rule.body, pos=tuple(map(float, off)), weight=SOLE_WEIGHT),
+                          np.array([x[0], x[1], vdz.PLANTAR_PAD_M])))  # fmt: skip
     return mik.calibrate_markers(
-        m, static, markers, anat, extra, posture=vdz.STATIC_POSTURE,
-        static_posture=vdz.STANDING_POSTURE,
-    )  # fmt: skip
+        m, static, markers, anat, extra, posture=vdz.STATIC_POSTURE
+    )
+
+
+def static_pose(m: mujoco.MjModel, cal: Any) -> dict[str, float]:
+    """Standing-pose joint angles [deg] of a calibration (hips, knees, ankles, elbows, lumbar)."""
+    out = {}
+    for j in ("flex_extension", "hip_flexion_l", "hip_flexion_r", "knee_angle_l", "knee_angle_r",
+              "ankle_angle_l", "ankle_angle_r", "elbow_flexion_l", "elbow_flexion_r"):  # fmt: skip
+        out[j] = float(np.degrees(cal.qpos[m.jnt_qposadr[m.joint(j).id]]))
+    return out
 
 
 def _seed(
@@ -250,7 +296,12 @@ def fit_trial(
     static = static_markers(vdz.raw_trial(root, subject, "standing"))
     cal = calibrate(m, static)
 
-    raw = vdz.raw_trial(root, subject, trial)
+    check = vdz.check_trial(root, subject, trial, MAX_GAP_S)
+    if not check.usable:
+        raise ValueError(
+            f"p{subject} T{trial} is not usable: {'; '.join(check.reasons)}"
+        )
+    raw = vdz.relabel(vdz.raw_trial(root, subject, trial), check.relabel)
     rate = raw.marker_rate
     nominal = float(vdz.trial_table(root)[trial][0])
     speed = vdz.belt_speed(raw) if belt_speed is None else belt_speed
@@ -346,6 +397,7 @@ def fit_trial(
         "residuals": {
             "marker_error": err.summary(),
             "static_error_mm": {k: v * 1e3 for k, v in cal.static_error_m.items()},
+            "static_pose_deg": static_pose(m, cal),
             "ik_iterations_max": int(err.iterations.max()),
             "flat_toes": toes,
             "lab_root_drift_mps": lab_speed,
@@ -354,6 +406,7 @@ def fit_trial(
             "before_contact_fit": contact_before if contact_fit else None,
             **tc.contact_kinematics(m, qpos, stance, dt),
         },
+        "trial_check": {"relabel": check.relabel, **check.measures},
         "quality_flags": [],
     }
     return m, qpos, meta, stance
@@ -585,8 +638,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--duration", type=float, default=10.0)
     p.add_argument("--lowpass-hz", type=float, default=6.0)
     p.add_argument("--contact-fit", action="store_true")
+    p.add_argument("--pelvis-marker-weight", type=float, default=MARKER_WEIGHTS["SACR"])
     p.add_argument("--out-dir", type=Path, required=True)
     args = p.parse_args(argv)
+    MARKER_WEIGHTS.update(dict.fromkeys(MARKER_WEIGHTS, args.pelvis_marker_weight))
     m, qpos, meta, stance = fit_trial(
         args.subject, args.trial, args.out_dir, body=args.body, skip=args.skip,
         duration=args.duration, lowpass_hz=args.lowpass_hz, contact_fit=args.contact_fit,
