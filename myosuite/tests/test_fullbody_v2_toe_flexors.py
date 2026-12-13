@@ -24,7 +24,10 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import importlib.util
 import math
+import sys
+from pathlib import Path
 from typing import Any
 
 import mujoco
@@ -35,6 +38,7 @@ from myosuite.biomechanics import cmaes_calibration as cc
 from myosuite.biomechanics import joint_moment_curves as jc
 from myosuite.core.fullbody_v2 import build_fullbody_v2_spec
 from myosuite.core.fullbody_v2 import strength_variants as sv
+from myosuite.core.fullbody_v2.toe_flexors import peak_forces
 from myosuite.physics import elastic_muscle as em
 
 pytest.importorskip("myo_sim")
@@ -53,6 +57,25 @@ LOWEST_MOMENT_NM = 6.3 - 2.6
 ANKLE_GRID_DEG = (10.0, 0.0, -10.0, -20.0, -35.0)
 """Ankle angles (dorsiflexion positive) of the dynamometer grid, tested at MTP 0 deg,
 where passive toe moments vanish."""
+PF_TOL = 0.02
+"""Tolerance of the calf body's median model / measured plantarflexion peak (as in
+``test_fullbody_v2_calf_strength.py``)."""
+SIZE_DEFECT = pytest.mark.xfail(
+    strict=True,
+    reason="the calf variant scales fhl/fdl with the plantarflexor group (x0.44) and "
+    "refits only the triceps (x0.56-0.59): fhl/triceps 0.064, fdl/triceps 0.030, "
+    "against measured 0.080-0.086 and 0.038-0.050",
+)
+STRENGTH_DEFECT = pytest.mark.xfail(
+    strict=True,
+    reason="toe-flexion moment at MTP 0 deg is 1.3-2.5 N m (calf body) and 1.9-3.3 N m "
+    "(fix_toe_flexor_strength) across ankle 35 deg plantarflexion to 10 deg "
+    "dorsiflexion, against at least 6.3 +- 2.6 N m measured (Goldmann 2012); the "
+    "model has no plantar intrinsic toe flexors (about a third of measured toe-flexion "
+    "torque), and its fhl/fdl MTP moment arms are 4-6 mm",
+)
+
+
 def _cfg(**fields: bool) -> Any:
     return dataclasses.replace(sv.strength_variant(CALF), **TOE_BODY_FIELDS, **fields)
 
@@ -60,12 +83,6 @@ def _cfg(**fields: bool) -> Any:
 @functools.cache
 def _model(**fields: bool) -> mujoco.MjModel:
     return em.compile_spec(build_fullbody_v2_spec(_cfg(**fields)))
-
-
-def peak_forces(model: mujoco.MjModel) -> np.ndarray:
-    """Peak isometric force [N] of every actuator (elastic ``gainprm[0]``, native ``gainprm[2]``)."""
-    elastic = em.elastic_actuator_mask(model)
-    return np.where(elastic, model.actuator_gainprm[:, 0], model.actuator_gainprm[:, 2])
 
 
 def toe_flexion_moment(
@@ -86,10 +103,23 @@ def toe_flexion_moment(
     return float(jc.static_torque(cc.probe_protocol(model, proto))[0])
 
 
-FIELDS = [pytest.param({}, id="calf_toe_body")]
+FIELDS = [
+    pytest.param({}, marks=STRENGTH_DEFECT, id="calf_toe_body"),
+    pytest.param(
+        {"fix_toe_flexor_strength": True},
+        marks=STRENGTH_DEFECT,
+        id="fix_toe_flexor_strength",
+    ),
+]
 
 
-@pytest.mark.parametrize("fields", FIELDS)
+@pytest.mark.parametrize(
+    "fields",
+    [
+        pytest.param({}, marks=SIZE_DEFECT, id="calf_toe_body"),
+        pytest.param({"fix_toe_flexor_strength": True}, id="fix_toe_flexor_strength"),
+    ],
+)
 @pytest.mark.parametrize("side", ["r", "l"])
 def test_toe_flexors_have_their_measured_size_relative_to_the_triceps(
     fields: dict, side: str
@@ -108,3 +138,41 @@ def test_toe_flexion_strength_matches_dynamometry(fields: dict) -> None:
     moments = [toe_flexion_moment(_model(**fields), a, 0.0) for a in ANKLE_GRID_DEG]
     print(dict(zip(ANKLE_GRID_DEG, np.round(moments, 2))))
     assert min(moments) >= LOWEST_MOMENT_NM
+
+
+def test_fix_changes_only_the_toe_flexor_peak_forces() -> None:
+    base, fixed = _model(), _model(fix_toe_flexor_strength=True)
+    names = [base.actuator(i).name for i in range(base.nu)]
+    toe = np.array([n[:-2] in ("fhl", "fdl") for n in names])
+    assert toe.sum() == 4
+    for field in ("actuator_gainprm", "actuator_biasprm", "actuator_dynprm"):
+        a, b = getattr(base, field), getattr(fixed, field)
+        np.testing.assert_array_equal(a[~toe], b[~toe], err_msg=field)
+        np.testing.assert_array_equal(a[toe][:, 1:], b[toe][:, 1:], err_msg=field)
+    assert np.all(peak_forces(fixed)[toe] > peak_forces(base)[toe])
+    np.testing.assert_allclose(base.body_mass, fixed.body_mass)
+
+
+def _calf_fit() -> Any:
+    scripts = Path(__file__).resolve().parents[2] / "scripts" / "fullbody_v2"
+    if str(scripts) not in sys.path:
+        sys.path.insert(0, str(scripts))
+    spec = importlib.util.spec_from_file_location(
+        "calf_strength_fit", scripts / "calf_strength_fit.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.mark.biomech_refs("joint_strength")
+def test_fix_keeps_the_measured_plantarflexion_strength() -> None:
+    """With the stronger toe flexors the calf body's median model / measured
+    plantarflexion peak stays 1 within :data:`PF_TOL` at both knee angles."""
+    fit = _calf_fit()
+    curves = fit.prepare(_model(fix_toe_flexor_strength=True), fit.measured_curves())
+    got = fit.summary(curves, [fit.contributions(c) for c in curves], (1.0, 1.0))
+    print({k: round(v["ratio_median"], 4) for k, v in got.items()})
+    for cls in fit.CLASSES:
+        assert got[cls]["ratio_median"] == pytest.approx(1.0, abs=PF_TOL), cls

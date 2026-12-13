@@ -45,6 +45,12 @@ HEEL_RISE_DEG = (5.0, 10.0, 20.0, 30.0)
 before toe-off."""
 SAMPLES = 41
 """Points along each capsule axis."""
+DEFECT = pytest.mark.xfail(
+    strict=True,
+    reason="myo_sim's sole capsules end 18 mm (lateral) to 26 mm (medial) behind the "
+    "MTP axis; with the heel raised 5-30 deg over flat toes the metatarsal segment "
+    "touches nothing within 1 mm of the floor",
+)
 
 
 @functools.cache
@@ -110,7 +116,12 @@ def tilt_support(
     p0, r0 = data.xpos[toes].copy(), data.xmat[toes].reshape(3, 3).copy()
     groups = foot_geoms(model, side)
     floor = min(
-        float(lowest_points(model, data.geom_xpos[g], data.geom_xmat[g].reshape(3, 3), g, up).min(0) @ up)
+        float(
+            lowest_points(
+                model, data.geom_xpos[g], data.geom_xmat[g].reshape(3, 3), g, up
+            ).min(0)
+            @ up
+        )
         for g in groups["mt"] + groups["toes"]
     )
     q = model.qpos0.copy()
@@ -130,7 +141,9 @@ def tilt_support(
             out["lowest"] = np.minimum(out["lowest"], height.min())
             pts.append(low[height <= TOUCH_TOL])
         out[key] = np.concatenate(pts) if pts else np.zeros((0, 3))
-    out.update(up=up, forward=forward, lateral=lateral, axis_point=axis_point, axis=axis)
+    out.update(
+        up=up, forward=forward, lateral=lateral, axis_point=axis_point, axis=axis
+    )
     return out
 
 
@@ -147,7 +160,16 @@ def _key(fields: dict) -> tuple[tuple[str, bool], ...]:
     return tuple(sorted(fields.items()))
 
 
-FIELDS = [pytest.param(TOE_BODY_FIELDS, id="toe_body")]
+FIELDS = [
+    pytest.param(TOE_BODY_FIELDS, marks=DEFECT, id="toe_body"),
+    pytest.param(
+        {**TOE_BODY_FIELDS, "fix_forefoot_contacts": True}, id="fix_forefoot_contacts"
+    ),
+    pytest.param(
+        {**TOE_BODY_FIELDS, "fix_forefoot_contacts": True, "enable_midfoot": True},
+        id="fix_forefoot_contacts_midfoot",
+    ),
+]
 
 
 @pytest.mark.parametrize("fields", FIELDS)
@@ -159,8 +181,10 @@ def test_flat_sole_reaches_the_metatarsal_heads(fields: dict, side: str) -> None
     gap = axis_gap(sup, sup["mt"])
     lat = (sup["mt"] - sup["axis_point"]) @ sup["lateral"]
     medial, lateral = gap[lat <= np.median(lat)], gap[lat > np.median(lat)]
-    print(f"{side}: front of support {medial.min() * 1e3:.1f} mm (medial), "
-          f"{lateral.min() * 1e3:.1f} mm (lateral) behind the MTP axis")
+    print(
+        f"{side}: front of support {medial.min() * 1e3:.1f} mm (medial), "
+        f"{lateral.min() * 1e3:.1f} mm (lateral) behind the MTP axis"
+    )
     assert medial.min() <= AXIS_TOL and lateral.min() <= AXIS_TOL
 
 
@@ -180,7 +204,9 @@ def test_metatarsal_heads_bear_load_while_the_heel_rises(
     assert np.abs(axis_gap(sup, mt)).max() <= AXIS_TOL
 
 
-@pytest.mark.parametrize("fields", [TOE_BODY_FIELDS])
+@pytest.mark.parametrize(
+    "fields", [TOE_BODY_FIELDS, {**TOE_BODY_FIELDS, "fix_forefoot_contacts": True}]
+)
 @pytest.mark.parametrize("theta", (0.0, *HEEL_RISE_DEG))
 def test_toes_bear_load_beyond_the_metatarsal_heads(fields: dict, theta: float) -> None:
     """The toes touch the floor distal to the MTP axis, up to the toe tips, at every
@@ -189,3 +215,24 @@ def test_toes_bear_load_beyond_the_metatarsal_heads(fields: dict, theta: float) 
     ahead = -axis_gap(sup, sup["toes"])
     assert len(ahead) > 0 and ahead.min() >= 0.0
     assert ahead.max() >= 0.05
+
+
+def test_forefoot_contacts_change_only_the_contact_geometry() -> None:
+    base = _model(**TOE_BODY_FIELDS)
+    fixed = _model(**TOE_BODY_FIELDS, fix_forefoot_contacts=True)
+    for attr in ("nq", "nv", "nu", "ntendon", "njnt", "nbody"):
+        assert getattr(base, attr) == getattr(fixed, attr), attr
+    assert fixed.ngeom == base.ngeom + 2
+    np.testing.assert_array_equal(base.jnt_range, fixed.jnt_range)
+    np.testing.assert_allclose(base.body_mass, fixed.body_mass)
+    np.testing.assert_allclose(base.body_inertia, fixed.body_inertia)
+    np.testing.assert_allclose(base.qpos0, fixed.qpos0)
+    for side in "rl":
+        sb = tilt_support(_key(TOE_BODY_FIELDS), side, 0.0)
+        sf = tilt_support(
+            _key({**TOE_BODY_FIELDS, "fix_forefoot_contacts": True}), side, 0.0
+        )
+        # Same sole plane, so the standing pose on a floor is unchanged.
+        np.testing.assert_allclose(
+            (sb["mt"] @ sb["up"]).min(), (sf["mt"] @ sf["up"]).min(), atol=1e-6
+        )

@@ -110,6 +110,15 @@ class FullbodyV2SpecConfig:
             pulley of measured radius on the MTP axis, so its windlass moment arm
             does not vanish as the toes dorsiflex
             (:data:`~myosuite.core.fullbody_v2.anatomy_midfoot_neck.METATARSAL_HEAD_RADIUS`).
+        fix_forefoot_contacts: A contact capsule under the metatarsal heads,
+            concentric with the toe (MTP) axis, on the segment that carries them,
+            so the sole supports load up to the metatarsal heads, also while the
+            heel rises over flat toes
+            (:func:`~myosuite.core.fullbody_v2.anatomy_midfoot_neck.metatarsal_head_geom`).
+        fix_toe_flexor_strength: Peak forces of the long toe flexors (``fhl``,
+            ``fdl``) set from their measured cross-section relative to the
+            triceps surae (:mod:`~myosuite.core.fullbody_v2.toe_flexors`),
+            applied after strength factors and subject scaling.
         enable_neck: P2.10, muscled cervical spine.
         enable_flexible_spine: P2.11, the lumbar spine pass
             (:mod:`~myosuite.core.fullbody_v2.anatomy_spine`); its stages are
@@ -214,6 +223,8 @@ class FullbodyV2SpecConfig:
     enable_midfoot: bool = False
     fix_toe_range: bool = False
     fix_windlass_pulley: bool = False
+    fix_forefoot_contacts: bool = False
+    fix_toe_flexor_strength: bool = False
     enable_neck: bool = False
     enable_flexible_spine: bool = False
     spine_reconcile_kinematics: bool = True
