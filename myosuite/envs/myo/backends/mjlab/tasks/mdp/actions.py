@@ -50,6 +50,7 @@ from myosuite.envs.muscle_stages import (
     check_custom_order,
     warn_order_clash,
 )
+from myosuite.physics.elastic_muscle import elastic_actuator_mask
 from myosuite.terms.base_action import (
     ActionTransform,
     MotorNoiseCfg,
@@ -97,7 +98,7 @@ class _NoiseStage(_TermStage):
     def __call__(self, ctrl: torch.Tensor) -> torch.Tensor:
         if not self.active():  # off: no gather/scatter on the step
             return ctrl
-        cols, term = self._term._muscle_cols, self._term
+        cols, term = self._term._noise_cols, self._term
         ctrl[:, cols] = sample_motor_noise(
             ctrl[:, cols], term.cfg.motor_noise, term._randn, torch
         )
@@ -257,6 +258,14 @@ class MyoAction(ActionTerm):
         dyn_type = model.actuator_dyntype[ctrl_ids]
         self._muscle_cols = _long(
             [i for i, d in enumerate(dyn_type) if d == mujoco.mjtDyn.mjDYN_MUSCLE]
+        )
+        elastic = elastic_actuator_mask(model)[ctrl_ids]
+        self._noise_cols = _long(
+            [
+                i
+                for i, d in enumerate(dyn_type)
+                if d == mujoco.mjtDyn.mjDYN_MUSCLE or elastic[i]
+            ]
         )
         self._has_activation = int(model.actuator_actnum[ctrl_ids].sum()) > 0
         transform = cfg.effective_action_transform
