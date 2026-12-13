@@ -132,7 +132,7 @@ def model() -> mujoco.MjModel:
         build_fullbody_v2_spec,
     )
 
-    return build_fullbody_v2_spec(FullbodyV2SpecConfig()).compile()
+    return build_fullbody_v2_spec(FullbodyV2SpecConfig.rigid()).compile()
 
 
 def leg_protocol(
@@ -209,7 +209,7 @@ def test_builder_factors_reproduce_evaluator(model: mujoco.MjModel) -> None:
     kf, kl = p.multipliers(th)
     fk, lk = cc.full_factors(model, g.names, kf, kl)
     built = build_fullbody_v2_spec(
-        FullbodyV2SpecConfig(
+        FullbodyV2SpecConfig.rigid(
             strength_factors=tuple(fk.tolist()),
             optimal_length_factors=tuple(lk.tolist()),
         )

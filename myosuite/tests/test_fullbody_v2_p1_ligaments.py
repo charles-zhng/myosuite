@@ -23,11 +23,12 @@ scaling = pytest.importorskip("myo_sim.scaling")
 
 pytestmark = pytest.mark.tier2
 
-BOTH = FullbodyV2SpecConfig(
+BOTH = FullbodyV2SpecConfig.rigid(
     enable_v4_wraps=True, enable_ligaments=True, segment_passive_params=True
 )
 """Both P1.5 passes on, on the build with the P1.4 wrapping pass (Rajagopal knee
-centre), which the knee strands are transferred onto."""
+centre), which the knee strands are transferred onto; the rigid body, whose
+toe range and fascia the measurements here were taken on."""
 BASE = dataclasses.replace(BOTH, enable_ligaments=False, segment_passive_params=False)
 LIGS = dataclasses.replace(BASE, enable_ligaments=True)
 

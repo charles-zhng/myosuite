@@ -48,6 +48,10 @@ class FullbodyV2SpecConfig:
     reproduces the options the MuscleMimic full-body envs run with, for A/B
     comparisons.
 
+    The default body (since 2026-12-13) has elastic-tendon leg muscles, the
+    ``ref_male_calf_elastic`` strength calibration, the measured toe dorsiflexion
+    limit and the windlass pulley. :meth:`rigid` is the default before that.
+
     Attributes:
         variant: ``"v2"``, or ``"v2_flex"`` with deformable pads.
         base_model: Source of the base body; only ``myo_sim``'s ``myofullbody``.
@@ -79,7 +83,7 @@ class FullbodyV2SpecConfig:
         segment_passive_params: P1.5, segment-scaled joint damping/armature
             and joint-limit parameters (``passive_params`` pass).
         enable_elastic_muscles: P1.6, elastic-tendon muscles (OpenSim's damped
-            Millard 2012 muscle with Rajagopal's curves).
+            Millard 2012 muscle with Rajagopal's curves); on by default.
         elastic_muscle_substeps: Backward-Euler fibre-length substeps per physics
             step of the elastic muscles. At 2 ms, vs a Radau solve of the same ODE
             (soleus, gasmed, tibant, vaslat, semimem; isometric twitch and 5 Hz
@@ -111,12 +115,13 @@ class FullbodyV2SpecConfig:
             effect while ``enable_fingers`` is off.
         enable_midfoot: P2.10, Chopart midfoot joint.
         fix_toe_range: Toe (MTP) dorsiflexion limit at the measured passive
-            range instead of -30 deg
+            range instead of -30 deg; on by default
             (:data:`~myosuite.core.fullbody_v2.anatomy_midfoot_neck.TOE_DORSIFLEXION_LIMIT_DEG`).
         fix_windlass_pulley: Plantar fascia wrapped over a metatarsal-head
             pulley of measured radius on the MTP axis, so its windlass moment arm
             does not vanish as the toes dorsiflex
-            (:data:`~myosuite.core.fullbody_v2.anatomy_midfoot_neck.METATARSAL_HEAD_RADIUS`).
+            (:data:`~myosuite.core.fullbody_v2.anatomy_midfoot_neck.METATARSAL_HEAD_RADIUS`);
+            on by default.
         fix_forefoot_contacts: A contact capsule under the metatarsal heads,
             concentric with the toe (MTP) axis, on the segment that carries them,
             so the sole supports load up to the metatarsal heads, also while the
@@ -181,6 +186,14 @@ class FullbodyV2SpecConfig:
         length_refit: Muscles whose operating range is refitted after scaling
             (``myo_sim.scaling_checks.fit_length_ranges`` against the build
             without scales, strength or refit); needs ``scales``.
+        strength_calibration: Strength variant
+            (:mod:`~myosuite.core.fullbody_v2.strength_variants`) whose peak-force
+            multipliers, and tendon slack, speed and passive-curve shifts if it has
+            them, the builder applies to the muscles it builds, before
+            ``strength_factors``; ``None`` for none. Default
+            ``ref_male_calf_elastic`` (fitted on elastic leg muscles and the
+            ``enable_muscle_params`` arm and torso, so a body without either needs
+            ``None``).
         strength_scale: Factor on every muscle's peak force, on top of
             ``strength_factors`` (subject bodies: subject over reference mass,
             :mod:`~myosuite.core.fullbody_v2.subject_bodies`).
@@ -219,7 +232,7 @@ class FullbodyV2SpecConfig:
     enable_knee_capsule: bool = False
     enable_hip_capsule: bool = False
     segment_passive_params: bool = True
-    enable_elastic_muscles: bool = False
+    enable_elastic_muscles: bool = True
     elastic_muscle_substeps: int = 8
     elastic_muscle_sources: tuple[str, ...] = ("rajagopal2016",)
     elastic_tendon_strain: tuple[tuple[str, float], ...] = ()
@@ -230,8 +243,8 @@ class FullbodyV2SpecConfig:
     enable_fingers: bool = False
     fix_hands: bool = True
     enable_midfoot: bool = False
-    fix_toe_range: bool = False
-    fix_windlass_pulley: bool = False
+    fix_toe_range: bool = True
+    fix_windlass_pulley: bool = True
     fix_forefoot_contacts: bool = False
     fix_toe_flexor_strength: bool = False
     enable_neck: bool = False
@@ -254,6 +267,7 @@ class FullbodyV2SpecConfig:
     scapula_thorax_constraint: Literal["contact", "tendon", "none"] = "contact"
 
     scales: Scales | None = None
+    strength_calibration: str | None = "ref_male_calf_elastic"
     strength_factors: tuple[float, ...] | None = None
     optimal_length_factors: tuple[float, ...] | None = None
     tendon_slack_shifts: tuple[float, ...] | None = None
@@ -295,6 +309,11 @@ class FullbodyV2SpecConfig:
                 "spine_ligaments needs reconciled kinematics with coupled FE: "
                 "the compliant FE springs already contain the ligaments"
             )
+        if self.fix_windlass_pulley and not self.enable_ligaments:
+            raise ValueError(
+                "fix_windlass_pulley wraps the plantar fascia of enable_ligaments; "
+                "turn both off or keep enable_ligaments=True"
+            )
         if self.spine_thoracic and not self.enable_flexible_spine:
             raise ValueError("spine_thoracic needs enable_flexible_spine=True")
         if set(self.flex_pad_regions) - {"heel", "fingertip"}:
@@ -315,13 +334,34 @@ class FullbodyV2SpecConfig:
         Derived from :data:`~myosuite.core.fullbody_v2.builder.PASSES`, so a pass
         added there is switched off too. The solver options, buffers and
         ``enable_fingers`` keep their defaults (fingers removed as the mimic task
-        does), so the result differs from the defaults in the passes alone.
+        does), so the result differs from the defaults in the passes and in
+        ``strength_calibration`` (``None``).
 
         Args:
             **changes: Other fields to set (e.g. ``enable_fingers``); they
                 override the toggles.
         """
         fields: dict[str, Any] = dict.fromkeys(pass_toggles(), False)
+        fields["strength_calibration"] = None
+        fields.update(changes)
+        return dataclasses.replace(cls(), **fields)
+
+    @classmethod
+    def rigid(cls, **changes: Any) -> FullbodyV2SpecConfig:
+        """The default body before 2026-12-13 (``myofullbody_v2_rigid``).
+
+        Rigid-tendon muscles, no strength calibration, myo_sim's toe range and no
+        windlass pulley; the ``"v2"`` strength variants were fitted on it.
+
+        Args:
+            **changes: Other fields to set (e.g. ``enable_elastic_muscles``).
+        """
+        fields: dict[str, Any] = {
+            "enable_elastic_muscles": False,
+            "strength_calibration": None,
+            "fix_toe_range": False,
+            "fix_windlass_pulley": False,
+        }
         fields.update(changes)
         return dataclasses.replace(cls(), **fields)
 

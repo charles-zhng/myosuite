@@ -30,8 +30,8 @@ WARD2009_FIBRE_CM = {
 }
 """Ward et al. 2009, Table 3: optimal fibre length, mean and SD [cm]."""
 
-RIGID = ("v2", "native", "calibrated")
-BODIES = (*RIGID, "calibrated_elastic", "v2_opensim_leg_architecture")
+RIGID = ("rigid", "native", "calibrated")
+BODIES = (*RIGID, "calibrated_elastic", "default", "rigid_opensim_leg_architecture")
 
 
 @cache
@@ -50,11 +50,12 @@ def _fibre_lengths_m(body: str) -> dict[str, float]:
     from myosuite.physics import elastic_muscle as em  # noqa: PLC0415
 
     cfg = {
-        "v2": FullbodyV2SpecConfig,
+        "rigid": FullbodyV2SpecConfig.rigid,
+        "default": FullbodyV2SpecConfig,
         "native": native_v2_config,
         "calibrated": lambda: strength_variant("ref_male_rigid"),
         "calibrated_elastic": lambda: strength_variant("ref_male_elastic"),
-        "v2_opensim_leg_architecture": lambda: FullbodyV2SpecConfig(
+        "rigid_opensim_leg_architecture": lambda: FullbodyV2SpecConfig.rigid(
             enable_opensim_leg_architecture=True
         ),
     }[body]()

@@ -74,7 +74,8 @@ RECORD_FORMAT = "myosuite.subject_body/1"
 _SUBJECT_FIELDS = ("scales", "total_mass", "length_refit", "strength_scale")
 _NOT_GEOMETRY = frozenset({
     "enable_elastic_muscles", "elastic_muscle_substeps", "elastic_muscle_sources",
-    "strength_factors", "optimal_length_factors", "enable_jrf_sensors",
+    "strength_calibration", "strength_factors", "optimal_length_factors",
+    "enable_jrf_sensors",
     "jrf_sensor_groups", "integrator", "sim_dt", "iterations", "ls_iterations",
     "njmax", "nconmax", "disable_eulerdamp", "elastic_tendon_strain",
     "enable_opensim_leg_architecture", "tendon_slack_shifts", "max_velocity_factors",
@@ -139,7 +140,7 @@ class SubjectBody:
             :data:`~myosuite.core.segment_lengths.PLAUSIBLE_BAND`, with their value
             and ratio; their segments took the size ratio.
         base: Geometry fields of the base the factors and refit were derived on
-            (its non-default fields).
+            (:func:`geometry_fields`).
         sources: ``file -> sha256`` of the inputs.
         report: Checks of the built body (lengths, mass, operating range).
     """
@@ -192,8 +193,13 @@ class SubjectBody:
 
 
 def geometry_fields(cfg: FullbodyV2SpecConfig) -> dict[str, Any]:
-    """The non-default fields of *cfg* that change its bones or muscle paths (JSON values)."""
-    default = FullbodyV2SpecConfig()
+    """The fields of *cfg* that change its bones or muscle paths (JSON values).
+
+    Compared with :meth:`~myosuite.core.fullbody_v2.FullbodyV2SpecConfig.rigid`
+    (the default when the record format was defined), so a record's ``base`` keeps
+    naming the geometry it was derived on.
+    """
+    default = FullbodyV2SpecConfig.rigid()
     out = {
         f.name: getattr(cfg, f.name)
         for f in dataclasses.fields(cfg)

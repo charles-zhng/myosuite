@@ -231,7 +231,7 @@ def test_cpu_time_limit() -> None:
 
 
 def test_elastic_variant_cpu() -> None:
-    body = FullbodyV2SpecConfig(enable_elastic_muscles=True)
+    body = FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True)
     env = make_env(EnvConfig(ID, task_kwargs={"body": body}))
     u = env.unwrapped
     assert u.model.na > NU and len(u.info.act_adr) == NU
@@ -273,10 +273,10 @@ def test_mjlab_cfg_from_body(model: str) -> None:
     assert list(cfg.observations) == ["policy", "command"]
     assert tuple(cfg.observations["policy"].terms) == task.policy
     assert list(cfg.terminations)[0] == "sync_forward"
+    assert ("elastic_muscles" in cfg.events) == (model == V2_MODEL)
+    rigid = FullbodyV2SpecConfig.rigid()
+    cfg = rebuild_twin_cfg(ID, task_kwargs={"model": V2_MODEL, "body": rigid})
     assert "elastic_muscles" not in cfg.events
-    elastic = FullbodyV2SpecConfig(enable_elastic_muscles=True)
-    cfg = rebuild_twin_cfg(ID, task_kwargs={"model": V2_MODEL, "body": elastic})
-    assert "elastic_muscles" in cfg.events
 
 
 def _mj_env(model: str, num_envs: int, device: str, **overrides):
@@ -377,6 +377,20 @@ def test_mjlab_twin_parity(model: str) -> None:
 
 
 @pytest.mark.mjlab
+def test_mjlab_twin_builds_while_an_elastic_cpu_env_is_open() -> None:
+    """An open elastic CPU env holds the process-global activation callbacks; the twin
+    still compiles its user-actuator model."""
+    pytest.importorskip("mjlab")
+    cpu = _cpu(V2_MODEL)
+    assert cpu.unwrapped.model.na > NU
+    cpu.reset(seed=0)  # installs the callbacks
+    try:
+        _mj_env(V2_MODEL, 1, _device()).close()
+    finally:
+        cpu.close()
+
+
+@pytest.mark.mjlab
 def test_parity_tolerances_catch_mutations() -> None:
     """Every tolerance fails on a known-bad twin: a 1 mm/s speed error breaks the reset
     bounds; full excitation (CPU 0.1) the reward bound, each term-specific bound and the
@@ -394,9 +408,10 @@ def test_parity_tolerances_catch_mutations() -> None:
 @pytest.mark.mjlab
 @pytest.mark.slow
 def test_mjlab_twin_parity_elastic() -> None:
-    """The elastic variant (reported; float32 Warp callbacks drift as in tracking)."""
+    """The elastic variant of the rigid body (reported; float32 Warp callbacks drift as in
+    tracking)."""
     pytest.importorskip("mjlab")
-    body = FullbodyV2SpecConfig(enable_elastic_muscles=True)
+    body = FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True)
     m = _parity(V2_MODEL, _device(), body=body)
     assert m["obs0"] <= 1e-5 and m["reward0_rel"] <= 1e-5
     assert m["reward_rel"] <= 3e-3

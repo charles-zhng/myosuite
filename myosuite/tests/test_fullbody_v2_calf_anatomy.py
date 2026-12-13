@@ -52,8 +52,8 @@ ACHILLES_ARM_MM = {-20.0: (35.9, 56.4), 0.0: (35.3, 52.6), 10.0: (34.8, 49.2)}
 GASTROC_KNEE_ARM_MM = (12.0, 42.0)
 """Smallest and largest gastrocnemius knee-flexion moment arm of Buford, Visser and Wretenberg [mm]."""
 
-BODIES = ("v2", "calibrated", "elastic", "calf_elastic", "calf_elastic_toe")
-RIGID = ("v2", "calibrated")
+BODIES = ("rigid", "calibrated", "elastic", "calf_elastic", "default")
+RIGID = ("rigid", "calibrated")
 
 RIGID_GASMED_FIBRE = pytest.mark.xfail(
     strict=True,
@@ -68,26 +68,19 @@ GASMED_KNEE_ARM = pytest.mark.xfail(
 
 
 def _config(body: str):  # noqa: ANN202
-    import dataclasses  # noqa: PLC0415
-
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
     from myosuite.core.fullbody_v2.strength_variants import (  # noqa: PLC0415
         strength_variant,
     )
 
-    if body == "calf_elastic_toe":
-        return dataclasses.replace(
-            strength_variant("ref_male_calf_elastic"),
-            fix_toe_range=True,
-            fix_windlass_pulley=True,
-        )
     return {
-        "v2": FullbodyV2SpecConfig,
+        "rigid": FullbodyV2SpecConfig.rigid,
+        "default": FullbodyV2SpecConfig,
         "calibrated": lambda: strength_variant("ref_male_rigid"),
-        "elastic": lambda: FullbodyV2SpecConfig(enable_elastic_muscles=True),
+        "elastic": lambda: FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True),
         "calf_elastic": lambda: strength_variant("ref_male_calf_elastic"),
         # rigid control: the opt-in OpenSim leg architecture
-        "v2_opensim_leg_architecture": lambda: FullbodyV2SpecConfig(
+        "rigid_opensim_leg_architecture": lambda: FullbodyV2SpecConfig.rigid(
             enable_opensim_leg_architecture=True
         ),
     }[body]()
@@ -138,7 +131,7 @@ def _probe(body: str):  # noqa: ANN202
 
 def _fibre_cases() -> list:
     cases = []
-    for body in (*BODIES, "v2_opensim_leg_architecture"):
+    for body in (*BODIES, "rigid_opensim_leg_architecture"):
         for muscle in TRICEPS:
             marks = RIGID_GASMED_FIBRE if (muscle == "gasmed" and body in RIGID) else ()
             cases.append(pytest.param(body, muscle, marks=marks, id=f"{body}-{muscle}"))
@@ -169,7 +162,7 @@ def test_soleus_share_of_triceps_strength_within_measured_pcsa_share(body: str) 
     assert lo <= share <= hi, (body, round(share, 3))
 
 
-@pytest.mark.parametrize("body", ("v2", "calf_elastic"))
+@pytest.mark.parametrize("body", ("rigid", "calf_elastic", "default"))
 @pytest.mark.parametrize("muscle", TRICEPS)
 @pytest.mark.parametrize("ankle_deg", sorted(ACHILLES_ARM_MM))
 def test_plantarflexion_arm_within_measured_achilles_arm(
@@ -184,7 +177,7 @@ def test_plantarflexion_arm_within_measured_achilles_arm(
     assert lo <= r <= hi, (body, muscle, ankle_deg, round(r, 1))
 
 
-@pytest.mark.parametrize("body", ("v2", "calf_elastic"))
+@pytest.mark.parametrize("body", ("rigid", "calf_elastic", "default"))
 @pytest.mark.parametrize(
     "muscle", [pytest.param("gasmed", marks=GASMED_KNEE_ARM), "gaslat"]
 )

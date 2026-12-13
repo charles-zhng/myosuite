@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 from pathlib import Path
 
 import pytest
@@ -69,6 +68,9 @@ def test_strength_variants_expand_without_reference_data(empty_refs: Path) -> No
         cfg = sv.strength_variant(name)
         assert len(cfg.strength_factors) == 354
     neck = sv.strength_variant(
-        "ref_male_rigid", dataclasses.replace(FullbodyV2SpecConfig(), enable_neck=True)
+        "ref_male_rigid", FullbodyV2SpecConfig.rigid(enable_neck=True)
     )
     assert len(neck.strength_factors) == 354 + 72
+    assert sv.calibration_record(FullbodyV2SpecConfig())["base_config"][
+        "enable_elastic_muscles"
+    ]

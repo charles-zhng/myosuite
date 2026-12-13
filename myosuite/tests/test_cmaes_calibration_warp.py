@@ -50,7 +50,7 @@ def model() -> mujoco.MjModel:
         build_fullbody_v2_spec,
     )
 
-    return build_fullbody_v2_spec(FullbodyV2SpecConfig()).compile()
+    return build_fullbody_v2_spec(FullbodyV2SpecConfig.rigid()).compile()
 
 
 @pytest.mark.parametrize("active_only", [False, True])
@@ -118,7 +118,7 @@ def elastic_model() -> mujoco.MjModel:
         build_fullbody_v2_spec,
     )
 
-    cfg = FullbodyV2SpecConfig(enable_elastic_muscles=True)
+    cfg = FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True)
     return em.compile_spec(build_fullbody_v2_spec(cfg))
 
 

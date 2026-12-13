@@ -54,7 +54,7 @@ KNEE_GROUPS = {
 
 def build_config(args: argparse.Namespace) -> FullbodyV2SpecConfig:
     """The builder config of the model to calibrate."""
-    cfg = FullbodyV2SpecConfig(enable_elastic_muscles=args.elastic)
+    cfg = FullbodyV2SpecConfig.rigid(enable_elastic_muscles=args.elastic)
     if args.height_scale != 1.0:
         from myosuite.core.body_scaling import inherited_scales  # noqa: PLC0415
 

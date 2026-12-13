@@ -52,7 +52,7 @@ def needs_derived(model_id: str) -> pytest.MarkDecorator:
     )
 
 
-ON = FullbodyV2SpecConfig(
+ON = FullbodyV2SpecConfig.rigid(
     enable_v4_wraps=True,
     enable_ligaments=True,
     enable_fingers=False,

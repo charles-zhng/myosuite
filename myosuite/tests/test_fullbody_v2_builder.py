@@ -134,7 +134,8 @@ def test_all_passes_off_covers_every_registered_toggle() -> None:
         for f in dataclasses.fields(FullbodyV2SpecConfig)
         if getattr(off, f.name) != getattr(default, f.name)
     }
-    assert changed <= set(pass_toggles())
+    assert changed <= {*pass_toggles(), "strength_calibration"}
+    assert off.strength_calibration is None
     assert off.enable_fingers is default.enable_fingers
 
 
@@ -147,7 +148,7 @@ def test_builds_are_private_copies() -> None:
 
 
 def test_strength_factors_scale_peak_force() -> None:
-    cfg = FullbodyV2SpecConfig()
+    cfg = FullbodyV2SpecConfig.rigid()
     nominal = build_fullbody_v2_spec(cfg).compile()
     factors = np.linspace(0.5, 2.0, nominal.nu)
     scaled = build_fullbody_v2_spec(
