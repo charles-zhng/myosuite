@@ -29,7 +29,9 @@ Conventions, checked on the data (``test_joint_kinetics.py``):
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -132,6 +134,320 @@ def trial_cycles(
         stride_s=np.diff(cyc, axis=1)[:, 0], speed_m_s=np.full(k, float(speed_m_s)),
         notes={"side": "r", "sign": "knee angle and moment negated (flexion positive)"},
     )  # fmt: skip
+
+
+C3D_DIR = Path("data") / "Level 1 - C3D files"
+"""Raw C3D trials under the dataset root: ``p<N>_c3dfiles/p<N>_trial<T>.c3d`` and
+``p<N>_standing_1.c3d``."""
+LEVEL3_ZIP = Path("archives") / "Level_3_-_MATLAB_files.zip"
+"""Visual3D exports (not extracted; members are read in memory)."""
+LAB_TO_MODEL = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+"""Rotation of lab vectors into the model's frame (x forward, y left, z up). The lab
+has +x to the subject's left, +y backward along the belts (the belts run toward +y)
+and +z up; checked on the markers (the toe markers lead the heel markers toward -y,
+left-foot markers at +x)."""
+BELT_SIDES = ("left", "right")
+"""Force platforms 1 and 2 (C3D order): the left belt lies at lab +x."""
+BELT_SURFACE_Z_M = 0.0
+"""Height of the belt surface in the lab [m]. The C3D corners (and Visual3D's centre
+of pressure) lie 174.6 mm lower; the foot markers put the floor at the lab origin
+(the fifth-metatarsal markers sit 27-60 mm above it in midstance)."""
+
+
+FORCE_LOWPASS_HZ = 15.0
+"""Default low-pass of the belt forces and moments [Hz] (as the Camargo belts')."""
+
+
+def c3d_path(root: Path, subject: int, trial: int | str) -> Path:
+    """C3D file of *trial* (number, or ``"standing"``) of subject ``p<subject>``.
+
+    The standing trial is ``p<N>_standing_1.c3d`` or ``p<N>_standing.c3d``.
+    """
+    folder = Path(root) / C3D_DIR / f"p{subject}_c3dfiles"
+    if trial != "standing":
+        return folder / f"p{subject}_trial{int(trial)}.c3d"
+    one = folder / f"p{subject}_standing_1.c3d"
+    return one if one.is_file() else folder / f"p{subject}_standing.c3d"
+
+
+@dataclass(frozen=True)
+class RawTrial:
+    """Markers and belt forces of one C3D trial, in the model's frame.
+
+    Attributes:
+        subject: Subject code (``p<N>``).
+        trial: Trial number, or ``"standing"``.
+        marker_names: Marker labels.
+        markers: ``(T, M, 3)`` positions [m] (NaN where missing).
+        marker_rate: Marker frame rate [Hz].
+        force: ``(S, 2, 3)`` ground reaction on the subject of the left and right
+            belt [N], zeroed on each belt's unloaded samples.
+        cop: ``(S, 2, 3)`` centre of pressure on the belt surface [m] (NaN where the
+            belt carries under :data:`CONTACT_N`).
+        free_moment: ``(S, 2)`` vertical free moment about the centre of pressure [N m].
+        force_rate: Force sample rate [Hz].
+        surface_above_origin: Belt surface height above the moment origin used [m].
+    """
+
+    subject: str
+    trial: int | str
+    marker_names: tuple[str, ...]
+    markers: np.ndarray
+    marker_rate: float
+    force: np.ndarray
+    cop: np.ndarray
+    free_moment: np.ndarray
+    force_rate: float
+    surface_above_origin: float
+
+    def marker(self, name: str) -> np.ndarray:
+        """``(T, 3)`` positions of one marker [m]."""
+        return self.markers[:, self.marker_names.index(name)]
+
+
+def _plate_frame(corners: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Plate-to-lab rotation and corner centre [mm] of a C3D force platform."""
+    c = np.asarray(corners, dtype=float)
+    x = c[0] - c[1]
+    y = c[1] - c[2]
+    x, y = x / np.linalg.norm(x), y / np.linalg.norm(y)
+    return np.stack([x, y, np.cross(x, y)], axis=1), c.mean(axis=0)
+
+
+def _unloaded_baseline(
+    v: np.ndarray, cal: np.ndarray, up: float, rate: float
+) -> np.ndarray:
+    """Channel offsets [V] over a plate's unloaded samples.
+
+    Load only raises the upward reaction (``up``: sign of the plate z axis on the lab
+    vertical), so after a 15 Hz low-pass the unloaded samples lie within
+    :data:`CONTACT_N` of its 10th percentile; the offsets are the channels' medians there.
+    """
+    load = jk.lowpass(up * (v @ cal[:, 2]), rate, FORCE_LOWPASS_HZ)
+    quiet = load <= np.quantile(load, 0.1) + CONTACT_N
+    return np.median(v[quiet], axis=0)
+
+
+def raw_trial(
+    root: Path,
+    subject: int,
+    trial: int | str,
+    surface_above_origin: float = 0.0,
+    lowpass_hz: float | None = FORCE_LOWPASS_HZ,
+) -> RawTrial:
+    """Markers and belt forces of a C3D trial (lab data rotated by :data:`LAB_TO_MODEL`).
+
+    The analog channels of each Bertec platform (type 4) are calibrated with
+    ``FORCE_PLATFORM:CAL_MATRIX`` (stored column-major), less their median over the
+    belt's unloaded samples; they are the reaction on the subject in plate axes, as
+    Visual3D's ``force1/2`` (checked on p3 T21: within 2-8 N). The zeroing needs the
+    belts to be unloaded part of the time (walking); in a standing trial it removes the
+    load. Files without ``FORCE_PLATFORM:CHANNEL`` use channels 1-12; files without
+    force-platform data give empty force arrays.
+
+    The centre of pressure comes from forces and moments low-passed at *lowpass_hz*
+    (the raw 1200 Hz centre of pressure swings by tens of cm at loading and unloading),
+    with the moments taken about a point *surface_above_origin* below the belt surface;
+    0 (the default) is Visual3D's reading of ``FORCE_PLATFORM:ORIGIN`` = 0. It is then
+    placed on the floor (:data:`BELT_SURFACE_Z_M`). With 0 the centre of pressure stays
+    under the foot markers from loading to push-off; with the 174.6 mm between the
+    corners and the floor it runs 3-6 cm further forward at both ends of stance.
+
+    Args:
+        root: Dataset root (:func:`dataset_root`).
+        subject: Subject number.
+        trial: Trial number, or ``"standing"``.
+        surface_above_origin: Height of the belt surface above the plates' moment
+            origin [m].
+        lowpass_hz: Zero-lag low-pass of the calibrated forces and moments
+            (``None``: unfiltered).
+
+    Returns:
+        The trial.
+    """
+    from myosuite.integrations.capture.c3d import read_c3d  # noqa: PLC0415
+
+    d = read_c3d(c3d_path(root, subject, trial))
+    unit = {"mm": 1e-3, "cm": 1e-2, "m": 1.0}[
+        str(d.parameters["POINT"]["UNITS"]).strip("\x00 ").lower()
+    ]
+    markers = (d.points * unit) @ LAB_TO_MODEL.T
+    fp = d.parameters.get("FORCE_PLATFORM", {})
+    chans = np.asarray(fp.get("CHANNEL", np.arange(1, 13).reshape(2, 6)), dtype=int) - 1
+    n = len(d.analog) if d.analog.shape[1] >= 12 and "CAL_MATRIX" in fp else 0
+    force, cop = np.zeros((n, 2, 3)), np.full((n, 2, 3), np.nan)
+    free = np.zeros((n, 2))
+    for k in range(2 if n else 0):
+        cal = np.asarray(fp["CAL_MATRIX"][k], dtype=float)
+        rot, centre = _plate_frame(fp["CORNERS"][k])
+        v = d.analog[:, chans[k]]
+        v = v - _unloaded_baseline(v, cal, float(np.sign(rot[2, 2])), d.analog_rate)
+        w = jk.lowpass(v @ cal, d.analog_rate, lowpass_hz)  # CAL is column-major
+        f, mom = w[:, :3], w[:, 3:] * 1e-3
+        pz = surface_above_origin * float(rot[2, 2])
+        fz = np.where(np.abs(f[:, 2]) > 1e-6, f[:, 2], np.nan)
+        px = (pz * f[:, 0] - mom[:, 1]) / fz
+        py = (mom[:, 0] + pz * f[:, 1]) / fz
+        tz = mom[:, 2] - px * f[:, 1] + py * f[:, 0]
+        p_lab = centre * 1e-3 + np.stack([px, py, np.zeros(n)], 1) @ rot.T
+        p_lab[:, 2] = BELT_SURFACE_Z_M
+        f_lab = f @ rot.T
+        force[:, k] = f_lab @ LAB_TO_MODEL.T
+        loaded = f_lab[:, 2] > CONTACT_N
+        cop[loaded, k] = (p_lab @ LAB_TO_MODEL.T)[loaded]
+        free[:, k] = tz * np.sign(rot[2, 2])
+    return RawTrial(
+        subject=f"p{subject}", trial=trial, marker_names=d.labels, markers=markers,
+        marker_rate=d.point_rate, force=force, cop=cop, free_moment=free,
+        force_rate=d.analog_rate, surface_above_origin=surface_above_origin,
+    )  # fmt: skip
+
+
+def subject_mass_height(root: Path, subject: int) -> tuple[float, float]:
+    """``(mass kg, height m)`` stored in the subject's Visual3D exports (read in memory)."""
+    import io  # noqa: PLC0415
+    import zipfile  # noqa: PLC0415
+
+    from scipy.io import loadmat  # noqa: PLC0415
+
+    with zipfile.ZipFile(Path(root) / LEVEL3_ZIP) as z:
+        stem = f"p{subject}export_T"
+        name = sorted(n for n in z.namelist() if Path(n).name.startswith(stem))[0]
+        with z.open(name) as fh:
+            m = loadmat(
+                io.BytesIO(fh.read()),
+                variable_names=["subjectMass", "subjectHeight"],
+                squeeze_me=True,
+            )
+    return float(m["subjectMass"]), float(m["subjectHeight"])
+
+
+def belt_events(
+    trial: RawTrial, lowpass_hz: float = 15.0, min_phase_s: float = 0.1
+) -> dict[str, np.ndarray]:
+    """Heel strikes and toe-offs [s, trial clock] of each foot from its belt's vertical force.
+
+    Stance is a vertical force over :data:`CONTACT_N` after a ``lowpass_hz`` low-pass;
+    stance or swing runs shorter than *min_phase_s* are merged.
+
+    Returns:
+        ``{left,right}_{heel_strike,toe_off}`` times.
+    """
+    from myosuite.core import trajectory_contacts as tc  # noqa: PLC0415
+
+    fz = jk.lowpass(trial.force[:, :, 2], trial.force_rate, lowpass_hz)
+    st = tc.clean_runs(fz > CONTACT_N, max(1, round(min_phase_s * trial.force_rate)))
+    t = np.arange(1, len(fz)) / trial.force_rate
+    out = {}
+    for s, side in enumerate(BELT_SIDES):
+        e = np.diff(st[:, s].astype(int))
+        out[f"{side}_heel_strike"] = t[e == 1]
+        out[f"{side}_toe_off"] = t[e == -1]
+    return out
+
+
+def belt_speed(trial: RawTrial, lowpass_hz: float = 15.0) -> float:
+    """Measured belt speed [m/s]: median backward speed of the flat stance foot.
+
+    The calcaneus and fifth-metatarsal markers of each foot are taken while its belt
+    carries over 80 % of the body weight (the trial's median total vertical force),
+    when the foot lies flat on the belt.
+    """
+    fz = jk.lowpass(trial.force[:, :, 2], trial.force_rate, lowpass_hz)
+    bw = float(np.median(fz.sum(axis=1)))
+    tf = np.arange(len(fz)) / trial.force_rate
+    tm = np.arange(len(trial.markers)) / trial.marker_rate
+    speeds = []
+    for s, pre in enumerate("LR"):
+        flat = np.interp(tm, tf, fz[:, s]) > 0.8 * bw
+        for name in ("CAL", "5TH"):
+            v = np.gradient(trial.marker(f"{pre}{name}")[:, 0], 1.0 / trial.marker_rate)
+            speeds.append(-v[flat & np.isfinite(v)])
+    return float(np.median(np.concatenate(speeds)))
+
+
+MARKER_BODIES: dict[str, str] = {
+    "SACR": "pelvis", "LASI": "pelvis", "RASI": "pelvis",
+    "{s}GTR": "femur_{side}", "{s}TH1": "femur_{side}", "{s}TH2": "femur_{side}",
+    "{s}TH3": "femur_{side}", "{s}LEP": "femur_{side}", "{s}MEP": "femur_{side}",
+    "{s}SH1": "tibia_{side}", "{s}SH2": "tibia_{side}", "{s}SH3": "tibia_{side}",
+    "{s}LML": "tibia_{side}", "{s}MML": "tibia_{side}",
+    "{s}CAL": "calcn_{side}", "{s}5TH": "calcn_{side}",
+    "{s}AC": "scapula_{side}", "{s}EP": "humerus_{side}", "{s}WR": "radius_{side}",
+}  # fmt: skip
+"""Marker -> model body (``{s}`` ``L``/``R``, ``{side}`` ``l``/``r``). Labels checked on
+p3 T21: SACR, ASIS, greater trochanters, thigh and shank clusters of three, femoral
+epicondyles (``LEP``/``MEP``), malleoli (``LML``/``MML``), calcaneus, fifth metatarsal
+head, acromion (``AC``), elbow (``EP``) and wrist (``WR``). No head or toe markers."""
+
+STATIC_POSTURE: tuple[tuple[str, float, float], ...] = tuple(
+    (f"{j}_{side}", 0.0, w)
+    for side in "lr"
+    for j, w in (("mtp_angle", 0.2), ("subtalar_angle", 0.02), ("deviation", 0.05),
+                 ("flexion", 0.05), ("pro_sup", 0.02))
+)  # fmt: skip
+"""Posture priors (joint, value, metres per radian) of the fit: the MTP and the wrist
+carry no marker; subtalar and forearm rotation are weakly set by the markers."""
+
+
+STANDING_POSTURE: tuple[tuple[str, float, float], ...] = (
+    ("hip_flexion_l", 0.0, 1.0),
+    ("hip_flexion_r", 0.0, 1.0),
+)
+"""Priors of the standing calibration only: hips straight in quiet stance. The pelvic
+markers alone set the pelvis's tilt poorly (the SACR-ASIS line tilts -3 to -31 deg
+across p1, p3, p4 and p7; fitted to the mesh landmarks they gave standing hip angles
+from -30 to +41 deg)."""
+
+
+def marker_bodies(labels: tuple[str, ...]) -> dict[str, str]:
+    """``marker -> body`` for the labels of :data:`MARKER_BODIES` present in *labels*."""
+    out = {}
+    for pattern, body in MARKER_BODIES.items():
+        for s, side in (("L", "l"), ("R", "r")):
+            name = pattern.format(s=s)
+            if name in labels:
+                out[name] = body.format(side=side)
+    return out
+
+
+def _mesh_landmarks(side: str) -> dict[str, Any]:
+    """Bony-landmark rules of one side (``l``/``r``) at ``qpos0`` (x forward, y left, z up)."""
+    from myosuite.biomechanics.marker_ik import MeshLandmark as L  # noqa: PLC0415
+
+    s, sg = side.upper(), 1.0 if side == "l" else -1.0
+    lat = (0.0, sg, 0.0)
+    med = (0.0, -sg, 0.0)
+    return {
+        f"{s}ASI": L("pelvis", (1.0, 0.0, 0.0), (2, -0.03, 0.12), (1, sg)),
+        f"{s}PSI": L("pelvis", (-1.0, 0.0, 0.0), (2, -0.03, 0.12), (1, sg)),
+        f"{s}GTR": L(f"femur_{side}", lat, (2, -0.12, 0.05)),
+        f"{s}LEP": L(f"femur_{side}", lat, (2, -0.04, 0.05), ref=f"tibia_{side}"),
+        f"{s}MEP": L(f"femur_{side}", med, (2, -0.04, 0.05), ref=f"tibia_{side}"),
+        f"{s}LML": L(f"tibia_{side}", lat, (2, -0.05, 0.04), ref=f"talus_{side}"),
+        f"{s}MML": L(f"tibia_{side}", med, (2, -0.05, 0.04), ref=f"talus_{side}"),
+        f"{s}CAL": L(f"calcn_{side}", (-1.0, 0.0, 0.0)),
+        f"{s}5TH": L(f"calcn_{side}", lat, (0, -0.06, 0.0), ref=f"toes_{side}"),
+        f"{s}AC": L(f"scapula_{side}", (0.0, 0.5 * sg, 1.0), None, (1, sg)),
+        f"{s}EP": L(f"humerus_{side}", lat, (2, -0.04, 0.04), ref=f"ulna_{side}"),
+    }
+
+
+def anatomical_offsets(model: Any, labels: tuple[str, ...]) -> dict[str, np.ndarray]:
+    """Body-frame model positions of the markers on bony landmarks [m].
+
+    Each is the extreme vertex of its bone's meshes at ``qpos0`` along a direction
+    (:func:`~myosuite.biomechanics.marker_ik.mesh_landmark`); the sacral marker is the
+    mid-point of the two posterior superior iliac spines. Cluster and wrist markers have
+    none (they are placed by the static calibration only).
+    """
+    from myosuite.biomechanics.marker_ik import mesh_landmark  # noqa: PLC0415
+
+    rules = _mesh_landmarks("l") | _mesh_landmarks("r")
+    pts = {k: mesh_landmark(model, r) for k, r in rules.items()}
+    pts["LASI"], pts["RASI"] = pts.pop("LASI"), pts.pop("RASI")
+    pts["SACR"] = 0.5 * (pts.pop("LPSI") + pts.pop("RPSI"))
+    return {k: v for k, v in pts.items() if k in labels}
 
 
 def read_trials(
