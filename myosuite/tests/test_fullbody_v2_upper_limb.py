@@ -199,11 +199,115 @@ def test_wrist_ulnar_deviation_range_reaches_measured(body: str) -> None:
     )
 
 
+@pytest.mark.parametrize("side", ("r", "l"))
+def test_wrist_deviation_is_radial_positive(side: str) -> None:
+    """Ulnar deviators (ECU, FCU) move ``deviation`` negative, radial ones (ECRL, ECRB)
+    positive, and a positive angle turns the third metacarpal toward the radius."""
+    from myosuite.biomechanics import upper_limb_refs as ul  # noqa: PLC0415
+
+    model = _model("v2")
+    sfx = "" if side == "r" else "_l"
+    names = [f"{m}{sfx}" for m in ("ECU", "FCU", "ECRL", "ECRB")]
+    pose = {f"pro_sup_{side}": 0.0, f"elbow_flexion_{side}": 90.0}
+    r = ul.moment_arms(model, names, f"deviation_{side}", [0.0], pose)[0]
+    assert (r[:2] < 0).all() and (r[2:] > 0).all(), r
+    assert ul.hand_radial_angle_deg(model, 20.0, side) > 15.0
+
+
+def _wrist_rom_cases() -> list:
+    fails = {
+        "wrist_ulnar_deviation": "ulnar-deviation limit 10 deg against 36.0 +/- 3.8 (Boone & Azen 1979) "
+        "and 34.0 +/- 3.7 (Kim 2014)",
+        "wrist_flexion": "flexion limit 45 deg against 76.4 +/- 6.3 (Boone & Azen 1979) and "
+        "74.2 +/- 5.1 (Kim 2014)",
+        "wrist_extension": "extension limit 45 deg against 74.9 +/- 6.4 (Boone & Azen 1979) and "
+        "71.1 +/- 4.9 (Kim 2014)",
+    }
+    cases = []
+    for body in BODIES:
+        for action in (*fails, "wrist_radial_deviation"):
+            why = fails.get(action)
+            marks = pytest.mark.xfail(strict=True, reason=f"g72: {why}") if why else ()
+            cases.append(pytest.param(body, action, marks=marks, id=f"{body}-{action}"))
+    return cases
+
+
+@pytest.mark.parametrize(("body", "action"), _wrist_rom_cases())
+@pytest.mark.parametrize("side", ("r", "l"))
+def test_wrist_limit_within_goniometric_norms(
+    body: str, action: str, side: str
+) -> None:
+    """Each wrist limit within 2 SD of both goniometric norms (which agree)."""
+    from myosuite.biomechanics import upper_limb_refs as ul  # noqa: PLC0415
+
+    refs = ul.WRIST_ROM_NORMS[action]
+    lim = ul.joint_limit_deg(_model(body), action, side)
+    assert ul.agree(refs)
+    assert all(ul.within_any(lim, [r]) for r in refs), (
+        body,
+        action,
+        side,
+        round(lim, 1),
+    )
+
+
 UPPER_ARM_COM = pytest.mark.xfail(
     strict=True,
     reason="g68: upper-arm centre of mass at 48.5 % of shoulder-elbow length against de Leva 1996's "
     "57.7 % (100 men); allowance 5 % of the length",
 )
+HAND_COM = pytest.mark.xfail(
+    strict=True,
+    reason="g72: hand centre of mass at 37.6 % of the wrist-MCP3 length against de Leva 1996's "
+    "79.0 % (to MET3); the lunate carries 37 % of the hand mass at the wrist",
+)
+GYRATION_FAILS = {
+    (
+        "upper_arm",
+        2,
+    ): "upper-arm longitudinal radius of gyration 12.6 % of length against 15.8 %",
+    ("forearm", 1): "forearm transverse radius of gyration 30.6 % against 26.5 %",
+    ("forearm", 2): "forearm longitudinal radius of gyration 15.3 % against 12.1 %",
+    (
+        "hand",
+        0,
+    ): "hand sagittal radius of gyration 95.7 % of wrist-MCP3 length against 62.8 %",
+    ("hand", 1): "hand transverse radius of gyration 97.2 % against 51.3 %",
+    ("hand", 2): "hand longitudinal radius of gyration 89.7 % against 40.1 %",
+}
+
+
+def _gyration_cases() -> list:
+    cases = []
+    for body in BODIES:
+        for seg in ("upper_arm", "forearm", "hand"):
+            for k, axis in enumerate(("sagittal", "transverse", "longitudinal")):
+                why = GYRATION_FAILS.get((seg, k))
+                marks = (
+                    pytest.mark.xfail(
+                        strict=True, reason=f"g72: {why} (de Leva 1996, allowance 15 %)"
+                    )
+                    if why
+                    else ()
+                )
+                cases.append(
+                    pytest.param(body, seg, k, marks=marks, id=f"{body}-{seg}-{axis}")
+                )
+    return cases
+
+
+@pytest.mark.parametrize(("body", "segment", "axis"), _gyration_cases())
+def test_segment_gyration_matches_de_leva(body: str, segment: str, axis: int) -> None:
+    from myosuite.biomechanics import upper_limb_refs as ul  # noqa: PLC0415
+
+    v = ul.segment_inertia(_model(body))[segment]["gyration_pct"][axis]
+    ref = ul.DE_LEVA_GYRATION_PCT[segment][axis]
+    assert abs(v / ref - 1) <= ul.SEGMENT_GYRATION_TOLERANCE, (
+        body,
+        segment,
+        axis,
+        round(v, 1),
+    )
 
 
 @pytest.mark.parametrize("body", BODIES)
@@ -218,7 +322,12 @@ def test_segment_mass_matches_de_leva(body: str, segment: str) -> None:
 
 @pytest.mark.parametrize("body", BODIES)
 @pytest.mark.parametrize(
-    "segment", [pytest.param("upper_arm", marks=UPPER_ARM_COM), "forearm"]
+    "segment",
+    [
+        pytest.param("upper_arm", marks=UPPER_ARM_COM),
+        "forearm",
+        pytest.param("hand", marks=HAND_COM),
+    ],
 )
 def test_segment_centre_of_mass_matches_de_leva(body: str, segment: str) -> None:
     from myosuite.biomechanics import upper_limb_refs as ul  # noqa: PLC0415

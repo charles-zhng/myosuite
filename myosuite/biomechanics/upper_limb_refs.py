@@ -736,6 +736,37 @@ ROM_REFS: dict[str, list[Measurement]] = {
 """Joint angles [deg] that measured subjects reached: lower bounds on the range of
 motion (the model's limit must be at least this)."""
 
+BOONE1979 = (
+    "Boone & Azen 1979, J Bone Joint Surg Am 61:756 (universal goniometer, active), "
+    "values as reproduced in secondary goniometry tables (original table not read)"
+)
+KIM2014 = (
+    "Kim et al. 2014, Ann Plast Surg 73:215, abstract (universal goniometer, active)"
+)
+
+WRIST_ROM_NORMS: dict[str, list[Measurement]] = {
+    "wrist_ulnar_deviation": [
+        Measurement(36.0, 3.8, BOONE1979, "109 men, 18 months-54 yr", "unverified"),
+        Measurement(34.0, 3.7, KIM2014, "52 healthy adults"),
+    ],
+    "wrist_radial_deviation": [
+        Measurement(21.5, 4.0, BOONE1979, "109 men, 18 months-54 yr", "unverified"),
+        Measurement(19.7, 3.0, KIM2014, "52 healthy adults"),
+    ],
+    "wrist_flexion": [
+        Measurement(76.4, 6.3, BOONE1979, "109 men, 18 months-54 yr", "unverified"),
+        Measurement(74.2, 5.1, KIM2014, "52 healthy adults"),
+    ],
+    "wrist_extension": [
+        Measurement(74.9, 6.4, BOONE1979, "109 men, 18 months-54 yr", "unverified"),
+        Measurement(71.1, 4.9, KIM2014, "52 healthy adults"),
+    ],
+}
+"""Goniometric wrist range-of-motion norms [deg] (mean, SD). The two studies agree in
+every direction, so the limits are gating: a model limit must lie within 2 SD of both.
+Ryu et al. 1991 (J Hand Surg Am 16:409, abstract; 20 men, 20 women) found daily tasks
+need up to 40 deg ulnar and 17 deg radial deviation."""
+
 
 def joint_limit_deg(model: mujoco.MjModel, action: str, side: str = "r") -> float:
     """Model limit [deg] in the direction of an action (anatomical convention)."""
@@ -744,6 +775,62 @@ def joint_limit_deg(model: mujoco.MjModel, action: str, side: str = "r") -> floa
     if action == "shoulder_flexion":
         return float(hi)
     return float(hi if sign * direction > 0 else -lo)
+
+
+def _mesh_points(model: mujoco.MjModel, data: mujoco.MjData, body: str) -> np.ndarray:
+    b = model.body(body).id
+    pts = []
+    for g in range(model.ngeom):
+        if (
+            model.geom_bodyid[g] != b
+            or model.geom_type[g] != mujoco.mjtGeom.mjGEOM_MESH
+        ):
+            continue
+        m = model.geom_dataid[g]
+        v = model.mesh_vert[
+            model.mesh_vertadr[m] : model.mesh_vertadr[m] + model.mesh_vertnum[m]
+        ]
+        pts.append(v @ data.geom_xmat[g].reshape(3, 3).T + data.geom_xpos[g])
+    if not pts:
+        raise LookupError(f"no mesh on {body}")
+    return np.concatenate(pts)
+
+
+def hand_radial_angle_deg(
+    model: mujoco.MjModel, deviation_deg: float, side: str = "r"
+) -> float:
+    """Angle [deg] of the third metacarpal toward the radius at a wrist deviation.
+
+    Elbow at 90 deg, forearm neutral, wrist flexion 0. The radial direction runs from
+    the distal end of the ulna mesh to that of the radius mesh (3 % most distal
+    vertices), normal to the elbow-wrist line; positive angles point the hand to the
+    thumb side.
+    """
+    data = mujoco.MjData(model)
+    q = model.qpos0.copy()
+    for j, v in (
+        ("elbow_flexion", 90.0),
+        ("pro_sup", 0.0),
+        ("flexion", 0.0),
+        ("deviation", deviation_deg),
+    ):
+        q[model.jnt_qposadr[model.joint(f"{j}_{side}").id]] = math.radians(v)
+    data.qpos[:] = q
+    mujoco.mj_kinematics(model, data)
+    elbow = data.xanchor[model.joint(f"elbow_flexion_{side}").id]
+    wrist = data.xanchor[model.joint(f"deviation_{side}").id]
+    u = (wrist - elbow) / np.linalg.norm(wrist - elbow)
+
+    def distal(body: str) -> np.ndarray:
+        p = _mesh_points(model, data, f"{body}_{side}")
+        s = (p - elbow) @ u
+        return p[s >= np.quantile(s, 0.97)].mean(0)
+
+    lateral = distal("radius") - distal("ulna")
+    lateral -= (lateral @ u) * u
+    lateral /= np.linalg.norm(lateral)
+    mc = data.xpos[model.body(f"thirdmc_{side}").id] - wrist
+    return float(math.degrees(math.atan2(mc @ lateral, mc @ u)))
 
 
 # ------------------------------------------------------- segments and bones
@@ -756,9 +843,22 @@ DE_LEVA1996 = (
 DE_LEVA_MASS_PCT = {"upper_arm": 2.71, "forearm": 1.62, "hand": 0.61}
 """Segment mass [% body mass], de Leva 1996 male."""
 
-DE_LEVA_COM_PCT = {"upper_arm": 57.72, "forearm": 45.74}
+DE_LEVA_COM_PCT = {"upper_arm": 57.72, "forearm": 45.74, "hand": 79.00}
 """Centre of mass [% of the joint-centre length from the proximal joint]:
-shoulder to elbow joint centre, elbow to wrist joint centre."""
+shoulder to elbow joint centre, elbow to wrist joint centre, wrist joint centre to
+the third metacarpale (MET3; the hand's 36.24 % of the wrist-to-fingertip length in
+PMC5298648 Table 1 is the same point)."""
+
+DE_LEVA_GYRATION_PCT = {
+    "upper_arm": (28.5, 26.9, 15.8),
+    "forearm": (27.6, 26.5, 12.1),
+    "hand": (62.8, 51.3, 40.1),
+}
+"""Radii of gyration about the centre of mass [% of the same lengths]: sagittal
+(about the flexion axis), transverse, longitudinal; de Leva 1996 Table 4, male."""
+
+SEGMENT_GYRATION_TOLERANCE = 0.15
+"""Relative allowance on a de Leva radius of gyration (as the leg inertia checks)."""
 
 SEGMENT_MASS_TOLERANCE = 0.25
 """Relative allowance on a de Leva mass fraction: a norm of means without printed
@@ -873,13 +973,16 @@ HAND_STEMS = (
 
 
 def segment_inertia(model: mujoco.MjModel, side: str = "r") -> dict[str, dict]:
-    """Mass fraction [%], length [m] and centre-of-mass position [% from the proximal
-    joint centre] of the upper arm, forearm and hand at ``qpos0``.
+    """Mass fraction [%], length [m], centre-of-mass position [% from the proximal
+    joint centre] and radii of gyration of the upper arm, forearm and hand at ``qpos0``.
 
     Joint centres: the ``shoulder_elv`` anchor (glenohumeral), the
     ``elbow_flexion`` anchor and the wrist ``flexion`` anchor; the hand's distal
     end is the third MCP (``3proxph`` origin). Massless phantom bodies are
-    ignored.
+    ignored. ``gyration_pct`` holds the radii about the centre of mass [% of the
+    length]: about the flexion axis (``elbow_flexion``; wrist ``flexion`` for the
+    hand) made normal to the segment, about the axis normal to it and the segment,
+    and about the segment line.
     """
     data = mujoco.MjData(model)
     mujoco.mj_kinematics(model, data)
@@ -899,6 +1002,14 @@ def segment_inertia(model: mujoco.MjModel, side: str = "r") -> dict[str, dict]:
         "forearm": ("elbow", "wrist"),
         "hand": ("wrist", "mcp3"),
     }
+    flex = {
+        seg: data.xaxis[model.joint(f"{j}_{side}").id].copy()
+        for seg, j in (
+            ("upper_arm", "elbow_flexion"),
+            ("forearm", "elbow_flexion"),
+            ("hand", "flexion"),
+        )
+    }
     stems = {**SEGMENT_BODIES, "hand": HAND_STEMS}
     out = {}
     for seg, (a, b) in ends.items():
@@ -909,13 +1020,26 @@ def segment_inertia(model: mujoco.MjModel, side: str = "r") -> dict[str, dict]:
         ]
         m = float(model.body_mass[ids].sum())
         com = (model.body_mass[ids, None] * data.xipos[ids]).sum(0) / m
+        inertia = np.zeros((3, 3))
+        for i in ids:
+            rot = data.ximat[i].reshape(3, 3)
+            d = data.xipos[i] - com
+            inertia += rot @ np.diag(model.body_inertia[i]) @ rot.T
+            inertia += model.body_mass[i] * (d @ d * np.eye(3) - np.outer(d, d))
         axis = jc[b] - jc[a]
         length = float(np.linalg.norm(axis))
+        u = axis / length
+        f = flex[seg] - (flex[seg] @ u) * u
+        f /= np.linalg.norm(f)
         out[seg] = {
             "mass_kg": m,
             "mass_pct": 100 * m / total,
             "length_m": length,
             "com_pct": float(100 * (com - jc[a]) @ axis / length**2),
+            "gyration_pct": tuple(
+                float(100 * np.sqrt(v @ inertia @ v / m) / length)
+                for v in (f, np.cross(u, f), u)
+            ),
         }
     return out
 
