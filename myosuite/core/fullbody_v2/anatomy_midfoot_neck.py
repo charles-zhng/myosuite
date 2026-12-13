@@ -27,14 +27,21 @@ Mortensen et al. (2018)'s HYOID 1.2 neck (:mod:`~myosuite.core.fullbody_v2.data.
   body mass is unchanged (records ``skull_mass``, ``neck_mass_budget``,
   ``vertebra_inertia``); the cervical mesh is split among the vertebrae.
 
-Forefoot corrections (``fix_toe_range``, ``fix_windlass_pulley``), opt-in:
+Forefoot corrections (``fix_toe_range``, ``fix_windlass_pulley``,
+``fix_forefoot_contacts``), opt-in:
 
 - the toe (MTP) joint's dorsiflexion limit at the measured passive range
   (:data:`TOE_DORSIFLEXION_LIMIT_DEG`) instead of myo_sim's -30 deg, which
   walking exceeds;
 - the plantar fascia (``lig_PF``) wrapped over a metatarsal-head pulley of the
   measured radius (:data:`METATARSAL_HEAD_RADIUS`) on the MTP axis; on a straight
-  path its moment arm about the MTP falls to zero as the toes dorsiflex.
+  path its moment arm about the MTP falls to zero as the toes dorsiflex;
+- (``fix_forefoot_contacts``) a contact capsule under the metatarsal heads on the
+  MTP axis (:func:`metatarsal_head_geom`). myo_sim's sole capsules end 1.8 cm
+  (lateral) to 2.6 cm (medial) behind that axis, so once the heel rises the
+  metatarsals lose the floor and the toes carry the whole forefoot load through
+  the toe joint; in walking the centre of pressure rests under the metatarsal
+  heads at heel rise and passes onto the toes only later.
 
 With every toggle off the pass does not run and the model is unchanged.
 """
@@ -1176,6 +1183,91 @@ def _apply_windlass_pulley(spec: mujoco.MjSpec) -> None:
         new.name = name
 
 
+METATARSAL_HEAD_CAPSULE = "foot_mth"
+"""Stem of the metatarsal-head contact capsule of ``fix_forefoot_contacts``."""
+
+SOLE_CAPSULE_STEMS = ("foot_col1", "foot_col3")
+"""Medial and lateral sole capsules whose front ends bound the metatarsal-head capsule."""
+
+
+def metatarsal_head_geom(side: str) -> str:
+    """Name of the metatarsal-head contact capsule on *side*."""
+    return f"{METATARSAL_HEAD_CAPSULE}_{side}"
+
+
+def _capsule_world_ends(
+    model: mujoco.MjModel, data: mujoco.MjData, gid: int
+) -> np.ndarray:
+    half = data.geom_xmat[gid].reshape(3, 3)[:, 2] * model.geom_size[gid, 1]
+    return np.stack([data.geom_xpos[gid] - half, data.geom_xpos[gid] + half])
+
+
+def _apply_forefoot_contacts(spec: mujoco.MjSpec) -> None:
+    """Add a capsule on the MTP axis to the segment that carries the metatarsal heads.
+
+    Its radius is the axis' height above the sole plane, so its lower edge lies on
+    that plane with the toes straight and, being concentric with the toe joint,
+    stays there while the heel rises over flat toes. It spans the axis between
+    the medial and lateral positions of the sole capsules' front ends and takes
+    their contact parameters; it has no mass.
+    """
+    model, data = _compiled(spec)
+    for side in SIDES:
+        toes = spec.body(f"toes_{side}")
+        if toes is None:
+            raise ValueError(f"toes_{side} not found")
+        parent = model.body(toes.parent.name).id
+        calcn = model.body(f"calcn_{side}").id
+        rot = data.xmat[calcn].reshape(3, 3)
+        forward, up, lateral = rot[:, 0], rot[:, 1], rot[:, 2]
+        jid = model.joint(f"{TOE_JOINT}_{side}").id
+        centre, axis = data.xanchor[jid], data.xaxis[jid]
+        if abs(axis @ up) > 1e-3:
+            raise ValueError(f"{TOE_JOINT}_{side} is not parallel to the sole")
+        on_calcn = toes.parent.name == f"calcn_{side}"
+        names = [
+            f"{stem}_{side}" if on_calcn else forefoot_geom(stem, side)
+            for stem in SOLE_CAPSULE_STEMS
+        ]
+        bottoms, fronts = [], []
+        for name in names:
+            gid = model.geom(name).id
+            ends = _capsule_world_ends(model, data, gid)
+            bottoms += list(ends @ up - model.geom_size[gid, 0])
+            fronts.append(ends[np.argmax(ends @ forward)])
+        if np.ptp(bottoms) > 1e-6:
+            raise ValueError(f"the sole capsules of side {side!r} are not coplanar")
+        radius = float(centre @ up - bottoms[0])
+        span = [
+            centre + axis * ((front - centre) @ lateral) / (axis @ lateral)
+            for front in fronts
+        ]
+        prot = data.xmat[parent].reshape(3, 3)
+        local = [prot.T @ (p - data.xpos[parent]) for p in span]
+        src = spec.geom(names[0])
+        geom = toes.parent.add_geom(
+            name=metatarsal_head_geom(side),
+            type=mujoco.mjtGeom.mjGEOM_CAPSULE,
+            size=[radius, 0.0, 0.0],
+            fromto=np.concatenate(local).tolist(),
+            density=0.0,
+        )
+        for attr in (
+            "contype",
+            "conaffinity",
+            "condim",
+            "priority",
+            "friction",
+            "solref",
+            "solimp",
+            "margin",
+            "gap",
+            "group",
+            "rgba",
+        ):
+            setattr(geom, attr, getattr(src, attr))
+
+
 # ---------------------------------------------------------------------- pass
 
 
@@ -1187,7 +1279,7 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
     Args:
         spec: Uncompiled full-body spec (before subject scaling).
         cfg: Builder config (``enable_midfoot``, ``enable_neck``,
-            ``fix_toe_range``, ``fix_windlass_pulley``).
+            ``fix_toe_range``, ``fix_windlass_pulley``, ``fix_forefoot_contacts``).
 
     Returns:
         *spec*.
@@ -1203,4 +1295,6 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
         _apply_toe_range(spec)
     if cfg.fix_windlass_pulley and spec.geom(pulley_geom("r")) is None:
         _apply_windlass_pulley(spec)
+    if cfg.fix_forefoot_contacts and spec.geom(metatarsal_head_geom("r")) is None:
+        _apply_forefoot_contacts(spec)
     return spec
