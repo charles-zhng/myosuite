@@ -13,9 +13,9 @@ whatever muscles a config builds:
 * ``log k = region scale + group deviation``. A muscle takes its group's
   multiplier; a group the calibration model did not have (hand intrinsics with
   ``enable_fingers``, the neck muscles of ``enable_neck``) takes its region's
-  scale. Neck muscles take the ``trunk`` region scale unless the variant has a
+  scale. Neck muscles take :data:`NECK_SOURCE_SCALE` unless the variant has a
   ``neck`` region; any other unknown muscle takes the geometric mean of the
-  region scales.
+  fitted region scales.
 * Peak force is scaled (``strength_factors``); optimal fiber lengths keep
   their OpenSim values. Wide variants (``*_wide_*``, fitted by
   ``scripts/fullbody_v2/strength_wide_fit.py`` to torque-angle, torque-velocity
@@ -67,6 +67,13 @@ VARIANTS_JSON = Path(__file__).with_name("data") / "strength_variants.json"
 
 REGIONS = ("leg", "arm", "trunk", "neck")
 """Strength regions; each has a fitted scale that groups deviate from."""
+
+NECK_SOURCE_SCALE = 1.0
+"""Neck region scale of a variant without a fitted ``neck`` region. The neck's
+peak forces are already scaled to measured neck strength by its source
+(Mortensen et al. 2018: extensors x1.4, flexors x2.7 of 35 N/cm2 x PCSA, to
+match Vasavada et al. 2001 and Fice et al. 2014), so the lumbar calibration's
+``trunk`` scale, a correction of Christophy 2012's forces, does not apply."""
 
 MECHANICS_FIELDS = (
     ("slack_shifts", "tendon_slack_shifts", 0.0),
@@ -177,9 +184,8 @@ def group_multipliers(
     groups = record["group_multipliers"]
     muscles = record.get("muscle_multipliers", {})
     regions = dict(record["region_scales"])
-    if "neck" not in regions and "trunk" in regions:
-        regions["neck"] = regions["trunk"]
     overall = math.exp(float(np.mean([math.log(v) for v in regions.values()])))
+    regions.setdefault("neck", NECK_SOURCE_SCALE)
     out, fallback = np.ones(len(names)), []
     for i, n in enumerate(names):
         region, group = strength_group(n)

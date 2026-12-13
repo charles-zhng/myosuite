@@ -404,7 +404,7 @@ NECK_MOMENT_NM: Mapping[
         (
             Reference(
                 JORDAN1999,
-                "100 healthy adults, men's row, C7-T1",
+                "50 healthy men (of 100 adults), C7-T1",
                 55.0,
                 14.0,
                 "N m",
@@ -422,7 +422,7 @@ NECK_MOMENT_NM: Mapping[
         (
             Reference(
                 JORDAN1999,
-                "100 healthy adults, men's row, C7-T1",
+                "50 healthy men (of 100 adults), C7-T1",
                 30.0,
                 9.0,
                 "N m",
@@ -439,7 +439,26 @@ NECK_MOMENT_NM: Mapping[
         (Reference(VASAVADA2001, "11 men, C7-T1", 15.0, 4.0, "N m"), (77.0, 1.77)),
     ),
 }
-"""Maximal isometric neck moments at C7-T1, neutral posture."""
+"""Maximal isometric neck moments at C7-T1, neutral posture. Vasavada 2001 resolves
+them at the midpoint of the C7 spinous process and the sternal notch (upper T1
+body); Jordan 1999's men's row (50 men) is as tabulated in Vasavada 2001, Table 2."""
+
+NECK_FLEXION_OVER_EXTENSION = Reference(
+    VASAVADA2001,
+    "11 men, C7-T1, per-subject ratio",
+    0.6,
+    0.1,
+    "-",
+    "gating",
+    "Jordan 1999's men's means give 30 / 55 = 0.55",
+)
+"""Maximal flexion over maximal extension moment at C7-T1."""
+
+NECK_LOAD_SLOPE = {"extension": 0.519, "flexion": 0.584, "lateral_bending": 0.570}
+"""Vasavada 2001 Table 3 (16 subjects pooled): slope ``b`` of ``M(y) / M(C7-T1) =
+1 - b y``, with ``y`` the height between C7-T1 (0) and the mastoid processes
+(1, about the skull-C1 joint). The intercept is 1 and axial rotation does not
+vary with level (a force couple)."""
 
 MOMENT_ARM_CM: Mapping[str, Mapping[str, Reference]] = {
     "FE": {
@@ -1053,24 +1072,14 @@ def _force_sensor(model: mujoco.MjModel, cut: str) -> int:
     raise KeyError(f"no force sensor for {cut!r}")
 
 
-CERVICAL_BODY = r"^cerv\d$"
-"""Vertebral bodies of the muscled neck, which
-:func:`~myosuite.biomechanics.fullbody_parity.body_segments` leaves in the trunk."""
-
-
 def segment_mass(model: mujoco.MjModel) -> dict[str, float]:
     """Trunk and head-neck mass fractions and the trunk centre of mass.
 
-    Segments are those of :func:`~myosuite.biomechanics.fullbody_parity.body_segments`
-    with the :data:`CERVICAL_BODY` bodies moved to the head and neck. The centre of
-    mass is relative to the lumbar1 origin, in the pelvis frame [m].
+    Segments are those of :func:`~myosuite.biomechanics.fullbody_parity.body_segments`.
+    The centre of mass is relative to the lumbar1 origin, in the pelvis frame [m].
     """
-    import re  # noqa: PLC0415
-
     segs = fp.body_segments(model)
-    cervical = [n for n in segs["trunk"] if re.match(CERVICAL_BODY, n)]
-    trunk = [n for n in segs["trunk"] if n not in cervical]
-    head_neck = [*segs.get("head_neck", ()), *cervical]
+    trunk, head_neck = segs["trunk"], segs.get("head_neck", ())
     total = float(model.body_mass.sum())
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
@@ -1088,6 +1097,100 @@ def segment_mass(model: mujoco.MjModel) -> dict[str, float]:
         "body_kg": total,
         "trunk_com_anterior_of_l1_m": float(rel[0]),
         "trunk_com_superior_of_l1_m": float(rel[1]),
+    }
+
+
+NECK_DIRECTIONS = ("extension", "flexion", "lateral_bending", "axial_rotation")
+
+
+def neck_strength(
+    model: mujoco.MjModel, direction: str, *, gravity: bool = False
+) -> dict[str, float | dict[str, float]]:
+    """Maximal moment at C7-T1 the neck muscles hold against a head load of Vasavada 2001's form.
+
+    The torso is fixed and the head carries the load the subjects pushed against:
+    a horizontal force whose moment falls linearly from C7-T1 to the skull-C1 level
+    with Vasavada's slope (:data:`NECK_LOAD_SLOPE`), so it acts at ``D / b`` above
+    C7-T1 for a C7-T1 to C0-C1 height ``D``; axial rotation is a pure couple. A
+    linear programme finds the largest load for which neck activations in
+    ``[0, 1]`` balance it about every neck coordinate (the generalized forces
+    projected on the coupling vectors, where the joint equalities do no work), at
+    ``qpos0`` and zero velocity. Unlike :func:`joint_moments` about the C7-T1
+    hinge alone, every level the load turns must be held.
+
+    Args:
+        model: Model with the muscled neck (``enable_neck``).
+        direction: One of :data:`NECK_DIRECTIONS` (bending to the right).
+        gravity: Include the head and neck weight.
+
+    Returns:
+        ``moment_nm`` at C7-T1, ``force_n`` (the couple for axial rotation),
+        ``height_m`` of the load above C7-T1, the largest coordinate-torque
+        ``residual_nm`` of the solution and the neck muscles' ``activation``.
+    """
+    from scipy.optimize import linprog  # noqa: PLC0415
+
+    from myosuite.core.fullbody_v2 import anatomy_midfoot_neck as amn  # noqa: PLC0415
+    from myosuite.core.fullbody_v2.data.neck_params import (  # noqa: PLC0415
+        COORDINATES,
+    )
+
+    m = model.__copy__()
+    if not gravity:
+        m.opt.gravity[:] = 0.0
+    q = m.qpos0.copy()
+    mus = amn.neck_muscles(m)
+    tension1 = -muscle_force(m, q, 1.0)[mus]
+    tension0 = -muscle_force(m, q, 0.0)[mus]
+    v = np.array([amn.neck_coupling_vector(m, c) for c in COORDINATES])
+    arm = -(actuator_moment(m, q)[mus] @ v.T).T
+    d = mujoco.MjData(m)
+    d.qpos[:] = q
+    mujoco.mj_forward(m, d)
+    frame = d.xmat[m.body("torso").id].reshape(3, 3)
+    head = m.body("head").id
+
+    def centre(joint: str) -> np.ndarray:
+        j = m.joint(joint).id
+        b = m.jnt_bodyid[j]
+        return d.xpos[b] + d.xmat[b].reshape(3, 3) @ m.jnt_pos[j]
+
+    c7 = centre("C7_T1_FE")
+    if direction == "axial_rotation":
+        height = 0.0
+        rot = np.zeros((3, m.nv))
+        mujoco.mj_jacBody(m, d, np.zeros((3, m.nv)), rot, head)
+        load = v @ (rot.T @ -frame[:, 1])
+    else:
+        height = (
+            float((centre("C0_C1_FE") - c7) @ frame[:, 1]) / NECK_LOAD_SLOPE[direction]
+        )
+        push = {"extension": -frame[:, 0], "flexion": frame[:, 0]}.get(
+            direction, frame[:, 2]
+        )
+        jac = np.zeros((3, m.nv))
+        mujoco.mj_jac(m, d, jac, None, c7 + height * frame[:, 1], head)
+        load = v @ (jac.T @ -push)
+    a_eq = np.hstack([arm * (tension1 - tension0)[None, :], load[:, None]])
+    b_eq = v @ d.qfrc_bias - arm @ tension0 - v @ d.qfrc_passive
+    cost = np.zeros(len(mus) + 1)
+    cost[-1] = -1.0
+    lp = linprog(
+        cost,
+        A_eq=a_eq,
+        b_eq=b_eq,
+        bounds=[(0.0, 1.0)] * len(mus) + [(0.0, None)],
+        method="highs",
+    )
+    if lp.status != 0:
+        raise RuntimeError(f"neck_strength {direction}: {lp.message}")
+    force = float(lp.x[-1])
+    return {
+        "moment_nm": force * height if height else force,
+        "force_n": force,
+        "height_m": height,
+        "residual_nm": float(np.abs(a_eq @ lp.x - b_eq).max()),
+        "activation": dict(zip((m.actuator(a).name for a in mus), lp.x[:-1])),
     }
 
 
