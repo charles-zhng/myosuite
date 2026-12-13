@@ -45,6 +45,8 @@ from typing import TYPE_CHECKING
 
 import torch
 
+from myosuite.terms.base_action import advance_motor_noise
+from supermimic.effort import EXCITATION
 from supermimic.networks import WorldModel, explore
 from supermimic.heads import (
     StepCtx,
@@ -113,6 +115,10 @@ class Collector:
             am.action.clone(),
             am.prev_action.clone(),
         )  # the action history the observation reads
+        # motor noise: each env's factor, stationary, advanced before every step and redrawn at an episode's end
+        self.noise = None
+        if r.noise_std > 0:
+            self.noise = torch.randn(u.num_envs, r.nm, device=r.device)
         self.fail_terms = [
             (fn, {k: v for k, v in p.items() if k != "soft_width"})
             for fn, p in r.fail_terms
@@ -201,8 +207,13 @@ class Collector:
         if r.fiber is not None:  # the fiber inputs of the state before the step
             fiber = cmd.fiber_features(S[8])
             tr = {"fib": S[8], "ften": fiber[:, r.nf :]}
+        u_ex = a
+        if self.noise is not None:
+            self.noise.copy_(advance_motor_noise(self.noise, torch.randn_like(self.noise), r.noise_rho, torch))
+            u_ex = r.noisy(a, self.noise)
+            tr["u"] = u_ex
         self.ctrl[:, self.ctrl_ids] = (
-            a  # the muscle excitation action: excitation j is the ctrl of actuator j
+            u_ex  # the muscle excitation action: excitation j is the ctrl of actuator j
         )
         for _ in range(u.cfg.decimation):
             mjwarp.step(sim.wp_model, sim.wp_data)
@@ -216,6 +227,8 @@ class Collector:
             S1, torch.minimum(f + 1, m.clip_end[m.clip_id[f]]), a, self.a_last
         )
         tctx.cache.update(cmd._shared_transition(S1))
+        if self.noise is not None:
+            tctx.cache[EXCITATION] = u_ex
         terms = torch.stack([torch.nan_to_num(w * fn(heads, tctx, **p), nan=0.0, posinf=0.0, neginf=0.0)
                              for fn, w, p in r.reward_terms], -1)  # fmt: skip
         rew = terms.sum(-1)
@@ -269,6 +282,8 @@ class Collector:
             self._reset_fibers(done)
         u.episode_length_buf.masked_fill_(done, 0)
         dm = done.unsqueeze(-1)
+        if self.noise is not None:
+            self.noise.copy_(torch.where(dm, torch.randn_like(self.noise), self.noise))
         self.a_prev.copy_(torch.where(dm, 0.0, self.a_last))
         self.a_last.copy_(torch.where(dm, 0.0, a))
         mjwarp.forward(sim.wp_model, sim.wp_data)

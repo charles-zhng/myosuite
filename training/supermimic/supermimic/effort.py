@@ -95,6 +95,71 @@ def wasted_torque_of_env(env: Any, m: mujoco.MjModel, device: str, fiber: Any = 
     return WastedTorque(m, cost.joints, mass, device, fiber)
 
 
+class MetabolicCost:
+    """Muscle metabolic power per body mass (W/kg) of states ``S`` (``myosuite.terms.metabolic_effort``, Umberger
+    2010), as the env's ``mdp.metabolic_power`` scores the simulator's arrays.
+
+    The lengths and velocities are the heads' muscle geometry, the activations ``S[6]``, an elastic body's compliant
+    fiber lengths ``S[8]`` and the excitations the ones applied in the step that led to ``S``.
+
+    Args:
+        m: The compiled body (actuators in action order).
+        body_mass: Normaliser in kg.
+        device: Torch device.
+    """
+
+    def __init__(self, m: mujoco.MjModel, body_mass: float, device: str) -> None:
+        from myosuite.terms.metabolic_effort import MetabolicIndex  # noqa: PLC0415
+
+        self.index = MetabolicIndex.from_model(m, body_mass=body_mass).to_torch(device)
+        self.body_mass = float(body_mass)
+
+    def __call__(self, S: tuple, L: torch.Tensor, Ld: torch.Tensor, u: torch.Tensor) -> torch.Tensor:
+        """W/kg, ``(...)``, of states ``S`` with all muscles' lengths ``L`` and velocities ``Ld`` and excitations
+        ``u`` (action order)."""
+        from myosuite.terms.metabolic_effort import metabolic_power, muscle_state  # noqa: PLC0415
+
+        ids = self.index.actuator_ids
+        fib = S[8] if len(S) > 8 else None
+        # the activation heat's u^0.6 has an infinite slope at 0
+        u = u[..., ids].clamp(min=1e-6)
+        state = muscle_state(torch, self.index, L[..., ids], Ld[..., ids], S[6][..., ids], u, fib)
+        return metabolic_power(torch, self.index, state)
+
+
+def metabolic_of_env(env: Any, m: mujoco.MjModel, device: str) -> MetabolicCost | None:
+    """The :class:`MetabolicCost` of the env's metabolic reward term (``None`` without one), with its body mass.
+
+    Raises:
+        NotImplementedError: If the env has more than one such term.
+    """
+    from myosuite.envs.myo.backends.mjlab.tasks import mdp  # noqa: PLC0415
+
+    terms = [tc.func for tc in env.reward_manager._term_cfgs if isinstance(tc.func, mdp.metabolic_power)]
+    if not terms:
+        return None
+    if len(terms) > 1:
+        raise NotImplementedError("more than one metabolic reward term")
+    return MetabolicCost(m, terms[0]._index.body_mass, device)
+
+
+EXCITATION = "excitation"
+"""``StepCtx.cache`` key of the excitations applied in the step that led to the state (the action with motor
+noise; absent: the action itself)."""
+
+
+def _metabolic(h: Any, ctx: Any, body_mass: float | None = None) -> torch.Tensor:
+    """Metabolic power per body mass of the state (the heads' :class:`MetabolicCost`)."""
+    del body_mass
+    cost = h.metabolic
+    if cost is None:
+        raise ValueError("the heads were built without the metabolic term")
+    if "metabolic" not in ctx.cache:
+        L, Ld, _ = h.muscles(ctx)
+        ctx.cache["metabolic"] = cost(ctx.S, L, Ld, ctx.cache.get(EXCITATION, ctx.a))
+    return ctx.cache["metabolic"]
+
+
 def _activation(h: Any, ctx: Any) -> torch.Tensor:
     """Mean squared muscle activation of the state."""
     act = ctx.S[6]
@@ -122,4 +187,6 @@ def analytic_effort(func: Any) -> Callable[..., torch.Tensor] | None:
         return _activation
     if isinstance(func, mdp.wasted_torque):
         return _wasted_torque
+    if isinstance(func, mdp.metabolic_power):
+        return _metabolic
     return None

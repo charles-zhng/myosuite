@@ -130,15 +130,17 @@ class TrackingHeads:
         stride: Control steps between goal frames.
         fiber: The elastic muscles of a body that has them (their forces read the fiber lengths ``S[8]``).
         wasted_torque: The task's wasted-torque penalty (:class:`~.effort.WastedTorque`; ``None`` without one).
+        metabolic: The task's metabolic cost (:class:`~.effort.MetabolicCost`; ``None`` without one).
     """
 
     def __init__(self, kin: SkeletonKinematics, motion: MotionLib, geometry: MuscleGeometry, lookahead: int = 5,
-                 stride: int = 20, fiber: Any = None, wasted_torque: Any = None):  # fmt: skip
+                 stride: int = 20, fiber: Any = None, wasted_torque: Any = None,
+                 metabolic: Any = None):  # fmt: skip
         assert kin.tracked_on_root[0], (
             "the first tracked body must be rigid with the root"
         )
         self.kin, self.motion, self.geo, self.fiber = kin, motion, geometry, fiber
-        self.wasted_torque = wasted_torque
+        self.wasted_torque, self.metabolic = wasted_torque, metabolic
         if fiber is not None:
             self._el = torch.as_tensor(fiber.elastic_cols, device=fiber.f_max.device)
         self.lookahead, self.stride = lookahead, stride

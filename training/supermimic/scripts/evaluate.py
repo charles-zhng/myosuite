@@ -48,6 +48,8 @@ class EvalArgs:
     record: str = ""
     """Save the rollouts of --checkpoint (npz)."""
     device: str = "cuda:0"
+    motor_noise: float = 0.0
+    """Motor noise in the evaluation env, as a multiple of the isometric-force size (0: off, the default)."""
 
 
 def main(a: EvalArgs) -> None:
@@ -78,6 +80,7 @@ def main(a: EvalArgs) -> None:
             a.csv,
             a.skip_before_min,
             a.watch,
+            a.motor_noise,
         )
         return
     env, runner = build(
@@ -85,6 +88,7 @@ def main(a: EvalArgs) -> None:
         a.device,
         motion_root=a.motion_root,
         settings=checkpoint_settings(a.checkpoint),
+        motor_noise=a.motor_noise,
     )
     ck = runner.load(a.checkpoint, load_cfg={"actor": True})
     if a.refine > 0:

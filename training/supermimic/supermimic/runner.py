@@ -40,6 +40,7 @@ from supermimic import networks
 from supermimic.buffer import ReplayBuffer
 from supermimic.collector import STATS, Collector
 from supermimic.config import SuperMimicRunnerCfg
+from supermimic.effort import EXCITATION
 from supermimic.networks import (
     ActionMap,
     Critic,
@@ -61,6 +62,7 @@ from supermimic.task import TaskView
 from myosuite.envs.myo.backends.mjlab.tasks.mdp import SYNC_TERM
 from myosuite.envs.myo.tasks.mimic.tracking.config import PRESETS
 from myosuite.envs.myo.tasks.mimic.tracking.models import current_body_id, model_version
+from myosuite.terms.base_action import advance_motor_noise, motor_noise
 from supermimic.env import body_identity, body_of_model, subject_of_model
 
 
@@ -253,6 +255,15 @@ class SuperMimicRunner:
             self.cmd.motion,
         )
         self.nq, self.nm = self.heads.nq, self.cmd.info.num_muscles
+        noise = self.cmd.motor_noise
+        if noise.constant_std > 0:
+            raise NotImplementedError("SuperMimic applies signal-dependent motor noise only")
+        self.noise_std = float(noise.signal_dependent_std)
+        """Motor noise (the task's ``noise.motor``): std of the multiplicative factor on the excitations (0: off)."""
+        self.noise_rho = noise.rho(u.step_dt)
+        """Its step-to-step correlation."""
+        self._action_term = u.action_manager.get_term(next(iter(u.cfg.actions)))
+        """The env's (single) action term, whose processed action is the ctrl it applied."""
         self.cmd.kin.unbind = cfg.kin_unbind
         self.obs_policy = AnalyticObsGroup(u, cfg.obs_groups["policy"][0], self.heads)
         self.obs_goal = AnalyticObsGroup(u, cfg.obs_groups["goal"][0], self.heads)
@@ -479,9 +490,30 @@ class SuperMimicRunner:
         ).sum() / s1.shape[0]
         return loss, e[:, -1], (e_touch * mask).sum() / mask.sum().clamp(min=1)
 
-    def transition(self, wm: WorldModel, S: tuple, a: torch.Tensor) -> tuple:
-        """The state after one control step from ``S`` under excitations ``a``: the activations (and an elastic body's
-        fibers) by their exact dynamics, the body and touch by the world model ``wm``."""
+    def noisy(self, a: torch.Tensor, z: torch.Tensor | None) -> torch.Tensor:
+        """The excitations the muscles receive for actions ``a`` under motor-noise factors ``z`` (``a`` itself if
+        ``z`` is ``None``): ``clip(a + std a z, 0, 1)``, differentiable in ``a``."""
+        if z is None:
+            return a
+        return motor_noise(a, z, 0.0, self.noise_std, 0.0, torch)
+
+    def noise_factors(self, B: int, H: int) -> torch.Tensor | None:
+        """``(H, B, nm)`` motor-noise factors of an H-step imagined rollout (``None`` without noise): drawn from their
+        stationary distribution and advanced before every step, as the env does."""
+        if self.noise_std <= 0:
+            return None
+        z = torch.randn(B, self.nm, device=self.device)
+        out = []
+        for _ in range(H):
+            z = advance_motor_noise(z, torch.randn_like(z), self.noise_rho, torch)
+            out.append(z)
+        return torch.stack(out)
+
+    def transition(self, wm: WorldModel, S: tuple, a: torch.Tensor, z: torch.Tensor | None = None) -> tuple:
+        """The state after one control step from ``S`` under actions ``a`` (with motor-noise factors ``z``, the
+        excitations :meth:`noisy`): the activations (and an elastic body's fibers) by their exact dynamics, the body
+        and touch by the world model ``wm``."""
+        a = self.noisy(a, z)
         if self.fiber is None:
             act1, _ = self.muscle.step(S[6], a)
             body1, touch_n = wm.step(S, S[6], act1)
@@ -494,10 +526,10 @@ class SuperMimicRunner:
         fib1 = fb.step(S[8], L0, Ld0, L1, Ld1, [x[..., fb.index] for x in acts])
         return body1 + (acts[-1], wm.touch(touch_n), fib1)
 
-    def _imag_step(self, S, hist, f, a_last):
-        """One imagined step from S. Also returns the critic input of S (detached), for the critic's targets: it is
-        made of the observation the policy reads here (the observation has no history), so every imagined state's
-        muscle geometry is evaluated once."""
+    def _imag_step(self, S, hist, f, a_last, z=None):
+        """One imagined step from S (``z``: the step's motor-noise factors). Also returns the critic input of S
+        (detached), for the critic's targets: it is made of the observation the policy reads here (the observation
+        has no history), so every imagined state's muscle geometry is evaluated once."""
         ctx = StepCtx(S, f, a_last)
         obs, goal = (
             self.obs_policy.assemble(hist, ctx),
@@ -505,7 +537,7 @@ class SuperMimicRunner:
         )
         a = self.pi(obs, goal)
         x = torch.cat((obs, goal, self.heads.critic_extras(ctx)), -1).detach()
-        S1 = self.transition(self.wm_imag, S, a)
+        S1 = self.transition(self.wm_imag, S, a, z)
         f1 = f + 1
         return S1, a, self.obs_policy.push(hist, StepCtx(S1, f1, a)), f1, x
 
@@ -518,18 +550,22 @@ class SuperMimicRunner:
         G = self.obs_goal.assemble(None, StepCtx(None, F))
         return G.view(H, f.shape[0], -1), self.pi.encode(G).view(H, f.shape[0], -1)
 
-    def _imag_step_z(self, S, hist, f, a_last, z, goal):
+    def _imag_step_z(self, S, hist, f, a_last, z, goal, noise=None):
         """_imag_step with the step's goal and latent given (hoist_goal)."""
         ctx = StepCtx(S, f, a_last)
         obs = self.obs_policy.assemble(hist, ctx)
         a = self.pi.decode(z, obs)
         x = torch.cat((obs, goal, self.heads.critic_extras(ctx)), -1).detach()
-        S1 = self.transition(self.wm_imag, S, a)
+        S1 = self.transition(self.wm_imag, S, a, noise)
         f1 = f + 1
         return S1, a, self.obs_policy.push(hist, StepCtx(S1, f1, a)), f1, x
 
-    def _reward_term(self, S, f, a, a_prev):
+    def _reward_term(self, S, f, a, a_prev, u=None):
+        """The step rewards and soft failures of states ``S`` reached by actions ``a`` (``u``: the excitations the
+        muscles received, if motor noise made them differ)."""
         ctx = StepCtx(S, f, a, a_prev)
+        if u is not None:
+            ctx.cache[EXCITATION] = u
         r = sum(w * fn(self.heads, ctx, **p) for fn, w, p in self.reward_terms)
         alive = torch.ones_like(r)
         for fn, p in self.fail_terms:
@@ -585,7 +621,9 @@ class SuperMimicRunner:
             ("act", self.mirror.muscles),
             ("a", self.mirror.muscles),
             ("touch1", self.mirror.touch),
-        ) + tuple((k, self._mirror_fibers) for k in self.buffer.fiber_keys):
+        ) + tuple((k, self._mirror_fibers) for k in self.buffer.fiber_keys) + tuple(
+            (k, self.mirror.muscles) for k in self.buffer.applied_keys
+        ):
             out[k] = torch.cat((fn(w[k][:n]), w[k][n:]))
         return out
 
@@ -595,7 +633,7 @@ class SuperMimicRunner:
         if self.mirror is not None:
             w = self._mirror_windows(w, int(c.wm_batch * c.wm_mirror))
         fiber = torch.cat((w["fib"], w["ften"]), -1) if self.fiber is not None else None
-        S_hat = self.wm_rollout(w["s"], w["act"], w["a"], fiber)
+        S_hat = self.wm_rollout(w["s"], w["act"], w.get("u", w["a"]), fiber)
         loss, e_last, e_touch = self.wm_err(S_hat, w["s1"], w["touch1"], w["mask"])
         self.opt_wm.zero_grad(set_to_none=True)
         loss.backward()
@@ -666,12 +704,14 @@ class SuperMimicRunner:
             G, Z = self.encode_goals(f, HZ)
             G, Z = G.unbind(0), Z.unbind(0)
         clipped = []  # per imagined step (filled by the backward pass): fraction of trajectories clipped
+        E = self.noise_factors(B, HZ)
         for t in range(HZ):
             Aps.append(a_last)
+            e = None if E is None else E[t]
             if c.hoist_goal:
-                S, a_last, hist, f, x = self.imag_step_z(S, hist, f, a_last, Z[t], G[t])
+                S, a_last, hist, f, x = self.imag_step_z(S, hist, f, a_last, Z[t], G[t], e)
             else:
-                S, a_last, hist, f, x = step(S, hist, f, a_last)
+                S, a_last, hist, f, x = step(S, hist, f, a_last, e)
             if c.state_grad_clip > 0:
                 live = [i for i, xh in enumerate(hist) if xh is not None]
                 out = ClipRowGrad.apply(
@@ -685,7 +725,8 @@ class SuperMimicRunner:
                 X[t] = x
         flat = lambda xs: torch.stack(xs).flatten(0, 1)  # noqa: E731  (H*B, ...)
         S_all = tuple(flat([St[i] for St in Ss]) for i in range(len(S0)))
-        r, d = self.reward_term(S_all, flat(Fs), flat(As), flat(Aps))
+        U = None if E is None else self.noisy(flat(As), E.flatten(0, 1))
+        r, d = self.reward_term(S_all, flat(Fs), flat(As), flat(Aps), U)
         r, d = r.view(HZ, B), d.view(HZ, B)
         if c.cuda_graph:  # the survival products as a loop: cumprod's backward tests for zeros on the host
             acc, cs = torch.ones_like(d[0]), []
@@ -776,6 +817,7 @@ class SuperMimicRunner:
             NUM_TOUCH,
             self.device,
             self.nf,
+            applied=self.noise_std > 0,
         )
         self.ep_ret = torch.zeros(u.num_envs, device=self.device)
         self.obs = self.env.get_observations()
@@ -824,6 +866,10 @@ class SuperMimicRunner:
             obs, rew, dones, _ = self.env.step(a)
             S1 = cmd.read_state()
             done = dones.bool()
+            if self.buffer.applied_keys:
+                # the env's noisy ctrl; an ended episode's was zeroed by its reset (its last step keeps the action)
+                applied = self._action_term.processed_action
+                tr["u"] = torch.where(done.unsqueeze(-1), a, applied)
             self.buffer.add({"s": flatten_body(S), "act": S[6], "touch": S[7], "a": a, "s1": flatten_body(S1), "touch1": S1[7],
                              "r": rew, "f": f, "ep_step": ep_step, "done": done, **tr})  # fmt: skip
             fiber = torch.cat((tr["fib"], tr["ften"]), -1) if tr else None
@@ -1246,7 +1292,7 @@ class SuperMimicRunner:
         return {"decimation": self.uenv.cfg.decimation, "stride": self.cmd.stride, "lookahead": self.cmd.lookahead,
                 "muscle_obs": self.cmd.observes_muscles, "obs_dim": self.obs_policy.dim, "goal_dim": self.obs_goal.dim,
                 "body": body_of_model(self.cmd.cfg.model), "subject": subject_of_model(self.cmd.cfg.model),
-                "preset": preset}  # fmt: skip
+                "preset": preset, "train_noise": {"motor": asdict(task.noise.motor), "target": asdict(task.noise.target)}}  # fmt: skip
 
     def get_inference_policy(self, device=None):
         pi = self.deployed

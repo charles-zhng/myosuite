@@ -138,7 +138,22 @@ one). Under `fullbody_v2` the evaluation's normalized return includes the penalt
 penalty with the same observations, actions and failure rule. `fullbody_v2_contact` is `fullbody_v2` plus the
 task's `contact` reward component: each foot loaded when the clip's measured gait events (the Camargo clips' belt
 force) put it in stance and unloaded in its swing; the method scores it on the world model's touch forces
-(`tests/test_contact.py`). Clips without events (KIT) score it 1.
+(`tests/test_contact.py`). Clips without events (KIT) score it 1. `fullbody_v2_metabolic` charges the muscles'
+Umberger (2010) metabolic power per body mass (`myosuite.terms.metabolic_effort`) and a small mean squared
+activation, without the wasted torque; the method evaluates the power on its states (muscle geometry, activations,
+an elastic body's fiber lengths) and the excitations applied in the step (`EffortCfg.metabolic`, `--env.metabolic`
+sets its weight; `tests/test_energy_noise.py`).
+
+Two training-only noises are opt-in and off in evaluation. `--env.motor-noise K` adds signal-dependent motor noise of
+K times the size matched to isometric force variability (`MotorNoiseCfg.isometric_force_cv()`: a multiplicative
+factor on every muscle's excitation, an Ornstein-Uhlenbeck process at the control step). The task applies it in the
+env; the method applies the same noise where it steps the muscles itself: after exploration in the graphed
+collection, and in imagination before the activation dynamics, reparameterised so the policy gradient passes
+through it. The buffer keeps the action (which the observation's action history reads) and the applied excitation
+(which the world model learns from) apart. `--env.target-noise K` trains on `--env.target-copies` perturbed copies of
+every clip (smooth joint and root drift of K times the motion-capture error size, `TargetNoiseCfg.motion_capture()`);
+the heads, resets and imagination read the env's perturbed library. `scripts/evaluate.py --motor-noise K` evaluates
+with motor noise; the clips are always clean there.
 
 ## Train, evaluate, refine, fine-tune
 

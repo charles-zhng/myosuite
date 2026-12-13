@@ -26,9 +26,12 @@ class ReplayBuffer:
         num_touch: int,
         device: str,
         num_fibers: int = 0,
+        applied: bool = False,
     ):
         """``num_fibers``: an elastic body's compliant muscles; their fiber lengths and normalized tendon forces before
-        the step are stored too (in fp32: the tendon force is steep in the fiber length)."""
+        the step are stored too (in fp32: the tendon force is steep in the fiber length). ``applied``: with motor
+        noise, the excitation the muscles received (``"u"``) is stored next to the action ``"a"`` (which the
+        observation's action history reads)."""
         self.T, self.N, self.device = T, N, device
         f16 = torch.float16
         self.fields = {
@@ -50,6 +53,9 @@ class ReplayBuffer:
             self.fields["fib"] = ((num_fibers,), torch.float32)
             self.fields["ften"] = ((num_fibers,), torch.float32)
         self.fiber_keys = ("fib", "ften") if num_fibers else ()
+        if applied:
+            self.fields["u"] = ((num_muscles,), f16)
+        self.applied_keys = ("u",) if applied else ()
         self.data = {
             k: torch.zeros((T, N) + shape, dtype=dt, device=device)
             for k, (shape, dt) in self.fields.items()
@@ -130,7 +136,7 @@ class ReplayBuffer:
     def _get(self, age: torch.Tensor, env: torch.Tensor, keys) -> dict:
         rows = self._row(age)
         out = {k: self.data[k][rows, env] for k in keys}
-        for k in ("act", "a"):
+        for k in ("act", "a", "u"):
             if k in out:
                 out[k] = out[k].float()
         return out
@@ -149,7 +155,7 @@ class ReplayBuffer:
         out = self._get(
             ages,
             env.unsqueeze(-1).expand_as(ages),
-            ("s", "act", "a", "s1", "touch1", "done") + self.fiber_keys,
+            ("s", "act", "a", "s1", "touch1", "done") + self.fiber_keys + self.applied_keys,
         )
         # transition j is valid if no episode ended at transitions 0..j-1
         d = out["done"].float()
