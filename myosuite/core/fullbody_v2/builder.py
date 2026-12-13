@@ -88,7 +88,7 @@ PASSES: tuple[PassEntry, ...] = (
             "fix_forefoot_contacts",
         ),
     ),
-    PassEntry("anatomy_spine", ("enable_flexible_spine",)),
+    PassEntry("anatomy_spine", ("enable_flexible_spine", "fix_lumbar_range")),
     PassEntry("leg_inertia", ("enable_leg_inertia",)),
     PassEntry("arm_inertia", ("enable_arm_inertia",)),
     PassEntry("muscle_params", ("enable_muscle_params",)),

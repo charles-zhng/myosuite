@@ -48,6 +48,16 @@ config field, so they can be ablated:
    old torso's (:func:`split_inertia`).
 
 With ``enable_flexible_spine=False`` none of this runs.
+
+``fix_lumbar_range`` is the coupled alternative for the default body. It runs
+stage 1 without compliant axes, so the levels keep their couplings (one lumbar
+coordinate per axis) and the level and total ranges become the physiological
+ones, and it puts the osteoligamentous spring of stage 3 (``stiffness``) on
+every level hinge, master included. Coupled, the springs act in parallel on the
+total angle: ``K = sum_i k_i share_i^2``, 3-19 % above the series stiffness
+``1 / sum_i (1 / k_i)`` of the compliant levels (FE 22.7 vs 19.0, LB 20.5 vs
+19.9, AR 53.9 vs 51.6 N m/rad), since the rhythm shares follow the levels'
+compliance.
 """
 
 from __future__ import annotations
@@ -260,6 +270,15 @@ def _make_compliant(spec: mujoco.MjSpec, p: SpineParams, axis: str) -> None:
         joint.stiffness = [float(k.value) for k in p.stiffness[axis][lv]]
         joint.springref = 0.0
         joint.damping = [float(p.damping[axis][lv].value), 0.0, 0.0]
+
+
+def _add_level_springs(spec: mujoco.MjSpec, p: SpineParams) -> None:
+    """Every coupled level hinge gets its compliant level's spring (``fix_lumbar_range``)."""
+    for axis in AXES:
+        for lv in LEVELS:
+            joint = _joint(spec, level_joint(lv, axis))
+            joint.stiffness = [float(k.value) for k in p.stiffness[axis][lv]]
+            joint.springref = 0.0
 
 
 def _follow_total_fe(
@@ -689,8 +708,9 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
 
     Args:
         spec: Uncompiled full-body spec (before subject scaling).
-        cfg: Builder config; reads the ``spine_*`` fields, ``fix_couplings``
-            and ``coupling_timeconst``.
+        cfg: Builder config; reads ``enable_flexible_spine``, the ``spine_*``
+            fields, ``fix_lumbar_range``, ``fix_couplings`` and
+            ``coupling_timeconst``.
 
     Returns:
         *spec*.
@@ -708,6 +728,13 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
     if template is None:
         raise ValueError("Equality 'Abs_r3_con' not found; revisit anatomy_spine")
     solimp, solref = list(template.solimp), _solref(cfg)
+    if not cfg.enable_flexible_spine:
+        if cfg.fix_lumbar_range:
+            _reconcile(spec, p)
+            ratio = float(p.abdomen_ratio.value)
+            _follow_total_fe(spec, "Abs_r3", ratio, True, p, solref, solimp)
+            _add_level_springs(spec, p)
+        return spec
     fe_coupled = "FE" not in cfg.spine_compliant_axes
     if cfg.spine_reconcile_kinematics:
         _reconcile(spec, p)
