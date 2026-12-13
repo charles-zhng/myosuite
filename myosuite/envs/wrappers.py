@@ -440,7 +440,9 @@ class MotorNoiseWrapper(
         gym.Wrapper.__init__(self, env)
         self.motor_noise = MotorNoiseCfg.from_value(motor_noise)
         _stage_host(env, "MotorNoiseWrapper").add_ctrl_stage(
-            "noise", muscle_stages.noise_stage(lambda: self.motor_noise)
+            "noise",
+            muscle_stages.noise_stage(lambda: self.motor_noise),
+            muscle_stages.noise_reset_stage(lambda: self.motor_noise),
         )
 
     def _pickle_kwargs(self) -> dict[str, Any]:

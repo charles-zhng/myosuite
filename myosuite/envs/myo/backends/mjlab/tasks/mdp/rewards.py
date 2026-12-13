@@ -18,6 +18,7 @@ from myosuite.terms.cocontraction import (
     WastedTorqueCfg,
     wasted_torque_reward,
 )
+from myosuite.terms.metabolic_effort import MetabolicIndex, metabolic_power_from_data
 
 if TYPE_CHECKING:
     from mjlab.envs import ManagerBasedRlEnv
@@ -69,3 +70,33 @@ class wasted_torque(ManagerTermBase):  # noqa: N801  (mjlab term style)
         return wasted_torque_reward(accessor, {}, moment_index=self._index)[
             "wasted_torque"
         ]
+
+
+class metabolic_power(ManagerTermBase):  # noqa: N801  (mjlab term style)
+    """Muscle metabolic power per body mass (W/kg), shape ``(N,)``.
+
+    The mjlab half of :func:`myosuite.terms.metabolic_effort.metabolic_power_from_data`
+    (Umberger 2010), usable as a reward term (with a negative weight) and as a metric.
+    Reads ``actuator_length``, ``actuator_velocity``, ``act`` and ``ctrl``, so the task
+    needs ``mdp.sync_forward`` as its first termination term.
+
+    Params:
+        body_mass: Normaliser in kg (``None``: the scene's total mass).
+    """
+
+    def __init__(self, cfg: Any, env: ManagerBasedRlEnv) -> None:
+        weight = float(getattr(cfg, "weight", 0.0))
+        if not math.isfinite(weight) or weight > 0:
+            raise ValueError("Metabolic reward weight must be finite and non-positive.")
+        super().__init__(env)
+        index = MetabolicIndex.from_model(
+            env.sim.mj_model, body_mass=cfg.params.get("body_mass")
+        )
+        self._index = index.to_torch(env.device)
+
+    def __call__(self, env: ManagerBasedRlEnv, body_mass: float | None = None) -> torch.Tensor:
+        del body_mass
+        d = env.sim.data
+        return metabolic_power_from_data(
+            torch, self._index, d.actuator_length, d.actuator_velocity, d.act, d.ctrl
+        )

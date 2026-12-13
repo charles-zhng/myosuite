@@ -204,9 +204,103 @@ def foot_contact(path: str, m: mujoco.MjModel, n: int, dt: float) -> np.ndarray:
     return out
 
 
+ANCHOR_BODIES = (("calcn_r", "toes_r"), ("calcn_l", "toes_l"))
+"""Bodies of each foot whose mean position a perturbed clip keeps (``TargetNoiseCfg``)."""
+
+
+def smooth_drift(
+    rng: np.random.Generator, n: int, dt: float, dims: int, std: float,
+    cutoff_hz: float, components: int,
+) -> np.ndarray:  # fmt: skip
+    """Smooth random drift: sums of sinusoids below a cutoff.
+
+    Args:
+        rng: Random generator.
+        n: Samples.
+        dt: Sample spacing in s.
+        dims: Columns.
+        std: Long-run std of each column.
+        cutoff_hz: Highest frequency; frequencies are uniform in ``(0, cutoff_hz]``.
+        components: Sinusoids per column, each of amplitude ``std sqrt(2/components)``.
+
+    Returns:
+        ``(n, dims)`` drift.
+    """
+    t = np.arange(n)[:, None, None] * dt
+    f = cutoff_hz * (1.0 - rng.random((dims, components)))
+    phi = 2 * np.pi * rng.random((dims, components))
+    amp = std * np.sqrt(2.0 / components)
+    return amp * np.sin(2 * np.pi * f * t + phi).sum(-1)
+
+
+def _rotvec_to_mat(v: np.ndarray) -> np.ndarray:
+    th = np.linalg.norm(v, axis=-1)[..., None, None]
+    k = v / np.maximum(th[..., 0], 1e-12)
+    K = np.zeros(v.shape[:-1] + (3, 3))
+    K[..., 0, 1], K[..., 0, 2], K[..., 1, 2] = -k[..., 2], k[..., 1], -k[..., 0]
+    K = K - K.swapaxes(-1, -2)
+    return np.eye(3) + np.sin(th) * K + (1 - np.cos(th)) * (K @ K)
+
+
+def _foot_points(
+    m: mujoco.MjModel, info: ModelInfo, p: np.ndarray, quat: np.ndarray, j: np.ndarray,
+    feet: list[list[int]],
+) -> np.ndarray:  # fmt: skip
+    """``(n, n_feet, 3)`` mean position of each foot's bodies at the poses ``(p, quat, j)``."""
+    d = mujoco.MjData(m)
+    qpos = np.tile(m.qpos0, (len(p), 1))
+    qpos[:, info.root_qadr : info.root_qadr + 3] = p
+    qpos[:, info.root_qadr + 3 : info.root_qadr + 7] = quat
+    qpos[:, info.indep_qadr] = j
+    project_joint_couplings(info.couplings, qpos, np.zeros((len(p), m.nv)))
+    out = np.empty((len(p), len(feet), 3))
+    for k in range(len(p)):
+        d.qpos[:] = qpos[k]
+        mujoco.mj_kinematics(m, d)
+        out[k] = [d.xpos[ids].mean(0) for ids in feet]
+    return out
+
+
+def perturb_clip(
+    m: mujoco.MjModel, info: ModelInfo, p: np.ndarray, quat: np.ndarray, j: np.ndarray,
+    dt: float, target: Any, rng: np.random.Generator,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:  # fmt: skip
+    """A smoothly perturbed copy of a resampled clip (:class:`~.config.TargetNoiseCfg`).
+
+    Joint angles and the root orientation drift; the root position moves by the
+    stance-weighted shift of the feet (:data:`ANCHOR_BODIES`), so the lower foot stays
+    where it was in the clean clip.
+
+    Args:
+        m: Body or scene model.
+        info: Its :class:`~.models.ModelInfo`.
+        p, quat, j: Root position, root quaternion (wxyz) and independent joints.
+        dt: Frame spacing in s.
+        target: The noise config.
+        rng: Random generator of this copy.
+
+    Returns:
+        ``(root_pos, root_quat, joints)`` of the perturbed clip.
+    """
+    n = len(p)
+    j2 = j + smooth_drift(rng, n, dt, j.shape[1], np.deg2rad(target.joint_deg),
+                          target.cutoff_hz, target.components)  # fmt: skip
+    rv = smooth_drift(rng, n, dt, 3, np.deg2rad(target.root_rot_deg), target.cutoff_hz,
+                      target.components)  # fmt: skip
+    q2 = mt.mat_to_quat(np, mt.quat_to_mat(np, quat) @ _rotvec_to_mat(rv))
+    q2 = np.where((q2 * quat).sum(-1, keepdims=True) < 0, -q2, q2)
+    feet = [[m.body(b).id for b in side] for side in ANCHOR_BODIES]
+    clean = _foot_points(m, info, p, quat, j, feet)
+    moved = _foot_points(m, info, p, q2, j2, feet)
+    z = clean[..., 2]
+    w = np.exp(-(z - z.min(-1, keepdims=True)) / max(target.anchor_m, 1e-9))
+    w /= w.sum(-1, keepdims=True)
+    return p + (w[..., None] * (clean - moved)).sum(-2), q2, j2
+
+
 def _process_clip(
     path: str, m: mujoco.MjModel, info: ModelInfo, R_off: np.ndarray,
-    tracked: np.ndarray, dt: float,
+    tracked: np.ndarray, dt: float, target: Any = None, rng_key: tuple[int, ...] = (),
 ) -> dict[str, np.ndarray]:  # fmt: skip
     fps, p, quat, j = load_clip(path, info, R_off)
     T_src = p.shape[0]
@@ -221,6 +315,9 @@ def _process_clip(
     p = p[i0] * (1 - a) + p[i0 + 1] * a
     j = j[i0] * (1 - a) + j[i0 + 1] * a
     quat = _slerp(quat[i0], quat[i0 + 1], a[:, 0])
+    if target is not None:
+        rng = np.random.default_rng([int(target.seed), *rng_key])
+        p, quat, j = perturb_clip(m, info, p, quat, j, dt, target, rng)
     R = mt.quat_to_mat(np, quat)
     v, w, jd = _gradient(p, dt), _angular_velocity(R, dt), _gradient(j, dt)
     w_body = (R.swapaxes(-1, -2) @ w[..., None])[..., 0]
@@ -300,6 +397,8 @@ class MotionLib:
             clamped to their ranges).
         quality_flags: Per clip, the ``quality_flags`` of its retarget metadata (e.g.
             ``"source_knee_hyperextension"``); empty for an unflagged clip (the default).
+        source_clip: With target noise, the clean clip each clip perturbs (empty
+            otherwise).
     """
 
     names: list[str]
@@ -314,6 +413,7 @@ class MotionLib:
     frame_bin: Any
     frames: dict[str, Any]
     quality_flags: list[list[str]] = dataclasses.field(default_factory=list)
+    source_clip: list[int] = dataclasses.field(default_factory=list)
 
     @property
     def num_frames(self) -> int:
@@ -349,6 +449,7 @@ class MotionLib:
 def build_motion_lib(
     files: Sequence[str], m: mujoco.MjModel, tracked: Sequence[str], dt: float,
     bin_s: float = 1.0, workers: int = 1, cache_dir: str | os.PathLike = "",
+    target: Any = None,
 ) -> MotionLib:  # fmt: skip
     """Load, resample and process clips on the body model *m*.
 
@@ -360,6 +461,8 @@ def build_motion_lib(
         bin_s: Reset bin length in seconds.
         workers: Threads processing clips (MuJoCo releases the GIL).
         cache_dir: Optional persistent data cache; empty disables disk caching.
+        target: A :class:`~.config.TargetNoiseCfg`; with noise on, the library holds
+            its perturbed copies of every clip, copy-major (never cached on disk).
 
     Returns:
         The library.
@@ -373,6 +476,8 @@ def build_motion_lib(
     if len(tracked) == 0:
         raise ValueError("at least one tracked body is required")
     files = tuple(str(Path(f).resolve()) for f in files)
+    if target is not None and target.enabled:
+        return _build_motion_lib(files, m, tracked, dt, bin_s, workers, target)
     if not cache_dir:
         return _build_motion_lib(files, m, tracked, dt, bin_s, workers)
     key = _motion_key(files, m, tracked, dt, bin_s)
@@ -381,7 +486,7 @@ def build_motion_lib(
 
 def _build_motion_lib(
     files: Sequence[str], m: mujoco.MjModel, tracked: Sequence[str], dt: float,
-    bin_s: float, workers: int,
+    bin_s: float, workers: int, target: Any = None,
 ) -> MotionLib:  # fmt: skip
     from myosuite.biomechanics.retarget import read_refit_meta  # noqa: PLC0415
 
@@ -392,19 +497,29 @@ def _build_motion_lib(
         raise ValueError(
             f"the first tracked body {tracked[0]!r} must be welded to the root"
         )
-    work = functools.partial(
-        _process_clip, m=m, info=info, R_off=R_off, tracked=ids, dt=dt
-    )
+    copies = target.copies if target is not None else 1
+    jobs = [(f, (k, i)) for k in range(copies) for i, f in enumerate(files)]
+
+    def work(job: tuple[str, tuple[int, int]]) -> dict[str, np.ndarray]:
+        return _process_clip(job[0], m, info, R_off, ids, dt, target, job[1])
+
     if workers == 1:
-        clips = list(map(work, files))
+        clips = list(map(work, jobs))
     else:
-        with concurrent.futures.ThreadPoolExecutor(min(workers, len(files))) as pool:
-            clips = list(pool.map(work, files))
+        with concurrent.futures.ThreadPoolExecutor(min(workers, len(jobs))) as pool:
+            clips = list(pool.map(work, jobs))
     names = _clip_names(files)
     lens = np.array([len(c["root_pos"]) for c in clips])
     frames = {k: np.concatenate([c[k] for c in clips]) for k in clips[0]}
     flags = [list((read_refit_meta(f) or {}).get("quality_flags", [])) for f in files]
-    return _assemble_lib(names, dt, bin_s, lens, frames, flags)
+    if target is None:
+        return _assemble_lib(names, dt, bin_s, lens, frames, flags)
+    lib = _assemble_lib(
+        [f"{n}~target{k}" for k in range(copies) for n in names], dt, bin_s, lens,
+        frames, flags * copies,
+    )  # fmt: skip
+    lib.source_clip = [i for _ in range(copies) for i in range(len(files))]
+    return lib
 
 
 def _assemble_lib(
@@ -658,7 +773,7 @@ def write_synthetic_clip(
 
 def load_motion_lib(
     clips: str, root: str, model: str, self_collisions: bool, dt: float, bin_s: float,
-    *, workers: int = 1, cache_dir: str | os.PathLike = "",
+    *, workers: int = 1, cache_dir: str | os.PathLike = "", target: Any = None,
 ) -> MotionLib:  # fmt: skip
     """The (cached) library of a :class:`~.config.MotionCfg` on a task model.
 
@@ -671,6 +786,8 @@ def load_motion_lib(
         bin_s: Reset bin length.
         workers: Threads preprocessing clips.
         cache_dir: Optional directory for persistent, data-only NumPy archives.
+        target: A ``TargetNoiseCfg``; with noise on, the perturbed copies of the clips
+            (:func:`build_motion_lib`).
 
     Repeated calls whose clip files keep their size, modification time and inode reuse
     the clips' content key without reading them.
@@ -701,6 +818,8 @@ def load_motion_lib(
     key = _checked_motion_key(stamps, model, self_collisions, dt, bin_s)
     scene = compiled_scene(model, self_collisions)
     tracked = model_cfg(model).tracked_bodies
+    if target is not None and target.enabled:
+        return _cached_target_lib(key, files, scene, tracked, dt, bin_s, workers, target)
     directory = str(Path(cache_dir).expanduser().resolve()) if cache_dir else ""
     return _cached_motion_lib(key, files, scene, tracked, dt, bin_s, workers, directory)
 
@@ -741,3 +860,12 @@ def _cached_motion_lib(
     dt: float, bin_s: float, workers: int, cache_dir: str,
 ) -> MotionLib:  # fmt: skip
     return _load_or_build(key, files, m, tracked, dt, bin_s, workers, cache_dir)
+
+
+@functools.lru_cache(maxsize=2)
+def _cached_target_lib(
+    key: str, files: tuple[str, ...], m: mujoco.MjModel, tracked: tuple[str, ...],
+    dt: float, bin_s: float, workers: int, target: Any,
+) -> MotionLib:  # fmt: skip
+    del key
+    return _build_motion_lib(files, m, tracked, dt, bin_s, workers, target)

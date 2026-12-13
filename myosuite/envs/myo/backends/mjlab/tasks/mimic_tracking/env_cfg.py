@@ -184,6 +184,12 @@ def effort_rewards(
             weight=-effort.wasted_torque / ref_dt,
             params={"entity_name": ENTITY, "cfg": cost},
         )
+    if effort.metabolic > 0:
+        rewards["effort_metabolic"] = RewardTermCfg(
+            func=base_mdp.metabolic_power,
+            weight=-effort.metabolic / ref_dt,
+            params={"body_mass": effort.body_mass},
+        )
     return rewards
 
 
@@ -271,6 +277,10 @@ def make_mimic_env_cfg(env_id: str, play: bool = False) -> ManagerBasedRlEnvCfg:
         terminations.pop("time_out")
     # excitations clipped to [0, 1], as MimicEnv.step
     action = ref.action_cfg(cpu, ENTITY, action_range=(0.0, 1.0), muscle_sigmoid=False)
+    if task.noise.motor.enabled:
+        if action.motor_noise.enabled:
+            raise ValueError("motor noise from both the task (noise.motor) and a MotorNoiseWrapper")
+        action = dataclasses.replace(action, motor_noise=task.noise.motor)
     return ManagerBasedRlEnvCfg(
         scene=body_scene_cfg(
             model, task.self_collisions, cpu, num_envs=1 if play else 1024

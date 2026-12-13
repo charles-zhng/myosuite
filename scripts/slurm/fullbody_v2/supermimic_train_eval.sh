@@ -21,8 +21,9 @@
 # which starts after the env build and the first collection and includes the policy-update
 # compilation (about 17 min with cold caches on a network filesystem; default 0.5).
 # PRESET: supermimic (default), fullbody_v2 (effort and co-contraction penalties),
-# fullbody_v2_activation (effort penalty only) or fullbody_v2_contact (fullbody_v2 plus the
-# measured foot contacts). Raise --time to about HOURS + 1 h for the evaluation.
+# fullbody_v2_activation (effort penalty only), fullbody_v2_contact (fullbody_v2 plus the
+# measured foot contacts) or fullbody_v2_metabolic (metabolic power and a small activation
+# cost). Training noise goes through EXTRA_ARGS ("--env.motor-noise 1 --env.target-noise 1"). Raise --time to about HOURS + 1 h for the evaluation.
 # SAVE_INTERVAL: iterations between checkpoints (default: the fast recipe's 250); every
 # checkpoint is evaluated afterwards at 15-50 s each. REFINE: test-time-refinement steps for
 # the last checkpoint's evaluation (default 5; 0 skips it, 16-31 min in the pilots).
