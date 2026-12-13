@@ -22,6 +22,7 @@ de Leva P (1996) J Biomech 29(9):1223-1230, Table 4 (males).
 from __future__ import annotations
 
 import dataclasses
+import re
 
 import mujoco
 import numpy as np
@@ -186,6 +187,35 @@ def test_default_body_unchanged() -> None:
     ).compile()
     assert scaling.model_digest(a) == scaling.model_digest(b)
     assert not DEFAULT.enable_leg_inertia
+
+
+def test_option_leaves_the_neck_out_of_the_trunk(models) -> None:
+    """With ``enable_neck`` the cervical bodies are head and neck, not trunk: the pass
+    keeps their mass, and every segment's mass is the one without the neck."""
+    from myosuite.biomechanics import fullbody_parity as fp  # noqa: PLC0415
+
+    neck = build_fullbody_v2_spec(
+        dataclasses.replace(DEFAULT, enable_neck=True)
+    ).compile()
+    both = build_fullbody_v2_spec(
+        dataclasses.replace(OPTION, enable_neck=True)
+    ).compile()
+    cerv = [b for b in range(neck.nbody) if re.fullmatch(r"cerv\d", neck.body(b).name)]
+    assert len(cerv) == 7
+    np.testing.assert_allclose(
+        both.body_mass[cerv].sum(), neck.body_mass[cerv].sum(), rtol=1e-12
+    )
+
+    def masses(m: mujoco.MjModel) -> dict[str, float]:
+        return {
+            s: float(sum(m.body(n).mass[0] for n in names))
+            for s, names in fp.body_segments(m).items()
+        }
+
+    got, want = masses(both), masses(models["leg_inertia"])
+    assert got.keys() == want.keys()
+    for s, v in want.items():
+        np.testing.assert_allclose(got[s], v, rtol=1e-9, err_msg=s)
 
 
 def test_option_passive_rollout_is_finite(models) -> None:
