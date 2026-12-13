@@ -54,6 +54,9 @@ STANCE_LOWPASS_HZ = 15.0
 """Low-pass of the belts' vertical force before the stance threshold."""
 PAD_S = 1.0
 """Marker data fitted (and filtered) beyond each end of the clip [s]."""
+MARKER_WEIGHTS = {"SACR": 5.0, "LASI": 5.0, "RASI": 5.0}
+"""Fit weights of the pelvis markers (others 1): on bone with little soft tissue, unlike
+the thigh clusters, they set the root."""
 
 _ROOT = Path(__file__).resolve().parents[2]
 
@@ -154,7 +157,10 @@ def calibrate(m: mujoco.MjModel, static: dict[str, np.ndarray]) -> Any:
     from myosuite.biomechanics.retarget import Landmark  # noqa: PLC0415
     from myosuite.integrations import vanderzee2022 as vdz  # noqa: PLC0415
 
-    markers = [Landmark(n, b) for n, b in vdz.marker_bodies(tuple(static)).items()]
+    markers = [
+        Landmark(n, b, weight=MARKER_WEIGHTS.get(n, 1.0))
+        for n, b in vdz.marker_bodies(tuple(static)).items()
+    ]
     anat = vdz.anatomical_offsets(m, tuple(static))
     jc = joint_centres(static)
     extra = [
