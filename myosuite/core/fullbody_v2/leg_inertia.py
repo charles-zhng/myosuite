@@ -116,9 +116,10 @@ def trunk_bodies(spec: mujoco.MjSpec) -> list[mujoco.MjsBody]:
     return out
 
 
-def _set_inertia(
+def set_inertia(
     body: mujoco.MjsBody, mass: float, com: np.ndarray, inertia: np.ndarray
 ) -> None:
+    """Set a body's mass, centre of mass and full inertia matrix (body frame)."""
     w, R = np.linalg.eigh(inertia)
     if np.linalg.det(R) < 0:
         R[:, 0] *= -1
@@ -210,7 +211,7 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
             com, inertia = segment_inertia(
                 seg, np.asarray(distal.pos, dtype=float), mass
             )
-            _set_inertia(body, mass, com, inertia)
+            set_inertia(body, mass, com, inertia)
             after += mass
         foot = _subtree(children, spec.body(f"{FOOT_ROOT}_{side}"))
         fm = sum(mass_of[b.name] for b in foot)

@@ -467,7 +467,12 @@ class StrengthCheck:
 _HOLZ_SHOULDER = {"elbow_flexion": 0.0, "pro_sup": 0.0, "flexion": 0.0}
 _HOLZ_ELBOW = {"shoulder_elv": 0.0, "pro_sup": -90.0, "flexion": 0.0}
 _HOLZ_WRIST = {"shoulder_elv": 0.0, "elbow_flexion": 90.0, "pro_sup": 90.0}
-DELP_POSTURE = {"elv_angle": 0.0, "shoulder_elv": 90.0, "elbow_flexion": 90.0, "pro_sup": 0.0}
+DELP_POSTURE = {
+    "elv_angle": 0.0,
+    "shoulder_elv": 90.0,
+    "elbow_flexion": 90.0,
+    "pro_sup": 0.0,
+}
 _HARBO = {"shoulder_elv": 0.0, "elbow_flexion": 90.0, "pro_sup": 0.0}
 PELEG_POSTURE = {"shoulder_elv": 0.0, "elbow_flexion": 70.0, "pro_sup": 0.0}
 

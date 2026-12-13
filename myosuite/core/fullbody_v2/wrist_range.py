@@ -54,7 +54,7 @@ _PROBE = 0.3
 """Wrist perturbation [rad] that selects the muscles whose length it changes."""
 
 
-def _wrist_muscles(model: mujoco.MjModel) -> list[int]:
+def wrist_muscles(model: mujoco.MjModel) -> list[int]:
     """Muscle actuators whose length changes with wrist deviation."""
     data = mujoco.MjData(model)
     muscles = [
@@ -105,7 +105,7 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
             raise ValueError(f"wrist joint {name} not found")
         joint.range = [math.radians(a) for a in DEVIATION_RANGE_DEG]
     after = spec.copy().compile()
-    acts = _wrist_muscles(after)
+    acts = wrist_muscles(after)
     lo, hi = path_length_ranges(after, acts)
     for a, lo_a, hi_a in zip(acts, lo, hi, strict=True):
         # written even when unchanged, so a compiler-computed range is not redone

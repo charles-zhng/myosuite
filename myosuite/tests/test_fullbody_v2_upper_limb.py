@@ -465,7 +465,7 @@ def test_wrist_range_keeps_muscle_mechanics() -> None:
         [wrist_range.DEVIATION_RANGE_DEG] * 2,
         atol=1e-9,
     )
-    acts = wrist_range._wrist_muscles(b)
+    acts = wrist_range.wrist_muscles(b)
     lo, hi = muscle_params.path_length_ranges(b, acts, n_random=500, seed=1)
     lr = b.actuator_lengthrange[acts]
     assert (lr[:, 0] <= lo).all() and (hi <= lr[:, 1]).all()

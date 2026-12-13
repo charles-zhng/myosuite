@@ -42,7 +42,7 @@ import mujoco
 import numpy as np
 
 from myosuite.core.fullbody_v2.config import FullbodyV2SpecConfig
-from myosuite.core.fullbody_v2.leg_inertia import _set_inertia
+from myosuite.core.fullbody_v2.leg_inertia import set_inertia
 
 
 @dataclass(frozen=True)
@@ -216,7 +216,7 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
                 rot = data.xmat[b].reshape(3, 3)
                 body = spec.body(model.body(b).name)
                 body.fullinertia = [np.nan] * 6
-                _set_inertia(
+                set_inertia(
                     body,
                     float(model.body_mass[b]),
                     rot.T @ (c - data.xpos[b]),

@@ -287,7 +287,12 @@ def strength(model: mujoco.MjModel) -> dict[str, Any]:
     conc = {}
     for act, src, span, pose in (
         ("wrist_flexion", "peleg2025_wrist_isokinetic", (-5.0, 40.0), ul.PELEG_POSTURE),
-        ("wrist_extension", "peleg2025_wrist_isokinetic", (-5.0, 40.0), ul.PELEG_POSTURE),
+        (
+            "wrist_extension",
+            "peleg2025_wrist_isokinetic",
+            (-5.0, 40.0),
+            ul.PELEG_POSTURE,
+        ),
         # deviation in the model's radial+ coordinate: 40 deg ulnar to 5 deg radial
         (
             "wrist_ulnar_deviation",
