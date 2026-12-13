@@ -1068,6 +1068,10 @@ def pure_moment_rotation(
 ) -> dict[str, float]:
     """Passive lumbar rotation under a pure moment on the torso, gravity off, muscles at rest.
 
+    Contacts are off: in a :func:`trunk_spec` model the arms are welded to the
+    torso at their rest pose, and in lateral bending and axial rotation the
+    forearm meets the thigh, which then carries the moment.
+
     Args:
         model: A :func:`trunk_spec` model (copied, not edited).
         axis: ``"FE"``, ``"LB"`` or ``"AR"``.
@@ -1082,6 +1086,7 @@ def pure_moment_rotation(
     """
     m = model.__copy__()
     m.opt.gravity[:] = 0.0
+    m.opt.disableflags |= int(mujoco.mjtDisableBit.mjDSBL_CONTACT)
     m.dof_damping[:] += damping
     d = mujoco.MjData(m)
     mujoco.mj_forward(m, d)
