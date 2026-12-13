@@ -527,6 +527,140 @@ L5S1_FLEX_EXT_DEG = (
 )
 """L5-S1 flexion-extension range."""
 
+PEARCY1984 = "Pearcy, Portek & Shepherd 1984, Spine 9:294"
+STAUB2015 = (
+    "Staub et al. 2015, J Neurosurg Spine 23:731 (via the NCT03737227 protocol "
+    "summary, secondary)"
+)
+LEVEL_FLEX_EXT_DEG: Mapping[str, tuple[Reference, ...]] = {
+    lv: (
+        Reference(
+            PEARCY1984,
+            "11 young men, biplanar radiography, active, from upright",
+            pearcy,
+            None,
+            "deg",
+            "gating",
+            "flexion + extension (Table 1 means, 8/10/12/13/9 + 5/3/1/2/5, secondary)",
+        ),
+        Reference(
+            STAUB2015,
+            "162 asymptomatic adults, seated flexion-extension radiographs",
+            staub,
+            None,
+            "deg",
+            "gating",
+        ),
+    )
+    for lv, pearcy, staub in (
+        ("L1_L2", 13.0, 12.38),
+        ("L2_L3", 13.0, 12.38),
+        ("L3_L4", 13.0, 13.02),
+        ("L4_L5", 15.0, 14.45),
+        ("L5_S1", 14.0, 12.72),
+    )
+}
+"""Active flexion-extension range per level."""
+
+DVORAK1991_PASSIVE_DEG = {
+    "L1_L2": 11.9,
+    "L2_L3": 14.5,
+    "L3_L4": 15.3,
+    "L4_L5": 18.2,
+    "L5_S1": 17.0,
+}
+"""Dvorak, Panjabi, Chang, Theiler & Grob 1991, Spine 16:562: passive
+(examiner-assisted) flexion-extension per level, 41 healthy adults
+(informational: passive ranges exceed active ones; via the NCT03737227 summary)."""
+
+PEARCY_TIBREWAL1984_DEG = {
+    "lateral_bending": {
+        "L1_L2": 10.0,
+        "L2_L3": 10.0,
+        "L3_L4": 10.0,
+        "L4_L5": 6.0,
+        "L5_S1": 3.0,
+    },
+    "axial_rotation": {lv: 2.0 for lv in ("L1_L2", "L2_L3", "L3_L4", "L4_L5", "L5_S1")},
+}
+"""Pearcy & Tibrewal 1984, Spine 9:582 (abstract): active left-to-right range per
+level, young men, biplanar radiography (informational, single source)."""
+
+WATT2022 = "Watt, Callaway & Williams 2022, Med Biol Eng Comput 60:2133, Table 5"
+IN_VIVO_NEUTRAL_STIFFNESS_NM_PER_DEG: Mapping[str, tuple[float, float, float]] = {
+    "FE": (0.34, 0.00, 0.68),
+    "LB": (0.32, 0.17, 0.47),
+    "AR": (0.21, 0.10, 0.32),
+}
+"""In vivo passive lumbar stiffness in the first quartile of the range [N m/deg]:
+weighted mean and 95 % CI pooled over 10 (FE), 4 (LB) and 5 (AR) studies (gating).
+The measured angle is thorax to pelvis, so axial rotation includes thoracic twist."""
+
+MCGILL1994_TANGENT_NM_PER_DEG: Mapping[str, tuple[tuple[float, float], ...]] = {
+    "flexion": (
+        (2, 0.29),
+        (4, 0.36),
+        (6, 0.45),
+        (8, 0.56),
+        (10, 0.69),
+        (12, 0.86),
+        (14, 1.08),
+        (16, 1.34),
+    ),
+    "extension": (
+        (2, 0.17),
+        (4, 0.20),
+        (6, 0.23),
+        (8, 0.28),
+        (10, 0.32),
+        (12, 0.38),
+        (14, 0.45),
+        (16, 0.53),
+        (18, 0.62),
+        (20, 0.73),
+        (22, 0.86),
+    ),
+    "lateral_bending": (
+        (2, 0.32),
+        (4, 0.40),
+        (6, 0.49),
+        (8, 0.61),
+        (10, 0.75),
+        (12, 0.93),
+        (14, 1.14),
+        (16, 1.41),
+        (18, 1.75),
+        (20, 2.16),
+    ),
+    "axial_rotation": (
+        (2, 0.13),
+        (4, 0.15),
+        (6, 0.17),
+        (8, 0.20),
+        (10, 0.23),
+        (12, 0.26),
+        (14, 0.31),
+        (16, 0.36),
+        (18, 0.41),
+        (20, 0.48),
+        (22, 0.56),
+        (24, 0.64),
+    ),
+}
+"""McGill, Seguin & Bennett 1994, Spine 19:696 (37 young adults, frictionless jig,
+via Watt 2022's extraction table): tangent stiffness [N m/deg] at an angle [deg]
+(informational, single source)."""
+
+SUPINE_MINUS_STANDING_LORDOSIS_DEG = (
+    ("Lee et al. 2014, J Orthop Surg Res 9:11, 10 young adults, radiographs", -12.0),
+    ("Lee et al. 2014, 10 older adults", -4.4),
+    ("Chevillotte et al. 2018, Orthop Traumatol Surg Res 104:565, 15 adults", -4.6),
+    ("multiposture MRI, J Clin Imaging Sci 2024 (PMC11021102), 7 volunteers", -3.3),
+    ("RoFo 2017 (PMID 28002853), standing radiograph vs supine MRI, patients", 2.9),
+)
+"""Lumbar lordosis lying supine minus standing [deg] (negative: flatter, i.e.
+flexion; informational: the measurements disagree in sign and size)."""
+
 GUAN2007_4NM_DEG = {
     ("L5_S1", "flexion"): (7.37, 3.69),
     ("L5_S1", "extension"): (4.62, 2.56),
@@ -852,6 +986,42 @@ def kinematic_range(
         "master_deg": float(last),
         "binding": binding,
     }
+
+
+def level_ranges(model: mujoco.MjModel, axis: str) -> dict[str, float]:
+    """Range [deg] of every level about *axis* between the two coupled range ends
+    of :func:`kinematic_range`."""
+    couplings = JointCouplings.from_model(model)
+    master = anatomy_spine.MASTER_JOINTS[axis]
+    ends = []
+    for direction in (1, -1):
+        deg = kinematic_range(model, axis, direction)["master_deg"]
+        q = _coupled_qpos(model, couplings, {master: np.radians(deg)})
+        ends.append(q)
+    return {
+        lv: float(
+            np.degrees(
+                abs(
+                    ends[0][model.jnt_qposadr[model.joint(j).id]]
+                    - ends[1][model.jnt_qposadr[model.joint(j).id]]
+                )
+            )
+        )
+        for lv, j in zip(
+            ("L1_L2", "L2_L3", "L3_L4", "L4_L5", "L5_S1"),
+            anatomy_spine.level_joints(axis),
+            strict=True,
+        )
+    }
+
+
+def neutral_stiffness(model: mujoco.MjModel, axis: str, moment: float = 1.0) -> float:
+    """Secant passive stiffness [N m/deg] about *axis* from the unloaded posture:
+    ``2 moment`` over the rotation between ``-moment`` and ``+moment``
+    (:func:`pure_moment_rotation`)."""
+    lo = pure_moment_rotation(model, axis, -moment)["total"]
+    hi = pure_moment_rotation(model, axis, moment)["total"]
+    return 2.0 * moment / (hi - lo)
 
 
 def trunk_spec(spec: mujoco.MjSpec, keep: Callable[[str], bool]) -> mujoco.MjSpec:

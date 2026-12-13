@@ -46,6 +46,17 @@ L5S1_ROM = pytest.mark.xfail(
     reason="g67: default L5-S1 flexion-extension range 83.6 deg (57.6 flexion, 26.0 "
     "extension) against Pearcy 1984's about 14 and Guan 2007's 12.0 +/- 4.5 deg",
 )
+LEVEL_ROM_DEFAULT = pytest.mark.xfail(
+    strict=True,
+    reason="g70: default flexion-extension range L1-L2 21.3, L2-L3 19.3, L3-L4 17.1 and "
+    "L5-S1 83.6 deg against Pearcy 1984's 13, 13, 13, 14 and Staub 2015's 12.4, 12.4, "
+    "13.0, 12.7 deg (tolerance 25 %)",
+)
+NEUTRAL_LB_DEFAULT = pytest.mark.xfail(
+    strict=True,
+    reason="g70: default passive lateral-bending stiffness 0.56 N m/deg at +/-1 N m "
+    "against Watt 2022's pooled in vivo 0.32 (95 % CI 0.17-0.47); muscle passive force",
+)
 TRUNK_MASS = pytest.mark.xfail(
     strict=True,
     reason="g67: trunk 51.9 % of body mass against 41.6 % (Pearsall 1996), 43.5 % (de Leva "
@@ -241,6 +252,47 @@ def test_default_l5_s1_flexion_extension_range() -> None:
     deg = sum(abs(tn.kinematic_range(model, "FE", s)["master_deg"]) for s in (1, -1))
     for ref in tn.L5S1_FLEX_EXT_DEG:
         assert tn.within(deg, ref), (ref.source, round(deg, 1))
+
+
+@pytest.mark.parametrize(
+    "level",
+    [
+        pytest.param("L1_L2", marks=LEVEL_ROM_DEFAULT),
+        pytest.param("L2_L3", marks=LEVEL_ROM_DEFAULT),
+        pytest.param("L3_L4", marks=LEVEL_ROM_DEFAULT),
+        "L4_L5",
+        pytest.param("L5_S1", marks=LEVEL_ROM_DEFAULT),
+    ],
+)
+def test_default_level_flex_ext_range_within_radiography(level: str) -> None:
+    from myosuite.biomechanics import trunk_neck_refs as tn  # noqa: PLC0415
+
+    deg = tn.level_ranges(_model("default"), "FE")[level]
+    for ref in tn.LEVEL_FLEX_EXT_DEG[level]:
+        assert tn.within(deg, ref), (level, ref.source, round(deg, 1))
+
+
+def test_passive_lateral_bending_grows_with_moment() -> None:
+    """A passive spine under a larger pure moment bends further (the monotonic
+    load-displacement curves of Yamamoto 1989 and Panjabi 1994)."""
+    from myosuite.biomechanics import trunk_neck_refs as tn  # noqa: PLC0415
+
+    model = _trunk_model("default")
+    deg = [
+        tn.pure_moment_rotation(model, "LB", m)["total"] for m in (2.0, 4.0, 6.0, 10.0)
+    ]
+    assert all(b > a for a, b in zip(deg, deg[1:])), [round(d, 2) for d in deg]
+
+
+@pytest.mark.parametrize(
+    "axis", ["FE", pytest.param("LB", marks=NEUTRAL_LB_DEFAULT), "AR"]
+)
+def test_default_neutral_passive_stiffness_within_pooled_in_vivo(axis: str) -> None:
+    from myosuite.biomechanics import trunk_neck_refs as tn  # noqa: PLC0415
+
+    k = tn.neutral_stiffness(_trunk_model("default"), axis)
+    _, lo, hi = tn.IN_VIVO_NEUTRAL_STIFFNESS_NM_PER_DEG[axis]
+    assert lo <= k <= hi, (axis, round(k, 3), (lo, hi))
 
 
 @pytest.mark.parametrize("body", BODIES)
