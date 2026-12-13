@@ -502,7 +502,14 @@ def _build_motion_lib(
 
     def work(job: tuple[str, tuple[int, int]]) -> dict[str, np.ndarray]:
         return _process_clip(
-            job[0], m=m, info=info, R_off=R_off, tracked=ids, dt=dt, target=target, rng_key=job[1]
+            job[0],
+            m=m,
+            info=info,
+            R_off=R_off,
+            tracked=ids,
+            dt=dt,
+            target=target,
+            rng_key=job[1],
         )
 
     if workers == 1:
