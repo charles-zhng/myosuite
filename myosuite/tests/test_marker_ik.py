@@ -11,12 +11,13 @@ import numpy as np
 import pytest
 
 from myosuite.biomechanics import marker_ik as mik
-from myosuite.biomechanics.retarget import Landmark
+from myosuite.biomechanics.retarget import Landmark, RefitConfig
 
 pytestmark = pytest.mark.tier1
 
 XML = """
 <mujoco>
+  <compiler angle="radian"/>
   <worldbody>
     <body name="trunk" pos="0 0 1">
       <freejoint name="root"/>
@@ -93,6 +94,6 @@ def test_calibration_and_fit_recover_the_pose() -> None:
     q[:, 7] = 0.6 * np.sin(2 * np.pi * t)
     q[:, 8] = -0.8 * (1 - np.cos(2 * np.pi * t)) / 2
     tracks = {n: np.stack([_markers(m, qq)[n] for qq in q]) for n in OFFSETS}
-    fit = mik.fit_markers(m, cal.lmap, tracks, static_q)
+    fit = mik.fit_markers(m, cal.lmap, tracks, static_q, RefitConfig(smooth_weight=0.0))
     assert fit.summary()["max_mm"] < 1e-3
     np.testing.assert_allclose(fit.qpos[:, 7:], q[:, 7:], atol=1e-5)
