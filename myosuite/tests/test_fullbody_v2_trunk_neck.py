@@ -1,4 +1,4 @@
-"""Trunk and neck of the calf-elastic-toe body against published human measurements.
+"""Trunk and neck of the default (calf-elastic-toe) body against published human measurements.
 
 Only gating references are checked (two agreeing independent measurements, or one
 large-sample norm); sources, samples and spreads are in
@@ -62,9 +62,6 @@ TRUNK_ACTIONS = {
 
 def _config(body: str):  # noqa: ANN202
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
-    from myosuite.core.fullbody_v2.strength_variants import (  # noqa: PLC0415
-        strength_variant,
-    )
 
     toggles = {
         "default": {"enable_jrf_sensors": True},
@@ -72,15 +69,7 @@ def _config(body: str):  # noqa: ANN202
         "flexible": {"enable_flexible_spine": True, "enable_jrf_sensors": True},
         "leg_inertia": {"enable_leg_inertia": True},
     }[body]
-    return strength_variant(
-        "ref_male_calf_elastic",
-        FullbodyV2SpecConfig(
-            enable_elastic_muscles=True,
-            fix_toe_range=True,
-            fix_windlass_pulley=True,
-            **toggles,
-        ),
-    )
+    return FullbodyV2SpecConfig(**toggles)
 
 
 @cache

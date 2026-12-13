@@ -18,7 +18,7 @@ pytest.importorskip("myo_sim")
 
 pytestmark = pytest.mark.tier2
 
-BODIES = ("v2", "calf_elastic_toe")
+BODIES = ("rigid", "default")
 
 CALF_VOLUME_FAILS = {
     "DELT": "deltoid 25.2 % of arm volume against 16.9 +/- 2.5 (Holzbaur 2007b) and 16.0 (Riem 2026)",
@@ -35,20 +35,10 @@ CALF_VOLUME_FAILS = {
 
 
 def _config(body: str):  # noqa: ANN202
-    import dataclasses  # noqa: PLC0415
-
+    """:meth:`rigid` (the default before 2026-12-13) or the default (calf elastic toe) body."""
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
-    from myosuite.core.fullbody_v2.strength_variants import (  # noqa: PLC0415
-        strength_variant,
-    )
 
-    if body == "v2":
-        return FullbodyV2SpecConfig()
-    return dataclasses.replace(
-        strength_variant("ref_male_calf_elastic"),
-        fix_toe_range=True,
-        fix_windlass_pulley=True,
-    )
+    return FullbodyV2SpecConfig.rigid() if body == "rigid" else FullbodyV2SpecConfig()
 
 
 @cache
@@ -73,7 +63,7 @@ def _volume_cases() -> list:
     cases = []
     for body in BODIES:
         for g in ul.VOLUME_GROUPS:
-            why = CALF_VOLUME_FAILS.get(g) if body == "calf_elastic_toe" else None
+            why = CALF_VOLUME_FAILS.get(g) if body == "default" else None
             marks = pytest.mark.xfail(strict=True, reason=f"g68: {why}") if why else ()
             cases.append(pytest.param(body, g, marks=marks, id=f"{body}-{g}"))
     return cases
@@ -157,7 +147,7 @@ def test_calibrated_isometric_strength_within_two_studies(action: str) -> None:
     from myosuite.biomechanics import upper_limb_refs as ul  # noqa: PLC0415
 
     checks = {c.key: c for c in ul.STRENGTH_CHECKS}
-    model = _model("calf_elastic_toe")
+    model = _model("default")
     refs, vals = [], []
     for key in ul.STRENGTH_PAIRS[action]:
         c = checks[key]
@@ -231,38 +221,28 @@ def test_segment_centre_of_mass_matches_de_leva(body: str, segment: str) -> None
     )
 
 
+@pytest.mark.parametrize("body", BODIES)
 @pytest.mark.parametrize("bone", ("humerus", "radius", "ulna"))
-def test_bone_length_within_cadaver(bone: str) -> None:
+def test_bone_length_within_cadaver(body: str, bone: str) -> None:
     from myosuite.biomechanics import upper_limb_refs as ul  # noqa: PLC0415
 
     refs = ul.BONE_LENGTH_CM[bone]
-    cm = 100 * ul.bone_length(_model("v2"), bone)
+    cm = 100 * ul.bone_length(_model(body), bone)
     assert ul.agree(refs)
     assert ul.within_any(cm, refs), (bone, round(cm, 1))
 
 
 @cache
 def _hand_strength() -> dict:
-    import dataclasses  # noqa: PLC0415
-
     from myosuite.biomechanics import hand_strength as hs  # noqa: PLC0415
-    from myosuite.core.fullbody_v2.strength_variants import (  # noqa: PLC0415
-        base_body,
-        strength_variant,
-    )
+    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
 
-    cfg = strength_variant(
-        "ref_male_calf_elastic",
-        dataclasses.replace(base_body("v2", True), enable_fingers=True),
-    )
-    return hs.strength_report(
-        dataclasses.replace(cfg, fix_toe_range=True, fix_windlass_pulley=True)
-    )
+    return hs.strength_report(FullbodyV2SpecConfig(enable_fingers=True))
 
 
 @pytest.mark.xfail(
     strict=True,
-    reason="g68: grip 182 N (calf_elastic_toe with fingers) against Mathiowetz 1985's 538 +/- 92 N "
+    reason="g68: grip 182 N (the default, calf_elastic_toe, with fingers) against Mathiowetz 1985's 538 +/- 92 N "
     "(right hands, men 20-24, n = 29; Jamar norm), -3.9 SD",
 )
 def test_grip_within_mathiowetz_norm() -> None:

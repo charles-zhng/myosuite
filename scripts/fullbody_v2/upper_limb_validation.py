@@ -5,8 +5,8 @@
 """Shoulder, arm and hand of ``myofullbody_v2`` against measured human data.
 
 Writes ``upper_limb.json`` and ``upper_limb.md`` (one table per check) to ``--out``.
-Bodies: ``calf_elastic_toe`` (``ref_male_calf_elastic`` with the toe fixes) and,
-for comparison, the uncalibrated default v2. See
+Bodies: ``default`` (the calf elastic toe body) and, for comparison, ``rigid``
+(:meth:`~myosuite.core.fullbody_v2.FullbodyV2SpecConfig.rigid`, uncalibrated). See
 :mod:`myosuite.biomechanics.upper_limb_refs` for the references and grading.
 
 Example::
@@ -32,7 +32,8 @@ from myosuite.core.fullbody_v2.strength_variants import strength_variant
 
 
 def calf_config(**changes: Any) -> FullbodyV2SpecConfig:
-    """``myofullbody_v2_calf_elastic_toe`` (with *changes*)."""
+    """The default body with its calibration written into the per-actuator fields
+    (``strength_variant``), so *changes* may turn the elastic muscles off."""
     cfg = dataclasses.replace(
         strength_variant("ref_male_calf_elastic"),
         fix_toe_range=True,
@@ -42,8 +43,8 @@ def calf_config(**changes: Any) -> FullbodyV2SpecConfig:
 
 
 BODIES = {
-    "calf_elastic_toe": calf_config,
-    "v2_default": FullbodyV2SpecConfig,
+    "default": FullbodyV2SpecConfig,
+    "rigid": FullbodyV2SpecConfig.rigid,
 }
 
 
@@ -270,7 +271,7 @@ def strength(model: mujoco.MjModel) -> dict[str, Any]:
         a = [float(r["tested_angle_deg"]) for r in rows]
         lo, hi = -45.0, 45.0
         model_t = [
-            ul.isometric_moment(model, act, x, {**ul._DELP, "pro_sup": -90.0})
+            ul.isometric_moment(model, act, x, {**ul.DELP_POSTURE_DEG, "pro_sup": -90.0})
             if lo <= x <= hi
             else float("nan")
             for x in a
@@ -286,20 +287,20 @@ def strength(model: mujoco.MjModel) -> dict[str, Any]:
     # Peleg 2025 concentric 90 deg/s (independent of the calibration): peak over the test range
     conc = {}
     for act, src, span, pose in (
-        ("wrist_flexion", "peleg2025_wrist_isokinetic", (-5.0, 40.0), ul._PELEG),
-        ("wrist_extension", "peleg2025_wrist_isokinetic", (-5.0, 40.0), ul._PELEG),
+        ("wrist_flexion", "peleg2025_wrist_isokinetic", (-5.0, 40.0), ul.PELEG_POSTURE_DEG),
+        ("wrist_extension", "peleg2025_wrist_isokinetic", (-5.0, 40.0), ul.PELEG_POSTURE_DEG),
         # deviation in the model's radial+ coordinate: 40 deg ulnar to 5 deg radial
         (
             "wrist_ulnar_deviation",
             "peleg2025_wrist_isokinetic",
             (-40.0, 5.0),
-            ul._PELEG,
+            ul.PELEG_POSTURE_DEG,
         ),
         (
             "wrist_radial_deviation",
             "peleg2025_wrist_isokinetic",
             (-40.0, 5.0),
-            ul._PELEG,
+            ul.PELEG_POSTURE_DEG,
         ),
     ):
         r = next(
@@ -556,14 +557,8 @@ def gh_loads(ligaments: bool, reference: mujoco.MjModel) -> dict[str, Any]:
 
 def grip() -> dict[str, Any]:
     from myosuite.biomechanics import hand_strength as hs
-    from myosuite.core.fullbody_v2.strength_variants import base_body
 
-    cfg = strength_variant(
-        "ref_male_calf_elastic",
-        dataclasses.replace(base_body("v2", True), enable_fingers=True),
-    )
-    cfg = dataclasses.replace(cfg, fix_toe_range=True, fix_windlass_pulley=True)
-    rep = hs.strength_report(cfg)
+    rep = hs.strength_report(FullbodyV2SpecConfig(enable_fingers=True))
     rep.pop("grip_result", None)
     rep.pop("pinch_result", None)
     return rep
@@ -973,7 +968,7 @@ def main(argv: list[str] | None = None) -> int:
         print(body, "done", flush=True)
         out_json.write_text(json.dumps(res, indent=1, default=float))
     if "gh" not in args.skip:
-        ref = compile_cfg(calf_config())
+        ref = compile_cfg(FullbodyV2SpecConfig())
         res["glenohumeral_refs"] = {
             k: dataclasses.asdict(v) for k, v in ul.BERGMANN.items()
         }

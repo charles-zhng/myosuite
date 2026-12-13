@@ -49,7 +49,7 @@ Example::
     from myosuite.core.fullbody_v2.strength_variants import strength_variant
 
     cfg = strength_variant("ref_male_rigid")
-    body = strength_variant("ref_male_rigid", FullbodyV2SpecConfig(enable_fingers=True))
+    body = strength_variant("ref_male_rigid", FullbodyV2SpecConfig.rigid(enable_fingers=True))
     native = strength_variant("ref_male_native_rigid")
 """
 
