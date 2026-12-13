@@ -97,7 +97,9 @@ def test_capsule_moment_matches_cpu(body: str, joint: str, deg: float) -> None:
         want = float(lg.hip_capsule_moment(q))
     else:
         want = (
-            float(lg.knee_capsule_moment(q)) if deg < lg.KNEE_CAPSULE_ENGAGE_DEG else 0.0
+            float(lg.knee_capsule_moment(q))
+            if deg < lg.KNEE_CAPSULE_ENGAGE_DEG
+            else 0.0
         )
     print(f"{joint} {deg:g} deg: CPU {cpu:.4f}, Warp {warp:.4f}, target {want:.4f} N m")
     assert warp == pytest.approx(cpu, rel=MOMENT_RTOL, abs=MOMENT_ATOL)

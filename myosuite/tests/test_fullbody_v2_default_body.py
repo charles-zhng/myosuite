@@ -122,7 +122,9 @@ def test_opt_in_parts_compose_with_the_default_and_rigid(
         fields.get("enable_hip_capsule", False)
     )
     assert model.ntendon == base.ntendon + 2 * capsules
-    assert model.ngeom == base.ngeom + 2 * int(fields.get("fix_forefoot_contacts", False))
+    assert model.ngeom == base.ngeom + 2 * int(
+        fields.get("fix_forefoot_contacts", False)
+    )
     assert (model.nu, model.nq) == (base.nu, base.nq)
     soleus = model.actuator("soleus_r").id
     assert em.elastic_actuator_mask(model)[soleus] == (body == "default")

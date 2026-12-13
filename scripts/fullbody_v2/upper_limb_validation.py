@@ -271,7 +271,9 @@ def strength(model: mujoco.MjModel) -> dict[str, Any]:
         a = [float(r["tested_angle_deg"]) for r in rows]
         lo, hi = -45.0, 45.0
         model_t = [
-            ul.isometric_moment(model, act, x, {**ul.DELP_POSTURE_DEG, "pro_sup": -90.0})
+            ul.isometric_moment(
+                model, act, x, {**ul.DELP_POSTURE_DEG, "pro_sup": -90.0}
+            )
             if lo <= x <= hi
             else float("nan")
             for x in a
@@ -287,8 +289,18 @@ def strength(model: mujoco.MjModel) -> dict[str, Any]:
     # Peleg 2025 concentric 90 deg/s (independent of the calibration): peak over the test range
     conc = {}
     for act, src, span, pose in (
-        ("wrist_flexion", "peleg2025_wrist_isokinetic", (-5.0, 40.0), ul.PELEG_POSTURE_DEG),
-        ("wrist_extension", "peleg2025_wrist_isokinetic", (-5.0, 40.0), ul.PELEG_POSTURE_DEG),
+        (
+            "wrist_flexion",
+            "peleg2025_wrist_isokinetic",
+            (-5.0, 40.0),
+            ul.PELEG_POSTURE_DEG,
+        ),
+        (
+            "wrist_extension",
+            "peleg2025_wrist_isokinetic",
+            (-5.0, 40.0),
+            ul.PELEG_POSTURE_DEG,
+        ),
         # deviation in the model's radial+ coordinate: 40 deg ulnar to 5 deg radial
         (
             "wrist_ulnar_deviation",
