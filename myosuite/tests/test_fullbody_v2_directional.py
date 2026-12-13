@@ -377,6 +377,20 @@ def test_mjlab_twin_parity(model: str) -> None:
 
 
 @pytest.mark.mjlab
+def test_mjlab_twin_builds_while_an_elastic_cpu_env_is_open() -> None:
+    """An open elastic CPU env holds the process-global activation callbacks; the twin
+    still compiles its user-actuator model."""
+    pytest.importorskip("mjlab")
+    cpu = _cpu(V2_MODEL)
+    assert cpu.unwrapped.model.na > NU
+    cpu.reset(seed=0)  # installs the callbacks
+    try:
+        _mj_env(V2_MODEL, 1, _device()).close()
+    finally:
+        cpu.close()
+
+
+@pytest.mark.mjlab
 def test_parity_tolerances_catch_mutations() -> None:
     """Every tolerance fails on a known-bad twin: a 1 mm/s speed error breaks the reset
     bounds; full excitation (CPU 0.1) the reward bound, each term-specific bound and the
