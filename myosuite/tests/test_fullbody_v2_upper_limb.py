@@ -42,13 +42,22 @@ def _config(body: str):  # noqa: ANN202
         strength_variant,
     )
 
-    if body == "v2":
-        return FullbodyV2SpecConfig()
+    base, _, fixed = body.partition("+")
+    arm = {"fix_wrist_range": True, "enable_arm_inertia": True} if fixed else {}
+    if base == "v2":
+        return FullbodyV2SpecConfig(**arm)
     return dataclasses.replace(
-        strength_variant("ref_male_calf_elastic"),
+        strength_variant(
+            "ref_male_calf_elastic",
+            FullbodyV2SpecConfig(enable_elastic_muscles=True, **arm),
+        ),
         fix_toe_range=True,
         fix_windlass_pulley=True,
     )
+
+
+FIXED = tuple(f"{b}+arm" for b in BODIES)
+"""The bodies with ``fix_wrist_range`` and ``enable_arm_inertia`` (g72)."""
 
 
 @cache
@@ -152,12 +161,15 @@ def test_wrist_arm_at_neutral_within_cadaver(body: str, muscle: str, axis: str) 
     "action",
     ("shoulder_abduction", "elbow_flexion", "wrist_flexion", "wrist_extension"),
 )
-def test_calibrated_isometric_strength_within_two_studies(action: str) -> None:
+@pytest.mark.parametrize("body", ("calf_elastic_toe", "calf_elastic_toe+arm"))
+def test_calibrated_isometric_strength_within_two_studies(
+    action: str, body: str
+) -> None:
     """Pairs of independent isometric studies that agree; the model is within 2 SD of one."""
     from myosuite.biomechanics import upper_limb_refs as ul  # noqa: PLC0415
 
     checks = {c.key: c for c in ul.STRENGTH_CHECKS}
-    model = _model("calf_elastic_toe")
+    model = _model(body)
     refs, vals = [], []
     for key in ul.STRENGTH_PAIRS[action]:
         c = checks[key]
@@ -187,7 +199,7 @@ WRIST_ULNAR_ROM = pytest.mark.xfail(
 
 
 @pytest.mark.parametrize(
-    "body", [pytest.param(b, marks=WRIST_ULNAR_ROM) for b in BODIES]
+    "body", [*(pytest.param(b, marks=WRIST_ULNAR_ROM) for b in BODIES), *FIXED]
 )
 def test_wrist_ulnar_deviation_range_reaches_measured(body: str) -> None:
     from myosuite.biomechanics import upper_limb_refs as ul  # noqa: PLC0415
@@ -223,10 +235,21 @@ def _wrist_rom_cases() -> list:
         "wrist_extension": "extension limit 45 deg against 74.9 +/- 6.4 (Boone & Azen 1979) and "
         "71.1 +/- 4.9 (Kim 2014)",
     }
+    wraps = (
+        "; fix_wrist_range keeps 45 deg: beyond about 55 deg of flexion the FCR, FCU and PL "
+        "paths cross the joint axis (FCR moment arm 4.6 mm at 55 deg, -7.9 mm at 70 deg) and "
+        "ECRL's beyond about 65 deg of extension"
+    )
     cases = []
-    for body in BODIES:
+    for body in (*BODIES, *FIXED):
         for action in (*fails, "wrist_radial_deviation"):
             why = fails.get(action)
+            if body in FIXED:
+                why = (
+                    why + wraps
+                    if action in ("wrist_flexion", "wrist_extension")
+                    else None
+                )
             marks = pytest.mark.xfail(strict=True, reason=f"g72: {why}") if why else ()
             cases.append(pytest.param(body, action, marks=marks, id=f"{body}-{action}"))
     return cases
@@ -279,10 +302,10 @@ GYRATION_FAILS = {
 
 def _gyration_cases() -> list:
     cases = []
-    for body in BODIES:
+    for body in (*BODIES, *FIXED):
         for seg in ("upper_arm", "forearm", "hand"):
             for k, axis in enumerate(("sagittal", "transverse", "longitudinal")):
-                why = GYRATION_FAILS.get((seg, k))
+                why = None if body in FIXED else GYRATION_FAILS.get((seg, k))
                 marks = (
                     pytest.mark.xfail(
                         strict=True, reason=f"g72: {why} (de Leva 1996, allowance 15 %)"
@@ -310,7 +333,7 @@ def test_segment_gyration_matches_de_leva(body: str, segment: str, axis: int) ->
     )
 
 
-@pytest.mark.parametrize("body", BODIES)
+@pytest.mark.parametrize("body", (*BODIES, *FIXED))
 @pytest.mark.parametrize("segment", ("upper_arm", "forearm", "hand"))
 def test_segment_mass_matches_de_leva(body: str, segment: str) -> None:
     from myosuite.biomechanics import upper_limb_refs as ul  # noqa: PLC0415
@@ -320,15 +343,21 @@ def test_segment_mass_matches_de_leva(body: str, segment: str) -> None:
     assert abs(v / pct - 1) <= ul.SEGMENT_MASS_TOLERANCE, (body, segment, round(v, 2))
 
 
-@pytest.mark.parametrize("body", BODIES)
-@pytest.mark.parametrize(
-    "segment",
-    [
-        pytest.param("upper_arm", marks=UPPER_ARM_COM),
-        "forearm",
-        pytest.param("hand", marks=HAND_COM),
-    ],
-)
+def _com_cases() -> list:
+    marks = {"upper_arm": UPPER_ARM_COM, "hand": HAND_COM}
+    return [
+        pytest.param(
+            body,
+            seg,
+            marks=marks.get(seg, ()) if body in BODIES else (),
+            id=f"{seg}-{body}",
+        )
+        for body in (*BODIES, *FIXED)
+        for seg in ("upper_arm", "forearm", "hand")
+    ]
+
+
+@pytest.mark.parametrize(("body", "segment"), _com_cases())
 def test_segment_centre_of_mass_matches_de_leva(body: str, segment: str) -> None:
     from myosuite.biomechanics import upper_limb_refs as ul  # noqa: PLC0415
 
@@ -391,3 +420,130 @@ def test_key_pinch_within_mathiowetz_norm() -> None:
 
     pinch = _hand_strength()["key_pinch_n"]
     assert abs(pinch - hs.KEY_PINCH_NORM_N) <= 2 * hs.KEY_PINCH_NORM_SD_N, round(pinch)
+
+
+def _muscle_l0_lt(model) -> np.ndarray:  # noqa: ANN001
+    lr, prm = model.actuator_lengthrange, model.actuator_gainprm
+    l0 = (lr[:, 1] - lr[:, 0]) / (prm[:, 1] - prm[:, 0])
+    return np.stack([l0, lr[:, 0] - prm[:, 0] * l0], 1)
+
+
+@cache
+def _option_model(**changes: bool):  # noqa: ANN202
+    import dataclasses  # noqa: PLC0415
+
+    from myosuite.core.fullbody_v2 import build_fullbody_v2_spec  # noqa: PLC0415
+
+    return build_fullbody_v2_spec(
+        dataclasses.replace(_config("v2"), **changes)
+    ).compile()
+
+
+def test_options_off_by_default() -> None:
+    cfg = _config("v2")
+    assert not cfg.fix_wrist_range and not cfg.enable_arm_inertia
+
+
+def test_wrist_range_keeps_muscle_mechanics() -> None:
+    """Only the wrist ranges change; optimal fibre and tendon lengths are kept and the
+    widened length ranges bracket a fresh sweep of the paths."""
+    from myosuite.core.fullbody_v2 import muscle_params, wrist_range  # noqa: PLC0415
+
+    a, b = _model("v2"), _option_model(fix_wrist_range=True)
+    muscle = a.actuator_gaintype == 2
+    np.testing.assert_allclose(
+        _muscle_l0_lt(b)[muscle], _muscle_l0_lt(a)[muscle], rtol=1e-9, atol=1e-12
+    )
+    np.testing.assert_array_equal(a.actuator_gainprm[:, 2:], b.actuator_gainprm[:, 2:])
+    wrist = [
+        a.joint(n).id for n in ("deviation_r", "deviation_l", "flexion_r", "flexion_l")
+    ]
+    others = np.setdiff1d(np.arange(a.njnt), wrist)
+    np.testing.assert_array_equal(a.jnt_range[others], b.jnt_range[others])
+    np.testing.assert_allclose(
+        np.degrees(b.jnt_range[wrist[:2]]),
+        [wrist_range.DEVIATION_RANGE_DEG] * 2,
+        atol=1e-9,
+    )
+    acts = wrist_range._wrist_muscles(b)
+    lo, hi = muscle_params.path_length_ranges(b, acts, n_random=500, seed=1)
+    lr = b.actuator_lengthrange[acts]
+    assert (lr[:, 0] <= lo).all() and (hi <= lr[:, 1]).all()
+
+
+def test_arm_inertia_keeps_masses_and_kinematics() -> None:
+    a, b = _model("v2"), _option_model(enable_arm_inertia=True)
+    np.testing.assert_allclose(b.body_mass, a.body_mass, rtol=1e-12)
+    for f in ("jnt_pos", "jnt_axis", "jnt_range", "body_pos", "body_quat",
+              "actuator_lengthrange", "actuator_gainprm"):  # fmt: skip
+        np.testing.assert_array_equal(getattr(a, f), getattr(b, f), err_msg=f)
+
+
+@pytest.mark.parametrize(
+    ("module", "field"),
+    [("wrist_range", "fix_wrist_range"), ("arm_inertia", "enable_arm_inertia")],
+)
+def test_arm_passes_are_idempotent(module: str, field: str) -> None:
+    import dataclasses  # noqa: PLC0415
+    import importlib  # noqa: PLC0415
+
+    from myosuite.core.fullbody_v2 import build_fullbody_v2_spec  # noqa: PLC0415
+
+    cfg = dataclasses.replace(_config("v2"), **{field: True})
+    fn = importlib.import_module(f"myosuite.core.fullbody_v2.{module}").apply
+    twice = fn(build_fullbody_v2_spec(cfg), cfg).compile()
+    once = _option_model(**{field: True})
+    for f in ("body_mass", "body_inertia", "body_ipos", "jnt_range",
+              "actuator_lengthrange", "actuator_gainprm"):  # fmt: skip
+        np.testing.assert_allclose(
+            getattr(twice, f), getattr(once, f), rtol=1e-9, atol=1e-12, err_msg=f
+        )
+
+
+def test_arm_inertia_with_fingers() -> None:
+    """Articulated fingers keep their centres of mass; the hand still meets de Leva."""
+    import dataclasses  # noqa: PLC0415
+
+    from myosuite.biomechanics import upper_limb_refs as ul  # noqa: PLC0415
+    from myosuite.core.fullbody_v2 import build_fullbody_v2_spec  # noqa: PLC0415
+
+    cfg = dataclasses.replace(_config("v2"), enable_fingers=True)
+    a = build_fullbody_v2_spec(cfg).compile()
+    b = build_fullbody_v2_spec(
+        dataclasses.replace(cfg, enable_arm_inertia=True)
+    ).compile()
+    finger = a.body("distph3_r").id
+    np.testing.assert_allclose(b.body_ipos[finger], a.body_ipos[finger], atol=1e-12)
+    hand = ul.segment_inertia(b)["hand"]
+    assert abs(hand["com_pct"] - ul.DE_LEVA_COM_PCT["hand"]) <= 0.1
+    for v, ref in zip(
+        hand["gyration_pct"], ul.DE_LEVA_GYRATION_PCT["hand"], strict=True
+    ):
+        assert abs(v / ref - 1) <= 0.03, (round(v, 2), ref)
+
+
+@pytest.mark.parametrize("body", FIXED)
+def test_fixed_body_passive_rollout_is_finite(body: str) -> None:
+    import mujoco  # noqa: PLC0415
+
+    m = _model(body)
+    d = mujoco.MjData(m)
+    for _ in range(250):
+        mujoco.mj_step(m, d)
+    assert np.isfinite(d.qpos).all() and np.isfinite(d.qvel).all()
+
+
+def test_arm_inertia_leaves_the_neck_alone() -> None:
+    """With ``enable_neck`` every body keeps its mass, the vertebrae included."""
+    import dataclasses  # noqa: PLC0415
+
+    from myosuite.core.fullbody_v2 import build_fullbody_v2_spec  # noqa: PLC0415
+
+    cfg = dataclasses.replace(_config("v2"), enable_neck=True)
+    a = build_fullbody_v2_spec(cfg).compile()
+    b = build_fullbody_v2_spec(
+        dataclasses.replace(cfg, enable_arm_inertia=True)
+    ).compile()
+    np.testing.assert_allclose(b.body_mass, a.body_mass, rtol=1e-12)
+    neck = [i for i in range(a.nbody) if a.body(i).name.startswith("cerv")]
+    np.testing.assert_array_equal(b.body_inertia[neck], a.body_inertia[neck])

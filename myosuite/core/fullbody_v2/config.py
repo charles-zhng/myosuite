@@ -137,6 +137,12 @@ class FullbodyV2SpecConfig:
             (``spine_params.json`` ``thoracic``).
         enable_leg_inertia: de Leva 1996 thigh, shank and foot inertia, the
             difference taken from the trunk (:mod:`~myosuite.core.fullbody_v2.leg_inertia`).
+        enable_arm_inertia: de Leva 1996 centres of mass and radii of gyration of
+            the upper arms, forearms and hands, their masses kept
+            (:mod:`~myosuite.core.fullbody_v2.arm_inertia`).
+        fix_wrist_range: Wrist deviation range at measured norms with myo_sim's
+            radial-positive sign, 40 deg ulnar to 25 deg radial instead of 10 deg
+            ulnar to 25 deg radial (:mod:`~myosuite.core.fullbody_v2.wrist_range`).
         enable_jrf_sensors: P2.12, joint-contact-force and plantar sensors
             (:mod:`~myosuite.core.fullbody_v2.sensors`).
         jrf_sensor_groups: Sensor groups of P2.12: ``"joint_loads"`` (force and
@@ -226,6 +232,8 @@ class FullbodyV2SpecConfig:
     spine_ligaments: bool = False
     spine_thoracic: bool = False
     enable_leg_inertia: bool = False
+    enable_arm_inertia: bool = False
+    fix_wrist_range: bool = False
     enable_jrf_sensors: bool = False
     jrf_sensor_groups: tuple[str, ...] = ("joint_loads", "plantar")
 
