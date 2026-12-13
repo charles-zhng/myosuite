@@ -12,6 +12,8 @@ independent joints, couplings exact, joint limits hard). A marker trial adds:
   so a marker on a palpable landmark has a model position before calibration;
 * :func:`harrington_hip_centres`: hip joint centres from the pelvis markers
   (Harrington et al. 2007, J Biomech 40:595, the regression on pelvis width and depth);
+* :func:`cluster_poses` and :func:`functional_joint_centre`: rigid poses of marker
+  clusters and the functional joint centre of two of them (SCoRE);
 * :func:`calibrate_markers`: the static pose fitted to the landmark markers and the hip
   centres, then every marker (landmark and cluster) placed where it was in that pose
   (OpenSim's "move markers" step);
@@ -76,6 +78,101 @@ def harrington_hip_centres(
     lat = HARRINGTON_MM["lateral"][0] * w + HARRINGTON_MM["lateral"][1]
     base = mid + 1e-3 * (a * fwd + s * up)
     return base - 1e-3 * lat * right, base + 1e-3 * lat * right
+
+
+def cluster_poses(
+    reference: np.ndarray, frames: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Least-squares rigid motion of a marker cluster from its reference positions.
+
+    Args:
+        reference: ``(M, 3)`` cluster in its reference pose (e.g. the standing trial) [m].
+        frames: ``(T, M, 3)`` cluster positions per frame [m], no NaN.
+
+    Returns:
+        ``(R, t, rms)``: ``(T, 3, 3)`` rotations and ``(T, 3)`` translations with
+        ``frames[k] ≈ reference @ R[k].T + t[k]``, and ``(T,)`` RMS fit residuals [m].
+    """
+    from scipy.spatial.transform import Rotation  # noqa: PLC0415
+
+    ref = np.asarray(reference, float)
+    x = np.asarray(frames, float)
+    rc = ref.mean(0)
+    xc = x.mean(1)
+    rot = np.stack(
+        [Rotation.align_vectors(xk - ck, ref - rc)[0].as_matrix() for xk, ck in zip(x, xc, strict=True)]
+    )
+    t = xc - rc @ rot.transpose(0, 2, 1)
+    res = x - (ref[None] @ rot.transpose(0, 2, 1) + t[:, None])
+    return rot, t, np.sqrt((res**2).sum(-1).mean(-1))
+
+
+@dataclass(frozen=True)
+class JointCentreFit:
+    """A functional joint centre (:func:`functional_joint_centre`).
+
+    Attributes:
+        proximal: Centre in the proximal cluster's reference frame [m].
+        distal: Centre in the distal cluster's reference frame [m].
+        rms_m: RMS distance between the two segments' estimates of the centre [m].
+        singular_values: Of the normalised least-squares system, largest first (the
+            smallest is the axis the motion leaves least determined).
+        weak_axis: Reference-frame direction of the proximal centre's least
+            determined component.
+    """
+
+    proximal: np.ndarray
+    distal: np.ndarray
+    rms_m: float
+    singular_values: np.ndarray
+    weak_axis: np.ndarray
+
+
+def functional_joint_centre(
+    proximal: tuple[np.ndarray, np.ndarray],
+    distal: tuple[np.ndarray, np.ndarray],
+    prior: np.ndarray,
+    min_singular: float = 0.1,
+) -> JointCentreFit:
+    """Symmetrical centre of rotation (SCoRE; Ehrig et al. 2006, J Biomech 39:2798).
+
+    Finds the point fixed in both segments: ``R_p c_p + t_p ≈ R_d c_d + t_d`` over all
+    frames, in least squares. Motion about one axis leaves the centre's component along
+    it undetermined (walking: the hip's mediolateral component). The system is solved
+    about *prior* by truncated SVD: directions whose normalised singular value is
+    under *min_singular* (about the spread of rotation, in radians, about the
+    perpendicular axes) keep the prior's value; the others are measured.
+
+    Args:
+        proximal: ``(R, t)`` of the proximal cluster (:func:`cluster_poses`).
+        distal: ``(R, t)`` of the distal cluster.
+        prior: ``(3,)`` prior centre in the proximal reference frame (e.g. a
+            regression), also taken for the distal one through the first frame [m].
+        min_singular: Smallest normalised singular value solved for.
+
+    Returns:
+        The fit.
+    """
+    rp, tp = (np.asarray(a, float) for a in proximal)
+    rd, td = (np.asarray(a, float) for a in distal)
+    n = len(rp)
+    a = np.concatenate([rp, -rd], axis=2).reshape(3 * n, 6) / np.sqrt(n)
+    b = (td - tp).reshape(3 * n) / np.sqrt(n)
+    prior = np.asarray(prior, float)
+    world = rp[0] @ prior + tp[0]
+    prior6 = np.r_[prior, rd[0].T @ (world - td[0])]
+    u, s, vt = np.linalg.svd(a, full_matrices=False)
+    keep = s >= min_singular
+    c = prior6 + vt[keep].T @ ((u[:, keep].T @ (b - a @ prior6)) / s[keep])
+    weak = vt[-1, :3] / (np.linalg.norm(vt[-1, :3]) or 1.0)
+    gap = rp @ c[:3] + tp - (rd @ c[3:] + td)
+    return JointCentreFit(
+        proximal=c[:3],
+        distal=c[3:],
+        rms_m=float(np.sqrt((gap**2).sum(-1).mean())),
+        singular_values=s,
+        weak_axis=weak,
+    )
 
 
 @dataclass(frozen=True)
@@ -337,11 +434,14 @@ def fit_markers(
 __all__ = [
     "HARRINGTON_MM",
     "Calibration",
+    "JointCentreFit",
     "MarkerFit",
     "MeshLandmark",
     "calibrate_markers",
+    "cluster_poses",
     "fill_gaps",
     "fit_markers",
+    "functional_joint_centre",
     "harrington_hip_centres",
     "mesh_landmark",
 ]
