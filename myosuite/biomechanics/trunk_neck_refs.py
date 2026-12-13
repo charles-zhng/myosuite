@@ -1072,24 +1072,14 @@ def _force_sensor(model: mujoco.MjModel, cut: str) -> int:
     raise KeyError(f"no force sensor for {cut!r}")
 
 
-CERVICAL_BODY = r"^cerv\d$"
-"""Vertebral bodies of the muscled neck, which
-:func:`~myosuite.biomechanics.fullbody_parity.body_segments` leaves in the trunk."""
-
-
 def segment_mass(model: mujoco.MjModel) -> dict[str, float]:
     """Trunk and head-neck mass fractions and the trunk centre of mass.
 
-    Segments are those of :func:`~myosuite.biomechanics.fullbody_parity.body_segments`
-    with the :data:`CERVICAL_BODY` bodies moved to the head and neck. The centre of
-    mass is relative to the lumbar1 origin, in the pelvis frame [m].
+    Segments are those of :func:`~myosuite.biomechanics.fullbody_parity.body_segments`.
+    The centre of mass is relative to the lumbar1 origin, in the pelvis frame [m].
     """
-    import re  # noqa: PLC0415
-
     segs = fp.body_segments(model)
-    cervical = [n for n in segs["trunk"] if re.match(CERVICAL_BODY, n)]
-    trunk = [n for n in segs["trunk"] if n not in cervical]
-    head_neck = [*segs.get("head_neck", ()), *cervical]
+    trunk, head_neck = segs["trunk"], segs.get("head_neck", ())
     total = float(model.body_mass.sum())
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)

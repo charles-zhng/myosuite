@@ -30,12 +30,6 @@ RA_SPECIFIC_TENSION = pytest.mark.xfail(
     reason="g67: rectus abdominis 532 N implies 205 N/cm2 on Delp 2001's 2.6 +/- 0.9 cm2 and "
     "161 N/cm2 on Brown 2011's 3.3 cm2, above the 15-100 N/cm2 band (Trunk-Flexor x2.02)",
 )
-CERVICAL_SEGMENT = pytest.mark.xfail(
-    strict=True,
-    reason="g71: fullbody_parity.body_segments puts the neck's cerv1-cerv7 (1.8 kg) in the "
-    "trunk: head_neck 4.30 kg with enable_neck against 6.10 kg without, though the neck "
-    "pass carves the vertebrae out of the head and neck mass",
-)
 FLEXIBLE_BENDING = pytest.mark.xfail(
     strict=True,
     reason="g67: flexible spine lateral bending 199.4 N m against McNeill 1980's 157.6 N m "
@@ -291,7 +285,6 @@ def test_head_neck_mass_fraction_within_tables(body: str) -> None:
     assert min(refs) <= frac <= max(refs), (body, round(frac, 4))
 
 
-@CERVICAL_SEGMENT
 def test_body_segments_keep_head_neck_mass_with_the_neck() -> None:
     """The neck pass carves the skull and vertebrae out of myo_sim's head and neck
     without changing the body mass, so every segment's mass is unchanged."""

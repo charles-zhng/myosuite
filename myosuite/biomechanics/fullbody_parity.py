@@ -165,7 +165,8 @@ SEGMENT_ROOTS: tuple[tuple[str, str], ...] = (
     ("hand", r"lunate"),
     ("forearm", r"ulna"),
     ("upper_arm", r"humerus"),
-    ("head_neck", r"head_attach|neck|head"),
+    # cerv1-cerv7: the vertebrae of the muscled neck (enable_neck).
+    ("head_neck", r"head_attach|neck|head|cerv\d"),
 )
 SEGMENT_TOLERANCE = 0.25
 
