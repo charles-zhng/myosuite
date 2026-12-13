@@ -22,6 +22,10 @@ fixed tendon ``L = -knee_angle`` per knee whose polynomial stiffness reproduces
 Silder et al.'s (2007) uniarticular knee-flexor moment over the last 30 deg of
 extension (:func:`knee_capsule_polynomial`).
 
+Hip anterior capsule (``enable_hip_capsule``, off by default): a pull-only fixed tendon
+``L = -hip_flexion`` per hip, linear above its engagement angle, with van Arkel et al.'s (2015)
+capsular stiffness and extension limit (:data:`HIP_CAPSULE_STIFFNESS`).
+
 The passive joint damping/armature scheme is the separate pass
 :mod:`~myosuite.core.fullbody_v2.passive_params`.
 """
@@ -74,6 +78,48 @@ KNEE_CAPSULE_ENGAGE_DEG = 30.0
 """Knee flexion [deg] below which the capsule pulls; Silder's term is 0.18 N m there."""
 KNEE_CAPSULE_JOINTS = ("knee_angle_r", "knee_angle_l")
 KNEE_CAPSULE_PREFIX = "lig_knee_capsule_"
+
+_VAN_ARKEL = (
+    "van Arkel RJ, Amis AA, Cobb JP, Jeffers JRT (2015) Bone Joint J 97-B:484, doi:"
+    "10.1302/0301-620X.97B4.34638, PMC4655836; 8-9 cadaveric hips skeletonised except for the "
+    "capsule, 5 N m on each rotational axis"
+)
+HIP_CAPSULE_LIMIT_DEG = Cited(
+    -12.0, _VAN_ARKEL, "verified", "hip extension at 5 N m, mean (s.d. 7) [deg]"
+)
+HIP_CAPSULE_LIMIT_MOMENT = Cited(5.0, _VAN_ARKEL, "verified", "applied torque [N m]")
+HIP_CAPSULE_STIFFNESS = Cited(
+    0.8,
+    _VAN_ARKEL,
+    "verified",
+    "capsular torsional stiffness, mean (s.d. 0.3) [N m/deg]. Karunaseelan et al. 2021 (Bone "
+    "Joint Res 10:594) give 43 and 39 N/mm for the lateral and medial iliofemoral arms between 4 "
+    "and 5 N m; wound over a femoral head of radius ~23 mm that is 0.76 N m/deg",
+)
+"""Hip anterior capsule: linear above engagement, 5 N m at 12 deg extension, 0.8 N m/deg.
+
+The model's iliofemoral strands are straight lines from the AIIS to the intertrochanteric line
+that pass close to the hip centre: their flexion arms shrink to 4 and 12 mm at 12 deg of extension
+and together give no moment before 20 deg, where the capsule wound over the femoral head stops
+the hip at 12 deg (van Arkel). This element is that wound-up capsule about the flexion axis.
+"""
+HIP_CAPSULE_JOINTS = ("hip_flexion_r", "hip_flexion_l")
+HIP_CAPSULE_PREFIX = "lig_hip_capsule_"
+
+
+def hip_capsule_engage_deg() -> float:
+    """Hip flexion [deg] below which the anterior capsule pulls (-5.75 deg)."""
+    return (
+        HIP_CAPSULE_LIMIT_DEG.value
+        + HIP_CAPSULE_LIMIT_MOMENT.value / HIP_CAPSULE_STIFFNESS.value
+    )
+
+
+def hip_capsule_moment(hip: np.ndarray) -> np.ndarray:
+    """Anterior-capsule moment [N m, flexion +] at hip flexion *hip* [rad]."""
+    k = HIP_CAPSULE_STIFFNESS.value * 180.0 / math.pi
+    engage = math.radians(hip_capsule_engage_deg())
+    return k * np.maximum(engage - np.asarray(hip, dtype=float), 0.0)
 
 
 def enabled_strands(
@@ -163,6 +209,22 @@ def _add_knee_capsule(spec: mujoco.MjSpec) -> None:
         tendon.springlength = [-2.0 * math.pi, -engage]
 
 
+def _add_hip_capsule(spec: mujoco.MjSpec) -> None:
+    """A pull-only fixed tendon ``L = -theta`` per hip, taut below the engagement angle."""
+    k = HIP_CAPSULE_STIFFNESS.value * 180.0 / math.pi
+    engage = math.radians(hip_capsule_engage_deg())
+    for joint in HIP_CAPSULE_JOINTS:
+        if spec.joint(joint) is None:
+            raise ValueError(f"hip capsule: joint {joint!r} not found in the spec")
+        name = HIP_CAPSULE_PREFIX + joint[-1]
+        tendon = spec.tendon(name)
+        if tendon is None:
+            tendon = spec.add_tendon(name=name)
+            tendon.wrap_joint(joint, -1.0)
+        tendon.stiffness = [k, 0.0, 0.0]
+        tendon.springlength = [-2.0 * math.pi, -engage]
+
+
 def _check_strand_targets(
     spec: mujoco.MjSpec, strands: Iterable[LigamentStrand]
 ) -> None:
@@ -248,7 +310,7 @@ def passive_moment(
 
 
 def ligament_tendon_ids(model: mujoco.MjModel) -> list[int]:
-    """Ids of the ligament tendons (:data:`LIGAMENTS` and the knee capsule) that *model* has.
+    """Ids of the ligament tendons (:data:`LIGAMENTS`, knee and hip capsules) that *model* has.
 
     Args:
         model: Compiled model.
@@ -258,11 +320,14 @@ def ligament_tendon_ids(model: mujoco.MjModel) -> list[int]:
     """
     names = {tendon_name(s) for s in LIGAMENTS}
     names |= {KNEE_CAPSULE_PREFIX + j[-1] for j in KNEE_CAPSULE_JOINTS}
+    names |= {HIP_CAPSULE_PREFIX + j[-1] for j in HIP_CAPSULE_JOINTS}
     return [t for t in range(model.ntendon) if model.tendon(t).name in names]
 
 
 def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
-    """Add the enabled ligaments (``enable_ligaments``) and knee capsule (``enable_knee_capsule``) in place.
+    """Add the enabled ligaments and the knee and hip capsules in place.
+
+    Toggles: ``enable_ligaments``, ``enable_knee_capsule``, ``enable_hip_capsule``.
 
     Idempotent: existing ``lig_*`` tendons are reused, and stiffness and slack
     lengths are rewritten from the data.
@@ -275,10 +340,12 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
         *spec*.
 
     Raises:
-        ValueError: If a strand's bodies, a myo_sim tendon or a knee joint are missing.
+        ValueError: If a strand's bodies, a myo_sim tendon or a knee or hip joint are missing.
     """
     if cfg.enable_ligaments:
         _add_ligaments(spec)
     if cfg.enable_knee_capsule:
         _add_knee_capsule(spec)
+    if cfg.enable_hip_capsule:
+        _add_hip_capsule(spec)
     return spec
