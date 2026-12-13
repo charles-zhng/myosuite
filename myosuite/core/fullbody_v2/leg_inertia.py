@@ -36,6 +36,7 @@ from dataclasses import dataclass
 import mujoco
 import numpy as np
 
+from myosuite.biomechanics.fullbody_parity import SEGMENT_ROOTS
 from myosuite.core.fullbody_v2.config import FullbodyV2SpecConfig
 
 
@@ -72,10 +73,8 @@ FOOT_MASS_FRACTION = 0.0137
 FOOT_ROOT = "talus"
 """The foot is this body's subtree."""
 
-_LIMB_ROOTS = re.compile(
-    r"^(?:talus|tibia|femur|lunate|ulna|humerus|head_attach|neck|head)$"
-)
-"""Bodies that start a non-trunk segment (as ``fullbody_parity.SEGMENT_ROOTS``)."""
+_LIMB_ROOTS = re.compile(rf"^(?:{'|'.join(p for _, p in SEGMENT_ROOTS)})$")
+"""Bodies that start a non-trunk segment (``fullbody_parity.SEGMENT_ROOTS``)."""
 
 
 def _children(spec: mujoco.MjSpec) -> dict[str, list[mujoco.MjsBody]]:

@@ -1,0 +1,125 @@
+# Copyright (c) MyoSuite Authors. All rights reserved.
+#
+# This source code is licensed under the Apache 2 license found in the
+# LICENSE file in the root directory of this source tree.
+"""Wrist deviation range with the sign of its coordinate (opt-in, ``fix_wrist_range``).
+
+myo_sim's ``deviation`` coordinate is radial-positive: ECU and FCU shorten as it
+falls, ECRL and ECRB as it rises, and a positive angle turns the third metacarpal
+toward the radius (``upper_limb_refs.hand_radial_angle_deg``), on both arms. Its range
+``[-10, 25]`` deg is MoBL-ARMS's, whose coordinate is ulnar-positive ("-10 deg
+(radial) and 25 deg (ulnar)", Holzbaur et al. 2005, and its Fig. 6; MoBL-ARMS's
+deviation axis has a component of -0.78 along the radius frame's z axis, myo_sim's is
++z): the axis was flipped and the range was not, so the wrist reaches only 10 deg
+ulnar.
+
+This pass sets both wrists to :data:`DEVIATION_RANGE_DEG`. Each limit lies within
+2 SD of both goniometric norms of ``upper_limb_refs.WRIST_ROM_NORMS`` (Boone & Azen
+1979, 109 men; Kim et al. 2014, 52 adults), which agree; 40 deg ulnar is also the
+end of Peleg et al. 2025's test span (40 adults) and the most ulnar deviation daily
+tasks need (Ryu et al. 1991), and 25 deg radial lies within Delp et al. 1996's
+full-radial span (20-40 deg, mean 29).
+
+Wrist flexion stays at myo_sim's +/- 45 deg although the same norms put it at
+about 75 deg: beyond about 55 deg of flexion the FCR, FCU and PL paths cross the
+joint axis (FCR moment arm 4.6 mm at 55 deg, -7.9 mm at 70 deg) and ECRL's does in
+extension beyond about 65 deg, so a wider range would need the wrist wraps fixed
+first.
+
+Muscles whose paths now sweep beyond their ``lengthrange`` get it widened with their
+optimal fibre and tendon lengths kept (MuJoCo derives both from ``lengthrange`` and
+``gainprm[0:2]``), so muscle forces at any pose are unchanged. Upstream, the range
+belongs in myo_sim's ``myoarm_r_chain.xml`` (``deviation_r``) and its mirrored left arm.
+"""
+
+from __future__ import annotations
+
+import math
+
+import mujoco
+import numpy as np
+
+from myosuite.core.fullbody_v2.config import FullbodyV2SpecConfig
+from myosuite.core.fullbody_v2.muscle_params import (
+    MIN_PAD,
+    RANGE_MARGIN,
+    path_length_ranges,
+)
+
+DEVIATION_RANGE_DEG = (-40.0, 25.0)
+"""Wrist deviation range [deg]: ulnar (negative) to radial (positive)."""
+
+JOINTS = ("deviation_r", "deviation_l")
+_PROBE = 0.3
+"""Wrist perturbation [rad] that selects the muscles whose length it changes."""
+
+
+def _wrist_muscles(model: mujoco.MjModel) -> list[int]:
+    """Muscle actuators whose length changes with wrist deviation."""
+    data = mujoco.MjData(model)
+    muscles = [
+        a
+        for a in range(model.nu)
+        if model.actuator_gaintype[a] == mujoco.mjtGain.mjGAIN_MUSCLE
+    ]
+
+    def lengths(q: np.ndarray) -> np.ndarray:
+        data.qpos[:] = q
+        mujoco.mj_kinematics(model, data)
+        mujoco.mj_comPos(model, data)
+        mujoco.mj_tendon(model, data)
+        mujoco.mj_transmission(model, data)
+        return data.actuator_length[muscles].copy()
+
+    base = lengths(model.qpos0)
+    moved = np.zeros(len(muscles), dtype=bool)
+    for name in JOINTS:
+        for s in (-1, 1):
+            q = model.qpos0.copy()
+            q[model.jnt_qposadr[model.joint(name).id]] += s * _PROBE
+            moved |= np.abs(lengths(q) - base) > 1e-6
+    return [a for a, m in zip(muscles, moved, strict=True) if m]
+
+
+def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
+    """Set both wrists' deviation range; widen the affected length ranges.
+
+    Idempotent: a second application finds the range set and the paths inside the
+    length ranges.
+
+    Args:
+        spec: Uncompiled full-body spec (after the muscle-parameter pass).
+        cfg: Builder config (unused; the pass has no parameters).
+
+    Returns:
+        *spec*.
+
+    Raises:
+        ValueError: If a wrist joint is missing.
+    """
+    del cfg
+    before = spec.copy().compile()
+    for name in JOINTS:
+        joint = spec.joint(name)
+        if joint is None:
+            raise ValueError(f"wrist joint {name} not found")
+        joint.range = [math.radians(a) for a in DEVIATION_RANGE_DEG]
+    after = spec.copy().compile()
+    acts = _wrist_muscles(after)
+    lo, hi = path_length_ranges(after, acts)
+    for a, lo_a, hi_a in zip(acts, lo, hi, strict=True):
+        # written even when unchanged, so a compiler-computed range is not redone
+        lr0, lr1 = (float(x) for x in before.actuator_lengthrange[a])
+        pad = max(RANGE_MARGIN * (hi_a - lo_a), MIN_PAD)
+        new0 = lo_a - pad if lo_a < lr0 else lr0
+        new1 = hi_a + pad if hi_a > lr1 else lr1
+        act = spec.actuator(before.actuator(a).name)
+        act.lengthrange = [float(new0), float(new1)]
+        prms = [(act.gainprm, before.actuator_gainprm[a])]
+        if act.biastype == mujoco.mjtBias.mjBIAS_MUSCLE:
+            prms.append((act.biasprm, before.actuator_biasprm[a]))
+        for prm, old in prms:
+            l0 = (lr1 - lr0) / (old[1] - old[0])
+            lt = lr0 - old[0] * l0
+            prm[:2] = [float((new0 - lt) / l0), float((new1 - lt) / l0)]
+    return spec
