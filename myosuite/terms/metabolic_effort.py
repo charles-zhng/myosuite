@@ -163,10 +163,14 @@ class MetabolicIndex:
         conv = {
             f.name: convert(getattr(self, f.name))
             for f in fields(self)
-            if f.name in ("actuator_ids", "act_adr", "fib_adr", "perm", "native", "elastic")
+            if f.name
+            in ("actuator_ids", "act_adr", "fib_adr", "perm", "native", "elastic")
         }
         params = MuscleParameters(
-            **{f.name: convert(getattr(self.params, f.name)) for f in fields(self.params)}
+            **{
+                f.name: convert(getattr(self.params, f.name))
+                for f in fields(self.params)
+            }
         )
         return replace(
             self,
@@ -214,12 +218,18 @@ def _gain_length(xp: Any, L: Any, lmin: Any, lmax: Any) -> Any:
     out = xp.where(
         L <= a,
         0.5 * x1 * x1,
-        xp.where(L <= 1, 1 - 0.5 * x2 * x2, xp.where(L <= b, 1 - 0.5 * x3 * x3, 0.5 * x4 * x4)),
+        xp.where(
+            L <= 1,
+            1 - 0.5 * x2 * x2,
+            xp.where(L <= b, 1 - 0.5 * x3 * x3, 0.5 * x4 * x4),
+        ),
     )
     return xp.where((L < lmin) | (L > lmax), 0.0 * L, out)
 
 
-def _native(xp: Any, c: dict[str, Any], length: Any, velocity: Any, act: Any) -> tuple[Any, ...]:
+def _native(
+    xp: Any, c: dict[str, Any], length: Any, velocity: Any, act: Any
+) -> tuple[Any, ...]:
     """Fiber length, velocity, active and passive force and ``f_L`` of native muscles."""
     L0 = c["l_opt"]
     Ln = c["range0"] + (length - c["lr0"]) / xp.clip(L0, _MINVAL, None)
@@ -232,15 +242,25 @@ def _native(xp: Any, c: dict[str, Any], length: Any, velocity: Any, act: Any) ->
         xp.where(
             Vn <= 0,
             (Vn + 1) ** 2,
-            xp.where(Vn <= y, c["fvmax"] - (y - Vn) ** 2 / xp.clip(y, _MINVAL, None), c["fvmax"] + 0.0 * Vn),
+            xp.where(
+                Vn <= y,
+                c["fvmax"] - (y - Vn) ** 2 / xp.clip(y, _MINVAL, None),
+                c["fvmax"] + 0.0 * Vn,
+            ),
         ),
     )
-    L0b = (c["l_opt"] * (c["range1"] - c["range0"])) / xp.clip(c["b_range1"] - c["b_range0"], _MINVAL, None)
+    L0b = (c["l_opt"] * (c["range1"] - c["range0"])) / xp.clip(
+        c["b_range1"] - c["b_range0"], _MINVAL, None
+    )
     Lnb = c["b_range0"] + (length - c["lr0"]) / xp.clip(L0b, _MINVAL, None)
     bb = 0.5 * (1 + c["b_lmax"])
     xb = (Lnb - 1) / xp.clip(bb - 1, _MINVAL, None)
     fp = xp.where(
-        Lnb <= 1, 0.0 * Lnb, xp.where(Lnb <= bb, 0.5 * xb * xb, 0.5 + (Lnb - bb) / xp.clip(bb - 1, _MINVAL, None))
+        Lnb <= 1,
+        0.0 * Lnb,
+        xp.where(
+            Lnb <= bb, 0.5 * xb * xb, 0.5 + (Lnb - bb) / xp.clip(bb - 1, _MINVAL, None)
+        ),
     )
     return (
         length - c["l_tendon"],
@@ -279,7 +299,9 @@ def _fiber_velocity(xp: Any, curves: Any, gain: Any, target: Any, beta: Any) -> 
         fv, dfv = _curve_d(xp, curves, "force_velocity", v)
         r = gain * fv + beta * v - target
         dr = gain * dfv + beta
-        v = xp.clip(v - r / xp.where(xp.abs(dr) > 1e-12, dr, 1e-12 + 0.0 * dr), lo0, hi0)
+        v = xp.clip(
+            v - r / xp.where(xp.abs(dr) > 1e-12, dr, 1e-12 + 0.0 * dr), lo0, hi0
+        )
     return v
 
 
@@ -341,11 +363,22 @@ def muscle_state(
         The state, fields ``(..., M)``.
     """
     nat, el = index.native, index.elastic
-    parts = [_native(xp, index.nat, length[..., nat], velocity[..., nat], activation[..., nat])]
+    parts = [
+        _native(
+            xp, index.nat, length[..., nat], velocity[..., nat], activation[..., nat]
+        )
+    ]
     if len(index.el):
         parts.append(
-            _elastic(xp, index.el, index.curves, length[..., el], velocity[..., el], activation[..., el],
-                     fiber_length)  # fmt: skip
+            _elastic(
+                xp,
+                index.el,
+                index.curves,
+                length[..., el],
+                velocity[..., el],
+                activation[..., el],
+                fiber_length,
+            )  # fmt: skip
         )
 
     def merge(i: int) -> Any:
@@ -371,7 +404,12 @@ def metabolic_power(xp: Any, index: MetabolicIndex, state: MuscleState) -> Any:
 
 
 def metabolic_power_from_data(
-    xp: Any, index: MetabolicIndex, actuator_length: Any, actuator_velocity: Any, act: Any, ctrl: Any
+    xp: Any,
+    index: MetabolicIndex,
+    actuator_length: Any,
+    actuator_velocity: Any,
+    act: Any,
+    ctrl: Any,
 ) -> Any:
     """:func:`metabolic_power` of simulator arrays (``MjData`` or MuJoCo Warp fields, batched).
 

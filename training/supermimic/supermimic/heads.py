@@ -184,9 +184,17 @@ class TrackingHeads:
         if "muscles" not in ctx.cache:
             L, Ld = self.geo.length_velocity(ctx.S[4], ctx.S[5])
             F = self.geo.force(L, Ld, ctx.S[6])
-            if self.fiber is not None:  # elastic muscles: their own force law, on the fiber state
+            if (
+                self.fiber is not None
+            ):  # elastic muscles: their own force law, on the fiber state
                 el = self._el
-                F = F.index_copy(-1, el, self.fiber.force(L[..., el], Ld[..., el], ctx.S[6][..., el], ctx.S[8]))
+                F = F.index_copy(
+                    -1,
+                    el,
+                    self.fiber.force(
+                        L[..., el], Ld[..., el], ctx.S[6][..., el], ctx.S[8]
+                    ),
+                )
             ctx.cache["muscles"] = (L, Ld, F)
         return ctx.cache["muscles"]
 

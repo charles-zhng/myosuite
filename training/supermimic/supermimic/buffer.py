@@ -155,7 +155,9 @@ class ReplayBuffer:
         out = self._get(
             ages,
             env.unsqueeze(-1).expand_as(ages),
-            ("s", "act", "a", "s1", "touch1", "done") + self.fiber_keys + self.applied_keys,
+            ("s", "act", "a", "s1", "touch1", "done")
+            + self.fiber_keys
+            + self.applied_keys,
         )
         # transition j is valid if no episode ended at transitions 0..j-1
         d = out["done"].float()

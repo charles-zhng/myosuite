@@ -94,7 +94,9 @@ class metabolic_power(ManagerTermBase):  # noqa: N801  (mjlab term style)
         )
         self._index = index.to_torch(env.device)
 
-    def __call__(self, env: ManagerBasedRlEnv, body_mass: float | None = None) -> torch.Tensor:
+    def __call__(
+        self, env: ManagerBasedRlEnv, body_mass: float | None = None
+    ) -> torch.Tensor:
         del body_mass
         d = env.sim.data
         return metabolic_power_from_data(

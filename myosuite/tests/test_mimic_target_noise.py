@@ -49,7 +49,9 @@ TARGET = TargetNoiseCfg(joint_deg=1.5, root_rot_deg=1.0, copies=3, seed=7)
 @pytest.fixture(scope="module")
 def clip(tmp_path_factory: pytest.TempPathFactory) -> str:
     path = tmp_path_factory.mktemp("clips") / "v2.npz"
-    write_synthetic_clip(path, compiled_body(NAME), 6.0, 1.0, 0.3, 0, model_name=V2_MODEL)
+    write_synthetic_clip(
+        path, compiled_body(NAME), 6.0, 1.0, 0.3, 0, model_name=V2_MODEL
+    )
     return str(path)
 
 
@@ -117,7 +119,9 @@ def test_copies_are_clips_with_the_set_size(clip: str, libs) -> None:
     tracked = model_cfg(NAME).tracked_bodies
     again = build_motion_lib([clip], m, tracked, DT, target=TARGET)
     np.testing.assert_array_equal(again.frames["joint_pos"], noisy.frames["joint_pos"])
-    other = build_motion_lib([clip], m, tracked, DT, target=dataclasses.replace(TARGET, seed=8))
+    other = build_motion_lib(
+        [clip], m, tracked, DT, target=dataclasses.replace(TARGET, seed=8)
+    )
     assert not np.array_equal(other.frames["joint_pos"], noisy.frames["joint_pos"])
 
 
@@ -136,7 +140,9 @@ def _qpos(m: mujoco.MjModel, lib, sl: slice) -> np.ndarray:
     fr = lib.frames
     q = np.tile(m.qpos0, (len(fr["root_pos"][sl]), 1))
     q[:, info.root_qadr : info.root_qadr + 3] = fr["root_pos"][sl]
-    q[:, info.root_qadr + 3 : info.root_qadr + 7] = mt.mat_to_quat(np, fr["root_rot"][sl].astype(np.float64))
+    q[:, info.root_qadr + 3 : info.root_qadr + 7] = mt.mat_to_quat(
+        np, fr["root_rot"][sl].astype(np.float64)
+    )
     q[:, info.joint_qadr] = fr["joint_pos"][sl]
     project_joint_couplings(info.couplings, q, np.zeros((len(q), m.nv)))
     return q
@@ -186,7 +192,9 @@ def test_observation_and_reward_read_the_perturbed_library(clip: str) -> None:
     over = {"motion.clips": clip, "noise.target.joint_deg": 1.5,
             "noise.target.root_rot_deg": 1.0, "noise.target.copies": 3}  # fmt: skip
     noisy = make_env(EnvConfig(MIMIC_V2_ENV_ID, task_kwargs={"overrides": over}))
-    clean = make_env(EnvConfig(MIMIC_V2_ENV_ID, task_kwargs={"overrides": {"motion.clips": clip}}))
+    clean = make_env(
+        EnvConfig(MIMIC_V2_ENV_ID, task_kwargs={"overrides": {"motion.clips": clip}})
+    )
     un, uc = noisy.unwrapped, clean.unwrapped
     assert len(un.motion.names) == 3 and un.motion.names[0].endswith("~target0")
     o_n, _ = noisy.reset(seed=4)
@@ -202,7 +210,10 @@ def test_observation_and_reward_read_the_perturbed_library(clip: str) -> None:
     o_c, _ = clean.reset(seed=4)
     np.testing.assert_array_equal(o_n, o_c)
     for a in (0.2, 0.5, 0.3):
-        sn, sc = noisy.step(np.full(noisy.action_space.shape, a)), clean.step(np.full(clean.action_space.shape, a))
+        sn, sc = (
+            noisy.step(np.full(noisy.action_space.shape, a)),
+            clean.step(np.full(clean.action_space.shape, a)),
+        )
         np.testing.assert_array_equal(sn[0], sc[0])
         assert sn[1] == sc[1]
     noisy.close()

@@ -26,7 +26,10 @@ pytestmark = pytest.mark.tier2
 # Bounds about 3x the largest relative gaps measured over 10 steps on 4 worlds: 2.0e-4 on the rigid-tendon body (the
 # method's muscle geometry against MuJoCo's lengths and velocities), 2.1e-3 on the elastic one (its fiber velocity
 # from the force equilibrium on that geometry).
-_METABOLIC_RTOL = {"myofullbody_v2_calibrated": 6e-4, "myofullbody_v2_calf_elastic_toe": 6e-3}
+_METABOLIC_RTOL = {
+    "myofullbody_v2_calibrated": 6e-4,
+    "myofullbody_v2_calf_elastic_toe": 6e-3,
+}
 
 
 def _make(clip: str, body: str, num_envs: int = 4, preset: str = "fullbody_v2_metabolic", rl: dict | None = None,
@@ -38,9 +41,18 @@ def _make(clip: str, body: str, num_envs: int = 4, preset: str = "fullbody_v2_me
     from tests.test_runner import TINY
 
     torch.manual_seed(0)
-    cfg = TaskEnvCfg(body=body, preset=preset, motion_file=clip, num_envs=num_envs, sampling_mode="start", **task)
+    cfg = TaskEnvCfg(
+        body=body,
+        preset=preset,
+        motion_file=clip,
+        num_envs=num_envs,
+        sampling_mode="start",
+        **task,
+    )
     env = make_task_env(cfg, "cpu", seed=0)
-    return env, SuperMimicRunner(env, asdict(fast_runner_cfg(**{**TINY, **(rl or {})})), device="cpu")
+    return env, SuperMimicRunner(
+        env, asdict(fast_runner_cfg(**{**TINY, **(rl or {})})), device="cpu"
+    )
 
 
 @pytest.fixture(scope="module", params=list(_METABOLIC_RTOL))
@@ -59,15 +71,22 @@ def test_metabolic_term_and_reward_match_the_env(metabolic_setup: Any) -> None:
 
     body, env, runner = metabolic_setup
     u, cmd = env.unwrapped, runner.cmd
-    assert "effort_metabolic" in runner.reward_names and "effort_wasted_torque" not in runner.reward_names
+    assert (
+        "effort_metabolic" in runner.reward_names
+        and "effort_wasted_torque" not in runner.reward_names
+    )
     assert runner.heads.metabolic is not None
-    fn, _, p = dict(zip(runner.reward_names, runner.reward_terms, strict=True))["effort_metabolic"]
+    fn, _, p = dict(zip(runner.reward_names, runner.reward_terms, strict=True))[
+        "effort_metabolic"
+    ]
     u.reset()
     gen = torch.Generator().manual_seed(0)
     gaps = []
     for t in range(10):
         a_prev = u.action_manager.action.clone()
-        a = torch.rand(4, cmd.info.num_muscles, generator=gen) * (1.0 if t % 2 == 0 else 0.3)
+        a = torch.rand(4, cmd.info.num_muscles, generator=gen) * (
+            1.0 if t % 2 == 0 else 0.3
+        )
         _, rew, dones, _ = env.step(a)
         assert not dones.any()
         S1 = cmd.read_state()
@@ -96,7 +115,9 @@ def test_metabolic_term_passes_gradients_to_the_action(metabolic_setup: Any) -> 
     u.reset()
     env.step(torch.full((4, cmd.info.num_muscles), 0.5))
     S = cmd.read_state()
-    fn, w, p = dict(zip(runner.reward_names, runner.reward_terms, strict=True))["effort_metabolic"]
+    fn, w, p = dict(zip(runner.reward_names, runner.reward_terms, strict=True))[
+        "effort_metabolic"
+    ]
     a = torch.full((4, cmd.info.num_muscles), 0.4, requires_grad=True)
     S1 = runner.transition(runner.wm, S, a)
     (w * fn(runner.heads, StepCtx(S1, cmd.f + 1, a), **p)).sum().backward()
@@ -114,7 +135,9 @@ def test_metabolic_term_reads_the_applied_excitation(metabolic_setup: Any) -> No
     env.unwrapped.reset()
     env.step(torch.full((4, cmd.info.num_muscles), 0.5))
     S = cmd.read_state()
-    fn, _, p = dict(zip(runner.reward_names, runner.reward_terms, strict=True))["effort_metabolic"]
+    fn, _, p = dict(zip(runner.reward_names, runner.reward_terms, strict=True))[
+        "effort_metabolic"
+    ]
     a = torch.full((4, cmd.info.num_muscles), 0.5)
     plain = fn(runner.heads, StepCtx(S, cmd.f, a), **p)
     ctx = StepCtx(S, cmd.f, a)
@@ -141,7 +164,10 @@ def test_motor_noise_is_the_isometric_size(noisy: Any) -> None:
     assert runner.noise_std == ref.signal_dependent_std
     assert runner.noise_rho == pytest.approx(ref.rho(env.unwrapped.step_dt))
     assert runner.cmd.motor_noise.signal_dependent_std == ref.signal_dependent_std
-    assert runner.env_settings()["train_noise"]["motor"]["correlation_s"] == ref.correlation_s
+    assert (
+        runner.env_settings()["train_noise"]["motor"]["correlation_s"]
+        == ref.correlation_s
+    )
 
 
 def test_imagination_noise_is_stationary_and_differentiable(noisy: Any) -> None:
@@ -161,7 +187,10 @@ def test_imagination_noise_is_stationary_and_differentiable(noisy: Any) -> None:
     z = torch.randn(4, cmd.info.num_muscles)
     u_ex = runner.noisy(a, z)
     torch.testing.assert_close(u_ex, (a * (1 + runner.noise_std * z)).clamp(0, 1))
-    S_noisy, S_clean = runner.transition(runner.wm, S, a, z), runner.transition(runner.wm, S, a)
+    S_noisy, S_clean = (
+        runner.transition(runner.wm, S, a, z),
+        runner.transition(runner.wm, S, a),
+    )
     assert not torch.equal(S_noisy[6], S_clean[6])
     S_noisy[6].sum().backward()
     assert a.grad is not None and float(a.grad.abs().max()) > 0
@@ -181,7 +210,11 @@ def test_collection_applies_noise_after_exploration(body_clips: Any) -> None:
         r.collect(8, {k: [] for k in STATS})
         b = r.buffer
         assert b.applied_keys == ("u",)
-        a, u_ex, done = b.data["a"][:8].float(), b.data["u"][:8].float(), b.data["done"][:8]
+        a, u_ex, done = (
+            b.data["a"][:8].float(),
+            b.data["u"][:8].float(),
+            b.data["done"][:8],
+        )
         live = (~done).unsqueeze(-1) & (a > 0.05)  # (fp16 storage: 1e-3 relative)
         rel = (u_ex[live] / a[live] - 1) / r.noise_std
         assert rel.numel() > 0 and 0.5 < float(rel.std()) < 1.5, graph
@@ -191,7 +224,12 @@ def test_collection_applies_noise_after_exploration(body_clips: Any) -> None:
 
 
 def test_noise_off_stores_no_applied_excitation(body_clips: Any) -> None:
-    _, r = _make(str(body_clips(BODY) / "clip0.npz"), BODY, num_envs=2, preset="fullbody_v2_activation")
+    _, r = _make(
+        str(body_clips(BODY) / "clip0.npz"),
+        BODY,
+        num_envs=2,
+        preset="fullbody_v2_activation",
+    )
     assert r.noise_std == 0 and r.noise_factors(4, 3) is None
     r.init_collection()
     assert r.buffer.applied_keys == () and "u" not in r.buffer.data
@@ -200,13 +238,17 @@ def test_noise_off_stores_no_applied_excitation(body_clips: Any) -> None:
 # ---------------------------------------------------------------- target noise and evaluation
 
 
-def test_target_noise_is_the_library_every_part_reads(body_clips: Any, tmp_path: Any) -> None:
+def test_target_noise_is_the_library_every_part_reads(
+    body_clips: Any, tmp_path: Any
+) -> None:
     """The heads, resets and imagination read the env's perturbed library; evaluation builds the clean one and no
     motor noise unless asked."""
     from supermimic.evaluate import build
 
     clip = str(body_clips(BODY) / "clip0.npz")
-    env, r = _make(clip, BODY, num_envs=2, target_noise=1.0, target_copies=2, motor_noise=1.0)
+    env, r = _make(
+        clip, BODY, num_envs=2, target_noise=1.0, target_copies=2, motor_noise=1.0
+    )
     m = r.cmd.motion
     assert len(m.names) == 2 and all("~target" in n for n in m.names)
     assert r.motion is m and r.heads.motion is m

@@ -297,7 +297,9 @@ def task_overrides(cfg: TaskEnvCfg) -> dict[str, Any]:
         from myosuite.terms.base_action import MotorNoiseCfg  # noqa: PLC0415
 
         ref = MotorNoiseCfg.isometric_force_cv()
-        out["noise.motor.signal_dependent_std"] = cfg.motor_noise * ref.signal_dependent_std
+        out["noise.motor.signal_dependent_std"] = (
+            cfg.motor_noise * ref.signal_dependent_std
+        )
         out["noise.motor.correlation_s"] = ref.correlation_s
     if cfg.target_noise > 0:
         from myosuite.envs.myo.tasks.mimic.tracking.config import TargetNoiseCfg  # noqa: PLC0415

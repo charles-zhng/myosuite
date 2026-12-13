@@ -159,7 +159,12 @@ def effort_metrics(
 
         out["metabolic"] = float(
             metabolic_power_from_data(
-                np, metabolic_index, d.actuator_length, d.actuator_velocity, d.act, d.ctrl
+                np,
+                metabolic_index,
+                d.actuator_length,
+                d.actuator_velocity,
+                d.act,
+                d.ctrl,
             )
         )
     if "activation" in weights:

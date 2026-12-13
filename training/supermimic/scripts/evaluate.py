@@ -67,7 +67,9 @@ def main(a: EvalArgs) -> None:
         ck = a.checkpoint or sorted(glob.glob(f"{a.run_dir}/model_*.pt"))[0]
         body = checkpoint_settings(ck).get("body") or "myofullbody"
         if body != "myofullbody":
-            raise SystemExit(f"--motion-file is required: the held-out KIT list is myofullbody's, not {body}'s")
+            raise SystemExit(
+                f"--motion-file is required: the held-out KIT list is myofullbody's, not {body}'s"
+            )
     motion, root = (a.motion_file, a.motion_root) if a.motion_file else held_out_clips()
     a.motion_root = a.motion_root or root
     if a.run_dir:

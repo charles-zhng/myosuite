@@ -92,7 +92,9 @@ class _NoiseStage(_TermStage):
 
     def __init__(self, term: MyoAction) -> None:
         self._term = term
-        self._state: torch.Tensor | None = None  # correlated noise factor per env and muscle
+        self._state: torch.Tensor | None = (
+            None  # correlated noise factor per env and muscle
+        )
 
     def active(self) -> bool:
         # the level can change at run time (``cfg.motor_noise``); off: no draw at all

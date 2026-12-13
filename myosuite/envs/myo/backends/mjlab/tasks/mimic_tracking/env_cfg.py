@@ -279,7 +279,9 @@ def make_mimic_env_cfg(env_id: str, play: bool = False) -> ManagerBasedRlEnvCfg:
     action = ref.action_cfg(cpu, ENTITY, action_range=(0.0, 1.0), muscle_sigmoid=False)
     if task.noise.motor.enabled:
         if action.motor_noise.enabled:
-            raise ValueError("motor noise from both the task (noise.motor) and a MotorNoiseWrapper")
+            raise ValueError(
+                "motor noise from both the task (noise.motor) and a MotorNoiseWrapper"
+            )
         action = dataclasses.replace(action, motor_noise=task.noise.motor)
     return ManagerBasedRlEnvCfg(
         scene=body_scene_cfg(

@@ -24,7 +24,11 @@ from myosuite.core.config import EnvConfig
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig
 from myosuite.envs.myo.tasks.mimic.tracking import MIMIC_V2_ENV_ID
 from myosuite.envs.myo.tasks.mimic.tracking.config import PRESETS, EffortCfg
-from myosuite.envs.myo.tasks.mimic.tracking.models import V2_MODEL, compiled_body, resolve_model
+from myosuite.envs.myo.tasks.mimic.tracking.models import (
+    V2_MODEL,
+    compiled_body,
+    resolve_model,
+)
 from myosuite.envs.myo.tasks.mimic.tracking.motion import write_synthetic_clip
 from myosuite.terms.metabolic_effort import (
     MetabolicIndex,
@@ -81,9 +85,14 @@ def test_metabolic_preset_is_activation_cost_plus_metabolic_cost() -> None:
     """``fullbody_v2_metabolic``: the SuperMimic preset with a small squared-activation
     cost and the metabolic cost; no wasted-torque cost; the other presets unchanged."""
     sm, met = PRESETS["supermimic"], PRESETS["fullbody_v2_metabolic"]
-    assert met == dataclasses.replace(sm, effort=EffortCfg(activation=0.025, metabolic=0.005))
+    assert met == dataclasses.replace(
+        sm, effort=EffortCfg(activation=0.025, metabolic=0.005)
+    )
     assert met.effort.wasted_torque == 0.0
-    assert met.effort.step_weights(0.02, met.reward.ref_dt).keys() == {"activation", "metabolic"}
+    assert met.effort.step_weights(0.02, met.reward.ref_dt).keys() == {
+        "activation",
+        "metabolic",
+    }
     pinned = {"supermimic": "99f34245c0ea5cab", "fullbody_v2": "601630d665b1b630",
               "fullbody_v2_activation": "e3440ffec944ba24",
               "fullbody_v2_contact": "35ae4b515ea20b1a"}  # fmt: skip
@@ -159,8 +168,12 @@ def test_mjlab_term_matches_the_cpu_cost(recorded) -> None:
     info, d, _ = steps[-1]
     data = SimpleNamespace(**{k: torch.tensor(getattr(d, k)[None], dtype=torch.float32)
                               for k in ("actuator_length", "actuator_velocity", "act", "ctrl")})  # fmt: skip
-    env = SimpleNamespace(sim=SimpleNamespace(mj_model=m, data=data), device="cpu", num_envs=1)
-    term = mdp.metabolic_power(SimpleNamespace(weight=-1.0, params={"body_mass": None}), env)
+    env = SimpleNamespace(
+        sim=SimpleNamespace(mj_model=m, data=data), device="cpu", num_envs=1
+    )
+    term = mdp.metabolic_power(
+        SimpleNamespace(weight=-1.0, params={"body_mass": None}), env
+    )
     value = term(env)
     assert value.shape == (1,)
     assert float(value[0]) == pytest.approx(info["effort_metabolic"], rel=1e-4)
@@ -171,10 +184,16 @@ def test_twin_cfg_has_the_metabolic_term(clip: str) -> None:
     from myosuite.envs.myo.backends.mjlab.tasks.registration import rebuild_twin_cfg
 
     tk = {"overrides": {"motion.clips": clip}, "model": V2_MODEL}
-    met = rebuild_twin_cfg(MIMIC_V2_ENV_ID, task_kwargs={**tk, "preset": "fullbody_v2_metabolic"})
-    act = rebuild_twin_cfg(MIMIC_V2_ENV_ID, task_kwargs={**tk, "preset": "fullbody_v2_activation"})
+    met = rebuild_twin_cfg(
+        MIMIC_V2_ENV_ID, task_kwargs={**tk, "preset": "fullbody_v2_metabolic"}
+    )
+    act = rebuild_twin_cfg(
+        MIMIC_V2_ENV_ID, task_kwargs={**tk, "preset": "fullbody_v2_activation"}
+    )
     effort = PRESETS["fullbody_v2_metabolic"].effort
     ref_dt = PRESETS["fullbody_v2_metabolic"].reward.ref_dt
-    assert met.rewards["effort_metabolic"].weight == pytest.approx(-effort.metabolic / ref_dt)
+    assert met.rewards["effort_metabolic"].weight == pytest.approx(
+        -effort.metabolic / ref_dt
+    )
     assert "effort_metabolic" not in act.rewards
     assert met.observations == act.observations and met.actions == act.actions

@@ -257,7 +257,9 @@ class SuperMimicRunner:
         self.nq, self.nm = self.heads.nq, self.cmd.info.num_muscles
         noise = self.cmd.motor_noise
         if noise.constant_std > 0:
-            raise NotImplementedError("SuperMimic applies signal-dependent motor noise only")
+            raise NotImplementedError(
+                "SuperMimic applies signal-dependent motor noise only"
+            )
         self.noise_std = float(noise.signal_dependent_std)
         """Motor noise (the task's ``noise.motor``): std of the multiplicative factor on the excitations (0: off)."""
         self.noise_rho = noise.rho(u.step_dt)
@@ -509,7 +511,9 @@ class SuperMimicRunner:
             out.append(z)
         return torch.stack(out)
 
-    def transition(self, wm: WorldModel, S: tuple, a: torch.Tensor, z: torch.Tensor | None = None) -> tuple:
+    def transition(
+        self, wm: WorldModel, S: tuple, a: torch.Tensor, z: torch.Tensor | None = None
+    ) -> tuple:
         """The state after one control step from ``S`` under actions ``a`` (with motor-noise factors ``z``, the
         excitations :meth:`noisy`): the activations (and an elastic body's fibers) by their exact dynamics, the body
         and touch by the world model ``wm``."""
@@ -616,13 +620,15 @@ class SuperMimicRunner:
         out = dict(w)
         mb = lambda x: flatten_body(self.mirror.body(unflatten_body(x, self.nq)))  # noqa: E731
         for k, fn in (
-            ("s", mb),
-            ("s1", mb),
-            ("act", self.mirror.muscles),
-            ("a", self.mirror.muscles),
-            ("touch1", self.mirror.touch),
-        ) + tuple((k, self._mirror_fibers) for k in self.buffer.fiber_keys) + tuple(
-            (k, self.mirror.muscles) for k in self.buffer.applied_keys
+            (
+                ("s", mb),
+                ("s1", mb),
+                ("act", self.mirror.muscles),
+                ("a", self.mirror.muscles),
+                ("touch1", self.mirror.touch),
+            )
+            + tuple((k, self._mirror_fibers) for k in self.buffer.fiber_keys)
+            + tuple((k, self.mirror.muscles) for k in self.buffer.applied_keys)
         ):
             out[k] = torch.cat((fn(w[k][:n]), w[k][n:]))
         return out
@@ -709,7 +715,9 @@ class SuperMimicRunner:
             Aps.append(a_last)
             e = None if E is None else E[t]
             if c.hoist_goal:
-                S, a_last, hist, f, x = self.imag_step_z(S, hist, f, a_last, Z[t], G[t], e)
+                S, a_last, hist, f, x = self.imag_step_z(
+                    S, hist, f, a_last, Z[t], G[t], e
+                )
             else:
                 S, a_last, hist, f, x = step(S, hist, f, a_last, e)
             if c.state_grad_clip > 0:

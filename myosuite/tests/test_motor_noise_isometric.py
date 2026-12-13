@@ -24,7 +24,11 @@ from myosuite import make_env
 from myosuite.core.config import EnvConfig
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig
 from myosuite.envs.myo.tasks.mimic.tracking import MIMIC_V2_ENV_ID
-from myosuite.envs.myo.tasks.mimic.tracking.models import V2_MODEL, compiled_body, resolve_model
+from myosuite.envs.myo.tasks.mimic.tracking.models import (
+    V2_MODEL,
+    compiled_body,
+    resolve_model,
+)
 from myosuite.envs.myo.tasks.mimic.tracking.motion import write_synthetic_clip
 from myosuite.physics import elastic_muscle as em
 from myosuite.terms.base_action import MotorNoiseCfg, advance_motor_noise, motor_noise
@@ -39,11 +43,15 @@ SEGMENT_S, SEGMENTS, WARMUP_S = 4.0, 5, 1.0
 ELASTIC = FullbodyV2SpecConfig(enable_elastic_muscles=True)
 
 
-def _isometric_forces(cfg: MotorNoiseCfg, level: float, seed: int) -> tuple[np.ndarray, float]:
+def _isometric_forces(
+    cfg: MotorNoiseCfg, level: float, seed: int
+) -> tuple[np.ndarray, float]:
     """``(T, n)`` tendon forces (N) of :data:`MUSCLES` and one native muscle held at the
     default pose with excitation *level* under the noise *cfg*, sampled every physics step."""
     m = compiled_body(resolve_model(V2_MODEL, ELASTIC))
-    m.opt.disableflags |= int(mujoco.mjtDisableBit.mjDSBL_CONTACT | mujoco.mjtDisableBit.mjDSBL_CONSTRAINT)
+    m.opt.disableflags |= int(
+        mujoco.mjtDisableBit.mjDSBL_CONTACT | mujoco.mjtDisableBit.mjDSBL_CONSTRAINT
+    )
     native = int(np.flatnonzero(m.actuator_dyntype == mujoco.mjtDyn.mjDYN_MUSCLE)[0])
     ids = np.array([m.actuator(n).id for n in MUSCLES] + [native])
     assert em.elastic_actuator_mask(m)[ids[:-1]].all()
@@ -66,7 +74,7 @@ def _isometric_forces(cfg: MotorNoiseCfg, level: float, seed: int) -> tuple[np.n
                 d.qpos[:], d.qvel[:] = q0, 0.0
                 mujoco.mj_step(m, d)
                 out[k * skip + s] = -d.actuator_force[ids]
-    return out[round(WARMUP_S / m.opt.timestep):], m.opt.timestep
+    return out[round(WARMUP_S / m.opt.timestep) :], m.opt.timestep
 
 
 def _segments(force: np.ndarray, dt: float) -> np.ndarray:
@@ -97,7 +105,9 @@ def test_isometric_force_cv_in_measured_range(isometric) -> None:
     cvs = []
     for level, (mean, seg, _) in isometric.items():
         cv = seg.std(1).mean(0) / mean
-        print(f"excitation {level}: force {np.round(mean, 1)} N, CV {np.round(100 * cv, 3)} %")
+        print(
+            f"excitation {level}: force {np.round(mean, 1)} N, CV {np.round(100 * cv, 3)} %"
+        )
         assert (mean > 0).all()
         assert ((cv > CV_RANGE[0]) & (cv < CV_RANGE[1])).all(), (level, cv)
         cvs.append(cv)
@@ -108,16 +118,22 @@ def test_isometric_force_cv_in_measured_range(isometric) -> None:
 @pytest.mark.slow
 def test_isometric_force_fluctuations_mostly_below_2_hz(isometric) -> None:
     for level, (_, seg, dt) in isometric.items():
-        power = np.abs(np.fft.rfft(seg * np.hanning(seg.shape[1])[:, None], axis=1)) ** 2
+        power = (
+            np.abs(np.fft.rfft(seg * np.hanning(seg.shape[1])[:, None], axis=1)) ** 2
+        )
         freq = np.fft.rfftfreq(seg.shape[1], dt)
-        frac = power[:, (freq > 0) & (freq <= 2.0)].sum((0, 1)) / power[:, freq > 0].sum((0, 1))
+        frac = power[:, (freq > 0) & (freq <= 2.0)].sum((0, 1)) / power[
+            :, freq > 0
+        ].sum((0, 1))
         print(f"excitation {level}: power fraction below 2 Hz {np.round(frac, 3)}")
         assert (frac > 0.5).all(), (level, frac)
 
 
 def test_cfg_correlation_and_white_default() -> None:
     cfg = MotorNoiseCfg.isometric_force_cv()
-    assert cfg.signal_dependent_std > 0 and cfg.constant_std == 0 and cfg.correlation_s > 0
+    assert (
+        cfg.signal_dependent_std > 0 and cfg.constant_std == 0 and cfg.correlation_s > 0
+    )
     assert cfg.rho(0.02) == pytest.approx(np.exp(-0.02 / cfg.correlation_s))
     assert MotorNoiseCfg(signal_dependent_std=0.1).rho(0.02) == 0.0
     with pytest.raises(ValueError):
@@ -158,7 +174,9 @@ def _task(clip: str, noise: MotorNoiseCfg | None) -> dict:
     return {"preset": "fullbody_v2_activation", "overrides": over, "body": ELASTIC}
 
 
-def _ctrl_rollout(clip: str, noise: MotorNoiseCfg | None, seed: int) -> tuple[np.ndarray, np.ndarray]:
+def _ctrl_rollout(
+    clip: str, noise: MotorNoiseCfg | None, seed: int
+) -> tuple[np.ndarray, np.ndarray]:
     env = make_env(EnvConfig(MIMIC_V2_ENV_ID, task_kwargs=_task(clip, noise)))
     try:
         u = env.unwrapped
