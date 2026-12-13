@@ -501,7 +501,9 @@ def _build_motion_lib(
     jobs = [(f, (k, i)) for k in range(copies) for i, f in enumerate(files)]
 
     def work(job: tuple[str, tuple[int, int]]) -> dict[str, np.ndarray]:
-        return _process_clip(job[0], m, info, R_off, ids, dt, target, job[1])
+        return _process_clip(
+            job[0], m=m, info=info, R_off=R_off, tracked=ids, dt=dt, target=target, rng_key=job[1]
+        )
 
     if workers == 1:
         clips = list(map(work, jobs))
@@ -819,7 +821,9 @@ def load_motion_lib(
     scene = compiled_scene(model, self_collisions)
     tracked = model_cfg(model).tracked_bodies
     if target is not None and target.enabled:
-        return _cached_target_lib(key, files, scene, tracked, dt, bin_s, workers, target)
+        return _cached_target_lib(
+            key, files, scene, tracked, dt, bin_s, workers, target
+        )
     directory = str(Path(cache_dir).expanduser().resolve()) if cache_dir else ""
     return _cached_motion_lib(key, files, scene, tracked, dt, bin_s, workers, directory)
 
