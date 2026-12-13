@@ -397,6 +397,18 @@ def test_strength_variant_on_subject_body(height_body):
     assert subject.strength_scale == height_body.strength_scale
 
 
+def test_subject_body_on_the_calf_elastic_body(height_body):
+    """The calf body shifts the elastic muscles' passive curves; its rigid reference
+    body (``unscaled_config``) must drop them, or neither the subject body's config nor
+    a length refit can build it."""
+    from myosuite.core.fullbody_v2.strength_variants import strength_variant
+
+    calf = strength_variant("ref_male_calf_elastic")
+    assert calf.passive_strain_shifts is not None
+    assert unscaled_config(calf).passive_strain_shifts is None
+    assert height_body.config(calf).scales == height_body.config().scales
+
+
 READERS = [
     pytest.param(d, s, t, marks=pytest.mark.biomech_refs(f"gait/{d}"))
     for d, s, t in (
