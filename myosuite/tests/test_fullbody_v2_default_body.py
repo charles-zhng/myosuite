@@ -76,3 +76,70 @@ def test_options_compose_with_the_default(option: str) -> None:
         for _ in range(100):
             mujoco.mj_step(model, data)
     assert np.isfinite(data.qpos).all() and np.isfinite(data.act).all()
+
+
+OPT_IN = {
+    "knee_capsule": {"enable_knee_capsule": True},
+    "hip_capsule": {"enable_hip_capsule": True},
+    "forefoot_contacts": {"fix_forefoot_contacts": True},
+    "toe_flexor_strength": {"fix_toe_flexor_strength": True},
+    "all": {
+        "enable_knee_capsule": True,
+        "enable_hip_capsule": True,
+        "fix_forefoot_contacts": True,
+        "fix_toe_flexor_strength": True,
+        "enable_midfoot": True,
+    },
+    "toe_flexors_strength_scale": {
+        "fix_toe_flexor_strength": True,
+        "strength_scale": 0.8,
+    },
+}
+"""The opt-in parts of 2026-12-13, alone, together and under a subject strength scale."""
+
+
+@pytest.mark.parametrize("body", ["default", "rigid"])
+@pytest.mark.parametrize("option", list(OPT_IN))
+def test_opt_in_parts_compose_with_the_default_and_rigid(
+    body: str, option: str
+) -> None:
+    """Each builds on both bodies and adds only its own part: two capsule tendons, two
+    metatarsal-head geoms, long toe flexors at their cross-section share of the
+    triceps (after the calibration and any strength scale). The soleus keeps the
+    body's tendon model and strength, and 0.2 s under the CPU callbacks stays finite."""
+    from myosuite.core.fullbody_v2.toe_flexors import (  # noqa: PLC0415
+        PCSA_RATIO_TO_TRICEPS,
+        TRICEPS,
+        peak_forces,
+    )
+
+    make = FullbodyV2SpecConfig.rigid if body == "rigid" else FullbodyV2SpecConfig
+    fields = OPT_IN[option]
+    plain = {k: v for k, v in fields.items() if k == "enable_midfoot"}
+    base = compile_spec(build_fullbody_v2_spec(make(**plain)))
+    model = compile_spec(build_fullbody_v2_spec(make(**fields)))
+    capsules = int(fields.get("enable_knee_capsule", False)) + int(
+        fields.get("enable_hip_capsule", False)
+    )
+    assert model.ntendon == base.ntendon + 2 * capsules
+    assert model.ngeom == base.ngeom + 2 * int(fields.get("fix_forefoot_contacts", False))
+    assert (model.nu, model.nq) == (base.nu, base.nq)
+    soleus = model.actuator("soleus_r").id
+    assert em.elastic_actuator_mask(model)[soleus] == (body == "default")
+    force, force0 = peak_forces(model), peak_forces(base)
+    scale = fields.get("strength_scale", 1.0)
+    assert force[soleus] == pytest.approx(scale * force0[soleus], rel=1e-12)
+    for side in ("r", "l"):
+        triceps = sum(force[model.actuator(f"{t}_{side}").id] for t in TRICEPS)
+        for muscle, ratio in PCSA_RATIO_TO_TRICEPS.items():
+            i = model.actuator(f"{muscle}_{side}").id
+            want = ratio * triceps if "fix_toe_flexor_strength" in fields else force0[i]
+            assert force[i] == pytest.approx(want, rel=1e-9), (muscle, side)
+    with em.install_cpu_callbacks():
+        data = mujoco.MjData(model)
+        mujoco.mj_forward(model, data)
+        em.initialize_fiber_lengths(model, data)
+        data.ctrl[:] = 0.2
+        for _ in range(100):
+            mujoco.mj_step(model, data)
+    assert np.isfinite(data.qpos).all() and np.isfinite(data.act).all()
