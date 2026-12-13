@@ -227,7 +227,11 @@ The result is a ``SubjectBody``; ``write_record`` stores it as JSON with the
 factors, mass, strength factor, tier, source-file hashes and code commit, and
 ``SubjectBody.config(base)`` applies it to any base body with the same geometry
 (``FullbodyV2SpecConfig`` fields ``scales``, ``total_mass``, ``length_refit``
-and ``strength_scale``, all ``None`` by default). A reference-person strength
+and ``strength_scale``, all ``None`` by default). The record's ``base`` names
+that geometry as the fields that differ from ``FullbodyV2SpecConfig.rigid()``
+(the default before 2026-12-13), so records written before then apply to the
+rigid body and its variants; the default body, with its toe fixes, needs a
+record derived on it. A reference-person strength
 variant (``ref_male_elastic``, ...) composes with it: its group multipliers are
 applied on top of the subject's mass-scaled peak forces. Readers for Camargo
 2021, Dimitrov 2023, Scherpereel 2023 and Gait120 are in
