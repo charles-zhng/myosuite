@@ -24,7 +24,8 @@ scaling = pytest.importorskip("myo_sim.scaling")
 
 pytestmark = pytest.mark.tier2
 
-ON = FullbodyV2SpecConfig(enable_elliptic_contacts=True)
+ON = FullbodyV2SpecConfig.rigid(enable_elliptic_contacts=True)
+"""Rigid muscles: the Warp stability runs step without the elastic-muscle callbacks."""
 OFF = dataclasses.replace(ON, enable_elliptic_contacts=False)
 GRAVITY = 9.81
 _CAPSULE = int(mujoco.mjtGeom.mjGEOM_CAPSULE)

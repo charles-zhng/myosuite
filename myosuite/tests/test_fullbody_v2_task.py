@@ -410,6 +410,7 @@ def test_resets_on_the_joint_couplings(clips: dict[str, str], model: str) -> Non
     from myosuite.envs.myo.backends.mjlab.tasks.registration import (  # noqa: PLC0415
         rebuild_twin_cfg,
     )
+    from myosuite.physics.elastic_muscle import suspended_callbacks  # noqa: PLC0415
     from myosuite.tests.support.joint_couplings import (  # noqa: PLC0415
         joint_equality_residuals,
     )
@@ -417,7 +418,8 @@ def test_resets_on_the_joint_couplings(clips: dict[str, str], model: str) -> Non
     tk = {**_task_kwargs(clips[model], **{"reset.mode": "uniform"}), "model": model}
     cfg = rebuild_twin_cfg(MIMIC_V2_ENV_ID, task_kwargs=tk)
     cfg.scene.num_envs = 4
-    mj = ManagerBasedRlEnv(cfg=cfg, device="cpu")
+    with suspended_callbacks():  # built directly, not through make_env
+        mj = ManagerBasedRlEnv(cfg=cfg, device="cpu")
     try:
         mj.reset()
         qpos = mj.sim.data.qpos.cpu().numpy().astype(np.float64)
@@ -427,11 +429,13 @@ def test_resets_on_the_joint_couplings(clips: dict[str, str], model: str) -> Non
             assert max(np.abs(pos).max(), np.abs(vel).max()) < 1e-5, i
     finally:
         mj.close()
-    cpu = make_env(EnvConfig(MIMIC_V2_ENV_ID, task_kwargs=tk)).unwrapped
+    env = make_env(EnvConfig(MIMIC_V2_ENV_ID, task_kwargs=tk))
+    cpu = env.unwrapped
     for seed in range(3):
         cpu.reset(seed=seed)
         pos, vel = joint_equality_residuals(cpu.model, cpu.data.qpos, cpu.data.qvel)
         assert max(np.abs(pos).max(), np.abs(vel).max()) < 1e-6
+    env.close()
 
 
 def _parity(clip: str, model: str, device: str, body=None) -> dict[str, float]:
