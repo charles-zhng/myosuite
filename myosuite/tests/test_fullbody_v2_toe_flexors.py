@@ -144,10 +144,15 @@ def test_fix_changes_only_the_toe_flexor_peak_forces(body: str) -> None:
     names = [base.actuator(i).name for i in range(base.nu)]
     toe = np.array([n[:-2] in ("fhl", "fdl") for n in names])
     assert toe.sum() == 4
+    # peak force: elastic gainprm[0], native gainprm[2] (and biasprm[2])
+    elastic = em.elastic_actuator_mask(base)[toe]
+    assert elastic.all() == (body == "default") and elastic.all() == elastic.any()
+    other = np.delete(np.arange(base.actuator_gainprm.shape[1]), 0 if elastic[0] else 2)
     for field in ("actuator_gainprm", "actuator_biasprm", "actuator_dynprm"):
         a, b = getattr(base, field), getattr(fixed, field)
         np.testing.assert_array_equal(a[~toe], b[~toe], err_msg=field)
-        np.testing.assert_array_equal(a[toe][:, 1:], b[toe][:, 1:], err_msg=field)
+        cols = slice(None) if field == "actuator_dynprm" else other
+        np.testing.assert_array_equal(a[toe][:, cols], b[toe][:, cols], err_msg=field)
     assert np.all(peak_forces(fixed)[toe] > peak_forces(base)[toe])
     np.testing.assert_allclose(base.body_mass, fixed.body_mass)
 
