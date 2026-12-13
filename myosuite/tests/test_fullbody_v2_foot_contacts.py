@@ -1,0 +1,191 @@
+# Copyright (c) MyoSuite Authors. All rights reserved.
+#
+# This source code is licensed under the Apache 2 license found in the
+# LICENSE file in the root directory of this source tree.
+"""Where myofullbody_v2's sole can bear load: the metatarsal heads, and the toes beyond them.
+
+The metatarsophalangeal (MTP) joint is the articulation of each metatarsal head with
+its proximal phalanx, so the heads lie on the toe-joint axis. In walking the centre of
+pressure reaches the metatarsal heads at about heel rise and stays under them while
+the heel rises, before passing onto the toes (Cavanagh et al. 1987, Foot Ankle
+7:262; Jamshidi et al. 2010, Gait Posture 32:46, abstract and figures: the CoP crosses
+the metatarsal heads to the hallux). The sole must therefore bear load up to the MTP
+axis on the segment that carries the metatarsals, with the foot flat and with the heel
+raised over flat toes, and the toes must bear it beyond.
+
+Tests use a static tilt: the foot is posed with the heel raised by ``theta`` about the
+MTP axis and the toes flat on the floor (the floor is the sole plane at qpos0), and the
+lowest points of every foot contact geom within :data:`TOUCH_TOL` of the floor are the
+region that can carry load.
+"""
+
+from __future__ import annotations
+
+import functools
+
+import mujoco
+import numpy as np
+import pytest
+
+from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
+from myosuite.physics.elastic_muscle import compile_spec
+
+pytest.importorskip("myo_sim")
+
+pytestmark = pytest.mark.tier2
+
+TOE_BODY_FIELDS = {"fix_toe_range": True, "fix_windlass_pulley": True}
+"""The forefoot fixes of the ``_toe`` bodies; contact geometry does not depend on strength."""
+TOUCH_TOL = 1e-3
+"""Height [m] above the floor within which a geom's lowest point counts as touching."""
+AXIS_TOL = 3e-3
+"""Largest distance [m] of the metatarsal segment's front support from the MTP axis."""
+HEEL_RISE_DEG = (5.0, 10.0, 20.0, 30.0)
+"""Heel-rise angles of the tilt; walking rotates the foot about 20-30 deg over the toes
+before toe-off."""
+SAMPLES = 41
+"""Points along each capsule axis."""
+
+
+@functools.cache
+def _model(**fields: bool) -> mujoco.MjModel:
+    return compile_spec(build_fullbody_v2_spec(FullbodyV2SpecConfig(**fields)))
+
+
+def foot_geoms(model: mujoco.MjModel, side: str) -> dict[str, list[int]]:
+    """Colliding geoms of the metatarsal-bearing segment (``"mt"``) and the toes."""
+    toes = model.body(f"toes_{side}").id
+    parent = int(model.body_parentid[toes])
+    out: dict[str, list[int]] = {"mt": [], "toes": []}
+    for g in range(model.ngeom):
+        if model.geom_contype[g] == 0 and model.geom_conaffinity[g] == 0:
+            continue
+        b = int(model.geom_bodyid[g])
+        if b == toes:
+            out["toes"].append(g)
+        elif b == parent:
+            out["mt"].append(g)
+    return out
+
+
+def lowest_points(
+    model: mujoco.MjModel, pos: np.ndarray, mat: np.ndarray, g: int, up: np.ndarray
+) -> np.ndarray:
+    """``(k, 3)`` candidate lowest points of geom *g* at pose ``(pos, mat)`` along *up*."""
+    size = model.geom_size[g]
+    kind = model.geom_type[g]
+    if kind == mujoco.mjtGeom.mjGEOM_CAPSULE:
+        t = np.linspace(-1.0, 1.0, SAMPLES)[:, None]
+        return pos + t * mat[:, 2] * size[1] - size[0] * up
+    if kind == mujoco.mjtGeom.mjGEOM_SPHERE:
+        return (pos - size[0] * up)[None]
+    if kind == mujoco.mjtGeom.mjGEOM_ELLIPSOID:
+        m = mat @ np.diag(size**2) @ mat.T
+        return (pos - m @ up / np.sqrt(up @ m @ up))[None]
+    raise ValueError(f"unsupported foot geom type {kind}")
+
+
+@functools.cache
+def tilt_support(
+    fields: tuple[tuple[str, bool], ...], side: str, theta_deg: float
+) -> dict[str, np.ndarray]:
+    """Floor-touching points (world, at the qpos0 foot frame) with the heel raised *theta_deg*.
+
+    The foot is turned about the MTP axis by *theta_deg* (toes dorsiflexed by the same
+    angle), then moved rigidly so the toes are where they are at qpos0: the floor is the
+    qpos0 sole plane. Returns ``{"mt": points, "toes": points, "up", "forward",
+    "lateral", "axis_point", "axis", "lowest"}`` (``lowest``: least height of any foot geom above
+    the floor, negative if one sinks into it).
+    """
+    model = _model(**dict(fields))
+    data = mujoco.MjData(model)
+    mujoco.mj_kinematics(model, data)
+    calcn = model.body(f"calcn_{side}").id
+    toes = model.body(f"toes_{side}").id
+    forward, up, lateral = data.xmat[calcn].reshape(3, 3).T.copy()
+    if side == "l":
+        lateral = -lateral
+    jid = model.joint(f"mtp_angle_{side}").id
+    axis_point, axis = data.xanchor[jid].copy(), data.xaxis[jid].copy()
+    p0, r0 = data.xpos[toes].copy(), data.xmat[toes].reshape(3, 3).copy()
+    groups = foot_geoms(model, side)
+    floor = min(
+        float(lowest_points(model, data.geom_xpos[g], data.geom_xmat[g].reshape(3, 3), g, up).min(0) @ up)
+        for g in groups["mt"] + groups["toes"]
+    )
+    q = model.qpos0.copy()
+    q[model.jnt_qposadr[jid]] = -np.radians(theta_deg)
+    data.qpos[:] = q
+    mujoco.mj_kinematics(model, data)
+    rel = r0 @ data.xmat[toes].reshape(3, 3).T
+    p = data.xpos[toes].copy()
+    out: dict[str, np.ndarray] = {"lowest": np.array(np.inf)}
+    for key, ids in groups.items():
+        pts = []
+        for g in ids:
+            pos = rel @ (data.geom_xpos[g] - p) + p0
+            mat = rel @ data.geom_xmat[g].reshape(3, 3)
+            low = lowest_points(model, pos, mat, g, up)
+            height = low @ up - floor
+            out["lowest"] = np.minimum(out["lowest"], height.min())
+            pts.append(low[height <= TOUCH_TOL])
+        out[key] = np.concatenate(pts) if pts else np.zeros((0, 3))
+    out.update(up=up, forward=forward, lateral=lateral, axis_point=axis_point, axis=axis)
+    return out
+
+
+def axis_gap(sup: dict[str, np.ndarray], pts: np.ndarray) -> np.ndarray:
+    """Distance [m] behind the MTP axis (along the foot, at each point's side position)."""
+    f, a, c = sup["forward"], sup["axis"], sup["axis_point"]
+    lat = np.cross(sup["up"], f)
+    s = ((pts - c) @ lat) / (a @ lat)
+    on_axis = c + s[:, None] * a
+    return (on_axis - pts) @ f
+
+
+def _key(fields: dict) -> tuple[tuple[str, bool], ...]:
+    return tuple(sorted(fields.items()))
+
+
+FIELDS = [pytest.param(TOE_BODY_FIELDS, id="toe_body")]
+
+
+@pytest.mark.parametrize("fields", FIELDS)
+@pytest.mark.parametrize("side", ["r", "l"])
+def test_flat_sole_reaches_the_metatarsal_heads(fields: dict, side: str) -> None:
+    """Foot flat: the metatarsal segment's support reaches the MTP axis at both its
+    medial and lateral ends."""
+    sup = tilt_support(_key(fields), side, 0.0)
+    gap = axis_gap(sup, sup["mt"])
+    lat = (sup["mt"] - sup["axis_point"]) @ sup["lateral"]
+    medial, lateral = gap[lat <= np.median(lat)], gap[lat > np.median(lat)]
+    print(f"{side}: front of support {medial.min() * 1e3:.1f} mm (medial), "
+          f"{lateral.min() * 1e3:.1f} mm (lateral) behind the MTP axis")
+    assert medial.min() <= AXIS_TOL and lateral.min() <= AXIS_TOL
+
+
+@pytest.mark.parametrize("fields", FIELDS)
+@pytest.mark.parametrize("theta", HEEL_RISE_DEG)
+@pytest.mark.parametrize("side", ["r", "l"])
+def test_metatarsal_heads_bear_load_while_the_heel_rises(
+    fields: dict, theta: float, side: str
+) -> None:
+    """Heel raised over flat toes: the metatarsal segment still touches the floor, at
+    the MTP axis."""
+    sup = tilt_support(_key(fields), side, theta)
+    mt = sup["mt"]
+    print(f"{side} {theta:g} deg: {len(mt)} metatarsal-segment points on the floor")
+    assert sup["lowest"] >= -TOUCH_TOL
+    assert len(mt) > 0
+    assert np.abs(axis_gap(sup, mt)).max() <= AXIS_TOL
+
+
+@pytest.mark.parametrize("fields", [TOE_BODY_FIELDS])
+@pytest.mark.parametrize("theta", (0.0, *HEEL_RISE_DEG))
+def test_toes_bear_load_beyond_the_metatarsal_heads(fields: dict, theta: float) -> None:
+    """The toes touch the floor distal to the MTP axis, up to the toe tips, at every
+    heel-rise angle."""
+    sup = tilt_support(_key(fields), "r", theta)
+    ahead = -axis_gap(sup, sup["toes"])
+    assert len(ahead) > 0 and ahead.min() >= 0.0
+    assert ahead.max() >= 0.05
