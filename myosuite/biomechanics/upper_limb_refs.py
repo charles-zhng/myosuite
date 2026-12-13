@@ -467,9 +467,16 @@ class StrengthCheck:
 _HOLZ_SHOULDER = {"elbow_flexion": 0.0, "pro_sup": 0.0, "flexion": 0.0}
 _HOLZ_ELBOW = {"shoulder_elv": 0.0, "pro_sup": -90.0, "flexion": 0.0}
 _HOLZ_WRIST = {"shoulder_elv": 0.0, "elbow_flexion": 90.0, "pro_sup": 90.0}
-_DELP = {"elv_angle": 0.0, "shoulder_elv": 90.0, "elbow_flexion": 90.0, "pro_sup": 0.0}
+DELP_POSTURE_DEG = {
+    "elv_angle": 0.0,
+    "shoulder_elv": 90.0,
+    "elbow_flexion": 90.0,
+    "pro_sup": 0.0,
+}
+"""Arm posture [deg] of Delp et al. 1996's wrist strength trials."""
 _HARBO = {"shoulder_elv": 0.0, "elbow_flexion": 90.0, "pro_sup": 0.0}
-_PELEG = {"shoulder_elv": 0.0, "elbow_flexion": 70.0, "pro_sup": 0.0}
+PELEG_POSTURE_DEG = {"shoulder_elv": 0.0, "elbow_flexion": 70.0, "pro_sup": 0.0}
+"""Arm posture [deg] of Peleg et al. 2025's wrist dynamometry."""
 
 
 def _iso(folder: str, action: str, sex: str = "M", **extra: str) -> dict[str, str]:
@@ -556,7 +563,7 @@ STRENGTH_CHECKS: tuple[StrengthCheck, ...] = (
         "wrist_flexion/delp_peak40",
         "wrist_flexion",
         40.0,
-        {**_DELP, "pro_sup": -90.0},
+        {**DELP_POSTURE_DEG, "pro_sup": -90.0},
         "delp1996_wrist",
         _iso("", "wrist_flexion", tested_angle_deg="40", status="transcribed"),
         role="heldout",
@@ -565,7 +572,7 @@ STRENGTH_CHECKS: tuple[StrengthCheck, ...] = (
         "wrist_extension/delp_peak",
         "wrist_extension",
         0.0,
-        {**_DELP, "pro_sup": -90.0},
+        {**DELP_POSTURE_DEG, "pro_sup": -90.0},
         "delp1996_wrist",
         _iso("", "wrist_extension", tested_angle_deg="", status="transcribed"),
         role="heldout",
@@ -575,7 +582,7 @@ STRENGTH_CHECKS: tuple[StrengthCheck, ...] = (
         "wrist_radial_deviation/delp",
         "wrist_radial_deviation",
         0.0,
-        _DELP,
+        DELP_POSTURE_DEG,
         "delp1996_wrist",
         _iso("", "wrist_radial_deviation", tested_angle_deg="0"),
     ),
@@ -583,7 +590,7 @@ STRENGTH_CHECKS: tuple[StrengthCheck, ...] = (
         "wrist_ulnar_deviation/delp",
         "wrist_ulnar_deviation",
         0.0,
-        _DELP,
+        DELP_POSTURE_DEG,
         "delp1996_wrist",
         _iso("", "wrist_ulnar_deviation", tested_angle_deg="0"),
     ),
