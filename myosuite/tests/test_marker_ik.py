@@ -97,3 +97,31 @@ def test_calibration_and_fit_recover_the_pose() -> None:
     fit = mik.fit_markers(m, cal.lmap, tracks, static_q, RefitConfig(smooth_weight=0.0))
     assert fit.summary()["max_mm"] < 1e-3
     np.testing.assert_allclose(fit.qpos[:, 7:], q[:, 7:], atol=1e-5)
+
+
+def test_functional_joint_centre_recovers_a_known_centre() -> None:
+    """SCoRE finds the centre a rotating pair shares; the axis left undetermined keeps the prior."""
+    from scipy.spatial.transform import Rotation
+
+    rng = np.random.default_rng(0)
+    n = 600
+    centre = np.array([0.02, 0.09, -0.08])
+    ref_p = rng.normal(size=(3, 3)) * 0.1
+    ref_d = rng.normal(size=(5, 3)) * 0.1 + np.array([0.0, 0.09, -0.3])
+    ph = np.linspace(0.0, 12 * np.pi, n)
+    rp = Rotation.from_euler("xyz", np.c_[0.05 * np.sin(ph), 0.03 * np.cos(ph), 0.04 * np.sin(ph)]).as_matrix()
+    tp = np.c_[0.01 * ph, 0 * ph, 0.02 * np.sin(2 * ph)]
+    rel = Rotation.from_euler("yxz", np.c_[0.4 * np.sin(ph), 0.08 * np.sin(ph + 1), 0.1 * np.cos(ph)]).as_matrix()
+    rd = rp @ rel
+    td = np.einsum("tij,j->ti", rp, centre) + tp - np.einsum("tij,j->ti", rd, centre)
+    xp = ref_p @ rp.transpose(0, 2, 1) + tp[:, None] + 1e-3 * rng.normal(size=(n, 3, 3))
+    xd = ref_d @ rd.transpose(0, 2, 1) + td[:, None] + 1e-3 * rng.normal(size=(n, 5, 3))
+    fit = mik.functional_joint_centre(
+        mik.cluster_poses(ref_p, xp)[:2], mik.cluster_poses(ref_d, xd)[:2], centre + [0.0, 0.03, 0.0]
+    )
+    err = fit.proximal - centre
+    w = fit.weak_axis
+    assert abs(w[1]) > 0.95
+    assert np.linalg.norm(err - (err @ w) * w) < 2e-3
+    assert abs(err @ w - 0.03 * w[1]) < 5e-3
+    assert fit.rms_m < 5e-3
