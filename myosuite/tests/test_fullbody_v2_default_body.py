@@ -35,4 +35,6 @@ def _calf_elastic_toe() -> FullbodyV2SpecConfig:
 
 def test_default_config_builds_the_calf_elastic_toe_body() -> None:
     default = compile_spec(build_fullbody_v2_spec(FullbodyV2SpecConfig()))
-    assert_same_model(default, compile_spec(build_fullbody_v2_spec(_calf_elastic_toe())))
+    assert_same_model(
+        default, compile_spec(build_fullbody_v2_spec(_calf_elastic_toe()))
+    )

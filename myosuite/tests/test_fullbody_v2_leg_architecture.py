@@ -21,7 +21,8 @@ pytest.importorskip("myo_sim")
 
 pytestmark = pytest.mark.tier2
 
-ARCH = FullbodyV2SpecConfig(enable_opensim_leg_architecture=True)
+ARCH = FullbodyV2SpecConfig.rigid(enable_opensim_leg_architecture=True)
+"""The pass on the rigid body: it does nothing to the default's elastic legs."""
 DERIVED = "opensim_models/derived/rajagopal2016"
 
 
@@ -40,7 +41,7 @@ def _muscles(model: mujoco.MjModel) -> dict[str, dict[str, float]]:
 
 @pytest.fixture(scope="module")
 def models() -> tuple[dict, dict]:
-    base = _muscles(build_fullbody_v2_spec(FullbodyV2SpecConfig()).compile())
+    base = _muscles(build_fullbody_v2_spec(FullbodyV2SpecConfig.rigid()).compile())
     arch = _muscles(build_fullbody_v2_spec(ARCH).compile())
     return base, arch
 

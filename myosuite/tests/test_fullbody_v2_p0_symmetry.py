@@ -18,7 +18,7 @@ scaling = pytest.importorskip("myo_sim.scaling")
 
 pytestmark = pytest.mark.tier2
 
-FIXED = FullbodyV2SpecConfig()
+FIXED = FullbodyV2SpecConfig.rigid()
 DEFECT = dataclasses.replace(FIXED, fix_symmetry=False)
 MYO_SIM_PARAMS = dataclasses.replace(FIXED, enable_muscle_params=False)
 """The before/after audits pin myo_sim's muscle parameters (``LTpT_T12``'s stored
@@ -252,7 +252,9 @@ def test_default_build_is_symmetric_with_the_muscle_params_pass() -> None:
     assert func.metrics["n_pairs_dF_over_target"] == 0
 
 
-@pytest.mark.parametrize("cfg", [FIXED, FINGERS], ids=["default", "fingers"])
+@pytest.mark.parametrize(
+    "cfg", [FullbodyV2SpecConfig(), FIXED, FINGERS], ids=["default", "rigid", "fingers"]
+)
 def test_builds_pass_the_guard(cfg: FullbodyV2SpecConfig) -> None:
     symmetry.check_symmetry(build_fullbody_v2_spec(cfg).compile())
 

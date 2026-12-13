@@ -20,7 +20,7 @@ pytest.importorskip("myo_sim")
 
 pytestmark = pytest.mark.tier2
 
-ON = FullbodyV2SpecConfig(
+ON = FullbodyV2SpecConfig.rigid(
     enable_v4_wraps=True, enable_muscle_params=True, enable_fingers=False
 )
 OFF = dataclasses.replace(ON, enable_muscle_params=False)

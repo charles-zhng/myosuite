@@ -55,8 +55,11 @@ def _bodies(m: mujoco.MjModel) -> set[str]:
 
 
 def test_toggles_default_off_and_pass_not_run(base: mujoco.MjModel) -> None:
+    """The default runs the pass only for its forefoot fixes; the rigid body skips it."""
     assert not BASE.enable_midfoot and not BASE.enable_neck
-    assert "anatomy_midfoot_neck" not in {e.module for e, _ in enabled_passes(BASE)}
+    assert BASE.fix_toe_range and BASE.fix_windlass_pulley
+    rigid = FullbodyV2SpecConfig.rigid()
+    assert "anatomy_midfoot_neck" not in {e.module for e, _ in enabled_passes(rigid)}
     names = _bodies(base)
     assert "forefoot_r" not in names and "cerv7" not in names and "neck" in names
 

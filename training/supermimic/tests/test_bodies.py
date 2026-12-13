@@ -24,13 +24,15 @@ BASES = {
     "myofullbody_v2_calibrated_elastic": "myofullbody_v2_elastic",
     "myofullbody_v2_native_calibrated": "myofullbody_v2_native",
     "myofullbody_v2_elastic_compliant": "myofullbody_v2_elastic",
-    "myofullbody_v2_wide": "myofullbody_v2",
+    "myofullbody_v2_wide": "myofullbody_v2_rigid",
     "myofullbody_v2_wide_elastic": "myofullbody_v2_elastic",
     "myofullbody_v2_calf_elastic": "myofullbody_v2_elastic",
     "myofullbody_v2_elastic_toe": "myofullbody_v2_elastic",
-    "myofullbody_v2_calf_elastic_toe": "myofullbody_v2_calf_elastic",
+    "myofullbody_v2": "myofullbody_v2_calf_elastic",
 }
-"""Each comparison body and the body it modifies (same skeleton and actuators)."""
+"""Each comparison body and the body it modifies (same actuators; the toe bodies have their own toe range).
+The default ``myofullbody_v2`` is the calf-elastic body with the toe fixes."""
+TOE = ("myofullbody_v2_elastic_toe", "myofullbody_v2")
 CALIBRATED = (
     "myofullbody_v2_calibrated_elastic",
     "myofullbody_v2_native_calibrated",
@@ -203,10 +205,8 @@ def test_mjlab_task_has_its_base_sizes_and_contract(
     assert ours["body"] == body and theirs["body"] == BASES[body]
     assert ours["obs"] == theirs["obs"] and ours["actuators"] == theirs["actuators"]
     assert ours.get("fibers") == theirs.get("fibers")
-    from supermimic.env import TOE_BODIES
-
     # the forefoot-corrected bodies have another toe range, so their clips are fitted apart
-    same_clips = body not in TOE_BODIES
+    same_clips = body not in TOE
     assert (
         ours["kinematic_fingerprint"] == theirs["kinematic_fingerprint"]
     ) == same_clips
@@ -219,9 +219,7 @@ def test_mjlab_task_has_its_base_sizes_and_contract(
         base_runner.load(str(tmp_path / "model.pt"))
 
 
-@pytest.mark.parametrize(
-    "body", ["myofullbody_v2_elastic_toe", "myofullbody_v2_calf_elastic_toe"]
-)
+@pytest.mark.parametrize("body", TOE)
 def test_toe_bodies_change_only_the_toe_limit_and_fascia_path(body: str) -> None:
     """The ``_toe`` bodies are their base with the measured toe limit and the windlass pulley; muscles unchanged."""
     from myosuite.envs.myo.tasks.mimic.tracking.models import compiled_body

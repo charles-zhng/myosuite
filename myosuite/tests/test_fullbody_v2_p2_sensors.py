@@ -24,7 +24,8 @@ from myosuite.core.fullbody_v2.data.ligament_params import coupled_qpos
 
 pytestmark = pytest.mark.tier2
 
-OFF = FullbodyV2SpecConfig()
+OFF = FullbodyV2SpecConfig.rigid()
+"""Rigid muscles: the stance below is stepped without the elastic-muscle callbacks."""
 ON = dataclasses.replace(OFF, enable_jrf_sensors=True)
 GROUPS = {
     "joint_loads": dataclasses.replace(ON, jrf_sensor_groups=("joint_loads",)),

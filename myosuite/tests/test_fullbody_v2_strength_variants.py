@@ -98,7 +98,7 @@ def test_variant_on_other_toggles(toggles: dict) -> None:
     """Fingers, midfoot, neck and spine builds get one factor per actuator; muscles
     of groups the calibration model lacked take their region's scale (neck: trunk)."""
     rec = sv.load_strength_variants()["variants"][RIGID]
-    cfg = sv.strength_variant(RIGID, FullbodyV2SpecConfig(**toggles))
+    cfg = sv.strength_variant(RIGID, FullbodyV2SpecConfig.rigid(**toggles))
     names, f = _factors(cfg)
     regions = rec["region_scales"]
     for n, k in zip(names, f, strict=True):
@@ -114,7 +114,7 @@ def test_variant_on_other_toggles(toggles: dict) -> None:
 def test_variant_scales_peak_force() -> None:
     """The built model's peak forces are the base model's times the factors."""
     cfg = sv.strength_variant(RIGID)
-    base = build_fullbody_v2_spec(FullbodyV2SpecConfig()).compile()
+    base = build_fullbody_v2_spec(FullbodyV2SpecConfig.rigid()).compile()
     model = build_fullbody_v2_spec(cfg).compile()
     f = np.asarray(cfg.strength_factors)
     np.testing.assert_allclose(
@@ -147,9 +147,11 @@ def test_native_variant_is_built_on_the_unmodified_body() -> None:
 
 def test_variant_rejects_mismatched_configs() -> None:
     with pytest.raises(ValueError, match="enable_elastic_muscles"):
-        sv.strength_variant(ELASTIC, FullbodyV2SpecConfig())
+        sv.strength_variant(ELASTIC, FullbodyV2SpecConfig.rigid())
     with pytest.raises(ValueError, match="enable_muscle_params"):
-        sv.strength_variant(NATIVE, FullbodyV2SpecConfig())
+        sv.strength_variant(NATIVE, FullbodyV2SpecConfig.rigid())
+    with pytest.raises(ValueError, match="strength_calibration"):
+        sv.strength_variant(RIGID, FullbodyV2SpecConfig())
     with pytest.raises(ValueError, match="enable_muscle_params"):
         sv.strength_variant(RIGID, FullbodyV2SpecConfig.all_passes_off())
     with pytest.raises(ValueError, match="already"):
@@ -157,7 +159,9 @@ def test_variant_rejects_mismatched_configs() -> None:
     with pytest.raises(ValueError, match="stature"):
         sv.strength_variant(
             "AB06_rigid",
-            FullbodyV2SpecConfig(scales=sv.stature_scales(FullbodyV2SpecConfig(), 1.2)),
+            FullbodyV2SpecConfig.rigid(
+                scales=sv.stature_scales(FullbodyV2SpecConfig.rigid(), 1.2)
+            ),
         )
     with pytest.raises(KeyError):
         sv.strength_variant("nobody")
@@ -165,7 +169,9 @@ def test_variant_rejects_mismatched_configs() -> None:
 
 def test_body_json_round_trips() -> None:
     fields = json.loads(sv.body_json(RIGID))
-    assert set(fields) == {"strength_factors"}
+    # relative to the default, which since 2026-12-13 is the calibrated elastic body
+    rigid = {"enable_elastic_muscles", "strength_calibration", "fix_toe_range"}
+    assert set(fields) == {"strength_factors", "fix_windlass_pulley", *rigid}
     assert len(fields["strength_factors"]) == 354
 
 
@@ -190,7 +196,7 @@ def test_loader_reproduces_fit(name: str) -> None:
 
 @pytest.mark.parametrize(
     ("name", "base"),
-    [(ELASTIC, None), (NATIVE, "myofullbody_v2_native")],
+    [(ELASTIC, "myofullbody_v2_rigid"), (NATIVE, "myofullbody_v2_native")],
 )
 def test_variant_keeps_its_base_kinematics(name: str, base: str | None) -> None:
     """Strength and tendons leave the skeleton alone: a variant body has its base

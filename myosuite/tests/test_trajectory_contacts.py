@@ -229,7 +229,7 @@ KIT_CLIPS = "clips/kit"
 @pytest.mark.tier2
 @pytest.mark.biomech_refs(KIT_CLIPS)
 def test_kit_clips_keep_the_midstance_feet_still() -> None:
-    """The installed KIT clips fitted to myofullbody_v2: in mid-stance (kinematic
+    """The installed KIT clips fitted to myofullbody_v2_rigid: in mid-stance (kinematic
     events) the lowest point of the stance foot moves at under 0.5 cm/s in the median
     clip and under 2.5 cm/s in every clip (the two running clips keep 1-2 cm/s). The
     clips grounded by root height alone slide at 1-6 cm/s (median clip 3 cm/s)."""
@@ -241,7 +241,7 @@ def test_kit_clips_keep_the_midstance_feet_still() -> None:
         resolve_model,
     )
 
-    body = resolve_model("myofullbody_v2")
+    body = resolve_model("myofullbody_v2_rigid")
     m = compiled_body(body)
     fingerprint = kinematic_fingerprint(body)
     clips = [

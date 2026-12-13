@@ -767,8 +767,10 @@ def _check_manifest(refs_dir: Path, rels: Sequence[str]) -> dict[str, str]:
 
 
 GENERATION_CONFIGS: Mapping[str, FullbodyV2SpecConfig] = {
-    "default": FullbodyV2SpecConfig(enable_fingers=True, enable_muscle_params=False),
-    "reconciled_spine": FullbodyV2SpecConfig(
+    "default": FullbodyV2SpecConfig.rigid(
+        enable_fingers=True, enable_muscle_params=False
+    ),
+    "reconciled_spine": FullbodyV2SpecConfig.rigid(
         enable_fingers=True,
         enable_muscle_params=False,
         enable_flexible_spine=True,
@@ -776,8 +778,9 @@ GENERATION_CONFIGS: Mapping[str, FullbodyV2SpecConfig] = {
     ),
 }
 """Builds whose swept path ranges the length ranges cover (fingers on, so the
-hand muscles are included; every other muscle's path is the same without them).
-``default`` also gives the reference lengths."""
+hand muscles are included; every other muscle's path is the same without them),
+on :meth:`~myosuite.core.fullbody_v2.FullbodyV2SpecConfig.rigid`, the default the
+tables were generated on. ``default`` also gives the reference lengths."""
 
 
 def regenerate_tables(
@@ -893,7 +896,7 @@ def regenerate_tables(
 
 
 def _cfg_summary() -> dict[str, str]:
-    base = FullbodyV2SpecConfig()
+    base = FullbodyV2SpecConfig.rigid()
     out = {}
     for key, cfg in GENERATION_CONFIGS.items():
         diff = {

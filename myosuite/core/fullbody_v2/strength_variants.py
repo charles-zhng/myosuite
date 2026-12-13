@@ -2,7 +2,7 @@
 #
 # This source code is licensed under the Apache 2 license found in the
 # LICENSE file in the root directory of this source tree.
-"""Strength-calibrated ``myofullbody_v2`` variants (opt-in; no default changes).
+"""Strength-calibrated ``myofullbody_v2`` variants.
 
 Each variant in ``data/strength_variants.json`` holds peak-force multipliers fitted
 to normative human joint strength for one reference person
@@ -33,9 +33,16 @@ whatever muscles a config builds:
   multiply the subject body's peak forces, which its ``strength_scale`` has
   already scaled by body mass.
 * A variant is fitted on one set of muscle parameters (``base_config["passes"]``):
-  ``"v2"`` (the defaults) or ``"native"`` (every pass off,
+  ``"v2"`` (the default body before 2026-12-13,
+  :meth:`~myosuite.core.fullbody_v2.FullbodyV2SpecConfig.rigid`) or ``"native"``
+  (every pass off,
   :meth:`~myosuite.core.fullbody_v2.FullbodyV2SpecConfig.all_passes_off`: myo_sim's
   arm and torso muscle parameters, as ``enable_muscle_params=False``).
+* The builder applies the reference-person variant named by
+  ``FullbodyV2SpecConfig.strength_calibration`` (default ``ref_male_calf_elastic``)
+  through :func:`variant_strength_factors` and :func:`variant_mechanics`;
+  :func:`strength_variant` writes the same values into the per-actuator fields of a
+  body without one.
 
 Example::
 
@@ -220,10 +227,118 @@ def base_body(passes: str, elastic: bool) -> FullbodyV2SpecConfig:
         ValueError: For *passes* other than ``"v2"`` or ``"native"``.
     """
     if passes == "v2":
-        return FullbodyV2SpecConfig(enable_elastic_muscles=elastic)
+        return FullbodyV2SpecConfig.rigid(enable_elastic_muscles=elastic)
     if passes == "native":
         return FullbodyV2SpecConfig.all_passes_off(enable_elastic_muscles=elastic)
     raise ValueError(f"unknown variant base {passes!r}; expected 'v2' or 'native'")
+
+
+def _check_fitted_on(
+    name: str, record: Mapping[str, Any], cfg: FullbodyV2SpecConfig, hint: str = ""
+) -> None:
+    base = record["base_config"]
+    elastic = bool(base["enable_elastic_muscles"])
+    fitted_on = base_body(base["passes"], elastic)
+    if cfg.enable_elastic_muscles != elastic:
+        raise ValueError(
+            f"variant {name!r} was fitted with enable_elastic_muscles={elastic}{hint}"
+        )
+    if cfg.enable_muscle_params != fitted_on.enable_muscle_params:
+        raise ValueError(
+            f"variant {name!r} was fitted on the {base['passes']} muscle parameters "
+            f"(enable_muscle_params={fitted_on.enable_muscle_params}){hint}"
+        )
+
+
+def calibration_record(
+    cfg: FullbodyV2SpecConfig, path: str | Path = VARIANTS_JSON
+) -> dict[str, Any]:
+    """The variant record of ``cfg.strength_calibration``, checked against *cfg*.
+
+    Raises:
+        KeyError: For an unknown variant.
+        ValueError: If *cfg* has no calibration, another tendon model or muscle
+            parameters than the variant was fitted on, or the variant is fitted to
+            a subject's stature (use :func:`strength_variant` for those).
+    """
+    name = cfg.strength_calibration
+    if name is None:
+        raise ValueError("cfg has no strength_calibration")
+    variants = load_strength_variants(path)["variants"]
+    if name not in variants:
+        raise KeyError(f"unknown strength variant {name!r}; have {sorted(variants)}")
+    record = variants[name]
+    _check_fitted_on(name, record, cfg, "; set strength_calibration=None for this body")
+    if float(record["base_config"]["height_scale"]) != 1.0:
+        raise ValueError(
+            f"strength_calibration takes reference-person variants; {name!r} is "
+            "fitted to a subject's stature (use strength_variant)"
+        )
+    return record
+
+
+def _muscle_mask(spec: mujoco.MjSpec) -> np.ndarray:
+    return np.array(
+        [a.gaintype == mujoco.mjtGain.mjGAIN_MUSCLE for a in spec.actuators], bool
+    )
+
+
+def variant_strength_factors(
+    record: Mapping[str, Any], spec: mujoco.MjSpec
+) -> np.ndarray:
+    """``(nu,)`` peak-force factors of a variant for the muscles of *spec*.
+
+    Args:
+        record: One variant record.
+        spec: A spec whose muscles are all native (before the elastic pass).
+
+    Returns:
+        Each muscle's multiplier (:func:`group_multipliers`), 1 elsewhere.
+    """
+    muscle = _muscle_mask(spec)
+    names = [a.name for a in spec.actuators]
+    k, _ = group_multipliers(
+        record, [n for n, m in zip(names, muscle, strict=True) if m]
+    )
+    factors = np.ones(len(names))
+    factors[muscle] = k
+    return factors
+
+
+def variant_mechanics(
+    record: Mapping[str, Any], spec: mujoco.MjSpec
+) -> dict[str, np.ndarray]:
+    """The :data:`MECHANICS_FIELDS` a variant carries, per actuator of *spec*.
+
+    Tendon slack shifts and speed factors apply to every muscle, passive strain
+    shifts to the elastic ones; other actuators take the neutral value.
+
+    Args:
+        record: One variant record.
+        spec: A built spec (native and elastic muscles).
+
+    Returns:
+        ``builder field -> (nu,)`` array for each key the record has.
+    """
+    if all(record.get(key) is None for key, _, _ in MECHANICS_FIELDS):
+        return {}
+    from myosuite.physics import elastic_muscle as em  # noqa: PLC0415
+
+    elastic = em.elastic_actuator_mask(em.compile_spec(spec.copy()))
+    muscle = _muscle_mask(spec) | elastic
+    names = [a.name for a in spec.actuators]
+    out: dict[str, np.ndarray] = {}
+    for key, field, neutral in MECHANICS_FIELDS:
+        per_group = record.get(key)
+        if per_group is None:
+            continue
+        target = elastic if field == "passive_strain_shifts" else muscle
+        values = np.full(len(names), neutral)
+        for i, n in enumerate(names):
+            if target[i]:
+                values[i] = per_group.get(strength_group(n)[1], neutral)
+        out[field] = values
+    return out
 
 
 def strength_variant(
@@ -236,8 +351,8 @@ def strength_variant(
 
     Args:
         name: Variant name (:func:`strength_variant_names`).
-        cfg: Body to calibrate; ``None`` uses the variant's base body
-            (:func:`base_body`). Its tendon model and muscle parameters
+        cfg: Body to calibrate, with ``strength_calibration=None``; ``None`` uses
+            the variant's base body (:func:`base_body`). Its tendon model and muscle parameters
             (``enable_muscle_params``) must be the variant's; the variant's stature
             scale (subject variants) is filled in when ``cfg.scales`` is ``None``.
             A reference-person variant (``height_scale`` 1) keeps any subject
@@ -256,8 +371,8 @@ def strength_variant(
 
     Raises:
         KeyError: For an unknown variant.
-        ValueError: If *cfg* already carries strength or optimal-length factors,
-            or its tendon model, muscle parameters or scales differ from those the
+        ValueError: If *cfg* already carries a strength calibration, strength or
+            optimal-length factors, or its tendon model, muscle parameters or scales differ from those the
             variant was fitted on.
     """
     from myosuite.core.fullbody_v2.builder import (  # noqa: PLC0415
@@ -270,23 +385,18 @@ def strength_variant(
         raise KeyError(f"unknown strength variant {name!r}; have {sorted(variants)}")
     record = variants[name]
     base = record["base_config"]
-    elastic = bool(base["enable_elastic_muscles"])
-    fitted_on = base_body(base["passes"], elastic)
-    cfg = fitted_on if cfg is None else cfg
+    if cfg is None:
+        cfg = base_body(base["passes"], bool(base["enable_elastic_muscles"]))
+    if cfg.strength_calibration is not None:
+        raise ValueError(
+            f"cfg already has strength_calibration {cfg.strength_calibration!r}"
+        )
     if cfg.strength_factors is not None or cfg.optimal_length_factors is not None:
         raise ValueError("cfg already has strength_factors or optimal_length_factors")
     for key, field, _ in MECHANICS_FIELDS:
         if record.get(key) is not None and getattr(cfg, field) is not None:
             raise ValueError(f"cfg already has {field}")
-    if cfg.enable_elastic_muscles != elastic:
-        raise ValueError(
-            f"variant {name!r} was fitted with enable_elastic_muscles={elastic}"
-        )
-    if cfg.enable_muscle_params != fitted_on.enable_muscle_params:
-        raise ValueError(
-            f"variant {name!r} was fitted on the {base['passes']} muscle parameters "
-            f"(enable_muscle_params={fitted_on.enable_muscle_params})"
-        )
+    _check_fitted_on(name, record, cfg)
     height_scale = float(base["height_scale"])
     if height_scale != 1.0:
         scales = stature_scales(cfg, height_scale)
@@ -295,35 +405,14 @@ def strength_variant(
                 f"variant {name!r} was fitted with stature scale {base['height_scale']}"
             )
         cfg = dataclasses.replace(cfg, scales=scales)
-    spec = build_fullbody_v2_spec(unscaled_config(cfg))
-    names = [a.name for a in spec.actuators]
-    muscle = np.array(
-        [a.gaintype == mujoco.mjtGain.mjGAIN_MUSCLE for a in spec.actuators]
+    factors = variant_strength_factors(
+        record, build_fullbody_v2_spec(unscaled_config(cfg))
     )
-    k, _ = group_multipliers(
-        record, [n for n, m in zip(names, muscle, strict=True) if m]
-    )
-    factors = np.ones(len(names))
-    factors[muscle] = k
     cfg = dataclasses.replace(cfg, strength_factors=tuple(float(x) for x in factors))
-    mechanics: dict[str, Any] = {}
-    elastic_mask = np.zeros(len(names), dtype=bool)
-    if elastic and record.get("passive_strain_shifts") is not None:
-        from myosuite.physics import elastic_muscle as em  # noqa: PLC0415
-
-        elastic_mask = em.elastic_actuator_mask(
-            em.compile_spec(build_fullbody_v2_spec(cfg))
-        )
-    for key, field, neutral in MECHANICS_FIELDS:
-        per_group = record.get(key)
-        if per_group is None:
-            continue
-        target = elastic_mask if field == "passive_strain_shifts" else muscle
-        out = np.full(len(names), neutral)
-        for i, n in enumerate(names):
-            if target[i]:
-                out[i] = per_group.get(strength_group(n)[1], neutral)
-        mechanics[field] = tuple(float(x) for x in out)
+    mechanics: dict[str, Any] = {
+        f: tuple(float(x) for x in v)
+        for f, v in variant_mechanics(record, build_fullbody_v2_spec(cfg)).items()
+    }
     return dataclasses.replace(cfg, **mechanics)
 
 
@@ -362,12 +451,15 @@ __all__ = [
     "VARIANTS_JSON",
     "base_body",
     "body_json",
+    "calibration_record",
     "group_multipliers",
     "load_strength_variants",
     "stature_scales",
     "strength_group",
     "strength_variant",
     "strength_variant_names",
+    "variant_mechanics",
+    "variant_strength_factors",
 ]
 
 if __name__ == "__main__":

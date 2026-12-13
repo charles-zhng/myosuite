@@ -29,8 +29,10 @@ from myosuite.envs.myo.tasks.mimic.tracking.config import (
 )
 from myosuite.envs.myo.tasks.mimic.tracking.models import (
     LEGACY_CONFIG_HASHES,
+    LEGACY_NAMES,
     V2_MODEL,
     V2_NATIVE_MODEL,
+    V2_RIGID_MODEL,
     changed_fields,
     compiled_body,
     compiled_scene,
@@ -53,7 +55,7 @@ MODELS = (V2_MODEL, V2_NATIVE_MODEL)
 @pytest.fixture(scope="module")
 def clips(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
     out = {}
-    for model in MODELS:
+    for model in (*MODELS, V2_RIGID_MODEL):
         name = resolve_model(model)
         path = tmp_path_factory.mktemp("clips") / f"{model}.npz"
         write_synthetic_clip(
@@ -71,27 +73,33 @@ def _task_kwargs(clip: str, **overrides) -> dict:
 
 
 def test_body_configs_name_models() -> None:
-    """Default config = v2 core, every pass off = native, others are hashed variants
-    of the same clip family; the kinematics decide which clips fit."""
+    """Default config = v2 core, every pass off = native, ``rigid()`` = the old default,
+    others are hashed variants of the same clip family; the kinematics decide which
+    clips fit."""
     assert resolve_model(V2_MODEL) == V2_MODEL
     assert resolve_model(V2_MODEL, native_v2_config()) == V2_NATIVE_MODEL
-    elastic = FullbodyV2SpecConfig(enable_elastic_muscles=True)
+    assert resolve_model(V2_MODEL, FullbodyV2SpecConfig.rigid()) == V2_RIGID_MODEL
+    assert model_cfg(V2_RIGID_MODEL).body_cfg == FullbodyV2SpecConfig.rigid()
+    elastic = FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True)
     name = resolve_model(V2_MODEL, elastic)
     assert name.startswith(f"{V2_MODEL}@") and name == resolve_model(V2_MODEL, elastic)
-    for n in (V2_MODEL, V2_NATIVE_MODEL, name):
+    for n in (V2_MODEL, V2_NATIVE_MODEL, V2_RIGID_MODEL, name):
         assert model_cfg(n).clip_family == V2_MODEL
     assert model_cfg(name).body_cfg == elastic
     with pytest.raises(ValueError, match="body config"):
         resolve_model("myofullbody", elastic)
     # the knee-centre fix moves the shank: v2 core needs its own clips
     assert kinematic_fingerprint(V2_MODEL) != kinematic_fingerprint(V2_NATIVE_MODEL)
+    # the toe range moves the mtp limits: the default and the rigid body need their own clips
+    assert kinematic_fingerprint(V2_MODEL) != kinematic_fingerprint(V2_RIGID_MODEL)
 
 
 def _names(cls: type) -> dict[str, str]:
     bodies = {
         "default": cls(),
         "native": cls.all_passes_off(),
-        "elastic": cls(enable_elastic_muscles=True),
+        "rigid": cls.rigid(),
+        "elastic": cls.rigid(enable_elastic_muscles=True),
         "strength": cls(strength_factors=(0.5, 2.0)),
         "native_strength": cls.all_passes_off(strength_factors=(0.5,)),
         "spine": cls(enable_flexible_spine=True, spine_thoracic=True),
@@ -104,8 +112,9 @@ def test_body_names_hash_changed_fields_only() -> None:
     a default value, at the top level or nested, renames no body."""
     names = _names(FullbodyV2SpecConfig)
     assert names["default"] == V2_MODEL and names["native"] == V2_NATIVE_MODEL
+    assert names["rigid"] == V2_RIGID_MODEL
     # pinned: these hashes must not move when a default-valued field is added
-    assert names["elastic"] == f"{V2_MODEL}@8903499be40a"
+    assert names["elastic"] == f"{V2_MODEL}@20635ca6dc16"
     extended = dataclasses.make_dataclass(
         "Extended",
         [("new_option", bool, dataclasses.field(default=False))],
@@ -132,12 +141,19 @@ def test_body_names_hash_changed_fields_only() -> None:
 
 
 def test_legacy_body_ids_resolve() -> None:
-    """Every old config hash (and its ``myofullbody_v2@`` name) maps to a current hash;
-    other values pass through."""
+    """Every old config hash (and its ``myofullbody_v2@`` name) maps to a current hash,
+    every old name in :data:`LEGACY_NAMES` to a current name; other values pass
+    through."""
     for old, new in LEGACY_CONFIG_HASHES.items():
         assert current_body_id(old) == new
-        assert current_body_id(f"{V2_MODEL}@{old}") == f"{V2_MODEL}@{new}"
-    for value in (None, V2_MODEL, V2_NATIVE_MODEL, "myofullbody", f"{V2_MODEL}@x"):
+        name = f"{V2_MODEL}@{old}"
+        assert current_body_id(name) == LEGACY_NAMES.get(name, f"{V2_MODEL}@{new}")
+    for old, new in LEGACY_NAMES.items():
+        assert current_body_id(old) == new
+    # the old default's hash and name also belong to the new default: not mapped
+    assert "44136fa355b3" not in LEGACY_CONFIG_HASHES
+    passthrough = (None, V2_MODEL, V2_NATIVE_MODEL, V2_RIGID_MODEL, "myofullbody")
+    for value in (*passthrough, f"{V2_MODEL}@x"):
         assert current_body_id(value) == value
 
 
@@ -331,12 +347,12 @@ def test_cpu_env_contract(clips: dict[str, str], model: str) -> None:
 def test_elastic_variant_observes_activation_only(clips: dict[str, str]) -> None:
     """Elastic leg muscles carry a fiber length in ``act``; observations hold only
     the activation element of each muscle."""
-    body = FullbodyV2SpecConfig(enable_elastic_muscles=True)
-    tk = {**_task_kwargs(clips[V2_MODEL]), "body": body}
+    body = FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True)
+    tk = {**_task_kwargs(clips[V2_RIGID_MODEL]), "body": body}
     env = make_env(EnvConfig(MIMIC_V2_ENV_ID, task_kwargs=tk))
     u = env.unwrapped
     assert u.model.na > NU and len(u.info.act_adr) == NU
-    assert kinematic_fingerprint(u.model_name) == kinematic_fingerprint(V2_MODEL)
+    assert kinematic_fingerprint(u.model_name) == kinematic_fingerprint(V2_RIGID_MODEL)
     obs, _ = env.reset(seed=0)
     obs, *_ = env.step(np.full(NU, 0.2))
     assert obs.shape == (POLICY_DIM + GOAL_DIM,) and np.isfinite(obs).all()
@@ -488,7 +504,7 @@ def test_mjlab_twin_parity_elastic(clips: dict[str, str]) -> None:
     pytest.importorskip("mjlab")
     torch = pytest.importorskip("torch")
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    body = FullbodyV2SpecConfig(enable_elastic_muscles=True)
-    m = _parity(clips[V2_MODEL], V2_MODEL, device, body=body)
+    body = FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True)
+    m = _parity(clips[V2_RIGID_MODEL], V2_MODEL, device, body=body)
     assert m["obs0"] <= 1e-5 and m["reward0_rel"] <= 1e-5
     assert m["reward_rel"] <= 3e-3

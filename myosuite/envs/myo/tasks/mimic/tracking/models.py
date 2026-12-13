@@ -160,6 +160,10 @@ V2_MODEL = "myofullbody_v2"
 """The ``myofullbody_v2`` family: its default config's model and its clips' model name."""
 V2_NATIVE_MODEL = "myofullbody_v2_native"
 """The v2 family with every pass off (:func:`native_v2_config`): the matched baseline."""
+V2_RIGID_MODEL = "myofullbody_v2_rigid"
+"""The default body before 2026-12-13
+(:meth:`~myosuite.core.fullbody_v2.FullbodyV2SpecConfig.rigid`): rigid tendons, no
+strength calibration, myo_sim's toe range and no windlass pulley."""
 _V2_SENSOR_PREFIXES = ("jrf_", "plantar_")
 
 
@@ -244,31 +248,58 @@ def _config_hash(body: Any) -> str:
 
 
 LEGACY_CONFIG_HASHES: dict[str, str] = {
-    "575ed7692495": "44136fa355b3",  # v2 defaults
-    "6740ca3a7c19": "3b80048816be",  # native (every pass off)
-    "15edafc66793": "11f27c9c6331",  # ref_male_rigid
-    "4686b90043d9": "8903499be40a",  # elastic
-    "aeb05a361c29": "3cc58d702c93",  # ref_male_elastic
-    "63ed53149cd6": "6c9a350bf921",  # ref_male_native_rigid
-    "f8956adb4b03": "4e308be5c9a0",  # elastic, COMPLIANT_TRICEPS_SURAE
-    "771f47cd270b": "237ab0daa6ee",  # ref_male_wide_rigid
-    "9260847b7dde": "e98bec11b8aa",  # ref_male_wide_elastic
+    # every field hashed (before 2026-12-09)
+    "575ed7692495": "e2479877a8f1",  # v2 defaults, now rigid
+    "6740ca3a7c19": "a932222738db",  # native (every pass off)
+    "15edafc66793": "75f645f304da",  # ref_male_rigid
+    "4686b90043d9": "20635ca6dc16",  # elastic
+    "aeb05a361c29": "5068c570559d",  # ref_male_elastic
+    "63ed53149cd6": "adcf24d61e39",  # ref_male_native_rigid
+    "f8956adb4b03": "84ee91bedd72",  # elastic, COMPLIANT_TRICEPS_SURAE
+    "771f47cd270b": "94f97770e72c",  # ref_male_wide_rigid
+    "9260847b7dde": "dde29d124e90",  # ref_male_wide_elastic
+    # changed fields of the rigid default hashed (2026-12-09 to 2026-12-13)
+    "3b80048816be": "a932222738db",  # native
+    "11f27c9c6331": "75f645f304da",  # ref_male_rigid
+    "8903499be40a": "20635ca6dc16",  # elastic
+    "3cc58d702c93": "5068c570559d",  # ref_male_elastic
+    "6c9a350bf921": "adcf24d61e39",  # ref_male_native_rigid
+    "4e308be5c9a0": "84ee91bedd72",  # elastic, COMPLIANT_TRICEPS_SURAE
+    "237ab0daa6ee": "94f97770e72c",  # ref_male_wide_rigid
+    "e98bec11b8aa": "dde29d124e90",  # ref_male_wide_elastic
+    "31be8d893d1e": "022660e65115",  # ref_male_calf_elastic
+    "273bdce1a62d": "c6d91628cc1a",  # elastic, toe range and windlass pulley
+    "ce219ec110fc": "44136fa355b3",  # ref_male_calf_elastic, toe and pulley: default
 }
-"""Config hash of a ``myofullbody_v2`` body under the old rule (every field hashed,
-so each field set gave other hashes) -> its hash now (:func:`current_body_id`)."""
+"""Config hash of a ``myofullbody_v2`` body under an older rule -> its hash now
+(:func:`current_body_id`). Until 2026-12-09 every field was hashed; until
+2026-12-13 the fields that differ from the rigid default
+(``FullbodyV2SpecConfig.rigid()``, :data:`V2_RIGID_MODEL` now). That default's hash
+then, ``44136fa355b3``, and its name :data:`V2_MODEL` are the new default's now,
+so they are not mapped: a checkpoint of the rigid default written in that window
+is told apart by its kinematic fingerprint only."""
+
+LEGACY_NAMES: dict[str, str] = {
+    f"{V2_MODEL}@ce219ec110fc": V2_MODEL,
+    "myofullbody_v2_calf_elastic_toe": V2_MODEL,
+}
+"""Model and body names of the body that became the default (2026-12-13) -> the
+default's (:func:`current_body_id`)."""
 
 
 def current_body_id(value: str | None) -> str | None:
-    """A stored config hash or model name in the current naming.
+    """A stored config hash, model name or body name in the current naming.
 
-    Checkpoints and reports written before the hash covered only the changed
-    fields carry other hashes; :data:`LEGACY_CONFIG_HASHES` maps them.
+    Checkpoints and reports written under an older naming carry other hashes and
+    names; :data:`LEGACY_NAMES` and :data:`LEGACY_CONFIG_HASHES` map them.
 
     Args:
-        value: A config hash, a model name or ``None``.
+        value: A config hash, a model or body name, or ``None``.
     """
     if value is None:
         return None
+    if value in LEGACY_NAMES:
+        return LEGACY_NAMES[value]
     prefix = f"{V2_MODEL}@"
     if value.startswith(prefix):
         return prefix + LEGACY_CONFIG_HASHES.get(
@@ -280,11 +311,13 @@ def current_body_id(value: str | None) -> str | None:
 def fullbody_v2_model(body: Any = None) -> str:
     """Register the ``myofullbody_v2`` body of config *body* in :data:`MODELS`.
 
-    The default config is :data:`V2_MODEL` (``v2 core``), :func:`native_v2_config`
-    is :data:`V2_NATIVE_MODEL`, any other config ``myofullbody_v2@<hash>``, the hash
-    of the fields that differ from the defaults (:func:`changed_fields`). All
-    record :data:`V2_MODEL` in their clips; the kinematic fingerprint decides which
-    clips fit (elastic muscles, sensors or strength factors keep the ``v2 core`` clips).
+    The default config is :data:`V2_MODEL`, :func:`native_v2_config` is
+    :data:`V2_NATIVE_MODEL`, ``FullbodyV2SpecConfig.rigid()`` is
+    :data:`V2_RIGID_MODEL`, any other config ``myofullbody_v2@<hash>``, the hash of
+    the fields that differ from the defaults (:func:`changed_fields`). All record
+    :data:`V2_MODEL` in their clips; the kinematic fingerprint decides which clips
+    fit (elastic muscles, sensors or strength factors keep a body's clips; the toe
+    range does not).
 
     Args:
         body: A :class:`~myosuite.core.fullbody_v2.FullbodyV2SpecConfig`
@@ -308,6 +341,8 @@ def fullbody_v2_model(body: Any = None) -> str:
         name = V2_MODEL
     elif changed == changed_fields(type(body).all_passes_off()):
         name = V2_NATIVE_MODEL
+    elif changed == changed_fields(type(body).rigid()):
+        name = V2_RIGID_MODEL
     else:
         name = f"{V2_MODEL}@{_config_hash(body)}"
     if name not in MODELS:
@@ -335,7 +370,8 @@ def subject_model(record: str | Path, base: Any = V2_MODEL) -> str:
         record: Subject-body record
             (:func:`~myosuite.core.fullbody_v2.subject_bodies.write_record`).
         base: A ``FullbodyV2SpecConfig``, or the name of a registered v2 body
-            (:data:`V2_MODEL`, :data:`V2_NATIVE_MODEL` or ``myofullbody_v2@<hash>``).
+            (:data:`V2_MODEL`, :data:`V2_NATIVE_MODEL`, :data:`V2_RIGID_MODEL` or
+            ``myofullbody_v2@<hash>``).
 
     Raises:
         ValueError: If *base* is not a v2 body.
@@ -365,6 +401,10 @@ def resolve_model(model: str = DEFAULT_MODEL, body: Any = None) -> str:
             return fullbody_v2_model()
         if model == V2_NATIVE_MODEL:
             return fullbody_v2_model(native_v2_config())
+        if model == V2_RIGID_MODEL:
+            from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
+
+            return fullbody_v2_model(FullbodyV2SpecConfig.rigid())
         return model
     if model != V2_MODEL:
         raise ValueError(f"a body config needs model={V2_MODEL!r}, not {model!r}")
@@ -377,7 +417,7 @@ def model_cfg(name: str) -> MimicModelCfg:
     Raises:
         KeyError: For a model the task does not support.
     """
-    if name in (V2_MODEL, V2_NATIVE_MODEL):
+    if name in (V2_MODEL, V2_NATIVE_MODEL, V2_RIGID_MODEL):
         resolve_model(name)
     if name not in MODELS:
         raise KeyError(f"myoMimic has no model {name!r}; choose from {sorted(MODELS)}")

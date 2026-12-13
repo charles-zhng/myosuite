@@ -119,7 +119,7 @@ def test_trained_body_check_sets_only_the_sensors_aside(ev: Any) -> None:
     )
 
     sensed = {"enable_jrf_sensors": True}
-    elastic = FullbodyV2SpecConfig(enable_elastic_muscles=True)
+    elastic = FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True)
     for trained in (FullbodyV2SpecConfig(), native_v2_config(), elastic):
         env, ok = _names(ev, dataclasses.replace(trained, **sensed))
         assert resolve_model(V2_MODEL, trained) in ok and env in ok
@@ -133,6 +133,9 @@ def test_trained_body_check_sets_only_the_sensors_aside(ev: Any) -> None:
     assert V2_NATIVE_MODEL not in v2_ok
     assert resolve_model(V2_MODEL, elastic) not in v2_ok
     assert V2_MODEL not in _names(ev, dataclasses.replace(elastic, **sensed))[1]
+    rigid = FullbodyV2SpecConfig.rigid()
+    assert resolve_model(V2_MODEL, rigid) not in v2_ok
+    assert V2_MODEL not in _names(ev, dataclasses.replace(rigid, **sensed))[1]
     stronger = FullbodyV2SpecConfig(strength_factors=(0.5,) * 4, **sensed)
     assert V2_MODEL not in _names(ev, stronger)[1]
     assert V2_MODEL not in _names(ev, FullbodyV2SpecConfig(**sensed), measure=False)[1]
