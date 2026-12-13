@@ -30,13 +30,6 @@ RA_SPECIFIC_TENSION = pytest.mark.xfail(
     reason="g67: rectus abdominis 532 N implies 205 N/cm2 on Delp 2001's 2.6 +/- 0.9 cm2 and "
     "161 N/cm2 on Brown 2011's 3.3 cm2, above the 15-100 N/cm2 band (Trunk-Flexor x2.02)",
 )
-NECK_FLEXION = pytest.mark.xfail(
-    strict=True,
-    reason="g71: whole-neck flexion strength at C7-T1 40.3 N m against Vasavada 2001's "
-    "31.5 +/- 5.3 (scaled; +1.6 SD) and Jordan 1999's 30 +/- 9 N m; the neck muscles take "
-    "the lumbar calibration's trunk scale 1.125 on top of the source's own neck scaling "
-    "(source alone: 35.9 N m)",
-)
 CERVICAL_SEGMENT = pytest.mark.xfail(
     strict=True,
     reason="g71: fullbody_parity.body_segments puts the neck's cerv1-cerv7 (1.8 kg) in the "
@@ -206,9 +199,7 @@ def _neck_strength(direction: str) -> float:
     return tn.neck_strength(_model("neck"), direction)["moment_nm"]
 
 
-@pytest.mark.parametrize(
-    "direction", ["extension", pytest.param("flexion", marks=NECK_FLEXION)]
-)
+@pytest.mark.parametrize("direction", ["extension", "flexion"])
 def test_neck_moment_at_c7_t1_within_measured(direction: str) -> None:
     """Whole-neck strength against the subjects' head load; the C7-T1 hinge alone
     (``joint_moments``) ignores that every level the load turns must be held."""

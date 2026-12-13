@@ -96,7 +96,8 @@ def test_default_variant_expands_groups() -> None:
 )
 def test_variant_on_other_toggles(toggles: dict) -> None:
     """Fingers, midfoot, neck and spine builds get one factor per actuator; muscles
-    of groups the calibration model lacked take their region's scale (neck: trunk)."""
+    of groups the calibration model lacked take their region's scale (neck: the
+    source's own scaling, ``NECK_SOURCE_SCALE``)."""
     rec = sv.load_strength_variants()["variants"][RIGID]
     cfg = sv.strength_variant(RIGID, FullbodyV2SpecConfig(**toggles))
     names, f = _factors(cfg)
@@ -104,7 +105,8 @@ def test_variant_on_other_toggles(toggles: dict) -> None:
     for n, k in zip(names, f, strict=True):
         region, group = sv.strength_group(n)
         want = rec["group_multipliers"].get(
-            group, regions.get("trunk" if region == "neck" else region)
+            group,
+            sv.NECK_SOURCE_SCALE if region == "neck" else regions.get(region),
         )
         assert k == pytest.approx(want), n
     model = em.compile_spec(build_fullbody_v2_spec(cfg))
