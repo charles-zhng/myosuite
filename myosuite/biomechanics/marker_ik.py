@@ -100,7 +100,10 @@ def cluster_poses(
     rc = ref.mean(0)
     xc = x.mean(1)
     rot = np.stack(
-        [Rotation.align_vectors(xk - ck, ref - rc)[0].as_matrix() for xk, ck in zip(x, xc, strict=True)]
+        [
+            Rotation.align_vectors(xk - ck, ref - rc)[0].as_matrix()
+            for xk, ck in zip(x, xc, strict=True)
+        ]
     )
     t = xc - rc @ rot.transpose(0, 2, 1)
     res = x - (ref[None] @ rot.transpose(0, 2, 1) + t[:, None])

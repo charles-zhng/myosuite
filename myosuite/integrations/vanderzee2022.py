@@ -76,7 +76,9 @@ def preferred_trials(root: Path, speed_m_s: float) -> list[int]:
 
 def preferred_walking_trials(root: Path) -> list[int]:
     """All preferred-walking trials (0.7-2.0 m/s), ordered by trial number."""
-    return sorted(t for t, v in trial_table(root).items() if v[1] == "Preferred Walking")
+    return sorted(
+        t for t, v in trial_table(root).items() if v[1] == "Preferred Walking"
+    )
 
 
 def load_subject(root: Path, subject: int) -> np.ndarray:

@@ -92,7 +92,11 @@ def _fidelity(subject: int) -> dict[str, Any]:
 def test_fitted_hip_centres_match_the_functional_ones(subject: int) -> None:
     fid = _fidelity(subject)
     pel = _fit(subject).meta["residuals"]["pelvis"]
-    print(subject, fid["hip_centre_rms_mm"], {k: v for k, v in pel.items() if "hjc" in k or "tilt" in k})
+    print(
+        subject,
+        fid["hip_centre_rms_mm"],
+        {k: v for k, v in pel.items() if "hjc" in k or "tilt" in k},
+    )
     for s in "LR":
         assert pel[f"hjc_error_mm_{s}"] < HJC_TOL_MM
         assert fid["hip_centre_rms_mm"][s] < HJC_TOL_MM
@@ -101,7 +105,9 @@ def test_fitted_hip_centres_match_the_functional_ones(subject: int) -> None:
 @pytest.mark.biomech_refs(*DATA)
 @pytest.mark.parametrize("leg", ("right", "left"))
 @pytest.mark.parametrize("subject", SUBJECTS)
-def test_fitted_pelvis_and_com_accelerations_follow_the_markers(subject: int, leg: str) -> None:
+def test_fitted_pelvis_and_com_accelerations_follow_the_markers(
+    subject: int, leg: str
+) -> None:
     acc = _fidelity(subject)[f"accel_15_25_{leg}"]
     print(subject, leg, acc)
     for key in ("pelvis", "com"):
@@ -112,8 +118,14 @@ def test_fitted_pelvis_and_com_accelerations_follow_the_markers(subject: int, le
 @pytest.mark.parametrize("subject", SUBJECTS)
 def test_arm_marker_residuals_bounded(subject: int) -> None:
     res = _fit(subject).meta["residuals"]
-    static = {k: v for k, v in res["static_error_mm"].items() if k[1:] in ("AC", "EP", "WR")}
-    walk = {k: v for k, v in res["marker_error"]["per_marker_rms_mm"].items() if k[1:] in ("AC", "EP", "WR")}
+    static = {
+        k: v for k, v in res["static_error_mm"].items() if k[1:] in ("AC", "EP", "WR")
+    }
+    walk = {
+        k: v
+        for k, v in res["marker_error"]["per_marker_rms_mm"].items()
+        if k[1:] in ("AC", "EP", "WR")
+    }
     print(subject, static, walk)
     assert max(static.values()) < ARM_STATIC_MM
     assert max(walk.values()) < ARM_RMS_MM
