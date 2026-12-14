@@ -108,6 +108,11 @@ FIELDS = [
         marks=STRENGTH_DEFECT,
         id="fix_toe_flexor_strength",
     ),
+    pytest.param({"enable_foot_intrinsics": True}, id="enable_foot_intrinsics"),
+    pytest.param(
+        {"enable_foot_intrinsics": True, "fix_toe_flexor_strength": True},
+        id="enable_foot_intrinsics+fix_toe_flexor_strength",
+    ),
 ]
 
 

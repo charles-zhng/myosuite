@@ -20,6 +20,9 @@ CFGS = {
     "midfoot": FullbodyV2SpecConfig(enable_midfoot=True),
     "neck": FullbodyV2SpecConfig(enable_neck=True),
     "wrist_wraps": FullbodyV2SpecConfig(fix_wrist_wraps=True),
+    "foot_intrinsics": FullbodyV2SpecConfig(
+        enable_midfoot=True, enable_foot_intrinsics=True
+    ),
 }
 
 LENGTH_ATOL = 1e-5
