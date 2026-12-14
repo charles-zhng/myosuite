@@ -159,7 +159,9 @@ def test_opt_in_parts_compose_with_the_default_and_rigid(
     np.testing.assert_allclose(
         model.jnt_range[wrist], np.broadcast_to(want_range, (2, 2)), atol=1e-12
     )
-    arm = [model.body(f"{b}_{s}").id for b in ("humerus", "ulna", "radius") for s in "rl"]
+    arm = [
+        model.body(f"{b}_{s}").id for b in ("humerus", "ulna", "radius") for s in "rl"
+    ]
     np.testing.assert_allclose(model.body_mass[arm], base.body_mass[arm], rtol=1e-12)
     com = ul.segment_inertia(model)["upper_arm"]["com_pct"]
     if fields.get("enable_arm_inertia"):
