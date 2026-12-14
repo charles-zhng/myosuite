@@ -203,6 +203,30 @@ def test_cpu_device_env_with_gpu_visible() -> None:
         env.close()
 
 
+def test_mjlab_env_builds_while_the_default_cpu_env_is_open() -> None:
+    """mjlab compiles with plain ``spec.compile()``, outside ``make_env``, while the
+    default body's CPU env holds the activation callbacks."""
+    from myosuite import make_env  # noqa: PLC0415
+    from myosuite.core.config import EnvConfig  # noqa: PLC0415
+    from myosuite.envs.myo.tasks.mimic.directional import (  # noqa: PLC0415
+        DIRECTIONAL_V2_ENV_ID,
+    )
+
+    cpu = make_env(EnvConfig(DIRECTIONAL_V2_ENV_ID))
+    try:
+        cpu.reset(seed=0)
+        assert mujoco.get_mjcb_act_dyn() is not None
+        env = _env(2)
+        try:
+            env.reset()
+            assert torch.isfinite(env.sim.data.act).all()
+        finally:
+            env.close()
+    finally:
+        cpu.close()
+    assert mujoco.get_mjcb_act_dyn() is None
+
+
 def test_first_step_matches_cpu() -> None:
     model = _model()
     data = mujoco.MjData(model)

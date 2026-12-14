@@ -52,9 +52,22 @@ FIXED = {
 }
 
 
+_OPEN: list = []
+
+
+@pytest.fixture(autouse=True)
+def _close_cpu_envs():
+    """Closes the test's CPU envs, which releases the elastic-muscle callbacks."""
+    yield
+    while _OPEN:
+        _OPEN.pop().close()
+
+
 def _cpu(model: str, **overrides):
     tk = {"overrides": overrides} if overrides else {}
-    return make_env(EnvConfig(ID, task_kwargs=tk), model=model)
+    env = make_env(EnvConfig(ID, task_kwargs=tk), model=model)
+    _OPEN.append(env)
+    return env
 
 
 # --------------------------------------------------------------------------- registry
