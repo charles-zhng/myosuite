@@ -473,7 +473,7 @@ def _move_elements(
 ) -> None:
     """Put the torso's sites and geoms on their vertebrae (all frames coincide)."""
     from myosuite.core.fullbody_v2.anatomy_midfoot_neck import (  # noqa: PLC0415
-        _split_mesh_geom,
+        split_mesh_geom,
     )
 
     sites = site_levels(spec, model, p)
@@ -485,11 +485,11 @@ def _move_elements(
         k: [_attrs(el) for el in getattr(spec, k)] for k in ("sensors", "pairs")
     }
     for el, k in moves:
-        asp._move(spec, el, spec.body(vertebra_body(k)), None)
+        asp.move_element(spec, el, spec.body(vertebra_body(k)), None)
     face_level, _ = rib_faces(model)
     identity = (np.eye(3), np.zeros(3))
     targets = [(spec.body(vertebra_body(k)), *identity) for k in range(1, 13)]
-    _split_mesh_geom(spec, model, RIB_CAGE_GEOM, lambda _: face_level - 1, targets)
+    split_mesh_geom(spec, model, RIB_CAGE_GEOM, lambda _: face_level - 1, targets)
     for kind, add in (("sensors", spec.add_sensor), ("pairs", spec.add_pair)):
         for el in list(getattr(spec, kind)):
             spec.delete(el)
@@ -502,13 +502,13 @@ def _split_masses(
 ) -> None:
     """Slice the torso's inertia from T12 up by the trunk-slice mass shares."""
     shares = p.mass_shares()
-    rest = asp._body_inertia(model, model.body(TORSO).id)
+    rest = asp.body_inertia(model, model.body(TORSO).id)
     left = 1.0
     for k in range(12, 1, -1):
         lower, rest = asp.split_inertia(*rest, shares[k] / left)
         left -= shares[k]
-        asp._set_inertia(spec.body(vertebra_body(k)), lower)
-    asp._set_inertia(spec.body(TORSO), rest)
+        asp.set_inertia(spec.body(vertebra_body(k)), lower)
+    asp.set_inertia(spec.body(TORSO), rest)
 
 
 def _split_torso(spec: mujoco.MjSpec, p: ThoracicSpineParams) -> None:
@@ -548,7 +548,7 @@ def _joints(
     centres = level_centres(spec.copy().compile())
     margin = float(load_spine_params().segment_range_margin.value)
     template = spec.equality("Abs_r3_con")
-    solimp, solref = list(template.solimp), asp._solref(cfg)
+    solimp, solref = list(template.solimp), asp.spring_solref(cfg)
     master = p.master()
     for axis in AXES:
         shares = p.shares(axis)

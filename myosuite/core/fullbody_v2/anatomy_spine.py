@@ -761,3 +761,10 @@ def lumbar_qpos_addresses(model: mujoco.MjModel) -> Mapping[str, int]:
         for a in AXES
         for j in level_joints(a)
     }
+
+
+# Public names of the helpers the thoracic_spine pass shares.
+spring_solref = _solref
+set_inertia = _set_inertia
+body_inertia = _body_inertia
+move_element = _move
