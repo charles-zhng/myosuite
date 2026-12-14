@@ -47,6 +47,7 @@ def _variant(name: str):  # noqa: ANN202
         "AB07_rigid",
         "ref_male_native_rigid",
         "ref_male_rigid" + ROTATORS,
+        "ref_male_pcsa",
     ],
 )
 def test_batched_five_second_rollouts_are_stable(name: str) -> None:
@@ -97,6 +98,7 @@ def test_batched_five_second_rollouts_are_stable(name: str) -> None:
         "ref_male_native_rigid",
         "ref_male_rigid" + ROTATORS,
         "ref_male_elastic" + ROTATORS,
+        "ref_male_pcsa",
     ],
 )
 def test_variant_runs_the_mjlab_twin(

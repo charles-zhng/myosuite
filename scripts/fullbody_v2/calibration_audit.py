@@ -183,6 +183,8 @@ def joint_fit_tables() -> dict[str, Any]:
     """Per variant: stage-1 fit and held-out tables, wide and calf fits where present."""
     out: dict[str, Any] = {}
     for name, r in sv.load_strength_variants()["variants"].items():
+        if sv.is_pcsa_record(r):
+            continue
         row: dict[str, Any] = {
             "region_scales": r["region_scales"],
             "group_multipliers": r["group_multipliers"],

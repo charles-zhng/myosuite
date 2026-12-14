@@ -26,6 +26,11 @@ whatever muscles a config builds:
   ``muscle_multipliers``, keyed by the muscle name without side suffix
   (``ref_male_calf_elastic``: soleus and gastrocnemii,
   ``scripts/fullbody_v2/calf_strength_fit.py``).
+* A record with ``pcsa_specific_tension`` (``ref_male_pcsa``) has no group
+  multipliers: every muscle's peak force becomes the specific tension of its
+  region times its measured cross-section
+  (:func:`~myosuite.core.fullbody_v2.muscle_pcsa.measured_pcsa`), by actuator
+  name, on any body; a muscle without a measured cross-section keeps its force.
 * Subject variants also scale the body isotropically to the subject's stature
   (:func:`stature_scales`, relative to the model's 1.70 m).
 * Reference-person variants compose with a subject body
@@ -246,12 +251,25 @@ def stature_scales(cfg: FullbodyV2SpecConfig, factor: float) -> dict[str, Any] |
     return inherited_scales(base, {root: float(factor)})
 
 
-def base_body(passes: str, elastic: bool) -> FullbodyV2SpecConfig:
+def base_body(
+    passes: str, elastic: bool, toggles: Mapping[str, bool] | None = None
+) -> FullbodyV2SpecConfig:
     """The unscaled body a variant with ``base_config["passes"]`` *passes* is fitted on.
+
+    Args:
+        passes: ``"v2"`` or ``"native"``.
+        elastic: ``enable_elastic_muscles``.
+        toggles: ``base_config["toggles"]``: pass toggles set explicitly on the
+            ``"v2"`` body (the geometry a ``pcsa_specific_tension`` record was
+            fitted on).
 
     Raises:
         ValueError: For *passes* other than ``"v2"`` or ``"native"``.
     """
+    if toggles:
+        if passes != "v2":
+            raise ValueError("base_config toggles apply to the 'v2' body only")
+        return FullbodyV2SpecConfig.rigid(enable_elastic_muscles=elastic, **toggles)
     if passes == "v2":
         return FullbodyV2SpecConfig.rigid(enable_elastic_muscles=elastic)
     if passes == "native":
@@ -262,6 +280,8 @@ def base_body(passes: str, elastic: bool) -> FullbodyV2SpecConfig:
 def _check_fitted_on(
     name: str, record: Mapping[str, Any], cfg: FullbodyV2SpecConfig, hint: str = ""
 ) -> None:
+    if is_pcsa_record(record):
+        return
     base = record["base_config"]
     elastic = bool(base["enable_elastic_muscles"])
     fitted_on = base_body(base["passes"], elastic)
@@ -310,24 +330,122 @@ def _muscle_mask(spec: mujoco.MjSpec) -> np.ndarray:
 
 
 def variant_strength_factors(
-    record: Mapping[str, Any], spec: mujoco.MjSpec
+    record: Mapping[str, Any],
+    spec: mujoco.MjSpec,
+    cfg: FullbodyV2SpecConfig | None = None,
 ) -> np.ndarray:
     """``(nu,)`` peak-force factors of a variant for the muscles of *spec*.
 
     Args:
         record: One variant record.
         spec: A spec whose muscles are all native (before the elastic pass).
+        cfg: The body being built; needed by ``pcsa_specific_tension`` records
+            (:func:`pcsa_strength_factors`).
 
     Returns:
         Each muscle's multiplier (:func:`group_multipliers`), 1 elsewhere.
     """
     muscle = _muscle_mask(spec)
     names = [a.name for a in spec.actuators]
+    if is_pcsa_record(record):
+        if cfg is None:
+            raise ValueError("a pcsa_specific_tension variant needs the body's cfg")
+        return pcsa_strength_factors(record["pcsa_specific_tension"], spec, cfg)
     k, _ = group_multipliers(
         record, [n for n, m in zip(names, muscle, strict=True) if m]
     )
     factors = np.ones(len(names))
     factors[muscle] = k
+    return factors
+
+
+def is_pcsa_record(record: Mapping[str, Any]) -> bool:
+    """Whether a variant sets peak force from measured cross-sections."""
+    return "pcsa_specific_tension" in record
+
+
+def uncalibrated_config(cfg: FullbodyV2SpecConfig) -> FullbodyV2SpecConfig:
+    """*cfg* as the reference person without any strength setting: no subject
+    scaling, strength calibration, strength factors or muscle-mechanics changes."""
+    return dataclasses.replace(
+        cfg,
+        scales=None,
+        total_mass=None,
+        length_refit=None,
+        strength_calibration=None,
+        strength_factors=None,
+        strength_scale=None,
+        optimal_length_factors=None,
+        tendon_slack_shifts=None,
+        max_velocity_factors=None,
+        passive_strain_shifts=None,
+    )
+
+
+@functools.cache
+def _reference_muscles(cfg: FullbodyV2SpecConfig) -> dict[str, tuple[float, float]]:
+    from myosuite.biomechanics.fullbody_parity import (  # noqa: PLC0415
+        muscle_actuators,
+        peak_isometric_force,
+    )
+    from myosuite.core.fullbody_v2.builder import (  # noqa: PLC0415
+        build_fullbody_v2_spec,
+    )
+    from myosuite.physics import elastic_muscle as em  # noqa: PLC0415
+
+    model = em.compile_spec(build_fullbody_v2_spec(cfg))
+    elastic = em.elastic_actuator_mask(model)
+    out = {}
+    for a in muscle_actuators(model):
+        if elastic[a]:
+            p = em.ElasticMuscleParams.from_model(model, [a])
+            f0, l0 = float(p.f_max[0]), float(p.l_opt[0])
+        else:
+            lo, hi = model.actuator_lengthrange[a]
+            g = model.actuator_gainprm[a]
+            f0, l0 = peak_isometric_force(model, a), float((hi - lo) / (g[1] - g[0]))
+        out[model.actuator(a).name] = (f0, l0)
+    return out
+
+
+def pcsa_strength_factors(
+    sigma: Mapping[str, float], spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig
+) -> np.ndarray:
+    """``(nu,)`` factors that set each muscle's peak force to ``sigma[region] x PCSA``.
+
+    The factors are taken against the peak forces and optimal fibre lengths of the
+    finished body of *cfg* without strength settings (:func:`uncalibrated_config`;
+    the elastic pass carries a native factor over to the OpenSim peak force), so
+    the reference person's muscles end at ``sigma x PCSA``; a subject body's
+    scaling and ``strength_scale`` then multiply them.
+
+    Args:
+        sigma: Specific tension [N/cm2] per region (``leg``, ``arm``, ``trunk``).
+        spec: The spec being built (its actuator order).
+        cfg: The body being built.
+
+    Returns:
+        ``sigma x PCSA / F0`` for each muscle with a measured cross-section
+        (:func:`~myosuite.core.fullbody_v2.muscle_pcsa.measured_pcsa`), 1 elsewhere.
+
+    Raises:
+        ValueError: If a measured muscle has no positive peak force.
+    """
+    from myosuite.core.fullbody_v2.muscle_pcsa import measured_pcsa  # noqa: PLC0415
+
+    ref = _reference_muscles(uncalibrated_config(cfg))
+    names = [a.name for a in spec.actuators]
+    muscle = _muscle_mask(spec) & np.array([n in ref for n in names])
+    f0 = np.array([ref[n][0] if m else 0.0 for n, m in zip(names, muscle, strict=True)])
+    l0 = np.array([ref[n][1] if m else 0.0 for n, m in zip(names, muscle, strict=True)])
+    pcsa, region = measured_pcsa(names, f0, l0)
+    factors = np.ones(len(names))
+    for i, (p, r) in enumerate(zip(pcsa, region, strict=True)):
+        if not muscle[i] or not r:
+            continue
+        if not f0[i] > 0:
+            raise ValueError(f"{names[i]} has no positive peak force ({f0[i]})")
+        factors[i] = float(sigma[r]) * p / f0[i]
     return factors
 
 
@@ -412,7 +530,9 @@ def strength_variant(
     record = variants[name]
     base = record["base_config"]
     if cfg is None:
-        cfg = base_body(base["passes"], bool(base["enable_elastic_muscles"]))
+        cfg = base_body(
+            base["passes"], bool(base["enable_elastic_muscles"]), base.get("toggles")
+        )
     if cfg.strength_calibration is not None:
         raise ValueError(
             f"cfg already has strength_calibration {cfg.strength_calibration!r}"
@@ -432,7 +552,7 @@ def strength_variant(
             )
         cfg = dataclasses.replace(cfg, scales=scales)
     factors = variant_strength_factors(
-        record, build_fullbody_v2_spec(unscaled_config(cfg))
+        record, build_fullbody_v2_spec(unscaled_config(cfg)), cfg
     )
     cfg = dataclasses.replace(cfg, strength_factors=tuple(float(x) for x in factors))
     mechanics: dict[str, Any] = {
@@ -479,8 +599,11 @@ __all__ = [
     "body_json",
     "calibration_record",
     "group_multipliers",
+    "is_pcsa_record",
     "load_strength_variants",
+    "pcsa_strength_factors",
     "stature_scales",
+    "uncalibrated_config",
     "strength_group",
     "strength_variant",
     "strength_variant_names",

@@ -44,6 +44,10 @@ def test_variants_file_is_complete() -> None:
             assert f"{person}_{tendon}" in names
     assert NATIVE in names
     for name, rec in data["variants"].items():
+        if sv.is_pcsa_record(rec):
+            sigma = rec["pcsa_specific_tension"]
+            assert all(math.isfinite(v) and v > 0 for v in sigma.values()), name
+            continue
         assert rec["base_config"]["enable_elastic_muscles"] == name.endswith("elastic")
         assert rec["base_config"]["passes"] == (
             "native" if "_native_" in name else "v2"

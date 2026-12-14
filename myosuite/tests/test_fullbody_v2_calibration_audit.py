@@ -2,7 +2,9 @@
 
 Every shipped strength variant is checked, with the uncalibrated bodies it was fitted on
 as controls (``ref_male_calf_elastic`` through ``default``, the default body: the same muscles with
-the toe fixes). References, samples and grading are in
+the toe fixes). ``new_*`` are the new geometry
+(:func:`~myosuite.biomechanics.calibration_audit.new_geometry_config`) without strength
+calibration, with ``ref_male_calf_elastic`` and with the measured-PCSA ``ref_male_pcsa``. References, samples and grading are in
 :mod:`myosuite.biomechanics.calibration_audit`, :mod:`~myosuite.biomechanics.upper_limb_refs`
 and :mod:`~myosuite.biomechanics.trunk_neck_refs`; ``scripts/fullbody_v2/calibration_audit.py``
 reports the informational comparisons (implied leg specific tension, fibre operating length
@@ -42,6 +44,9 @@ BODIES = (
     "ref_male_wide_rigid",
     "ref_male_wide_elastic",
     "default",
+    "new_none",
+    "new_calf",
+    "new_pcsa",
 )
 TRUNK_GROUPS = ("rectus_abdominis", "psoas", "erector_spinae")
 
@@ -58,6 +63,7 @@ LEG_VOLUME_FAILS = {
     "ref_male_wide_rigid": "21 of 29 outside both MRI studies (% of leg F0 L0): adductor magnus 5.01, psoas major 5.68, iliacus 3.66, sartorius 3.47, adductor longus 1.45, gluteus minimus 0.53, adductor brevis 0.95, gracilis 0.97, vastus lateralis 22.16, vastus intermedius 7.35, rectus femoris 9.11, biceps femoris: long head 1.70, semitendinosus 1.18, biceps femoris: short head 0.68, soleus 2.62, gastrocnemius: medial head 1.87, gastrocnemius: lateral head 1.03, fibulari 0.82, tibialis posterior 0.61, flexor hallucis longus 0.44, flexor digitorum longus 0.17",
     "ref_male_wide_elastic": "10 of 29 outside both MRI studies (% of leg F0 L0): gluteus maximus 17.10, psoas major 5.39, iliacus 3.52, sartorius 3.25, gluteus minimus 0.62, semimembranosus 2.14, biceps femoris: long head 1.81, semitendinosus 1.61, soleus 4.02, gastrocnemius: medial head 2.35",
     "default": "11 of 29 outside both MRI studies (% of leg F0 L0): gluteus maximus 16.71, adductor magnus 6.31, psoas major 5.27, iliacus 3.44, sartorius 3.17, gluteus minimus 0.61, semimembranosus 2.09, biceps femoris: long head 1.76, semitendinosus 1.57, fibulari 1.16, flexor hallucis longus 0.69",
+    "new_calf": "g95: ref_male_calf_elastic on the new geometry, 11 of 29 outside both MRI studies (% of leg F0 L0): gluteus maximus 16.71, adductor magnus 6.31, psoas major 5.27, iliacus 3.44, sartorius 3.17, gluteus minimus 0.61, semimembranosus 2.09, biceps femoris: long head 1.76, semitendinosus 1.57, fibulari 1.16, flexor hallucis longus 0.69",
 }
 """Bodies whose leg F0 L0 shares leave both MRI studies. The rigid controls fail through
 myo_sim's refitted rigid optimal fibre lengths (g22); the elastic control passes all 29."""
@@ -76,6 +82,7 @@ ARM_VOLUME_FAILS = {
     "ref_male_wide_rigid": _CALIBRATED_ARM,
     "ref_male_wide_elastic": _CALIBRATED_ARM,
     "default": _CALIBRATED_ARM,
+    "new_calf": _CALIBRATED_ARM,
 }
 """Bodies whose arm F0 L0 shares leave both MRI studies (the uncalibrated v2 passes all 20;
 ``native_rigid`` is myo_sim's unmodified arm)."""
@@ -91,6 +98,7 @@ TRUNK_SIGMA_FAILS = {
             "ref_male_wide_rigid",
             "ref_male_wide_elastic",
             "default",
+            "new_calf",
         )
         for g, r in (("rectus_abdominis", _RA), ("erector_spinae", _ES))
     },
