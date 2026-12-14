@@ -393,28 +393,10 @@
    "residual_m": 0.0007417270510276519,
    "length_change_m": -7.759657754813354e-05
   },
-  "IL_R6_L4_L5_via_r": {
-   "body": "lumbar4",
-   "pos": [
-    -0.07305178275111363,
-    8.165180640809751e-17,
-    0.04301086506854019
-   ],
-   "crossing": [
-    -0.05601954332702064,
-    8.165180640809751e-17,
-    0.04301086506854019
-   ],
-   "level": "L4_L5",
-   "muscle": "IL_R6_r",
-   "offset_m": 0.01703223942409299,
-   "residual_m": 0.0008452996615550962,
-   "length_change_m": -0.001691743321163619
-  },
   "IL_R6_L3_L4_via_r": {
    "body": "lumbar3",
    "pos": [
-    -0.06933175607093363,
+    -0.06864473726464738,
     6.496544323815803e-17,
     0.04364470883588536
    ],
@@ -425,14 +407,14 @@
    ],
    "level": "L3_L4",
    "muscle": "IL_R6_r",
-   "offset_m": 0.013043546605982746,
-   "residual_m": 0.0008452996615550962,
-   "length_change_m": -0.001691743321163619
+   "offset_m": 0.012356527799696503,
+   "residual_m": 0.002167541547790669,
+   "length_change_m": -0.0019348283831009394
   },
   "IL_R6_L1_L2_via_r": {
    "body": "lumbar1",
    "pos": [
-    -0.06416625467281414,
+    -0.06439403736831399,
     -7.953534435229999e-17,
     0.044786042412053646
    ],
@@ -443,9 +425,9 @@
    ],
    "level": "L1_L2",
    "muscle": "IL_R6_r",
-   "offset_m": 0.016886244327065068,
-   "residual_m": 0.0008452996615550962,
-   "length_change_m": -0.001691743321163619
+   "offset_m": 0.017114027022564912,
+   "residual_m": 0.002167541547790669,
+   "length_change_m": -0.0019348283831009394
   },
   "IL_R7_L3_L4_via_r": {
    "body": "lumbar3",
@@ -717,28 +699,10 @@
    "residual_m": 0.0007417270510270829,
    "length_change_m": -7.75965775479115e-05
   },
-  "IL_R6_L4_L5_via_l": {
-   "body": "lumbar4",
-   "pos": [
-    -0.07305178275111361,
-    7.687664319983952e-17,
-    -0.04301086506854019
-   ],
-   "crossing": [
-    -0.05601954332702064,
-    7.687664319983952e-17,
-    -0.04301086506854019
-   ],
-   "level": "L4_L5",
-   "muscle": "IL_R6_l",
-   "offset_m": 0.01703223942409297,
-   "residual_m": 0.0008452996615548949,
-   "length_change_m": -0.0016917433211630084
-  },
   "IL_R6_L3_L4_via_l": {
    "body": "lumbar3",
    "pos": [
-    -0.06933175607093366,
+    -0.06864473726464752,
     6.011990926572895e-17,
     -0.04364470883588536
    ],
@@ -749,14 +713,14 @@
    ],
    "level": "L3_L4",
    "muscle": "IL_R6_l",
-   "offset_m": 0.013043546605982783,
-   "residual_m": 0.0008452996615548949,
-   "length_change_m": -0.0016917433211630084
+   "offset_m": 0.012356527799696659,
+   "residual_m": 0.002167541547790891,
+   "length_change_m": -0.0019348283831018276
   },
   "IL_R6_L1_L2_via_l": {
    "body": "lumbar1",
    "pos": [
-    -0.06416625467281664,
+    -0.06439403736831083,
     -8.450759175143757e-17,
     -0.04478604241205364
    ],
@@ -767,9 +731,9 @@
    ],
    "level": "L1_L2",
    "muscle": "IL_R6_l",
-   "offset_m": 0.016886244327067562,
-   "residual_m": 0.0008452996615548949,
-   "length_change_m": -0.0016917433211630084
+   "offset_m": 0.017114027022561745,
+   "residual_m": 0.002167541547790891,
+   "length_change_m": -0.0019348283831018276
   },
   "IL_R7_L3_L4_via_l": {
    "body": "lumbar3",
@@ -3533,15 +3497,15 @@
     0.04257
    ],
    "new_pos": [
-    -0.16841680550743635,
+    -0.16679975582998063,
     0.080008,
     0.04257
    ],
    "level": "L5_S1",
    "muscle": "IL_R6_r",
-   "offset_m": 0.02316680550743635,
-   "residual_m": 0.0008452996615550962,
-   "length_change_m": -0.001691743321163619
+   "offset_m": 0.02154975582998065,
+   "residual_m": 0.002167541547790669,
+   "length_change_m": -0.0019348283831009394
   },
   "IL_R6_IL_r6_R-P2_r": {
    "body": "lumbar2",
@@ -3551,15 +3515,15 @@
     0.04436
    ],
    "new_pos": [
-    -0.06257367874968962,
+    -0.06260186685580202,
     0.00236612,
     0.04436
    ],
    "level": "L2_L3",
    "muscle": "IL_R6_r",
-   "offset_m": 0.013359378749689623,
-   "residual_m": 0.0008452996615550962,
-   "length_change_m": -0.001691743321163619
+   "offset_m": 0.013387566855802011,
+   "residual_m": 0.002167541547790669,
+   "length_change_m": -0.0019348283831009394
   },
   "IL_R7_IL_r7_R-P1_r": {
    "body": "sacrum",
@@ -3803,15 +3767,15 @@
     -0.04257
    ],
    "new_pos": [
-    -0.16841680550743626,
+    -0.16679975582998102,
     0.080008,
     -0.04257
    ],
    "level": "L5_S1",
    "muscle": "IL_R6_l",
-   "offset_m": 0.023166805507436276,
-   "residual_m": 0.0008452996615548949,
-   "length_change_m": -0.0016917433211630084
+   "offset_m": 0.021549755829981046,
+   "residual_m": 0.002167541547790891,
+   "length_change_m": -0.0019348283831018276
   },
   "IL_R6_IL_r6_R-P2_l": {
    "body": "lumbar2",
@@ -3821,15 +3785,15 @@
     -0.04436
    ],
    "new_pos": [
-    -0.06257367874968973,
+    -0.06260186685580203,
     0.00236612,
     -0.04436
    ],
    "level": "L2_L3",
    "muscle": "IL_R6_l",
-   "offset_m": 0.01335937874968973,
-   "residual_m": 0.0008452996615548949,
-   "length_change_m": -0.0016917433211630084
+   "offset_m": 0.013387566855802033,
+   "residual_m": 0.002167541547790891,
+   "length_change_m": -0.0019348283831018276
   },
   "IL_R7_IL_r7_R-P1_l": {
    "body": "sacrum",
@@ -8496,32 +8460,38 @@
    "vias": [
     {
      "site": "IL_L2_L4_L5_via_r",
-     "before": "back_cylinder_l"
+     "before": "IL_L2_IL_L2-P2_r"
     },
     {
      "site": "IL_L2_L3_L4_via_r",
-     "before": "back_cylinder_l"
+     "before": "IL_L2_IL_L2-P2_r"
     }
    ],
-   "drop_wraps": []
+   "drop_wraps": [
+    "back_cylinder_l"
+   ]
   },
   "IL_L3_r": {
    "vias": [
     {
      "site": "IL_L3_L3_L4_via_r",
-     "before": "back_cylinder_l"
+     "before": "IL_L3_IL_L3-P2_r"
     }
    ],
-   "drop_wraps": []
+   "drop_wraps": [
+    "back_cylinder_l"
+   ]
   },
   "IL_L4_r": {
    "vias": [
     {
      "site": "IL_L4_L4_L5_via_r",
-     "before": "back_cylinder_l"
+     "before": "IL_L4_IL_L4-P2_r"
     }
    ],
-   "drop_wraps": []
+   "drop_wraps": [
+    "back_cylinder_l"
+   ]
   },
   "IL_L1_l": {
    "vias": [
@@ -8546,66 +8516,72 @@
    "vias": [
     {
      "site": "IL_L2_L4_L5_via_l",
-     "before": "back_cylinder_l"
+     "before": "IL_L2_IL_L2-P2_l"
     },
     {
      "site": "IL_L2_L3_L4_via_l",
-     "before": "back_cylinder_l"
+     "before": "IL_L2_IL_L2-P2_l"
     }
    ],
-   "drop_wraps": []
+   "drop_wraps": [
+    "back_cylinder_l"
+   ]
   },
   "IL_L3_l": {
    "vias": [
     {
      "site": "IL_L3_L3_L4_via_l",
-     "before": "back_cylinder_l"
+     "before": "IL_L3_IL_L3-P2_l"
     }
    ],
-   "drop_wraps": []
+   "drop_wraps": [
+    "back_cylinder_l"
+   ]
   },
   "IL_L4_l": {
    "vias": [
     {
      "site": "IL_L4_L4_L5_via_l",
-     "before": "back_cylinder_l"
+     "before": "IL_L4_IL_L4-P2_l"
     }
    ],
-   "drop_wraps": []
+   "drop_wraps": [
+    "back_cylinder_l"
+   ]
   },
   "IL_R5_r": {
    "vias": [
     {
      "site": "IL_R5_L4_L5_via_r",
-     "before": "back_cylinder_s"
+     "before": "IL_R5_IL_r5_R-P2_r"
     },
     {
      "site": "IL_R5_L3_L4_via_r",
-     "before": "back_cylinder_s"
+     "before": "IL_R5_IL_r5_R-P2_r"
     },
     {
      "site": "IL_R5_L1_L2_via_r",
      "before": "IL_R5_IL_r5_R-P2_0_r"
     }
    ],
-   "drop_wraps": []
+   "drop_wraps": [
+    "back_cylinder_s"
+   ]
   },
   "IL_R6_r": {
    "vias": [
     {
-     "site": "IL_R6_L4_L5_via_r",
-     "before": "back_cylinder_s"
-    },
-    {
      "site": "IL_R6_L3_L4_via_r",
-     "before": "back_cylinder_s"
+     "before": "IL_R6_IL_r6_R-P2_r"
     },
     {
      "site": "IL_R6_L1_L2_via_r",
      "before": "IL_R6_IL_r6_R-P2_0_r"
     }
    ],
-   "drop_wraps": []
+   "drop_wraps": [
+    "back_cylinder_s"
+   ]
   },
   "IL_R7_r": {
    "vias": [
@@ -8689,35 +8665,35 @@
    "vias": [
     {
      "site": "IL_R5_L4_L5_via_l",
-     "before": "back_cylinder_s"
+     "before": "IL_R5_IL_r5_R-P2_l"
     },
     {
      "site": "IL_R5_L3_L4_via_l",
-     "before": "back_cylinder_s"
+     "before": "IL_R5_IL_r5_R-P2_l"
     },
     {
      "site": "IL_R5_L1_L2_via_l",
      "before": "IL_R5_IL_r5_R-P2_0_l"
     }
    ],
-   "drop_wraps": []
+   "drop_wraps": [
+    "back_cylinder_s"
+   ]
   },
   "IL_R6_l": {
    "vias": [
     {
-     "site": "IL_R6_L4_L5_via_l",
-     "before": "back_cylinder_s"
-    },
-    {
      "site": "IL_R6_L3_L4_via_l",
-     "before": "back_cylinder_s"
+     "before": "IL_R6_IL_r6_R-P2_l"
     },
     {
      "site": "IL_R6_L1_L2_via_l",
      "before": "IL_R6_IL_r6_R-P2_0_l"
     }
    ],
-   "drop_wraps": []
+   "drop_wraps": [
+    "back_cylinder_s"
+   ]
   },
   "IL_R7_l": {
    "vias": [
@@ -9857,9 +9833,9 @@
   },
   "IL_R6_r": {
    "l_opt": 0.14826000000000003,
-   "l_tendon": 0.18902622314742323,
-   "lr_min": 0.24697089499828617,
-   "lr_max": 0.5125814743674851,
+   "l_tendon": 0.1887831380854859,
+   "lr_min": 0.24278555830087445,
+   "lr_max": 0.4979359449924937,
    "lnorm0": 0.8464285714285715,
    "rule": "measured_lnorm0"
   },
@@ -9921,9 +9897,9 @@
   },
   "IL_R6_l": {
    "l_opt": 0.14826000000000003,
-   "l_tendon": 0.18902622314742323,
-   "lr_min": 0.24697089499828617,
-   "lr_max": 0.5125814743674851,
+   "l_tendon": 0.1887831380854859,
+   "lr_min": 0.24278555830087445,
+   "lr_max": 0.4979359449924937,
    "lnorm0": 0.8464285714285715,
    "rule": "measured_lnorm0"
   },

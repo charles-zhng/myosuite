@@ -24,12 +24,14 @@ it. This pass:
   Each fascicle's sites on the lumbar vertebrae and the sacrum (attachments
   included; rib and thoracic attachments stay) move back, and a via site is
   added where the fascicle crosses a level's plane more than
-  :data:`VIA_MIN_GAP_M` from its other path points. The posterior offsets are
+  :data:`VIA_MIN_GAP_M` from its other path points, before and after the fit
+  (:func:`close_vias`). The posterior offsets are
   fitted per fascicle (:func:`refine_erector`) so that its arm at every lumbar
   level it crosses is its source arm plus that level's offset: the
-  arrangement of the fascicles relative to each other is the source's. A wrap
-  among the new vias is dropped (the vias replace it); a wrap beyond all of
-  them, such as the chest wrap of the upper longissimus slips, stays.
+  arrangement of the fascicles relative to each other is the source's. The
+  lumbar wraps of a changed fascicle are dropped (the vias replace them); a
+  wrap above L1-L2 and beyond all of them, the chest wrap of the upper
+  longissimus slips, stays.
 * **Operating lengths.** Each changed muscle's tendon length is solved so that
   its normalized fibre length at ``qpos0`` (upright neutral spine) is the
   cadaver neutral-posture sarcomere length over the optimal one
@@ -109,6 +111,11 @@ LENGTH_WEIGHT = 0.5
 VIA_MIN_GAP_M = 0.02
 """No via site closer than this to a source path point: the nearby site moves
 instead (a via next to it would only kink the path)."""
+
+VIA_SWEEP_GAP_M = 0.003
+"""No via site closer than this to a neighbouring path site anywhere in the
+trunk joint sweeps. Only one fascicle pair's lumbar-4 via came closer (1.5 mm
+from its sacral origin, a 6 mm moment-arm jump); the next closest is 5.4 mm."""
 
 SITE_LEVEL: Mapping[str, str] = {
     **{b: lv for lv, b in LEVEL_BODY.items()},
@@ -279,8 +286,15 @@ def _side_sign(name: str) -> float:
     return 1.0 if name.endswith("_r") else -1.0
 
 
-def derive_paths(model: mujoco.MjModel) -> dict[str, Any]:
-    """New and moved sites and path insertions on a compiled build without the pass."""
+def derive_paths(
+    model: mujoco.MjModel, skip: frozenset[str] = frozenset()
+) -> dict[str, Any]:
+    """New and moved sites and path insertions on a compiled build without the pass.
+
+    Args:
+        model: Compiled build without the pass.
+        skip: Via site names not to add (see :func:`close_vias`).
+    """
     from myosuite.biomechanics.trunk_muscle_refs import (  # noqa: PLC0415
         crossing_mask,
         group_arm,
@@ -356,6 +370,8 @@ def derive_paths(model: mujoco.MjModel) -> dict[str, Any]:
                 continue
             local = rot.T @ (x - origin)
             site = f"{base}_{lv}_via_{side}"
+            if site in skip:
+                continue
             if fam == "RA":
                 local = np.array([RA_ANTERIOR_M, 0.0, abs(local[2]) * _side_sign(name)])
                 new_sites[site] = {"body": model.body(b).name, "pos": local.tolist()}
@@ -370,16 +386,20 @@ def derive_paths(model: mujoco.MjModel) -> dict[str, Any]:
                 planes.setdefault(pair, []).append((origin, rot[:, 1]))
             ins.append({"site": site, "before": model.site(sites[pair + 1]).name})
             ins_pair.append(pair)
-        # A wrap between two bracket sites stays if it lies beyond every new via
-        # (towards the far site), e.g. a chest wrap above L1, and the vias go
-        # before it; a wrap among the vias is dropped (the vias replace it).
+        # A wrap between two bracket sites stays if it lies above L1-L2 and beyond
+        # every new via (the chest wrap), and the vias go before it; a lumbar wrap
+        # is dropped (the vias replace it; kept, it engages abruptly in flexion).
+        _, o12, rot12 = level_frame["L1_L2"]
         for pair, pl in planes.items():
             far = data.site_xpos[sites[pair + 1]]
             keep = []
             for k in range(site_at[pair] + 1, site_at[pair + 1]):
                 g = elements[k][1]
                 gx = data.geom_xpos[g]
-                if all(((gx - o) @ n) * ((far - o) @ n) > 0.0 for o, n in pl):
+                thoracic = (gx - o12) @ rot12[:, 1] > 0.0
+                if thoracic and all(
+                    ((gx - o) @ n) * ((far - o) @ n) > 0.0 for o, n in pl
+                ):
                     keep.append(model.geom(g).name)
                 else:
                     drop.append(model.geom(g).name)
@@ -518,6 +538,48 @@ def refine_erector(
     return table
 
 
+def close_vias(model: mujoco.MjModel, table: Mapping[str, Any]) -> set[str]:
+    """Erector via sites too close to a neighbouring path site on the fitted *model*.
+
+    Too close is under :data:`VIA_MIN_GAP_M` at ``qpos0`` (the fit moves the
+    sites, so :func:`derive_paths`'s rule is checked again), or under
+    :data:`VIA_SWEEP_GAP_M` anywhere in the coupled sweeps of the trunk joints:
+    a via on a lumbar vertebra that reaches a sacral attachment swings across
+    it, a moment-arm kink.
+    """
+    from myosuite.biomechanics import fullbody_parity as fp  # noqa: PLC0415
+
+    vias = {k for k, v in table["new_sites"].items() if "crossing" in v}
+    pairs = []
+    for t in range(model.ntendon):
+        sites = [o for typ, o in _path_elements(model, t) if typ == _SITE]
+        for s0, s1 in zip(sites[:-1], sites[1:], strict=True):
+            if {model.site(s0).name, model.site(s1).name} & vias:
+                pairs.append((s0, s1))
+    ids = np.array(pairs).reshape(-1, 2)
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    gap = np.linalg.norm(data.site_xpos[ids[:, 0]] - data.site_xpos[ids[:, 1]], axis=1)
+    close = gap < VIA_MIN_GAP_M
+    probe = fp.KinematicProbe(model)
+    q0 = probe.default_qpos()
+    for jn in ("flex_extension", "lat_bending", "axial_rotation"):
+        j = model.joint(jn).id
+        lo, hi = fp.joint_sweep_range(model, j)
+        for q in np.linspace(lo, hi, 61):
+            fp.sweep_tendons(probe, q0, j, np.array([q]))
+            xp = probe.data.site_xpos
+            close |= (
+                np.linalg.norm(xp[ids[:, 0]] - xp[ids[:, 1]], axis=1) < VIA_SWEEP_GAP_M
+            )
+    return {
+        n
+        for (s0, s1) in ids[close]
+        for n in (model.site(s0).name, model.site(s1).name)
+        if n in vias
+    }
+
+
 def normalized_fibre_length(model: mujoco.MjModel) -> np.ndarray:
     """``(L - LT) / L0`` ``(nu,)`` at ``qpos0`` from the native gain parameters."""
     data = mujoco.MjData(model)
@@ -618,11 +680,20 @@ def derive_table(n_random: int = 2000) -> dict[str, Any]:
         FullbodyV2SpecConfig(enable_v4_wraps=True, enable_muscle_params=True)
     )
     model = build_fullbody_v2_spec(base).copy().compile()
-    table = derive_paths(model)
-    edited = _apply_paths(build_fullbody_v2_spec(base), table).copy().compile()
     src = mujoco.MjData(model)
     mujoco.mj_forward(model, src)
-    refine_erector(edited, table, level_moment_arms(model), src.actuator_length.copy())
+    # Refit without any via the fit brought too close to a neighbouring site.
+    skip: frozenset[str] = frozenset()
+    while True:
+        table = derive_paths(model, skip)
+        edited = _apply_paths(build_fullbody_v2_spec(base), table).copy().compile()
+        refine_erector(
+            edited, table, level_moment_arms(model), src.actuator_length.copy()
+        )
+        close = close_vias(edited, table)
+        if not close:
+            break
+        skip |= close
     ranges = []
     built = None
     for cfg in (base, dataclasses.replace(base, enable_flexible_spine=True)):
