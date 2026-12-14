@@ -22,6 +22,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from myosuite.terms.base_action import MotorNoiseCfg
+
 ResetMode = Literal["uniform", "return", "start"]
 
 
@@ -123,13 +125,16 @@ class EffortCfg:
     """Muscle-effort and co-contraction penalties, added to the proposed reward.
 
     Like :class:`RewardCfg`'s weights they are per ``RewardCfg.ref_dt`` of motion: a
-    step costs ``(ctrl_dt / ref_dt) * (activation * mean_m a_m^2 + wasted_torque * W)``
-    with ``W`` the wasted muscle torque per body mass (N·m/kg,
-    :mod:`myosuite.terms.cocontraction`). Zero weights leave the reward unchanged.
+    step costs ``(ctrl_dt / ref_dt) * (activation * mean_m a_m^2 + wasted_torque * W
+    + metabolic * P)`` with ``W`` the wasted muscle torque per body mass (N·m/kg,
+    :mod:`myosuite.terms.cocontraction`) and ``P`` the muscles' Umberger (2010)
+    metabolic power per body mass (W/kg, :mod:`myosuite.terms.metabolic_effort`). Zero
+    weights leave the reward unchanged.
 
     Attributes:
         activation: Weight of the mean squared muscle activation.
         wasted_torque: Weight of the wasted (co-contracted) torque.
+        metabolic: Weight per W/kg of the muscles' metabolic power.
         joints: Independent joints whose DOFs the wasted torque scores (``()``: the
             hips, knees and ankles, ``cocontraction.FULLBODY_LEG_JOINTS``).
         body_mass: Normaliser in kg (``None``: the model's total mass).
@@ -139,16 +144,21 @@ class EffortCfg:
     wasted_torque: float = 0.0
     joints: tuple[str, ...] = ()
     body_mass: float | None = None
+    metabolic: float = 0.0
 
     def __post_init__(self) -> None:
-        for name in ("activation", "wasted_torque"):
+        for name in ("activation", "wasted_torque", "metabolic"):
             w = getattr(self, name)
             if not (w >= 0 and w < float("inf")):
                 raise ValueError(f"effort.{name} must be finite and nonnegative")
 
     def step_weights(self, ctrl_dt: float, ref_dt: float) -> dict[str, float]:
         """Per-step penalty weight of each nonzero term at *ctrl_dt*."""
-        weights = {"activation": self.activation, "wasted_torque": self.wasted_torque}
+        weights = {
+            "activation": self.activation,
+            "wasted_torque": self.wasted_torque,
+            "metabolic": self.metabolic,
+        }
         return {n: w * ctrl_dt / ref_dt for n, w in weights.items() if w > 0}
 
 
@@ -198,6 +208,88 @@ class ResetCfg:
 
 
 @dataclass(frozen=True)
+class TargetNoiseCfg:
+    """Smooth drift on the reference clips (off by default).
+
+    Every episode imitates one of ``copies`` perturbed copies of its clip: each
+    independent joint angle and the root orientation (three small rotations in the root
+    frame) get a drift ``sum_k A sin(2 pi f_k t + phi_k)`` of ``components`` sinusoids,
+    ``f_k`` uniform in ``(0, cutoff_hz]``, random phases, ``A`` such that the drift's std
+    is ``joint_deg`` (``root_rot_deg``). The root position then follows from keeping the
+    feet where they were: it moves by the stance-weighted shift of the feet (weights
+    ``exp(-(z_i - min_j z_j) / anchor_m)`` of the clean clip's foot heights, so the
+    lower foot carries the stance). Every reference quantity (body and site poses,
+    velocities, the reset state) is computed from the perturbed trajectory; gait events
+    are kept. The policy observes the perturbed target and is rewarded against it.
+
+    Limitation: the root alone can hold one foot. In single support the stance foot
+    keeps its clean position; in double support the drift of both legs changes the
+    vector between the feet and only their weighted mean stays, so both stance feet
+    slide. The drift of every joint along the legs also moves the pelvis relative to
+    the feet by several times the per-joint arc.
+
+    Attributes:
+        joint_deg: Drift std of every independent joint angle in degrees.
+        root_rot_deg: Drift std of each root rotation component in degrees.
+        cutoff_hz: Highest drift frequency.
+        components: Sinusoids per drifting coordinate.
+        copies: Perturbed copies of each clip.
+        seed: Seed of the copies' drifts.
+        anchor_m: Height scale of the stance weights in m.
+    """
+
+    joint_deg: float = 0.0
+    root_rot_deg: float = 0.0
+    cutoff_hz: float = 2.0
+    components: int = 8
+    copies: int = 8
+    seed: int = 0
+    anchor_m: float = 0.01
+
+    def __post_init__(self) -> None:
+        for name in ("joint_deg", "root_rot_deg", "cutoff_hz", "anchor_m"):
+            v = float(getattr(self, name))
+            if not (v >= 0 and v < float("inf")):
+                raise ValueError(f"noise.target.{name} must be finite and nonnegative")
+        if self.components < 1 or self.copies < 1:
+            raise ValueError("noise.target.components and copies must be positive")
+
+    @property
+    def enabled(self) -> bool:
+        """Whether the clips are perturbed."""
+        return self.joint_deg > 0 or self.root_rot_deg > 0
+
+    @classmethod
+    def motion_capture(cls, **overrides: Any) -> TargetNoiseCfg:
+        """Drift sized to marker-based motion-capture error.
+
+        1.5 deg per joint and 1 deg per root rotation, below 2 Hz: errors of 2 deg or
+        less are the clinically acceptable band and sagittal hip and knee angles are the
+        most reliable (McGinley et al. 2009, Gait Posture 29:360-369, review); knee
+        rotation errors from soft-tissue artefact against bone pins reach 4.4 deg in
+        walking (Benoit et al. 2006, Gait Posture 24:152-164), and compensation reduces
+        the ab/adduction and rotation RMS errors from 3.7 to 1.4-1.6 deg (as summarized in
+        Leardini et al. 2005, Gait Posture 21:212-225). Soft-tissue artefact follows the
+        movement, so its spectrum lies in the gait band.
+        """
+        return cls(**{"joint_deg": 1.5, "root_rot_deg": 1.0, **overrides})
+
+
+@dataclass(frozen=True)
+class NoiseCfg:
+    """Noise in the task (off by default; a training choice like :class:`ResetCfg`).
+
+    Attributes:
+        motor: Noise on the muscle excitations (both backends apply it before the
+            physics step; :class:`~myosuite.terms.base_action.MotorNoiseCfg`).
+        target: Smooth drift on the reference clips.
+    """
+
+    motor: MotorNoiseCfg = field(default_factory=MotorNoiseCfg)
+    target: TargetNoiseCfg = field(default_factory=TargetNoiseCfg)
+
+
+@dataclass(frozen=True)
 class MimicTaskCfg:
     """The full MDP of ``myoMimic-v0`` apart from the control step and the body model.
 
@@ -208,6 +300,7 @@ class MimicTaskCfg:
         effort: Muscle-effort and co-contraction penalties (part of the proposed reward).
         failure: Failure rule.
         reset: Episode starts.
+        noise: Motor and target noise (off by default).
         episode_length_s: Time limit (a truncation); ``None``: clips run to their end.
         self_collisions: Keep the body's self-contact pairs.
         reward_fn: A method's own step reward ``reward_fn(state, ref, ctrl_dt)`` replacing
@@ -226,6 +319,7 @@ class MimicTaskCfg:
     effort: EffortCfg = field(default_factory=EffortCfg)
     failure: FailureCfg = field(default_factory=FailureCfg)
     reset: ResetCfg = field(default_factory=ResetCfg)
+    noise: NoiseCfg = field(default_factory=NoiseCfg)
     episode_length_s: float | None = 300.0
     self_collisions: bool = True
     reward_fn: Callable[[Any, Any, float], Any] | None = None
@@ -237,6 +331,10 @@ class MimicTaskCfg:
             data["motion"].pop(name)
         if self.effort == EffortCfg():  # keeps the fingerprints of earlier configs
             data.pop("effort")
+        elif self.effort.metabolic == 0:
+            data["effort"].pop("metabolic")
+        if self.noise == NoiseCfg():
+            data.pop("noise")
         blob = json.dumps(data, sort_keys=True, default=str)
         return hashlib.sha256(blob.encode()).hexdigest()[:16]
 
@@ -277,11 +375,27 @@ swing. Clips without events (KIT) score it 1. A foot loaded through a whole swin
 costs about 0.19 of the 1.51 largest step reward. Observations, actions and the failure
 rule are ``fullbody_v2``'s."""
 
+FULLBODY_V2_METABOLIC = dataclasses.replace(
+    SUPERMIMIC, effort=EffortCfg(activation=0.025, metabolic=0.005)
+)
+"""SuperMimic's MDP with the muscles' metabolic power as the effort cost and a small
+squared-activation term, the form of predictive gait simulations (Falisse et al. 2019,
+J R Soc Interface 16:20190402, there with the rate squared). Co-contraction costs only
+the energy it burns (no wasted-torque term). The power (Umberger 2010,
+:mod:`myosuite.terms.metabolic_effort`, W/kg) is charged linearly, as energy. The
+weights have no physiological value: at ``ctrl_dt = 0.02`` a muscle power of 2.6 W/kg
+(net metabolic power of walking at 1.25 m/s) costs 0.026 per step, 11 % of the
+largest tracking reward per step (0.242), and a mean squared activation of 0.05 costs
+0.0025 (1 %); the activation term keeps muscles below the heat-rate floor of the
+metabolic model (where their marginal energy cost is zero) from being driven freely.
+Observations, actions and the failure rule are ``fullbody_v2``'s."""
+
 PRESETS: dict[str, MimicTaskCfg] = {
     "supermimic": SUPERMIMIC,
     "fullbody_v2": FULLBODY_V2,
     "fullbody_v2_activation": FULLBODY_V2_ACTIVATION,
     "fullbody_v2_contact": FULLBODY_V2_CONTACT,
+    "fullbody_v2_metabolic": FULLBODY_V2_METABOLIC,
 }
 DEFAULT_PRESET = "supermimic"
 

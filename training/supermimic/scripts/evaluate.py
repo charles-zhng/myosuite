@@ -48,6 +48,8 @@ class EvalArgs:
     record: str = ""
     """Save the rollouts of --checkpoint (npz)."""
     device: str = "cuda:0"
+    motor_noise: float = 0.0
+    """Motor noise in the evaluation env, as a multiple of the isometric-force size (0: off, the default)."""
 
 
 def main(a: EvalArgs) -> None:
@@ -65,7 +67,9 @@ def main(a: EvalArgs) -> None:
         ck = a.checkpoint or sorted(glob.glob(f"{a.run_dir}/model_*.pt"))[0]
         body = checkpoint_settings(ck).get("body") or "myofullbody"
         if body != "myofullbody":
-            raise SystemExit(f"--motion-file is required: the held-out KIT list is myofullbody's, not {body}'s")
+            raise SystemExit(
+                f"--motion-file is required: the held-out KIT list is myofullbody's, not {body}'s"
+            )
     motion, root = (a.motion_file, a.motion_root) if a.motion_file else held_out_clips()
     a.motion_root = a.motion_root or root
     if a.run_dir:
@@ -78,6 +82,7 @@ def main(a: EvalArgs) -> None:
             a.csv,
             a.skip_before_min,
             a.watch,
+            a.motor_noise,
         )
         return
     env, runner = build(
@@ -85,6 +90,7 @@ def main(a: EvalArgs) -> None:
         a.device,
         motion_root=a.motion_root,
         settings=checkpoint_settings(a.checkpoint),
+        motor_noise=a.motor_noise,
     )
     ck = runner.load(a.checkpoint, load_cfg={"actor": True})
     if a.refine > 0:

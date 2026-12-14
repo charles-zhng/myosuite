@@ -315,16 +315,58 @@ def noise_stage(get_cfg: Callable[[], Any]) -> CtrlStage:
             (read every step, so the wrapper's config can change). A disabled
             config draws nothing, so the env's random stream is untouched.
     """
-    from myosuite.terms.base_action import sample_motor_noise  # noqa: PLC0415
+    from myosuite.terms.base_action import (  # noqa: PLC0415
+        advance_motor_noise,
+        motor_noise,
+        sample_motor_noise,
+    )
 
     def apply(env: Any, ctrl: np.ndarray) -> np.ndarray:
         idx = env._stage_muscle_index()
+        cfg = get_cfg()
+        if cfg.enabled and cfg.correlation_s > 0:
+            u = ctrl[idx]
+            z = env.__dict__.get(_NOISE_STATE)
+            if z is None or z.shape != u.shape:
+                z = env.np_random.standard_normal(u.shape)
+            n = env.np_random.standard_normal((2, *u.shape))
+            z = advance_motor_noise(z, n[0], cfg.rho(_ctrl_dt(env)), np)
+            env.__dict__[_NOISE_STATE] = z
+            ctrl[idx] = motor_noise(
+                u, z, n[1], cfg.signal_dependent_std, cfg.constant_std, np
+            )
+            return ctrl
         ctrl[idx] = sample_motor_noise(
-            ctrl[idx], get_cfg(), env.np_random.standard_normal, np
+            ctrl[idx], cfg, env.np_random.standard_normal, np
         )
         return ctrl
 
     return apply
+
+
+_NOISE_STATE = "_motor_noise_state"
+
+
+def _ctrl_dt(env: Any) -> float:
+    return float(env.model.opt.timestep) * int(env.frame_skip)
+
+
+def noise_reset_stage(get_cfg: Callable[[], Any]) -> ResetStage:
+    """Per-episode reset of the correlated motor noise: its factor drawn from the stationary
+    ``N(0, 1)`` with ``np_random`` (no draw for white or disabled noise).
+
+    Args:
+        get_cfg: Returns the current :class:`~myosuite.terms.base_action.MotorNoiseCfg`.
+    """
+
+    def reset(env: Any) -> None:
+        cfg = get_cfg()
+        env.__dict__[_NOISE_STATE] = None
+        if cfg.enabled and cfg.correlation_s > 0:
+            n = np.arange(env.model.nu)[env._stage_muscle_index()].size
+            env.__dict__[_NOISE_STATE] = env.np_random.standard_normal(n)
+
+    return reset
 
 
 def fatigue_stage(

@@ -45,6 +45,8 @@ from typing import TYPE_CHECKING
 
 import torch
 
+from myosuite.terms.base_action import advance_motor_noise
+from supermimic.effort import EXCITATION
 from supermimic.networks import WorldModel, explore
 from supermimic.heads import (
     StepCtx,
@@ -81,7 +83,9 @@ class Collector:
         )
 
         em = u.event_manager
-        events = [tc.func for mode in em.available_modes for tc in em._mode_term_cfgs[mode]]
+        events = [
+            tc.func for mode in em.available_modes for tc in em._mode_term_cfgs[mode]
+        ]
         assert all(isinstance(f, reset_elastic_fiber_lengths) for f in events), (
             "collect_graph: events are not reproduced (but the elastic muscles' fiber reset)"
         )
@@ -103,7 +107,9 @@ class Collector:
             ids = elastic_actuator_ids(sim.mj_model).astype("int32")
             dev = sim.wp_model.actuator_actadr.device
             self.fiber_reset = (
-                torch.as_tensor(sim.mj_model.actuator_actadr[ids], device=r.device).long(),
+                torch.as_tensor(
+                    sim.mj_model.actuator_actadr[ids], device=r.device
+                ).long(),
                 wp.array(ids, dtype=int, device=dev),
                 wp.array(list(range(u.num_envs)), dtype=int, device=dev),
             )
@@ -113,6 +119,10 @@ class Collector:
             am.action.clone(),
             am.prev_action.clone(),
         )  # the action history the observation reads
+        # motor noise: each env's factor, stationary, advanced before every step and redrawn at an episode's end
+        self.noise = None
+        if r.noise_std > 0:
+            self.noise = torch.randn(u.num_envs, r.nm, device=r.device)
         self.fail_terms = [
             (fn, {k: v for k, v in p.items() if k != "soft_width"})
             for fn, p in r.fail_terms
@@ -134,13 +144,22 @@ class Collector:
 
         sim.wp_model.opt.warn_overflow = 0
         wd = sim.wp_data
-        self._overflow, self._nefc, self._nacon = (wp.to_torch(getattr(wd, k)) for k in ("overflow", "nefc", "nacon"))
+        self._overflow, self._nefc, self._nacon = (
+            wp.to_torch(getattr(wd, k)) for k in ("overflow", "nefc", "nacon")
+        )
         self._bits = torch.tensor([int(mjwarp.OverflowType[n]) for n in OVERFLOWS], dtype=self._overflow.dtype,
                                   device=self._overflow.device)  # fmt: skip
-        self.flag_hits = torch.zeros(len(OVERFLOWS), dtype=torch.int64, device=self._overflow.device)
+        self.flag_hits = torch.zeros(
+            len(OVERFLOWS), dtype=torch.int64, device=self._overflow.device
+        )
         self.flag_worlds = torch.zeros_like(self._overflow)
-        self.nefc_max, self.nacon_max = self._nefc.max().clone(), self._nacon.max().clone()
-        self.world_substeps = torch.zeros((), dtype=torch.int64, device=self._overflow.device)
+        self.nefc_max, self.nacon_max = (
+            self._nefc.max().clone(),
+            self._nacon.max().clone(),
+        )
+        self.world_substeps = torch.zeros(
+            (), dtype=torch.int64, device=self._overflow.device
+        )
         # the policy it acts with and the normalizers it updates: the trainer's own, or (overlap) copies of them
         self.overlap = overlap
         assert not overlap or self.cuda, "overlap_collect needs a GPU"
@@ -201,8 +220,17 @@ class Collector:
         if r.fiber is not None:  # the fiber inputs of the state before the step
             fiber = cmd.fiber_features(S[8])
             tr = {"fib": S[8], "ften": fiber[:, r.nf :]}
+        u_ex = a
+        if self.noise is not None:
+            self.noise.copy_(
+                advance_motor_noise(
+                    self.noise, torch.randn_like(self.noise), r.noise_rho, torch
+                )
+            )
+            u_ex = r.noisy(a, self.noise)
+            tr["u"] = u_ex
         self.ctrl[:, self.ctrl_ids] = (
-            a  # the muscle excitation action: excitation j is the ctrl of actuator j
+            u_ex  # the muscle excitation action: excitation j is the ctrl of actuator j
         )
         for _ in range(u.cfg.decimation):
             mjwarp.step(sim.wp_model, sim.wp_data)
@@ -216,6 +244,8 @@ class Collector:
             S1, torch.minimum(f + 1, m.clip_end[m.clip_id[f]]), a, self.a_last
         )
         tctx.cache.update(cmd._shared_transition(S1))
+        if self.noise is not None:
+            tctx.cache[EXCITATION] = u_ex
         terms = torch.stack([torch.nan_to_num(w * fn(heads, tctx, **p), nan=0.0, posinf=0.0, neginf=0.0)
                              for fn, w, p in r.reward_terms], -1)  # fmt: skip
         rew = terms.sum(-1)
@@ -269,6 +299,8 @@ class Collector:
             self._reset_fibers(done)
         u.episode_length_buf.masked_fill_(done, 0)
         dm = done.unsqueeze(-1)
+        if self.noise is not None:
+            self.noise.copy_(torch.where(dm, torch.randn_like(self.noise), self.noise))
         self.a_prev.copy_(torch.where(dm, 0.0, self.a_last))
         self.a_last.copy_(torch.where(dm, 0.0, a))
         mjwarp.forward(sim.wp_model, sim.wp_data)
@@ -286,7 +318,12 @@ class Collector:
         adr, ids, worlds = self.fiber_reset
         m, d, mjwarp = self.sim.wp_model, self.sim.wp_data, self.mjwarp
         keep = self.act[:, adr].clone()
-        for fn in (mjwarp.kinematics, mjwarp.com_pos, mjwarp.tendon, mjwarp.transmission):
+        for fn in (
+            mjwarp.kinematics,
+            mjwarp.com_pos,
+            mjwarp.tendon,
+            mjwarp.transmission,
+        ):
             fn(m, d)
         initialize_fiber_lengths(m, d, ids, worlds)
         self.act[:, adr] = torch.where(done.unsqueeze(-1), self.act[:, adr], keep)
@@ -305,12 +342,23 @@ class Collector:
         """Overflow and solver flags since the last read (host sync): per flag the share of world-substeps and the
         number of worlds that raised it, the largest ``nefc`` of a world and of total contacts; then resets them."""
         n = max(int(self.world_substeps), 1)
-        out: dict[str, float] = {"nefc_max": int(self.nefc_max), "nacon_total_max": int(self.nacon_max)}
+        out: dict[str, float] = {
+            "nefc_max": int(self.nefc_max),
+            "nacon_total_max": int(self.nacon_max),
+        }
         worlds = ((self.flag_worlds.unsqueeze(-1) & self._bits) != 0).sum(0).tolist()
-        for name, hits, w in zip(OVERFLOWS, self.flag_hits.tolist(), worlds, strict=True):
+        for name, hits, w in zip(
+            OVERFLOWS, self.flag_hits.tolist(), worlds, strict=True
+        ):
             out[f"ovf_{name.lower()}_frac"] = hits / n
             out[f"ovf_{name.lower()}_worlds"] = w
-        for t in (self.flag_hits, self.flag_worlds, self.nefc_max, self.nacon_max, self.world_substeps):
+        for t in (
+            self.flag_hits,
+            self.flag_worlds,
+            self.nefc_max,
+            self.nacon_max,
+            self.world_substeps,
+        ):
             t.zero_()
         return out
 

@@ -61,6 +61,7 @@ def build(
     copies: int = 1,
     motion_root: str = "",
     settings: dict | None = None,
+    motor_noise: float = 0.0,
 ):
     """An evaluation env of every clip of ``motion_path`` (world i plays clip i % C from its first frame, no time-out)
     and a runner on it with the fast recipe's networks (``runner.load`` adopts a checkpoint's).
@@ -71,6 +72,8 @@ def build(
         copies: Worlds per clip (``evaluate_many`` drives copy k with policy k).
         motion_root: The directory a list's paths start from.
         settings: A checkpoint's ``"env"`` entry (control rate, goal stride, muscle observations) to match.
+        motor_noise: Motor noise in the evaluation env (``TaskEnvCfg.motor_noise``; 0: off, the default whatever
+            the checkpoint trained with). The clips stay clean.
 
     Returns:
         (env, runner).
@@ -82,7 +85,7 @@ def build(
     # every clip once from its first frame, to its end: the checkpoint's control rate, goal and observation
     n = len(motion_files(*resolve_clips(motion_path, motion_root)))
     cfg = settings_cfg(settings or {}, motion_file=motion_path, motion_root=motion_root, sampling_mode="start",
-                       time_limit=False, num_envs=n * copies)  # fmt: skip
+                       time_limit=False, num_envs=n * copies, motor_noise=motor_noise)  # fmt: skip
     env = make_task_env(cfg, device)
     runner = SuperMimicRunner(env, asdict(fast_runner_cfg()), device=device)
     return env, runner
@@ -319,6 +322,7 @@ def evaluate_run(
     csv_name: str = "eval.csv",
     skip_before_min: float = 0.0,
     watch: bool = False,
+    motor_noise: float = 0.0,
 ) -> None:
     """Evaluate every ``model_*.pt`` of a run (``batch`` at once), appending a row per checkpoint to ``csv_name`` in the
     run directory (with its training clock ``train_wall_h``) and writing ``model_*_eval.json`` next to it.
@@ -332,6 +336,7 @@ def evaluate_run(
         csv_name: The results file (another name re-evaluates every checkpoint).
         skip_before_min: Skip checkpoints saved before this many minutes of training.
         watch: Keep polling for new checkpoints.
+        motor_noise: Motor noise in the evaluation env (:func:`build`).
     """
     ckpts = sorted(glob.glob(os.path.join(run_dir, "model_*.pt")))
     while not ckpts:
@@ -340,7 +345,7 @@ def evaluate_run(
         time.sleep(60)
         ckpts = sorted(glob.glob(os.path.join(run_dir, "model_*.pt")))
     env, runner = build(motion_path, device, copies=max(1, batch), motion_root=motion_root,
-                        settings=checkpoint_settings(ckpts[0]))  # fmt: skip
+                        settings=checkpoint_settings(ckpts[0]), motor_noise=motor_noise)  # fmt: skip
     C = len(runner.motion.names)
     out_csv = os.path.join(run_dir, csv_name)
     done = set()

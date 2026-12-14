@@ -126,6 +126,15 @@ def effort_moment_index(m: mujoco.MjModel, effort: EffortCfg) -> Any:
     )
 
 
+def effort_metabolic_index(m: mujoco.MjModel, effort: EffortCfg) -> Any:
+    """The muscle index of *effort*'s metabolic cost (``None`` without that cost)."""
+    if not effort.metabolic > 0:
+        return None
+    from myosuite.terms.metabolic_effort import MetabolicIndex  # noqa: PLC0415
+
+    return MetabolicIndex.from_model(m, body_mass=effort.body_mass)
+
+
 def effort_metrics(
     m: mujoco.MjModel,
     d: mujoco.MjData,
@@ -133,13 +142,31 @@ def effort_metrics(
     act_adr: np.ndarray,
     weights: Mapping[str, float],
     moment_index: Any,
+    metabolic_index: Any = None,
 ) -> dict[str, float]:
     """The effort metrics an :class:`~.config.EffortCfg` penalises.
 
-    ``activation`` (mean squared activation) if it has a weight in *weights*, and
-    ``wasted_torque`` (N·m/kg) if *moment_index* is given.
+    ``activation`` (mean squared activation) if it has a weight in *weights*,
+    ``wasted_torque`` (N·m/kg) if *moment_index* is given and ``metabolic`` (the
+    muscles' metabolic power, W/kg, :mod:`myosuite.terms.metabolic_effort`) if
+    *metabolic_index* is given.
     """
     out = {}
+    if metabolic_index is not None:
+        from myosuite.terms.metabolic_effort import (  # noqa: PLC0415
+            metabolic_power_from_data,
+        )
+
+        out["metabolic"] = float(
+            metabolic_power_from_data(
+                np,
+                metabolic_index,
+                d.actuator_length,
+                d.actuator_velocity,
+                d.act,
+                d.ctrl,
+            )
+        )
     if "activation" in weights:
         act = d.act[act_adr]
         out["activation"] = float(np.mean(act * act))
@@ -224,6 +251,17 @@ class MimicEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
             self._ctrl_dt, self.task.reward.ref_dt
         )
         self._moment_index = effort_moment_index(self.model, self.task.effort)
+        self._metabolic_index = effort_metabolic_index(self.model, self.task.effort)
+        motor = self.task.noise.motor
+        if motor.enabled:
+            from myosuite.envs.muscle_stages import (  # noqa: PLC0415
+                noise_reset_stage,
+                noise_stage,
+            )
+
+            self.add_ctrl_stage(
+                "noise", noise_stage(lambda: motor), noise_reset_stage(lambda: motor)
+            )
         self._goal_stride = max(1, round(self.task.obs.goal_spacing_s / self._ctrl_dt))
         self.obs_dims = observation_dims(self.task, self.info, len(self._tracked))
         self.obs_groups = {"policy": tuple(self.task.obs.policy), "goal": ("goal",)}
@@ -252,6 +290,7 @@ class MimicEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
                 mc.clips, mc.root, self.model_name, self.task.self_collisions,
                 round(self._ctrl_dt, 9), mc.bin_s,
                 workers=mc.workers, cache_dir=mc.cache_dir,
+                target=self.task.noise.target,
             )  # fmt: skip
             self._sampler = ResetSampler(
                 self._motion, self.task.reset, self.max_step_reward
@@ -319,7 +358,8 @@ class MimicEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
 
     def effort_terms(self) -> dict[str, float]:
         """The current state's effort metrics that the task penalises (``task.effort``):
-        ``activation`` (mean squared activation) and ``wasted_torque`` (N·m/kg)."""
+        ``activation`` (mean squared activation), ``wasted_torque`` (N·m/kg) and
+        ``metabolic`` (W/kg)."""
         return effort_metrics(
             self.model,
             self.data,
@@ -327,6 +367,7 @@ class MimicEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
             self.info.act_adr,
             self._effort_weights,
             self._moment_index,
+            self._metabolic_index,
         )
 
     def get_reward_dict(self, obs_dict: dict[str, np.ndarray]) -> dict[str, Any]:

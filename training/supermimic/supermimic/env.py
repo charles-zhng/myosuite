@@ -230,7 +230,8 @@ class TaskEnvCfg:
     """A subject-body record (JSON, ``scripts/fullbody_v2/make_subject_body.py``): *body* scaled to that subject."""
     preset: str = "supermimic"
     """The task preset (``fullbody_v2`` adds the effort and co-contraction penalties, ``fullbody_v2_activation`` the
-    effort penalty only, ``fullbody_v2_contact`` the penalties and the measured foot-contact term)."""
+    effort penalty only, ``fullbody_v2_contact`` the penalties and the measured foot-contact term,
+    ``fullbody_v2_metabolic`` the metabolic power and a small activation cost)."""
     motion_file: str = "kit_train"
     """A clip, a directory of clips, a ``.txt`` clip list or ``"kit_train"`` (myoMimic-v0's default: MuscleMimic's 972
     KIT training motions)."""
@@ -247,6 +248,16 @@ class TaskEnvCfg:
     """Control steps between goal frames (default: 0.2 s)."""
     time_limit: bool = True
     auto_reset: bool = False
+    motor_noise: float = 0.0
+    """Signal-dependent motor noise in training, as a multiple of the size matched to isometric force variability
+    (``MotorNoiseCfg.isometric_force_cv()``; 0: off). Evaluation runs without it."""
+    target_noise: float = 0.0
+    """Smooth drift on the reference clips in training, as a multiple of the motion-capture error size
+    (``TargetNoiseCfg.motion_capture()``; 0: off). Evaluation runs against the clean clips."""
+    target_copies: int = 8
+    """Perturbed copies of every clip with target noise."""
+    metabolic: float | None = None
+    """The metabolic cost's weight per W/kg (``effort.metabolic``; ``None``: the preset's)."""
 
 
 TIMESTEP = 0.002
@@ -276,6 +287,23 @@ def task_overrides(cfg: TaskEnvCfg) -> dict[str, Any]:
         out["obs.goal_spacing_s"] = cfg.goal_stride * cfg.ctrl_dt
     if not cfg.time_limit:
         out["episode_length_s"] = None
+    if cfg.motor_noise > 0:
+        from myosuite.terms.base_action import MotorNoiseCfg  # noqa: PLC0415
+
+        ref = MotorNoiseCfg.isometric_force_cv()
+        out["noise.motor.signal_dependent_std"] = (
+            cfg.motor_noise * ref.signal_dependent_std
+        )
+        out["noise.motor.correlation_s"] = ref.correlation_s
+    if cfg.target_noise > 0:
+        from myosuite.envs.myo.tasks.mimic.tracking.config import TargetNoiseCfg  # noqa: PLC0415
+
+        ref = TargetNoiseCfg.motion_capture()
+        out["noise.target.joint_deg"] = cfg.target_noise * ref.joint_deg
+        out["noise.target.root_rot_deg"] = cfg.target_noise * ref.root_rot_deg
+        out["noise.target.copies"] = cfg.target_copies
+    if cfg.metabolic is not None:
+        out["effort.metabolic"] = cfg.metabolic
     return out
 
 

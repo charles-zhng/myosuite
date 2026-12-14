@@ -358,3 +358,49 @@ def test_twin_custom_stage_order_defaults_to_after_the_builtins() -> None:
         assert names == ("early", "noise", "a", "b")
     finally:
         env.close()
+
+
+def test_twin_noises_elastic_muscles(tmp_path) -> None:
+    """An elastic body's user-dynamics muscles get motor noise on the twin, like the
+    MuJoCo muscles (and like the CPU env, whose noise stage covers both)."""
+    import dataclasses
+
+    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig
+    from myosuite.envs.myo.backends.mjlab.tasks.mimic_tracking.env_cfg import ENTITY
+    from myosuite.envs.myo.backends.mjlab.tasks.registration import rebuild_twin_cfg
+    from myosuite.envs.myo.tasks.mimic.tracking import MIMIC_V2_ENV_ID
+    from myosuite.envs.myo.tasks.mimic.tracking.models import (
+        V2_MODEL,
+        compiled_body,
+        resolve_model,
+    )
+    from myosuite.envs.myo.tasks.mimic.tracking.motion import write_synthetic_clip
+    from myosuite.physics.elastic_muscle import elastic_actuator_mask
+
+    clip = tmp_path / "clip.npz"
+    write_synthetic_clip(clip, compiled_body(resolve_model(V2_MODEL)), 1.5, 1.0, 0.3, 0,
+                         model_name=V2_MODEL)  # fmt: skip
+    body = FullbodyV2SpecConfig(enable_elastic_muscles=True)
+    tk = {"overrides": {"motion.clips": str(clip)}, "model": V2_MODEL, "body": body}
+    cfg = rebuild_twin_cfg(MIMIC_V2_ENV_ID, task_kwargs=tk)
+    cfg.scene.num_envs = 2
+    name = next(iter(cfg.actions))
+    noise = MotorNoiseCfg(signal_dependent_std=0.1)
+    cfg.actions[name] = dataclasses.replace(cfg.actions[name], motor_noise=noise)
+    env = ManagerBasedRlEnv(cfg=cfg, device="cpu")
+    try:
+        term = env.action_manager.get_term(name)
+        ids = env.scene[ENTITY].indexing.ctrl_ids.cpu().numpy()
+        elastic = elastic_actuator_mask(env.sim.mj_model)[ids]
+        assert elastic.any() and not elastic.all()
+        torch.manual_seed(0)
+        actions = torch.full((2, term.action_dim), 0.5)
+        rows = []
+        for _ in range(200):
+            term.process_actions(actions)
+            rows.append(term.processed_action.clone())
+        rel = (torch.stack(rows).numpy() / 0.5 - 1) / noise.signal_dependent_std
+        for cols in (elastic, ~elastic):
+            assert abs(rel[..., cols].std() - 1) < 0.05
+    finally:
+        env.close()

@@ -23,7 +23,7 @@ from myosuite.envs.myo.tasks.mimic.tracking.models import model_cfg
 from myosuite.physics.elastic_muscle import has_elastic_muscles
 
 from .activation import MuscleActivation
-from .effort import wasted_torque_of_env
+from .effort import metabolic_of_env, wasted_torque_of_env
 from .fiber import FiberDynamics
 from .heads import MUSCLE_OBSERVATIONS, StepCtx, TrackingHeads
 from .kinematics import SkeletonKinematics
@@ -44,7 +44,13 @@ class TaskView:
         fiber_newton: Newton iterations of each before the differentiable one.
     """
 
-    def __init__(self, env: Any, command_name: str = "motion", fiber_substeps: int = 1, fiber_newton: int = 3):
+    def __init__(
+        self,
+        env: Any,
+        command_name: str = "motion",
+        fiber_substeps: int = 1,
+        fiber_newton: int = 3,
+    ):
         self._env = env
         self.cmd = cmd = env.command_manager.get_term(command_name)
         dev = cmd.device
@@ -56,13 +62,23 @@ class TaskView:
         self.geo = MuscleGeometry(m, dev)
         self.fiber = None
         if has_elastic_muscles(m):
-            self.fiber = FiberDynamics(m, env.cfg.decimation, env.physics_dt, dev, fiber_substeps, fiber_newton)
+            self.fiber = FiberDynamics(
+                m, env.cfg.decimation, env.physics_dt, dev, fiber_substeps, fiber_newton
+            )
         task = cmd.task
         self.lookahead, self.stride = task.obs.goal_frames, cmd.goal_stride
         self.heads = TrackingHeads(
-            self.kin, cmd.motion, self.geo, self.lookahead, self.stride, self.fiber,
+            self.kin,
+            cmd.motion,
+            self.geo,
+            self.lookahead,
+            self.stride,
+            self.fiber,
             wasted_torque_of_env(env, m, dev, self.fiber),
+            metabolic_of_env(env, m, dev),
         )
+        self.motor_noise = task.noise.motor
+        """The task's motor noise (``MotorNoiseCfg``), which the method applies wherever it steps the muscles."""
         self.observes_muscles = any(
             t.params.get("name") in MUSCLE_OBSERVATIONS
             for g in env.cfg.observations.values()
@@ -132,7 +148,9 @@ class TaskView:
 
     def fiber_features(self, fib: torch.Tensor) -> torch.Tensor:
         """The world model's fiber input of the simulator's state (its muscle-tendon lengths, which must be fresh)."""
-        return self.fiber.features(fib, self._env.sim.data.actuator_length[:, self._fib_ctrl])
+        return self.fiber.features(
+            fib, self._env.sim.data.actuator_length[:, self._fib_ctrl]
+        )
 
     def obs_ctx(self) -> StepCtx:
         """The current state against frame f, with its shared pieces."""
