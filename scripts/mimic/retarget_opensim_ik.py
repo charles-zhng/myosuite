@@ -486,8 +486,9 @@ def _fill_unmeasured(
 
     fills: dict[str, Any] = {}
     if trunk:
+        rhythm = uj.trunk_rhythm(m)
         _require_unmeasured(
-            motion, used, [uj.LUMBAR_JOINTS[a] for a in trunk], LUMBAR_COLUMNS
+            motion, used, [j for a in trunk for j in rhythm[a]], LUMBAR_COLUMNS
         )
         qpos, info = uj.hold_thorax_orientation(m, qpos, trunk)
         fills["trunk"] = {"axes": list(trunk), "body": "torso", **info}

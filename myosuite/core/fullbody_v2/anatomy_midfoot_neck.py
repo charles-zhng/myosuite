@@ -1330,3 +1330,7 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
     if cfg.fix_forefoot_contacts and spec.geom(metatarsal_head_geom("r")) is None:
         _apply_forefoot_contacts(spec)
     return spec
+
+
+split_mesh_geom = _split_mesh_geom
+"""Public name of the mesh splitter the thoracic_spine pass shares."""

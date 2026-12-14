@@ -1,0 +1,431 @@
+{
+ "meta": {
+  "levels": "T1_T2 ... T12_L1, cranial to caudal; the joints of level Tk_T(k+1) turn body Tk (torso for T1, thoracic<k> otherwise) on its lower neighbour; T12_L1 turns thoracic12 on lumbar1.",
+  "conventions": "Angles in rad except the segmental degrees; + is extension (FE), right bending (LB) and left rotation (AR) as myo_sim's lumbar hinges. Each axis has one coordinate: the T7_T8 hinge; the other levels follow it through joint equalities with their share ratio.",
+  "not_used": "Mannen et al. 2015 (J Biomech 48:2060, T1-T12 with true ribs, +-5 N m: flexion 7.7 +- 3.4, extension 9.6 +- 3.7, LB 23.3 +- 8.4, AR 26.3 +- 12.2 deg) and Watkins et al. 2005 (Spine 30:1283, rib cage adds 40/35/31 % stability) are informational; Wilke et al. 2017 (PLoS ONE 12:e0177823) segmental ranges are of specimens without rib cage."
+ },
+ "segmental_deg": {
+  "AR": {
+   "T1_T2": {
+    "value": 1.2,
+    "citation": "Fujimori T, Iwasaki M, Nagamoto Y et al. (2012) Spine 37:E1318, abstract (PMID 22772578)",
+    "status": "verified",
+    "note": "in vivo 3D CT, 13 healthy volunteers, supine maximal trunk rotation to one side: 1.2 +- 0.8 deg"
+   },
+   "T2_T3": {
+    "value": 1.6,
+    "citation": "Fujimori T, Iwasaki M, Nagamoto Y et al. (2012) Spine 37:E1318, abstract (PMID 22772578)",
+    "status": "verified",
+    "note": "in vivo 3D CT, 13 healthy volunteers, supine maximal trunk rotation to one side: 1.6 +- 0.7 deg"
+   },
+   "T3_T4": {
+    "value": 1.4,
+    "citation": "Fujimori T, Iwasaki M, Nagamoto Y et al. (2012) Spine 37:E1318, abstract (PMID 22772578)",
+    "status": "verified",
+    "note": "in vivo 3D CT, 13 healthy volunteers, supine maximal trunk rotation to one side: 1.4 +- 0.9 deg"
+   },
+   "T4_T5": {
+    "value": 1.6,
+    "citation": "Fujimori T, Iwasaki M, Nagamoto Y et al. (2012) Spine 37:E1318, abstract (PMID 22772578)",
+    "status": "verified",
+    "note": "in vivo 3D CT, 13 healthy volunteers, supine maximal trunk rotation to one side: 1.6 +- 0.8 deg"
+   },
+   "T5_T6": {
+    "value": 1.8,
+    "citation": "Fujimori T, Iwasaki M, Nagamoto Y et al. (2012) Spine 37:E1318, abstract (PMID 22772578)",
+    "status": "verified",
+    "note": "in vivo 3D CT, 13 healthy volunteers, supine maximal trunk rotation to one side: 1.8 +- 0.7 deg"
+   },
+   "T6_T7": {
+    "value": 1.9,
+    "citation": "Fujimori T, Iwasaki M, Nagamoto Y et al. (2012) Spine 37:E1318, abstract (PMID 22772578)",
+    "status": "verified",
+    "note": "in vivo 3D CT, 13 healthy volunteers, supine maximal trunk rotation to one side: 1.9 +- 0.6 deg"
+   },
+   "T7_T8": {
+    "value": 2.3,
+    "citation": "Fujimori T, Iwasaki M, Nagamoto Y et al. (2012) Spine 37:E1318, abstract (PMID 22772578)",
+    "status": "verified",
+    "note": "in vivo 3D CT, 13 healthy volunteers, supine maximal trunk rotation to one side: 2.3 +- 0.7 deg"
+   },
+   "T8_T9": {
+    "value": 2.5,
+    "citation": "Fujimori T, Iwasaki M, Nagamoto Y et al. (2012) Spine 37:E1318, abstract (PMID 22772578)",
+    "status": "verified",
+    "note": "in vivo 3D CT, 13 healthy volunteers, supine maximal trunk rotation to one side: 2.5 +- 0.8 deg"
+   },
+   "T9_T10": {
+    "value": 2.7,
+    "citation": "Fujimori T, Iwasaki M, Nagamoto Y et al. (2012) Spine 37:E1318, abstract (PMID 22772578)",
+    "status": "verified",
+    "note": "in vivo 3D CT, 13 healthy volunteers, supine maximal trunk rotation to one side: 2.7 +- 0.6 deg"
+   },
+   "T10_T11": {
+    "value": 2.6,
+    "citation": "Fujimori T, Iwasaki M, Nagamoto Y et al. (2012) Spine 37:E1318, abstract (PMID 22772578)",
+    "status": "verified",
+    "note": "in vivo 3D CT, 13 healthy volunteers, supine maximal trunk rotation to one side: 2.6 +- 0.8 deg"
+   },
+   "T11_T12": {
+    "value": 1.3,
+    "citation": "Fujimori T, Iwasaki M, Nagamoto Y et al. (2012) Spine 37:E1318, abstract (PMID 22772578)",
+    "status": "verified",
+    "note": "in vivo 3D CT, 13 healthy volunteers, supine maximal trunk rotation to one side: 1.3 +- 0.7 deg"
+   },
+   "T12_L1": {
+    "value": 0.5,
+    "citation": "Fujimori T, Iwasaki M, Nagamoto Y et al. (2012) Spine 37:E1318, abstract (PMID 22772578)",
+    "status": "verified",
+    "note": "in vivo 3D CT, 13 healthy volunteers, supine maximal trunk rotation to one side: 0.5 +- 0.4 deg"
+   }
+  },
+  "LB": {
+   "T1_T2": {
+    "value": 1.4,
+    "citation": "Fujimori T, Iwasaki M, Nagamoto Y et al. (2014) Spine J 14:1991, abstract (PMID 24333460)",
+    "status": "verified",
+    "note": "in vivo 3D CT, 15 healthy men, supine maximal lateral bending to one side: 1.4 +- 1.3 deg"
+   },
+   "T2_T3": {
+    "value": 1.3,
+    "citation": "Fujimori T, Iwasaki M, Nagamoto Y et al. (2014) Spine J 14:1991, abstract (PMID 24333460)",
+    "status": "verified",
+    "note": "in vivo 3D CT, 15 healthy men, supine maximal lateral bending to one side: 1.3 +- 1.2 deg"
+   },
+   "T3_T4": {
+    "value": 1.4,
+    "citation": "Fujimori T, Iwasaki M, Nagamoto Y et al. (2014) Spine J 14:1991, abstract (PMID 24333460)",
+    "status": "verified",
+    "note": "in vivo 3D CT, 15 healthy men, supine maximal lateral bending to one side: 1.4 +- 1.3 deg"
+   },
+   "T4_T5": {
+    "value": 0.9,
+    "citation": "Fujimori T, Iwasaki M, Nagamoto Y et al. (2014) Spine J 14:1991, abstract (PMID 24333460)",
+    "status": "verified",
+    "note": "in vivo 3D CT, 15 healthy men, supine maximal lateral bending to one side: 0.9 +- 0.9 deg"
+   },
+   "T5_T6": {
+    "value": 0.8,
+    "citation": "Fujimori T, Iwasaki M, Nagamoto Y et al. (2014) Spine J 14:1991, abstract (PMID 24333460)",
+    "status": "verified",
+    "note": "in vivo 3D CT, 15 healthy men, supine maximal lateral bending to one side: 0.8 +- 1.0 deg"
+   },
+   "T6_T7": {
+    "value": 1.1,
+    "citation": "Fujimori T, Iwasaki M, Nagamoto Y et al. (2014) Spine J 14:1991, abstract (PMID 24333460)",
+    "status": "verified",
+    "note": "in vivo 3D CT, 15 healthy men, supine maximal lateral bending to one side: 1.1 +- 1.1 deg"
+   },
+   "T7_T8": {
+    "value": 1.7,
+    "citation": "Fujimori T, Iwasaki M, Nagamoto Y et al. (2014) Spine J 14:1991, abstract (PMID 24333460)",
+    "status": "verified",
+    "note": "in vivo 3D CT, 15 healthy men, supine maximal lateral bending to one side: 1.7 +- 1.2 deg"
+   },
+   "T8_T9": {
+    "value": 1.3,
+    "citation": "Fujimori T, Iwasaki M, Nagamoto Y et al. (2014) Spine J 14:1991, abstract (PMID 24333460)",
+    "status": "verified",
+    "note": "in vivo 3D CT, 15 healthy men, supine maximal lateral bending to one side: 1.3 +- 1.2 deg"
+   },
+   "T9_T10": {
+    "value": 1.6,
+    "citation": "Fujimori T, Iwasaki M, Nagamoto Y et al. (2014) Spine J 14:1991, abstract (PMID 24333460)",
+    "status": "verified",
+    "note": "in vivo 3D CT, 15 healthy men, supine maximal lateral bending to one side: 1.6 +- 0.7 deg"
+   },
+   "T10_T11": {
+    "value": 1.8,
+    "citation": "Fujimori T, Iwasaki M, Nagamoto Y et al. (2014) Spine J 14:1991, abstract (PMID 24333460)",
+    "status": "verified",
+    "note": "in vivo 3D CT, 15 healthy men, supine maximal lateral bending to one side: 1.8 +- 0.8 deg"
+   },
+   "T11_T12": {
+    "value": 2.3,
+    "citation": "Fujimori T, Iwasaki M, Nagamoto Y et al. (2014) Spine J 14:1991, abstract (PMID 24333460)",
+    "status": "verified",
+    "note": "in vivo 3D CT, 15 healthy men, supine maximal lateral bending to one side: 2.3 +- 1.0 deg"
+   },
+   "T12_L1": {
+    "value": 2.2,
+    "citation": "Fujimori T, Iwasaki M, Nagamoto Y et al. (2014) Spine J 14:1991, abstract (PMID 24333460)",
+    "status": "verified",
+    "note": "in vivo 3D CT, 15 healthy men, supine maximal lateral bending to one side: 2.2 +- 0.8 deg"
+   }
+  }
+ },
+ "fe_share": {
+  "T1_T2": {
+   "value": 0.05450713268752966,
+   "citation": "Madinei SS, Arjmand N (2019) Scientia Iranica 26:1307, abstract (doi 10.24200/sci.2018.20503)",
+   "status": "estimated",
+   "note": "share: T1-T6 takes 7.1 of 22.5 deg flexion (standing radiographs, 8 men; Hajibozorgi 2016's IMU: T1-T5 5.8 of 20.5 deg), split evenly over its 5 levels (no per-level in vivo data read), of the T1/L1 range left after T12/L1 (Morita 2014)"
+  },
+  "T2_T3": {
+   "value": 0.05450713268752966,
+   "citation": "Madinei SS, Arjmand N (2019) Scientia Iranica 26:1307, abstract (doi 10.24200/sci.2018.20503)",
+   "status": "estimated",
+   "note": "share: T1-T6 takes 7.1 of 22.5 deg flexion (standing radiographs, 8 men; Hajibozorgi 2016's IMU: T1-T5 5.8 of 20.5 deg), split evenly over its 5 levels (no per-level in vivo data read), of the T1/L1 range left after T12/L1 (Morita 2014)"
+  },
+  "T3_T4": {
+   "value": 0.05450713268752966,
+   "citation": "Madinei SS, Arjmand N (2019) Scientia Iranica 26:1307, abstract (doi 10.24200/sci.2018.20503)",
+   "status": "estimated",
+   "note": "share: T1-T6 takes 7.1 of 22.5 deg flexion (standing radiographs, 8 men; Hajibozorgi 2016's IMU: T1-T5 5.8 of 20.5 deg), split evenly over its 5 levels (no per-level in vivo data read), of the T1/L1 range left after T12/L1 (Morita 2014)"
+  },
+  "T4_T5": {
+   "value": 0.05450713268752966,
+   "citation": "Madinei SS, Arjmand N (2019) Scientia Iranica 26:1307, abstract (doi 10.24200/sci.2018.20503)",
+   "status": "estimated",
+   "note": "share: T1-T6 takes 7.1 of 22.5 deg flexion (standing radiographs, 8 men; Hajibozorgi 2016's IMU: T1-T5 5.8 of 20.5 deg), split evenly over its 5 levels (no per-level in vivo data read), of the T1/L1 range left after T12/L1 (Morita 2014)"
+  },
+  "T5_T6": {
+   "value": 0.05450713268752966,
+   "citation": "Madinei SS, Arjmand N (2019) Scientia Iranica 26:1307, abstract (doi 10.24200/sci.2018.20503)",
+   "status": "estimated",
+   "note": "share: T1-T6 takes 7.1 of 22.5 deg flexion (standing radiographs, 8 men; Hajibozorgi 2016's IMU: T1-T5 5.8 of 20.5 deg), split evenly over its 5 levels (no per-level in vivo data read), of the T1/L1 range left after T12/L1 (Morita 2014)"
+  },
+  "T6_T7": {
+   "value": 0.09916203716628048,
+   "citation": "Madinei SS, Arjmand N (2019) Scientia Iranica 26:1307, abstract (doi 10.24200/sci.2018.20503)",
+   "status": "estimated",
+   "note": "share: T6-T12 takes 15.5 of 22.5 deg flexion (standing radiographs, 8 men; Hajibozorgi 2016: T5-T12 14.8 of 20.5 deg), split evenly over its 6 levels, of the T1/L1 range left after T12/L1 (Morita 2014)"
+  },
+  "T7_T8": {
+   "value": 0.09916203716628048,
+   "citation": "Madinei SS, Arjmand N (2019) Scientia Iranica 26:1307, abstract (doi 10.24200/sci.2018.20503)",
+   "status": "estimated",
+   "note": "share: T6-T12 takes 15.5 of 22.5 deg flexion (standing radiographs, 8 men; Hajibozorgi 2016: T5-T12 14.8 of 20.5 deg), split evenly over its 6 levels, of the T1/L1 range left after T12/L1 (Morita 2014)"
+  },
+  "T8_T9": {
+   "value": 0.09916203716628048,
+   "citation": "Madinei SS, Arjmand N (2019) Scientia Iranica 26:1307, abstract (doi 10.24200/sci.2018.20503)",
+   "status": "estimated",
+   "note": "share: T6-T12 takes 15.5 of 22.5 deg flexion (standing radiographs, 8 men; Hajibozorgi 2016: T5-T12 14.8 of 20.5 deg), split evenly over its 6 levels, of the T1/L1 range left after T12/L1 (Morita 2014)"
+  },
+  "T9_T10": {
+   "value": 0.09916203716628048,
+   "citation": "Madinei SS, Arjmand N (2019) Scientia Iranica 26:1307, abstract (doi 10.24200/sci.2018.20503)",
+   "status": "estimated",
+   "note": "share: T6-T12 takes 15.5 of 22.5 deg flexion (standing radiographs, 8 men; Hajibozorgi 2016: T5-T12 14.8 of 20.5 deg), split evenly over its 6 levels, of the T1/L1 range left after T12/L1 (Morita 2014)"
+  },
+  "T10_T11": {
+   "value": 0.09916203716628048,
+   "citation": "Madinei SS, Arjmand N (2019) Scientia Iranica 26:1307, abstract (doi 10.24200/sci.2018.20503)",
+   "status": "estimated",
+   "note": "share: T6-T12 takes 15.5 of 22.5 deg flexion (standing radiographs, 8 men; Hajibozorgi 2016: T5-T12 14.8 of 20.5 deg), split evenly over its 6 levels, of the T1/L1 range left after T12/L1 (Morita 2014)"
+  },
+  "T11_T12": {
+   "value": 0.09916203716628048,
+   "citation": "Madinei SS, Arjmand N (2019) Scientia Iranica 26:1307, abstract (doi 10.24200/sci.2018.20503)",
+   "status": "estimated",
+   "note": "share: T6-T12 takes 15.5 of 22.5 deg flexion (standing radiographs, 8 men; Hajibozorgi 2016: T5-T12 14.8 of 20.5 deg), split evenly over its 6 levels, of the T1/L1 range left after T12/L1 (Morita 2014)"
+  },
+  "T12_L1": {
+   "value": 0.13249211356466878,
+   "citation": "Morita D, Yukawa Y, Nakashima H et al. (2014) Eur Spine J 23:673, abstract (PMID 24217984)",
+   "status": "verified",
+   "note": "share of the T1/L1 flexion-extension range: T12/L1 4.2 +- 2.1 deg of 31.7 +- 11.3 deg (in vivo CT, 50 adults without thoracic disease); the abstract reports no other level"
+  }
+ },
+ "master_level": {
+  "value": 6,
+  "citation": "this work",
+  "status": "estimated",
+  "note": "index of T7_T8 in the levels: among the largest shares on all three axes (0.099, 0.096, 0.107), so every coupling ratio is at most 2.4"
+ },
+ "total_range": {
+  "FE": {
+   "low": {
+    "value": -0.36339914588513644,
+    "citation": "this work; Narimani M, Arjmand N (2018) J Biomech 69:169, abstract (PMID 29395226); Hajibozorgi M, Arjmand N (2016) J Biomech 49:913, abstract (PMID 26422120); Madinei SS, Arjmand N (2019) Scientia Iranica 26:1307, abstract (doi 10.24200/sci.2018.20503)",
+    "status": "transferred",
+    "note": "pooled mean (weights n / SD^2) of the in vivo measurements: 20.82 deg flexion from Narimani 2018 (IMU, 22 men, standing) 19.9 +- 6.4, Hajibozorgi 2016 (IMU, 40 men, standing) 20.5 +- 6.5 and Madinei 2019 (radiographs, 8 men, standing) 22.5 +- 4.1 deg (T1-T12)"
+   },
+   "high": {
+    "value": 0.20420352248333654,
+    "citation": "Narimani M, Arjmand N (2018) J Biomech 69:169, abstract (PMID 29395226)",
+    "status": "verified",
+    "note": "extension 11.7 +- 3.4 deg (IMU, 22 men, standing; single source); with the flexion this gives 32.5 deg of flexion-extension, Morita 2014's CT range is 31.7 +- 11.3 deg"
+   }
+  },
+  "LB": {
+   "low": {
+    "value": -0.36856738000100453,
+    "citation": "this work; Fujimori T, Iwasaki M, Nagamoto Y et al. (2014) Spine J 14:1991, abstract (PMID 24333460); Narimani M, Arjmand N (2018) J Biomech 69:169, abstract (PMID 29395226)",
+    "status": "transferred",
+    "note": "pooled mean (weights n / SD^2) of the in vivo measurements: 21.12 deg to one side from Fujimori 2014 (CT, 15 men, supine, T1/L1) 15.6 +- 6.3 and Narimani 2018 (IMU, standing, T1-T12) 24.5 +- 7.4 left / 26.5 +- 6.1 right deg"
+   },
+   "high": {
+    "value": 0.36856738000100453,
+    "citation": "this work; Fujimori T, Iwasaki M, Nagamoto Y et al. (2014) Spine J 14:1991, abstract (PMID 24333460); Narimani M, Arjmand N (2018) J Biomech 69:169, abstract (PMID 29395226)",
+    "status": "transferred",
+    "note": "pooled mean (weights n / SD^2) of the in vivo measurements: 21.12 deg to one side from Fujimori 2014 (CT, 15 men, supine, T1/L1) 15.6 +- 6.3 and Narimani 2018 (IMU, standing, T1-T12) 24.5 +- 7.4 left / 26.5 +- 6.1 right deg"
+   }
+  },
+  "AR": {
+   "low": {
+    "value": -0.4808441073836876,
+    "citation": "this work; Fujimori T, Iwasaki M, Nagamoto Y et al. (2012) Spine 37:E1318, abstract (PMID 22772578); Narimani M, Arjmand N (2018) J Biomech 69:169, abstract (PMID 29395226)",
+    "status": "transferred",
+    "note": "pooled mean (weights n / SD^2) of the in vivo measurements: 27.55 deg to one side from Fujimori 2012 (CT, 13 volunteers, supine, T1/L1) 24.9 +- 4.9 and Narimani 2018 (IMU, standing, T1-T12) 33.5 +- 10.0 left / 37.1 +- 11.7 right deg"
+   },
+   "high": {
+    "value": 0.4808441073836876,
+    "citation": "this work; Fujimori T, Iwasaki M, Nagamoto Y et al. (2012) Spine 37:E1318, abstract (PMID 22772578); Narimani M, Arjmand N (2018) J Biomech 69:169, abstract (PMID 29395226)",
+    "status": "transferred",
+    "note": "pooled mean (weights n / SD^2) of the in vivo measurements: 27.55 deg to one side from Fujimori 2012 (CT, 13 volunteers, supine, T1/L1) 24.9 +- 4.9 and Narimani 2018 (IMU, standing, T1-T12) 33.5 +- 10.0 left / 37.1 +- 11.7 right deg"
+   }
+  }
+ },
+ "stiffness": {
+  "FE": {
+   "value": 21.82696362403136,
+   "citation": "Liebsch C, Graf N, Appelt K, Wilke H-J (2017) PLoS ONE 12:e0178733, Table 1",
+   "status": "verified",
+   "note": "T1-T12 with intact rib cage, range 10.5 +- 4.0 deg under +-2 N m (6 specimens): secant 2 N m / 5.25 deg on the total thoracic angle, as the lumped joint (spine_params.json thoracic)"
+  },
+  "LB": {
+   "value": 15.381417318948273,
+   "citation": "Liebsch C, Graf N, Appelt K, Wilke H-J (2017) PLoS ONE 12:e0178733, Table 1",
+   "status": "verified",
+   "note": "range 14.9 +- 3.9 deg under +-2 N m: secant 2 N m / 7.45 deg"
+  },
+  "AR": {
+   "value": 11.234466571192613,
+   "citation": "Liebsch C, Graf N, Appelt K, Wilke H-J (2017) PLoS ONE 12:e0178733, Table 1",
+   "status": "verified",
+   "note": "range 20.4 +- 7.4 deg under +-2 N m: secant 2 N m / 10.2 deg"
+  }
+ },
+ "damping": {
+  "FE": {
+   "value": 0.5,
+   "citation": "myo_sim myofullbody (myotorso default class)",
+   "status": "estimated",
+   "note": "on the total thoracic angle, as the lumped joint; no measurement of thoracic damping was found"
+  },
+  "LB": {
+   "value": 0.5,
+   "citation": "myo_sim myofullbody (myotorso default class)",
+   "status": "estimated",
+   "note": "on the total thoracic angle, as the lumped joint; no measurement of thoracic damping was found"
+  },
+  "AR": {
+   "value": 0.5,
+   "citation": "myo_sim myofullbody (myotorso default class)",
+   "status": "estimated",
+   "note": "on the total thoracic angle, as the lumped joint; no measurement of thoracic damping was found"
+  }
+ },
+ "slice_mass": {
+  "T1": {
+   "value": 0.89347,
+   "citation": "Bruno AG, Bouxsein ML, Anderson DE (2015) J Biomech Eng 137:081003, model MaleFullBodyModel_v2.0_OS4.osim (SimTK, MIT)",
+   "status": "transferred",
+   "note": "thoracic1 trunk-slice mass [kg] of the 78 kg model; Bruno took the slice masses from Liu et al. 1971 (cadaver slices), Pearsall et al. 1996 (CT) and de Leva 1996; used as shares of myo_sim's torso mass. Pearsall 1996's abstract: 1.1 % of body mass at T1 (here 1.15 %)"
+  },
+  "T2": {
+   "value": 0.9492,
+   "citation": "Bruno AG, Bouxsein ML, Anderson DE (2015) J Biomech Eng 137:081003, model MaleFullBodyModel_v2.0_OS4.osim (SimTK, MIT)",
+   "status": "transferred",
+   "note": "thoracic2 trunk-slice mass [kg] of the 78 kg model; Bruno took the slice masses from Liu et al. 1971 (cadaver slices), Pearsall et al. 1996 (CT) and de Leva 1996; used as shares of myo_sim's torso mass. Pearsall 1996's abstract: 1.1 % of body mass at T1 (here 1.15 %)"
+  },
+  "T3": {
+   "value": 1.1314,
+   "citation": "Bruno AG, Bouxsein ML, Anderson DE (2015) J Biomech Eng 137:081003, model MaleFullBodyModel_v2.0_OS4.osim (SimTK, MIT)",
+   "status": "transferred",
+   "note": "thoracic3 trunk-slice mass [kg] of the 78 kg model; Bruno took the slice masses from Liu et al. 1971 (cadaver slices), Pearsall et al. 1996 (CT) and de Leva 1996; used as shares of myo_sim's torso mass. Pearsall 1996's abstract: 1.1 % of body mass at T1 (here 1.15 %)"
+  },
+  "T4": {
+   "value": 1.0469,
+   "citation": "Bruno AG, Bouxsein ML, Anderson DE (2015) J Biomech Eng 137:081003, model MaleFullBodyModel_v2.0_OS4.osim (SimTK, MIT)",
+   "status": "transferred",
+   "note": "thoracic4 trunk-slice mass [kg] of the 78 kg model; Bruno took the slice masses from Liu et al. 1971 (cadaver slices), Pearsall et al. 1996 (CT) and de Leva 1996; used as shares of myo_sim's torso mass. Pearsall 1996's abstract: 1.1 % of body mass at T1 (here 1.15 %)"
+  },
+  "T5": {
+   "value": 1.168,
+   "citation": "Bruno AG, Bouxsein ML, Anderson DE (2015) J Biomech Eng 137:081003, model MaleFullBodyModel_v2.0_OS4.osim (SimTK, MIT)",
+   "status": "transferred",
+   "note": "thoracic5 trunk-slice mass [kg] of the 78 kg model; Bruno took the slice masses from Liu et al. 1971 (cadaver slices), Pearsall et al. 1996 (CT) and de Leva 1996; used as shares of myo_sim's torso mass. Pearsall 1996's abstract: 1.1 % of body mass at T1 (here 1.15 %)"
+  },
+  "T6": {
+   "value": 1.1356,
+   "citation": "Bruno AG, Bouxsein ML, Anderson DE (2015) J Biomech Eng 137:081003, model MaleFullBodyModel_v2.0_OS4.osim (SimTK, MIT)",
+   "status": "transferred",
+   "note": "thoracic6 trunk-slice mass [kg] of the 78 kg model; Bruno took the slice masses from Liu et al. 1971 (cadaver slices), Pearsall et al. 1996 (CT) and de Leva 1996; used as shares of myo_sim's torso mass. Pearsall 1996's abstract: 1.1 % of body mass at T1 (here 1.15 %)"
+  },
+  "T7": {
+   "value": 1.266,
+   "citation": "Bruno AG, Bouxsein ML, Anderson DE (2015) J Biomech Eng 137:081003, model MaleFullBodyModel_v2.0_OS4.osim (SimTK, MIT)",
+   "status": "transferred",
+   "note": "thoracic7 trunk-slice mass [kg] of the 78 kg model; Bruno took the slice masses from Liu et al. 1971 (cadaver slices), Pearsall et al. 1996 (CT) and de Leva 1996; used as shares of myo_sim's torso mass. Pearsall 1996's abstract: 1.1 % of body mass at T1 (here 1.15 %)"
+  },
+  "T8": {
+   "value": 1.2259,
+   "citation": "Bruno AG, Bouxsein ML, Anderson DE (2015) J Biomech Eng 137:081003, model MaleFullBodyModel_v2.0_OS4.osim (SimTK, MIT)",
+   "status": "transferred",
+   "note": "thoracic8 trunk-slice mass [kg] of the 78 kg model; Bruno took the slice masses from Liu et al. 1971 (cadaver slices), Pearsall et al. 1996 (CT) and de Leva 1996; used as shares of myo_sim's torso mass. Pearsall 1996's abstract: 1.1 % of body mass at T1 (here 1.15 %)"
+  },
+  "T9": {
+   "value": 1.3016,
+   "citation": "Bruno AG, Bouxsein ML, Anderson DE (2015) J Biomech Eng 137:081003, model MaleFullBodyModel_v2.0_OS4.osim (SimTK, MIT)",
+   "status": "transferred",
+   "note": "thoracic9 trunk-slice mass [kg] of the 78 kg model; Bruno took the slice masses from Liu et al. 1971 (cadaver slices), Pearsall et al. 1996 (CT) and de Leva 1996; used as shares of myo_sim's torso mass. Pearsall 1996's abstract: 1.1 % of body mass at T1 (here 1.15 %)"
+  },
+  "T10": {
+   "value": 1.549,
+   "citation": "Bruno AG, Bouxsein ML, Anderson DE (2015) J Biomech Eng 137:081003, model MaleFullBodyModel_v2.0_OS4.osim (SimTK, MIT)",
+   "status": "transferred",
+   "note": "thoracic10 trunk-slice mass [kg] of the 78 kg model; Bruno took the slice masses from Liu et al. 1971 (cadaver slices), Pearsall et al. 1996 (CT) and de Leva 1996; used as shares of myo_sim's torso mass. Pearsall 1996's abstract: 1.1 % of body mass at T1 (here 1.15 %)"
+  },
+  "T11": {
+   "value": 1.6049,
+   "citation": "Bruno AG, Bouxsein ML, Anderson DE (2015) J Biomech Eng 137:081003, model MaleFullBodyModel_v2.0_OS4.osim (SimTK, MIT)",
+   "status": "transferred",
+   "note": "thoracic11 trunk-slice mass [kg] of the 78 kg model; Bruno took the slice masses from Liu et al. 1971 (cadaver slices), Pearsall et al. 1996 (CT) and de Leva 1996; used as shares of myo_sim's torso mass. Pearsall 1996's abstract: 1.1 % of body mass at T1 (here 1.15 %)"
+  },
+  "T12": {
+   "value": 1.9864,
+   "citation": "Bruno AG, Bouxsein ML, Anderson DE (2015) J Biomech Eng 137:081003, model MaleFullBodyModel_v2.0_OS4.osim (SimTK, MIT)",
+   "status": "transferred",
+   "note": "thoracic12 trunk-slice mass [kg] of the 78 kg model; Bruno took the slice masses from Liu et al. 1971 (cadaver slices), Pearsall et al. 1996 (CT) and de Leva 1996; used as shares of myo_sim's torso mass. Pearsall 1996's abstract: 1.1 % of body mass at T1 (here 1.15 %)"
+  }
+ },
+ "site_levels": {
+  "^rect_abd_rect_abd-P2_[rl]$": {
+   "value": 6,
+   "citation": "Bruno 2015 path point PathPoint_rib6 of rect_abd; Gray's Anatomy",
+   "status": "verified",
+   "note": "rectus abdominis inserts on the 5th-7th costal cartilages"
+  },
+  "^(clavicle_[rl]|clavicle_spine|Shoulder_[rl])$": {
+   "value": 1,
+   "citation": "Bruno AG, Bouxsein ML, Anderson DE (2015) J Biomech Eng 137:081003, model MaleFullBodyModel_v2.0_OS4.osim (SimTK, MIT)",
+   "status": "estimated",
+   "note": "shoulder-girdle sites ride with the sternum, which Bruno attaches to rib 1"
+  }
+ },
+ "tendon_insertions": {
+  "^IL_R(\\d+)_[rl]_tendon$": {
+   "value": 0,
+   "citation": "muscle name: iliocostalis slip to rib n (Christophy 2012)",
+   "status": "verified",
+   "note": "the tendon's last torso site (its insertion) goes to rib n; Bruno 2015 places it there"
+  },
+  "^LTpT_[TR](\\d+)_[rl]_tendon$": {
+   "value": 0,
+   "citation": "muscle name: longissimus thoracis slip to T n / rib n (Christophy 2012)",
+   "status": "verified",
+   "note": "the tendon's last torso site goes to level n"
+  }
+ },
+ "rib_surface": {
+  "^(EO|IO)\\d_(EO|IO)\\d-P\\d_[rl]$": {
+   "value": 1,
+   "citation": "this work",
+   "status": "estimated",
+   "note": "external and internal oblique attachments on the rib cage go to the nearest rib of myo_sim's rib cage mesh (0.4-1.2 cm away): EO1-EO6 ribs 7, 8, 9, 10, 10, 11; IO4-IO6 ribs 10, 10, 11 (Bruno 2015: IO 9, 10, 11)"
+  }
+ }
+}

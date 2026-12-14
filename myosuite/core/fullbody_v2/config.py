@@ -161,6 +161,18 @@ class FullbodyV2SpecConfig:
             and ``torso`` with one lumped T1-T12 spring-damper joint
             (``T7_T8_FE``/``_LB``/``_AR``), stiffness from the intact rib cage
             (``spine_params.json`` ``thoracic``).
+        fix_lumbar_range: The default (coupled) lumbar spine with measured
+            ranges and passive stiffness, as an alternative to
+            ``enable_flexible_spine``: the levels follow the L5/S1 hinges on
+            Christophy's rhythm with the physiological level and total ranges
+            (as ``spine_reconcile_kinematics``), and every level hinge gets the
+            flexible spine's osteoligamentous spring (``spine_params.json``
+            ``stiffness``). Same joints, couplings, actuators and observations
+            as the default body; the master hinges become L5/S1 segmental angles.
+        enable_thoracic_spine: Articulated thoracic spine on ``fix_lumbar_range``:
+            twelve coupled vertebral levels T1/T2-T12/L1 with one coordinate per
+            axis (the ``T7_T8`` hinges), measured segmental shares, total range
+            and rib-cage stiffness (:mod:`~myosuite.core.fullbody_v2.thoracic_spine`).
         enable_leg_inertia: de Leva 1996 thigh, shank and foot inertia, the
             difference taken from the trunk (:mod:`~myosuite.core.fullbody_v2.leg_inertia`).
         enable_arm_inertia: de Leva 1996 centres of mass and radii of gyration of
@@ -277,6 +289,8 @@ class FullbodyV2SpecConfig:
     spine_compliant_axes: tuple[str, ...] = ("FE", "LB", "AR")
     spine_ligaments: bool = False
     spine_thoracic: bool = False
+    fix_lumbar_range: bool = False
+    enable_thoracic_spine: bool = False
     enable_leg_inertia: bool = False
     enable_arm_inertia: bool = False
     fix_wrist_range: bool = False
@@ -342,6 +356,13 @@ class FullbodyV2SpecConfig:
             )
         if self.spine_thoracic and not self.enable_flexible_spine:
             raise ValueError("spine_thoracic needs enable_flexible_spine=True")
+        if self.enable_thoracic_spine and not self.fix_lumbar_range:
+            raise ValueError("enable_thoracic_spine needs fix_lumbar_range=True")
+        if self.fix_lumbar_range and self.enable_flexible_spine:
+            raise ValueError(
+                "fix_lumbar_range is the coupled alternative to enable_flexible_spine; "
+                "set one of them"
+            )
         if set(self.flex_pad_regions) - {"heel", "fingertip"}:
             raise ValueError(f"Unknown flex_pad_regions {self.flex_pad_regions}")
         if min(*self.flex_heel_counts, *self.flex_fingertip_counts) < 2:
