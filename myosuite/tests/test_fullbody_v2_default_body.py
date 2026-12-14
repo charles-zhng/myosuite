@@ -110,7 +110,8 @@ def test_opt_in_parts_compose_with_the_default_and_rigid(
     """Each builds on both bodies and adds only its own part: two capsule tendons, two
     metatarsal-head geoms, long toe flexors at their cross-section share of the
     triceps (after the calibration and any strength scale), the wrist deviation
-    range, de Leva's upper-arm centre of mass at unchanged arm masses. The soleus
+    and flexion ranges with the proximal carpal rows and ECU floors, de Leva's
+    upper-arm centre of mass at unchanged arm masses. The soleus
     keeps the body's tendon model and strength, and 0.2 s under the CPU callbacks
     stays finite."""
     from myosuite.biomechanics import upper_limb_refs as ul  # noqa: PLC0415
@@ -121,6 +122,8 @@ def test_opt_in_parts_compose_with_the_default_and_rigid(
     )
     from myosuite.core.fullbody_v2.wrist_range import (  # noqa: PLC0415
         DEVIATION_RANGE_DEG,
+        FLEXION_JOINTS,
+        FLEXION_RANGE_DEG,
         JOINTS,
     )
 
@@ -133,10 +136,11 @@ def test_opt_in_parts_compose_with_the_default_and_rigid(
         fields.get("enable_hip_capsule", False)
     )
     assert model.ntendon == base.ntendon + 2 * capsules
-    assert model.ngeom == base.ngeom + 2 * int(
+    rows = 2 * int(fields.get("fix_wrist_range", False))
+    assert model.ngeom == base.ngeom + rows + 2 * int(
         fields.get("fix_forefoot_contacts", False)
     )
-    assert (model.nu, model.nq) == (base.nu, base.nq)
+    assert (model.nu, model.nq) == (base.nu, base.nq + rows)
     soleus = model.actuator("soleus_r").id
     assert em.elastic_actuator_mask(model)[soleus] == (body == "default")
     force, force0 = peak_forces(model), peak_forces(base)
@@ -148,21 +152,32 @@ def test_opt_in_parts_compose_with_the_default_and_rigid(
             i = model.actuator(f"{muscle}_{side}").id
             want = ratio * triceps if "fix_toe_flexor_strength" in fields else force0[i]
             assert force[i] == pytest.approx(want, rel=1e-9), (muscle, side)
-    wrist = [model.joint(j).id for j in JOINTS]
-    others = np.setdiff1d(np.arange(model.njnt), wrist)
-    np.testing.assert_array_equal(model.jnt_range[others], base.jnt_range[others])
-    want_range = (
-        np.radians(DEVIATION_RANGE_DEG)
-        if fields.get("fix_wrist_range")
-        else base.jnt_range[wrist]
-    )
+    wrist = (*JOINTS, *FLEXION_JOINTS)
+    for j in range(base.njnt):
+        name = base.joint(j).name
+        if name not in wrist:
+            np.testing.assert_array_equal(
+                model.jnt_range[model.joint(name).id], base.jnt_range[j]
+            )
+    for names, deg in (
+        (JOINTS, DEVIATION_RANGE_DEG),
+        (FLEXION_JOINTS, FLEXION_RANGE_DEG),
+    ):
+        ids = [model.joint(n).id for n in names]
+        want_range = (
+            np.radians(deg)
+            if fields.get("fix_wrist_range")
+            else base.jnt_range[[base.joint(n).id for n in names]]
+        )
+        np.testing.assert_allclose(
+            model.jnt_range[ids], np.broadcast_to(want_range, (2, 2)), atol=1e-12
+        )
+    arm = [f"{b}_{s}" for b in ("humerus", "ulna", "radius") for s in "rl"]
     np.testing.assert_allclose(
-        model.jnt_range[wrist], np.broadcast_to(want_range, (2, 2)), atol=1e-12
+        [model.body(b).mass[0] for b in arm],
+        [base.body(b).mass[0] for b in arm],
+        rtol=1e-12,
     )
-    arm = [
-        model.body(f"{b}_{s}").id for b in ("humerus", "ulna", "radius") for s in "rl"
-    ]
-    np.testing.assert_allclose(model.body_mass[arm], base.body_mass[arm], rtol=1e-12)
     com = ul.segment_inertia(model)["upper_arm"]["com_pct"]
     if fields.get("enable_arm_inertia"):
         assert com == pytest.approx(ul.DE_LEVA_COM_PCT["upper_arm"], abs=0.1)
@@ -176,3 +191,53 @@ def test_opt_in_parts_compose_with_the_default_and_rigid(
         for _ in range(100):
             mujoco.mj_step(model, data)
     assert np.isfinite(data.qpos).all() and np.isfinite(data.act).all()
+
+
+NEW_MUSCLES = {"enable_deep_hip_rotators": True, "enable_foot_intrinsics": True}
+"""The options of 2026-12-13 that add muscles."""
+
+
+def test_calibration_finds_new_muscles_by_name() -> None:
+    """With the new muscles the default's calibration stays per muscle name: every
+    other actuator keeps the default's parameters, and each new muscle's peak force is
+    its uncalibrated force times its own group's multiplier (deep hip rotators that of
+    piriformis's group, foot intrinsics the leg region scale), never a neighbour's."""
+    from myosuite.core.fullbody_v2 import deep_hip_rotators as dhr  # noqa: PLC0415
+    from myosuite.core.fullbody_v2 import foot_intrinsics as fi  # noqa: PLC0415
+    from myosuite.core.fullbody_v2.strength_variants import (  # noqa: PLC0415
+        calibration_record,
+        group_multipliers,
+    )
+    from myosuite.core.fullbody_v2.toe_flexors import peak_forces  # noqa: PLC0415
+
+    cfg = FullbodyV2SpecConfig(**NEW_MUSCLES)
+    model = compile_spec(build_fullbody_v2_spec(cfg))
+    base = compile_spec(build_fullbody_v2_spec(FullbodyV2SpecConfig()))
+    raw = compile_spec(
+        build_fullbody_v2_spec(
+            FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True, **NEW_MUSCLES)
+        )
+    )
+    names = [base.actuator(i).name for i in range(base.nu)]
+    ids = [model.actuator(n).id for n in names]
+    for field in ("actuator_gainprm", "actuator_biasprm", "actuator_dynprm"):
+        np.testing.assert_array_equal(
+            getattr(model, field)[ids], getattr(base, field), err_msg=field
+        )
+    new = [
+        *(dhr.muscle_name(m, s) for m in dhr.MUSCLES for s in dhr.SIDES),
+        *(fi.muscle_name(m, s) for m in fi.ARCHITECTURE for s in fi.SIDES),
+    ]
+    added = {model.actuator(i).name for i in range(model.nu)} - set(names)
+    assert added == set(new)
+    record = calibration_record(cfg)
+    want, fallback = group_multipliers(record, new)
+    n_hip = len(dhr.MUSCLES) * len(dhr.SIDES)
+    assert fallback == new[n_hip:]
+    np.testing.assert_allclose(
+        want[:n_hip], record["group_multipliers"][dhr.STRENGTH_GROUP], rtol=0
+    )
+    np.testing.assert_allclose(want[n_hip:], record["region_scales"]["leg"], rtol=0)
+    force, force0 = peak_forces(model), peak_forces(raw)
+    got = [force[model.actuator(n).id] / force0[raw.actuator(n).id] for n in new]
+    np.testing.assert_allclose(got, want, rtol=1e-9)

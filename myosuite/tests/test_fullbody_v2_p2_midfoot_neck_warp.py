@@ -1,4 +1,5 @@
-"""P2.10 midfoot and neck passes on MuJoCo Warp: tendon lengths and stepping match CPU."""
+"""P2.10 midfoot and neck passes and the opt-in geometry parts on MuJoCo Warp: tendon
+lengths and stepping match CPU."""
 
 from __future__ import annotations
 
@@ -8,6 +9,8 @@ import pytest
 
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
 from myosuite.core.fullbody_v2 import anatomy_midfoot_neck as amn
+from myosuite.core.fullbody_v2 import thoracic_spine as ts
+from myosuite.core.fullbody_v2 import wrist_wraps as ww
 
 pytest.importorskip("myo_sim")
 wp = pytest.importorskip("warp")
@@ -18,6 +21,21 @@ pytestmark = pytest.mark.tier2
 CFGS = {
     "midfoot": FullbodyV2SpecConfig(enable_midfoot=True),
     "neck": FullbodyV2SpecConfig(enable_neck=True),
+    "wrist_wraps": FullbodyV2SpecConfig(fix_wrist_wraps=True),
+    "foot_intrinsics": FullbodyV2SpecConfig(
+        enable_midfoot=True, enable_foot_intrinsics=True
+    ),
+    "deep_hip_rotators": FullbodyV2SpecConfig(enable_deep_hip_rotators=True),
+    "thoracic_spine": FullbodyV2SpecConfig(
+        fix_lumbar_range=True, enable_thoracic_spine=True
+    ),
+    "geometry_all": FullbodyV2SpecConfig(
+        fix_wrist_range=True,
+        enable_deep_hip_rotators=True,
+        enable_foot_intrinsics=True,
+        fix_lumbar_range=True,
+        enable_thoracic_spine=True,
+    ),
 }
 
 LENGTH_ATOL = 1e-5
@@ -31,15 +49,34 @@ def model(request) -> mujoco.MjModel:
     return build_fullbody_v2_spec(CFGS[request.param]).compile()
 
 
+def _has_rotators(model: mujoco.MjModel) -> bool:
+    return mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, "obtint_r") >= 0
+
+
 def _pose(model: mujoco.MjModel) -> np.ndarray:
+    """A pose that moves each part the model has."""
     q = model.qpos0.copy()
     names = {model.joint(j).name for j in range(model.njnt)}
+    if ts.has_thoracic_spine(model):
+        q = ts.rhythm_qpos(model, "FE", 0.3, q)
+        q = ts.rhythm_qpos(model, "AR", -0.2, q)
     if amn.midfoot_joint("r") in names:
         for s, v in (("r", -0.1), ("l", 0.08)):
             q[model.jnt_qposadr[model.joint(amn.midfoot_joint(s)).id]] = v
             q[model.jnt_qposadr[model.joint(f"mtp_angle_{s}").id]] = -0.3
-    else:
-        for j, v in amn.neck_pose({"pitch2": 0.4, "roll2": -0.3, "yaw1": 0.4}).items():
+    if ww.row_joint("r") in names:
+        for s, v in (("r", 1.2), ("l", -1.2)):
+            q[model.jnt_qposadr[model.joint(f"flexion_{s}").id]] = v
+            q[model.jnt_qposadr[model.joint(ww.row_joint(s)).id]] = (
+                ww.ROW_SHARE - 1
+            ) * v
+    if _has_rotators(model):
+        for s, v in (("r", 0.4), ("l", -0.3)):
+            q[model.jnt_qposadr[model.joint(f"hip_flexion_{s}").id]] = 0.8
+            q[model.jnt_qposadr[model.joint(f"hip_rotation_{s}").id]] = v
+    neck = amn.neck_pose({"pitch2": 0.4, "roll2": -0.3, "yaw1": 0.4})
+    if set(neck) <= names:
+        for j, v in neck.items():
             q[model.jnt_qposadr[model.joint(j).id]] = v
     return q
 
@@ -75,7 +112,13 @@ def test_steps_stay_finite_and_close(model) -> None:
     new = [
         model.jnt_qposadr[j]
         for j in range(model.njnt)
-        if model.joint(j).name.startswith(("midfoot_angle", "C7_T1", "C1_C2"))
+        if model.joint(j).name.startswith(
+            ("midfoot_angle", "C7_T1", "C1_C2", "proximal_row_flexion")
+        )
+        or model.joint(j).name in {ts.master_joint(a) for a in ("FE", "LB", "AR")}
+        and ts.has_thoracic_spine(model)
+        or model.joint(j).name.startswith("hip_rotation")
+        and _has_rotators(model)
     ]
     with wp.ScopedDevice("cuda:0"):
         wm, wd = _put(model, data, nworld=64)

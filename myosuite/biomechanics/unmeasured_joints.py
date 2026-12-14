@@ -43,6 +43,69 @@ LUMBAR_JOINTS: dict[str, str] = {
 }
 """Master lumbar joint that turns the thorax about each axis (myo_sim's L5/S1 drivers)."""
 
+_SPINE_AXES = {"pitch": "FE", "list": "LB", "rotation": "AR"}
+
+
+def _region_share(
+    model: mujoco.MjModel, couplings: JointCouplings, master: str, levels: Sequence[str]
+) -> float:
+    """Master angle per unit total angle of a coupled spine region."""
+    q = np.array(model.qpos0, dtype=float)
+    q[model.jnt_qposadr[model.joint(master).id]] += 1.0
+    project_joint_couplings(couplings, q)
+    total = sum(
+        q[model.jnt_qposadr[model.joint(j).id]]
+        - model.qpos0[model.jnt_qposadr[model.joint(j).id]]
+        for j in levels
+    )
+    return 1.0 / float(total)
+
+
+def trunk_rhythm(
+    model: mujoco.MjModel, lumbar: Mapping[str, str] = LUMBAR_JOINTS
+) -> dict[str, dict[str, float]]:
+    """Per thorax axis, the master joints that turn it and their rate per unit trunk angle.
+
+    Without a thoracic spine the lumbar master alone turns the thorax (rate 1). With
+    one (:mod:`~myosuite.core.fullbody_v2.thoracic_spine`), a trunk angle is shared
+    between the lumbar and thoracic regions in proportion to their measured total
+    ranges (``spine_params`` and ``thoracic_params``); each region's master takes
+    its rhythm share of the region's angle.
+
+    Args:
+        model: Model with the lumbar master joints.
+        lumbar: Axis -> master lumbar joint.
+
+    Returns:
+        ``{axis: {joint: rate}}`` for every axis of :data:`TRUNK_AXES`.
+    """
+    from myosuite.core.fullbody_v2 import anatomy_spine  # noqa: PLC0415
+    from myosuite.core.fullbody_v2 import thoracic_spine as ts  # noqa: PLC0415
+    from myosuite.core.fullbody_v2.data.spine_params import (  # noqa: PLC0415
+        load_spine_params,
+    )
+    from myosuite.core.fullbody_v2.data.thoracic_params import (  # noqa: PLC0415
+        load_thoracic_params,
+    )
+
+    if not ts.has_thoracic_spine(model):
+        return {a: {lumbar[a]: 1.0} for a in TRUNK_AXES}
+    couplings = JointCouplings.from_model(model)
+    lumbar_p, thoracic_p = load_spine_params(), load_thoracic_params()
+    out = {}
+    for a in TRUNK_AXES:
+        axis = _SPINE_AXES[a]
+        regions = (
+            (lumbar[a], anatomy_spine.level_joints(axis)),
+            (ts.master_joint(axis), ts.level_joints(axis)),
+        )
+        span = [float(np.diff(p.range_of(axis))[0]) for p in (lumbar_p, thoracic_p)]
+        out[a] = {
+            master: _region_share(model, couplings, master, levels) * s / sum(span)
+            for (master, levels), s in zip(regions, span, strict=True)
+        }
+    return out
+
 
 def _thorax_angles(
     model: mujoco.MjModel,
@@ -78,12 +141,14 @@ def hold_thorax_orientation(
     lumbar: Mapping[str, str] = LUMBAR_JOINTS,
     iterations: int = 4,
 ) -> tuple[np.ndarray, dict[str, Any]]:
-    """Set the lumbar angles so the thorax keeps its mean world orientation about *axes*.
+    """Set the trunk angles so the thorax keeps its mean world orientation about *axes*.
 
-    Per frame, the master lumbar joints of *axes* are solved (Newton steps with a
-    finite-difference Jacobian, couplings projected after every step) so that the
+    Per frame, one trunk coordinate per axis in *axes* is solved (Newton steps with
+    a finite-difference Jacobian, couplings projected after every step) so that the
     thorax's pitch, list or rotation in the walking frame equals its mean over the
-    clip; the other axes keep the clip's thorax motion. Pass a clip of whole gait
+    clip; the other axes keep the clip's thorax motion. The coordinate drives the
+    master joints of :func:`trunk_rhythm`: the lumbar master alone, or the lumbar
+    and thoracic masters by the measured regional ranges. Pass a clip of whole gait
     cycles so the mean is the cycle mean.
 
     Args:
@@ -95,8 +160,9 @@ def hold_thorax_orientation(
         iterations: Newton steps.
 
     Returns:
-        The clip with new lumbar angles, and per axis the thorax angle's standard
-        deviation before and after and the largest and RMS lumbar change [deg].
+        The clip with new trunk angles, and per axis the thorax angle's standard
+        deviation before and after, the largest and RMS lumbar master change and
+        the largest change of every driven master (``joint_change_max_deg``) [deg].
 
     Raises:
         ValueError: For an unknown axis.
@@ -105,12 +171,18 @@ def hold_thorax_orientation(
     if unknown or not axes:
         raise ValueError(f"axes must be a non-empty subset of {TRUNK_AXES}, got {axes}")
     sel = [TRUNK_AXES.index(a) for a in axes]
-    adr = np.array([model.jnt_qposadr[model.joint(lumbar[a]).id] for a in axes])
-    lo = np.array([model.jnt_range[model.joint(lumbar[a]).id, 0] for a in axes])
-    hi = np.array([model.jnt_range[model.joint(lumbar[a]).id, 1] for a in axes])
-    limited = np.array(
-        [bool(model.jnt_limited[model.joint(lumbar[a]).id]) for a in axes]
-    )
+    rhythm = trunk_rhythm(model, lumbar)
+    names = [j for a in axes for j in rhythm[a]]
+    ids = np.array([model.joint(j).id for j in names])
+    adr = model.jnt_qposadr[ids]
+    # rate[k, i]: driven joint k per unit trunk coordinate i
+    rate = np.zeros((len(names), len(axes)))
+    for i, a in enumerate(axes):
+        for j, r in rhythm[a].items():
+            rate[names.index(j), i] = r
+    lo, hi = model.jnt_range[ids, 0], model.jnt_range[ids, 1]
+    limited = model.jnt_limited[ids].astype(bool)
+    lum = np.array([names.index(lumbar[a]) for a in axes])
     couplings = JointCouplings.from_model(model)
     body = model.body(thorax).id
     d = mujoco.MjData(model)
@@ -132,25 +204,29 @@ def hold_thorax_orientation(
         jac = np.zeros((len(q), len(sel), len(sel)))
         for i in range(len(sel)):
             qp = q.copy()
-            qp[:, adr[i]] += h
+            qp[:, adr] += h * rate[:, i]
             project_joint_couplings(couplings, qp)
             jac[:, :, i] = (angles(qp) - a0) / h
         step = np.linalg.solve(jac, (target - a0)[..., None])[..., 0]
-        q[:, adr] += step
+        q[:, adr] += step @ rate.T
         q[:, adr] = np.where(limited, np.clip(q[:, adr], lo, hi), q[:, adr])
         project_joint_couplings(couplings, q)
     after = angles(q)
     change = np.degrees(q[:, adr] - np.asarray(qpos)[:, adr])
+    at_limit = limited & ((q[:, adr] <= lo) | (q[:, adr] >= hi))
     info = {
         a: {
             "joint": lumbar[a],
             "thorax_sd_deg_before": float(np.degrees(before[:, i].std())),
             "thorax_sd_deg_after": float(np.degrees(after[:, i].std())),
             "thorax_mean_deg": float(np.degrees(target[i])),
-            "lumbar_change_max_deg": float(np.abs(change[:, i]).max()),
-            "lumbar_change_rms_deg": float(np.sqrt((change[:, i] ** 2).mean())),
+            "lumbar_change_max_deg": float(np.abs(change[:, lum[i]]).max()),
+            "lumbar_change_rms_deg": float(np.sqrt((change[:, lum[i]] ** 2).mean())),
+            "joint_change_max_deg": {
+                j: float(np.abs(change[:, names.index(j)]).max()) for j in rhythm[a]
+            },
             "frames_at_limit": int(
-                (limited[i] & ((q[:, adr[i]] <= lo[i]) | (q[:, adr[i]] >= hi[i]))).sum()
+                at_limit[:, [names.index(j) for j in rhythm[a]]].any(axis=1).sum()
             ),
         }
         for i, a in enumerate(axes)

@@ -8,7 +8,7 @@ import mujoco
 import numpy as np
 import pytest
 
-from myosuite.core.fullbody_v2 import build_fullbody_v2_spec
+from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
 from myosuite.core.fullbody_v2 import strength_variants as sv
 
 pytest.importorskip("myo_sim")
@@ -20,6 +20,8 @@ pytestmark = pytest.mark.tier2
 
 NWORLD = 1024
 SECONDS = 5.0
+ROTATORS = "+deep_hip_rotators"
+"""Name suffix: the variant on its base body with ``enable_deep_hip_rotators``."""
 
 
 def _gpu() -> None:
@@ -27,8 +29,25 @@ def _gpu() -> None:
         pytest.skip("needs a CUDA device")
 
 
+def _variant(name: str):  # noqa: ANN202
+    if not name.endswith(ROTATORS):
+        return sv.strength_variant(name)
+    name = name.removesuffix(ROTATORS)
+    base = FullbodyV2SpecConfig.rigid(
+        enable_elastic_muscles=name.endswith("_elastic"), enable_deep_hip_rotators=True
+    )
+    return sv.strength_variant(name, base)
+
+
 @pytest.mark.parametrize(
-    "name", ["ref_male_rigid", "AB06_rigid", "AB07_rigid", "ref_male_native_rigid"]
+    "name",
+    [
+        "ref_male_rigid",
+        "AB06_rigid",
+        "AB07_rigid",
+        "ref_male_native_rigid",
+        "ref_male_rigid" + ROTATORS,
+    ],
 )
 def test_batched_five_second_rollouts_are_stable(name: str) -> None:
     """1024 worlds of the variant (``discrete``) dropped 5 cm: half passive, half random
@@ -36,7 +55,7 @@ def test_batched_five_second_rollouts_are_stable(name: str) -> None:
     _gpu()
     from myosuite.biomechanics import fullbody_parity as fp  # noqa: PLC0415
 
-    cfg = sv.strength_variant(name)
+    cfg = _variant(name)
     m = build_fullbody_v2_spec(cfg).compile()
     assert int(m.opt.integrator) == int(mujoco.mjtIntegrator.mjINT_DISCRETE)
     probe = fp.KinematicProbe(m)
@@ -71,7 +90,14 @@ def test_batched_five_second_rollouts_are_stable(name: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["ref_male_rigid", "ref_male_elastic", "ref_male_native_rigid"]
+    "name",
+    [
+        "ref_male_rigid",
+        "ref_male_elastic",
+        "ref_male_native_rigid",
+        "ref_male_rigid" + ROTATORS,
+        "ref_male_elastic" + ROTATORS,
+    ],
 )
 def test_variant_runs_the_mjlab_twin(
     name: str, tmp_path_factory: pytest.TempPathFactory
@@ -91,7 +117,7 @@ def test_variant_runs_the_mjlab_twin(
         write_synthetic_clip,
     )
 
-    body = sv.strength_variant(name)
+    body = _variant(name)
     model = resolve_model(V2_MODEL, body)
     clip = tmp_path_factory.mktemp("clips") / "v2.npz"
     write_synthetic_clip(clip, compiled_body(model), 1.5, 1.0, 0.3, 0, model_name=model)

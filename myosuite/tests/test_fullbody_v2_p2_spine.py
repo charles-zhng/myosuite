@@ -33,6 +33,7 @@ COUPLED_LIG = dataclasses.replace(COUPLED, spine_ligaments=True)
 FLEX_FE = dataclasses.replace(SPINE, spine_compliant_axes=("FE",))
 WRAP = dataclasses.replace(SPINE, spine_wrap_body=True)
 COUPLED_WRAP = dataclasses.replace(COUPLED, spine_wrap_body=True)
+FIXED = FullbodyV2SpecConfig(fix_lumbar_range=True)
 
 YAMAMOTO_10NM = {
     "L1_L2": (5.8, 4.3, 2.3, 4.9),
@@ -209,6 +210,55 @@ def test_compliant_levels_have_springs_and_no_couplings(
             )
 
 
+def test_fix_lumbar_range_excludes_the_flexible_spine() -> None:
+    with pytest.raises(ValueError, match="fix_lumbar_range"):
+        FullbodyV2SpecConfig(fix_lumbar_range=True, enable_flexible_spine=True)
+
+
+@pytest.fixture(scope="module")
+def fixed() -> mujoco.MjModel:
+    return _model(FIXED)
+
+
+def test_fix_lumbar_range_keeps_the_default_structure(fixed: mujoco.MjModel) -> None:
+    base = _model(FullbodyV2SpecConfig())
+    for field in ("nq", "nv", "nu", "na", "njnt", "neq", "ntendon", "nsensor"):
+        assert getattr(fixed, field) == getattr(base, field), field
+    for kind in ("joint", "actuator", "sensor"):
+        n = getattr(base, f"n{kind}" if kind != "joint" else "njnt")
+        names = [getattr(base, kind)(i).name for i in range(n)]
+        assert [getattr(fixed, kind)(i).name for i in range(n)] == names, kind
+    # Abs_r3_con is re-created by the pass, so only the set of equalities is kept.
+    assert {fixed.eq(e).name for e in range(fixed.neq)} == {
+        base.eq(e).name for e in range(base.neq)
+    }
+
+
+@pytest.mark.parametrize("axis", AXES)
+def test_fix_lumbar_range_has_the_coupled_flexible_kinematics(
+    fixed: mujoco.MjModel, coupled: mujoco.MjModel, axis: str
+) -> None:
+    """Ranges and couplings are those of the reconciled coupled spine."""
+    for j in (*asp.level_joints(axis), "Abs_r3"):
+        np.testing.assert_allclose(
+            fixed.jnt_range[fixed.joint(j).id], coupled.jnt_range[coupled.joint(j).id]
+        )
+    for name in [asp.coupling_name(lv, axis) for lv in LEVELS[:-1]] + ["Abs_r3_con"]:
+        np.testing.assert_allclose(fixed.eq(name).data, coupled.eq(name).data)
+
+
+def test_fix_lumbar_range_levels_have_the_compliant_springs(
+    fixed: mujoco.MjModel,
+) -> None:
+    for axis in AXES:
+        for lv in LEVELS:
+            j = fixed.joint(asp.level_joint(lv, axis)).id
+            k1, k2, k3 = (k.value for k in P.stiffness[axis][lv])
+            assert fixed.jnt_stiffness[j] == pytest.approx(k1)
+            np.testing.assert_allclose(fixed.jnt_stiffnesspoly[j][:2], [k2, k3])
+            assert fixed.qpos_spring[fixed.jnt_qposadr[j]] == 0.0
+
+
 def test_flexion_only_variant_keeps_other_axes_coupled() -> None:
     m = _model(FLEX_FE)
     names = {m.eq(e).name for e in range(m.neq)}
@@ -264,7 +314,7 @@ def test_wrap_body_carries_the_cylinder() -> None:
 def test_pass_is_idempotent() -> None:
     from myosuite.core.fullbody_v2 import anatomy_spine
 
-    for cfg in (COUPLED_LIG, WRAP):
+    for cfg in (COUPLED_LIG, WRAP, FIXED):
         spec = build_fullbody_v2_spec(cfg)
         a = spec.compile()
         anatomy_spine.apply(spec, cfg)
@@ -383,7 +433,9 @@ def test_spine_ligaments() -> None:
 
 
 @pytest.mark.parametrize(
-    "cfg", [COUPLED_LIG, FLEX_FE, WRAP], ids=["coupled_lig", "flex_fe", "full_wrap"]
+    "cfg",
+    [COUPLED_LIG, FLEX_FE, WRAP, FIXED],
+    ids=["coupled_lig", "flex_fe", "full_wrap", "fixed"],
 )
 def test_symmetry(cfg: FullbodyV2SpecConfig) -> None:
     check_symmetry(_model(cfg))
@@ -392,7 +444,9 @@ def test_symmetry(cfg: FullbodyV2SpecConfig) -> None:
 # ------------------------------------------------------------- dynamics
 
 
-@pytest.mark.parametrize("cfg", [COUPLED, SPINE], ids=["coupled", "compliant"])
+@pytest.mark.parametrize(
+    "cfg", [COUPLED, SPINE, FIXED], ids=["coupled", "compliant", "fixed"]
+)
 def test_passive_drop_is_stable(cfg: FullbodyV2SpecConfig) -> None:
     from myosuite.biomechanics.fullbody_parity import rollout_stats
 

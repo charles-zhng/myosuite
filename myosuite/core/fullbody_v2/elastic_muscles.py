@@ -218,6 +218,10 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
     Returns:
         *spec*.
     """
+    if cfg.enable_deep_hip_rotators:
+        from myosuite.core.fullbody_v2 import deep_hip_rotators  # noqa: PLC0415
+
+        deep_hip_rotators.convert_elastic(spec, cfg)
     names, params = elastic_params(spec, cfg)
     if params is not None:
         em.convert_spec_muscles(spec, names, params)

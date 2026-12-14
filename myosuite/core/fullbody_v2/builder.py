@@ -78,6 +78,7 @@ PASSES: tuple[PassEntry, ...] = (
     PassEntry(
         "ligaments", ("enable_ligaments", "enable_knee_capsule", "enable_hip_capsule")
     ),
+    PassEntry("deep_hip_rotators", ("enable_deep_hip_rotators",)),
     PassEntry("contacts", ("enable_elliptic_contacts",)),
     PassEntry(
         "anatomy_midfoot_neck",
@@ -89,15 +90,18 @@ PASSES: tuple[PassEntry, ...] = (
             "fix_forefoot_contacts",
         ),
     ),
-    PassEntry("anatomy_spine", ("enable_flexible_spine",)),
+    PassEntry("anatomy_spine", ("enable_flexible_spine", "fix_lumbar_range")),
+    PassEntry("thoracic_spine", ("enable_thoracic_spine",)),
     PassEntry("leg_inertia", ("enable_leg_inertia",)),
     PassEntry("arm_inertia", ("enable_arm_inertia",)),
     PassEntry("muscle_params", ("enable_muscle_params",)),
+    PassEntry("wrist_wraps", ("fix_wrist_wraps",)),
     PassEntry("wrist_range", ("fix_wrist_range",)),
     PassEntry("leg_architecture", ("enable_opensim_leg_architecture",)),
     PassEntry("sensors", ("enable_jrf_sensors",)),
     PassEntry("flex_pads", ("enable_flex_pads",)),
     PassEntry("scapula_glide", ("enable_scapula_glide",)),
+    PassEntry("foot_intrinsics", ("enable_foot_intrinsics",)),
     PassEntry("passive_params", ("segment_passive_params",), after_scaling=True),
     PassEntry("elastic_muscles", ("enable_elastic_muscles",), after_scaling=True),
     PassEntry("toe_flexors", ("fix_toe_flexor_strength",), after_scaling=True),

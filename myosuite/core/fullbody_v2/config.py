@@ -80,6 +80,10 @@ class FullbodyV2SpecConfig:
             capsule wound over the femoral head
             (:data:`~myosuite.core.fullbody_v2.ligaments.HIP_CAPSULE_STIFFNESS`, van Arkel
             et al. 2015).
+        enable_deep_hip_rotators: The short external rotators of the hip (obturator
+            internus with the gemelli, obturator externus), sized
+            from measured volume and fibre architecture
+            (:mod:`~myosuite.core.fullbody_v2.deep_hip_rotators`).
         segment_passive_params: P1.5, segment-scaled joint damping/armature
             and joint-limit parameters (``passive_params`` pass).
         enable_elastic_muscles: P1.6, elastic-tendon muscles (OpenSim's damped
@@ -131,6 +135,10 @@ class FullbodyV2SpecConfig:
             ``fdl``) set from their measured cross-section relative to the
             triceps surae (:mod:`~myosuite.core.fullbody_v2.toe_flexors`),
             applied after strength factors and subject scaling.
+        enable_foot_intrinsics: Plantar intrinsic foot muscles (abductor
+            hallucis, flexor digitorum brevis, abductor digiti minimi, quadratus
+            plantae, flexor hallucis brevis) from measured architecture
+            (:mod:`~myosuite.core.fullbody_v2.foot_intrinsics`); adds 10 actuators.
         enable_neck: P2.10, muscled cervical spine.
         enable_flexible_spine: P2.11, the lumbar spine pass
             (:mod:`~myosuite.core.fullbody_v2.anatomy_spine`); its stages are
@@ -153,6 +161,18 @@ class FullbodyV2SpecConfig:
             and ``torso`` with one lumped T1-T12 spring-damper joint
             (``T7_T8_FE``/``_LB``/``_AR``), stiffness from the intact rib cage
             (``spine_params.json`` ``thoracic``).
+        fix_lumbar_range: The default (coupled) lumbar spine with measured
+            ranges and passive stiffness, as an alternative to
+            ``enable_flexible_spine``: the levels follow the L5/S1 hinges on
+            Christophy's rhythm with the physiological level and total ranges
+            (as ``spine_reconcile_kinematics``), and every level hinge gets the
+            flexible spine's osteoligamentous spring (``spine_params.json``
+            ``stiffness``). Same joints, couplings, actuators and observations
+            as the default body; the master hinges become L5/S1 segmental angles.
+        enable_thoracic_spine: Articulated thoracic spine on ``fix_lumbar_range``:
+            twelve coupled vertebral levels T1/T2-T12/L1 with one coordinate per
+            axis (the ``T7_T8`` hinges), measured segmental shares, total range
+            and rib-cage stiffness (:mod:`~myosuite.core.fullbody_v2.thoracic_spine`).
         enable_leg_inertia: de Leva 1996 thigh, shank and foot inertia, the
             difference taken from the trunk (:mod:`~myosuite.core.fullbody_v2.leg_inertia`).
         enable_arm_inertia: de Leva 1996 centres of mass and radii of gyration of
@@ -161,6 +181,13 @@ class FullbodyV2SpecConfig:
         fix_wrist_range: Wrist deviation range at measured norms with myo_sim's
             radial-positive sign, 40 deg ulnar to 25 deg radial instead of 10 deg
             ulnar to 25 deg radial (:mod:`~myosuite.core.fullbody_v2.wrist_range`).
+            Also flexion 75 deg and extension 73 deg (measured norms), which turns
+            on ``fix_wrist_wraps``.
+        fix_wrist_wraps: A proximal carpal row turning with half the wrist flexion
+            carries the FCR, FCU, ECRL and ECRB via points, and a dorsal floor
+            holds ECU off the carpus, so their flexion moment arms stay at measured
+            values over the measured range instead of falling through zero beyond
+            about 55 deg (:mod:`~myosuite.core.fullbody_v2.wrist_wraps`).
         enable_jrf_sensors: P2.12, joint-contact-force and plantar sensors
             (:mod:`~myosuite.core.fullbody_v2.sensors`).
         jrf_sensor_groups: Sensor groups of P2.12: ``"joint_loads"`` (force and
@@ -237,6 +264,7 @@ class FullbodyV2SpecConfig:
     enable_ligaments: bool = True
     enable_knee_capsule: bool = False
     enable_hip_capsule: bool = False
+    enable_deep_hip_rotators: bool = False
     segment_passive_params: bool = True
     enable_elastic_muscles: bool = True
     elastic_muscle_substeps: int = 8
@@ -253,6 +281,7 @@ class FullbodyV2SpecConfig:
     fix_windlass_pulley: bool = True
     fix_forefoot_contacts: bool = False
     fix_toe_flexor_strength: bool = False
+    enable_foot_intrinsics: bool = False
     enable_neck: bool = False
     enable_flexible_spine: bool = False
     spine_reconcile_kinematics: bool = True
@@ -260,9 +289,12 @@ class FullbodyV2SpecConfig:
     spine_compliant_axes: tuple[str, ...] = ("FE", "LB", "AR")
     spine_ligaments: bool = False
     spine_thoracic: bool = False
+    fix_lumbar_range: bool = False
+    enable_thoracic_spine: bool = False
     enable_leg_inertia: bool = False
     enable_arm_inertia: bool = False
     fix_wrist_range: bool = False
+    fix_wrist_wraps: bool = False
     enable_jrf_sensors: bool = False
     jrf_sensor_groups: tuple[str, ...] = ("joint_loads", "plantar")
 
@@ -324,6 +356,13 @@ class FullbodyV2SpecConfig:
             )
         if self.spine_thoracic and not self.enable_flexible_spine:
             raise ValueError("spine_thoracic needs enable_flexible_spine=True")
+        if self.enable_thoracic_spine and not self.fix_lumbar_range:
+            raise ValueError("enable_thoracic_spine needs fix_lumbar_range=True")
+        if self.fix_lumbar_range and self.enable_flexible_spine:
+            raise ValueError(
+                "fix_lumbar_range is the coupled alternative to enable_flexible_spine; "
+                "set one of them"
+            )
         if set(self.flex_pad_regions) - {"heel", "fingertip"}:
             raise ValueError(f"Unknown flex_pad_regions {self.flex_pad_regions}")
         if min(*self.flex_heel_counts, *self.flex_fingertip_counts) < 2:
