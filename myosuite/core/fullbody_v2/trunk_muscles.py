@@ -284,7 +284,8 @@ def _rank(model: mujoco.MjModel, body: int) -> int:
     return 0
 
 
-def _path_elements(model: mujoco.MjModel, tendon: int) -> list[tuple[int, int]]:
+def path_elements(model: mujoco.MjModel, tendon: int) -> list[tuple[int, int]]:
+    """``(wrap type, object id)`` of every element of *tendon*'s path."""
     adr, num = model.tendon_adr[tendon], model.tendon_num[tendon]
     return [
         (int(model.wrap_type[w]), int(model.wrap_objid[w]))
@@ -292,14 +293,20 @@ def _path_elements(model: mujoco.MjModel, tendon: int) -> list[tuple[int, int]]:
     ]
 
 
-def _polyline(model: mujoco.MjModel, data: mujoco.MjData, tendon: int) -> np.ndarray:
+def path_polyline(
+    model: mujoco.MjModel, data: mujoco.MjData, tendon: int
+) -> np.ndarray:
+    """World points of *tendon*'s wrapped path ``(n, 3)`` in *data*."""
+    del model
     adr, num = data.ten_wrapadr[tendon], data.ten_wrapnum[tendon]
     return data.wrap_xpos.reshape(-1, 3)[adr : adr + num].copy()
 
 
-def _crossing(
+def plane_crossing(
     poly: np.ndarray, origin: np.ndarray, normal: np.ndarray
 ) -> np.ndarray | None:
+    """First point where polyline *poly* crosses the plane through *origin* normal
+    to *normal* (``None`` if it does not)."""
     h = (poly - origin) @ normal
     for k in range(len(h) - 1):
         if h[k] == 0.0:
@@ -344,7 +351,7 @@ def derive_paths(
         shift[lv] = ERECTOR_POSTERIOR_M[lv] - mean
     users = np.zeros(model.nsite, dtype=int)
     for t in range(model.ntendon):
-        for typ, oid in _path_elements(model, t):
+        for typ, oid in path_elements(model, t):
             if typ == _SITE:
                 users[oid] += 1
     new_sites: dict[str, Any] = {}
@@ -356,11 +363,11 @@ def derive_paths(
         if fam not in ("RA", "IL", "LTp", "MF"):
             continue
         tendon = int(model.actuator_trnid[a, 0])
-        elements = _path_elements(model, tendon)
+        elements = path_elements(model, tendon)
         site_at = [k for k, (t, _) in enumerate(elements) if t == _SITE]
         sites = [elements[k][1] for k in site_at]
         ranks = [_rank(model, int(model.site_bodyid[s])) for s in sites]
-        poly = _polyline(model, data, tendon)
+        poly = path_polyline(model, data, tendon)
         base, side = name[:-2], name[-1]
         ins: list[dict[str, str]] = []
         ins_pair: list[int] = []
@@ -391,7 +398,7 @@ def derive_paths(
                     break
             if pair is None:
                 continue
-            x = _crossing(poly, origin, rot[:, 1])
+            x = plane_crossing(poly, origin, rot[:, 1])
             if x is None:
                 continue
             if fam != "RA" and np.min(np.linalg.norm(poly - x, axis=1)) < VIA_MIN_GAP_M:
@@ -580,7 +587,7 @@ def close_vias(model: mujoco.MjModel, table: Mapping[str, Any]) -> set[str]:
     vias = {k for k, v in table["new_sites"].items() if "crossing" in v}
     pairs = []
     for t in range(model.ntendon):
-        sites = [o for typ, o in _path_elements(model, t) if typ == _SITE]
+        sites = [o for typ, o in path_elements(model, t) if typ == _SITE]
         for s0, s1 in zip(sites[:-1], sites[1:], strict=True):
             if {model.site(s0).name, model.site(s1).name} & vias:
                 pairs.append((s0, s1))

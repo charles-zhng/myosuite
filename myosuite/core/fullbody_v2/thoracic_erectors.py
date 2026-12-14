@@ -221,9 +221,9 @@ def derive_paths(model: mujoco.MjModel) -> dict[str, Any]:
     from myosuite.biomechanics.trunk_neck_refs import actuator_moment  # noqa: PLC0415
     from myosuite.core.fullbody_v2 import thoracic_spine as ts  # noqa: PLC0415
     from myosuite.core.fullbody_v2.trunk_muscles import (  # noqa: PLC0415
-        _crossing,
-        _path_elements,
-        _polyline,
+        path_elements,
+        path_polyline,
+        plane_crossing,
     )
 
     data = mujoco.MjData(model)
@@ -233,7 +233,7 @@ def derive_paths(model: mujoco.MjModel) -> dict[str, Any]:
     mom = actuator_moment(model, model.qpos0)
     users = np.zeros(model.nsite, dtype=int)
     for t in range(model.ntendon):
-        for typ, oid in _path_elements(model, t):
+        for typ, oid in path_elements(model, t):
             if typ == _SITE:
                 users[oid] += 1
     rx = re.compile(ERECTOR_PATTERN)
@@ -244,18 +244,18 @@ def derive_paths(model: mujoco.MjModel) -> dict[str, Any]:
         if not (rx.match(name) and name.endswith("_r")):
             continue
         tendon = int(model.actuator_trnid[a, 0])
-        elements = _path_elements(model, tendon)
+        elements = path_elements(model, tendon)
         site_at = [k for k, (typ, _) in enumerate(elements) if typ == _SITE]
         sites = [elements[k][1] for k in site_at]
         local = np.array([rot.T @ (data.site_xpos[s] - pos) for s in sites])
-        poly = (_polyline(model, data, tendon) - pos) @ rot
+        poly = (path_polyline(model, data, tendon) - pos) @ rot
         per_pair: dict[int, list[tuple[float, str, str]]] = {}
         for lv in ROUTED_LEVELS:
             dof = model.jnt_dofadr[model.joint(ts.level_joint(lv, "FE")).id]
             if abs(mom[a, dof]) < 1e-6:
                 continue
             c, tangent, _ = geometry[lv]
-            x = _crossing(poly, c, tangent)
+            x = plane_crossing(poly, c, tangent)
             if x is None:
                 continue
             if np.min(np.linalg.norm(local - x, axis=1)) < VIA_MIN_GAP_M:
