@@ -6,7 +6,7 @@
 
 Rollouts recorded before ``strength_calibration`` existed store the calibration as
 explicit ``strength_factors`` and no ``strength_calibration`` field. Rebuilt with today's
-default (``ref_male_calf_elastic``) the calibration is applied twice, and every quantity
+default (``ref_male_pcsa``) a second calibration is applied on top, and every quantity
 recomputed from the rebuilt muscles (e.g. the metabolic cost from muscle-tendon lengths)
 differs from the recording. ``score_joint_kinetics.model_for`` must refuse such a body
 instead of returning it.
@@ -71,7 +71,7 @@ def _rollout(cfg: FullbodyV2SpecConfig, drop: tuple[str, ...] = ()) -> dict:
 
 def test_rebuild_refuses_a_body_with_other_muscles() -> None:
     """A pre-``strength_calibration`` recording (explicit factors, no field) rebuilds
-    with the calibration applied twice; ``model_for`` raises instead of returning it."""
+    with a second calibration on top; ``model_for`` raises instead of returning it."""
     old = strength_variant(
         "ref_male_calf_elastic", FullbodyV2SpecConfig(strength_calibration=None)
     )

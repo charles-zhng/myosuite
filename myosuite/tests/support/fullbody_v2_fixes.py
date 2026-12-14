@@ -23,8 +23,14 @@ ANATOMY_FIXES: tuple[str, ...] = (
 """Config fields on in the default and off in :meth:`FullbodyV2SpecConfig.rigid`."""
 
 
+OLD_CALIBRATION = "ref_male_calf_elastic"
+"""The default's strength calibration before 2026-12-14, fitted on the body without
+the anatomy fixes."""
+
+
 def without_fixes(**overrides: object) -> FullbodyV2SpecConfig:
-    """The default body with every anatomy fix off (the calf-elastic toe body).
+    """The default body before 2026-12-14: every anatomy fix off and the
+    ``ref_male_calf_elastic`` calibration (the calf-elastic toe body).
 
     Args:
         **overrides: Fields to set on top, e.g. a single fix under test.
@@ -32,4 +38,9 @@ def without_fixes(**overrides: object) -> FullbodyV2SpecConfig:
     Returns:
         The config.
     """
-    return FullbodyV2SpecConfig(**{**dict.fromkeys(ANATOMY_FIXES, False), **overrides})
+    fields = {
+        **dict.fromkeys(ANATOMY_FIXES, False),
+        "strength_calibration": OLD_CALIBRATION,
+        **overrides,
+    }
+    return FullbodyV2SpecConfig(**fields)

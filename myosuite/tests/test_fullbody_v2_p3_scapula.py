@@ -18,7 +18,7 @@ from myosuite.core.fullbody_v2 import scapula_glide as sg
 from myosuite.core.fullbody_v2.data.ligament_params import STATUSES
 from myosuite.core.fullbody_v2.data.scapula_params import load_scapula_params
 from myosuite.core.fullbody_v2.symmetry import check_symmetry
-from myosuite.tests.support.fullbody_v2_fixes import ANATOMY_FIXES
+from myosuite.tests.support.fullbody_v2_fixes import ANATOMY_FIXES, OLD_CALIBRATION
 
 myo_sim = pytest.importorskip("myo_sim")
 scaling = pytest.importorskip("myo_sim.scaling")
@@ -324,23 +324,11 @@ def test_ellipsoid_gap() -> None:
     assert gap == pytest.approx(np.linalg.norm(s - p, axis=-1).min(), abs=2e-4)
 
 
-DEFAULT_LOOP_RESIDUAL = pytest.mark.xfail(
-    strict=True,
-    reason="g94: on the default body (anatomy fixes on) the spring/contact girdle loop "
-    "residual under discrete is 1.06e-5 against 1e-5 (solver precision); 1 s drop",
-)
-
-
 def _drop_cases() -> list:
     cases = []
     for anatomy in (False, True):
         for mode, kind in (("spring", "contact"), ("free", "tendon")):
             for integrator in ("discrete", "euler", "implicitfast"):
-                bad = anatomy and (mode, kind, integrator) == (
-                    "spring",
-                    "contact",
-                    "discrete",
-                )
                 body = "default" if anatomy else "without_fixes"
                 cases.append(
                     pytest.param(
@@ -348,7 +336,6 @@ def _drop_cases() -> list:
                         mode,
                         kind,
                         integrator,
-                        marks=DEFAULT_LOOP_RESIDUAL if bad else (),
                         id=f"{body}-{mode}-{kind}-{integrator}",
                     )  # fmt: skip
                 )
@@ -374,7 +361,8 @@ def test_passive_drop_is_stable(
     """
     cfg = variant(mode, kind, integrator=integrator)
     if not anatomy:
-        cfg = dataclasses.replace(cfg, **dict.fromkeys(ANATOMY_FIXES, False))
+        off = dict.fromkeys(ANATOMY_FIXES, False)
+        cfg = dataclasses.replace(cfg, **off, strength_calibration=OLD_CALIBRATION)
     m = build_fullbody_v2_spec(cfg).compile()
     d = mujoco.MjData(m)
     q = m.qpos0.copy()

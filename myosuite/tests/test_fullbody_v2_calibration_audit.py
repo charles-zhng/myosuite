@@ -62,7 +62,6 @@ LEG_VOLUME_FAILS = {
     "ref_male_native_rigid": "22 of 29 outside both MRI studies (% of leg F0 L0): gluteus maximus 7.37, adductor magnus 13.33, gluteus medius 2.96, adductor longus 3.85, gluteus minimus 0.92, adductor brevis 2.51, gracilis 2.58, piriformis 1.18, vastus lateralis 19.46, vastus medialis 4.97, vastus intermedius 6.45, rectus femoris 8.01, biceps femoris: long head 1.92, semitendinosus 1.33, biceps femoris: short head 0.77, soleus 2.47, gastrocnemius: medial head 1.76, gastrocnemius: lateral head 0.97, fibulari 0.77, tibialis posterior 0.57, flexor hallucis longus 0.42, flexor digitorum longus 0.16",
     "ref_male_wide_rigid": "21 of 29 outside both MRI studies (% of leg F0 L0): adductor magnus 5.01, psoas major 5.68, iliacus 3.66, sartorius 3.47, adductor longus 1.45, gluteus minimus 0.53, adductor brevis 0.95, gracilis 0.97, vastus lateralis 22.16, vastus intermedius 7.35, rectus femoris 9.11, biceps femoris: long head 1.70, semitendinosus 1.18, biceps femoris: short head 0.68, soleus 2.62, gastrocnemius: medial head 1.87, gastrocnemius: lateral head 1.03, fibulari 0.82, tibialis posterior 0.61, flexor hallucis longus 0.44, flexor digitorum longus 0.17",
     "ref_male_wide_elastic": "10 of 29 outside both MRI studies (% of leg F0 L0): gluteus maximus 17.10, psoas major 5.39, iliacus 3.52, sartorius 3.25, gluteus minimus 0.62, semimembranosus 2.14, biceps femoris: long head 1.81, semitendinosus 1.61, soleus 4.02, gastrocnemius: medial head 2.35",
-    "default": "11 of 29 outside both MRI studies (% of leg F0 L0): gluteus maximus 16.71, adductor magnus 6.31, psoas major 5.27, iliacus 3.44, sartorius 3.17, gluteus minimus 0.61, semimembranosus 2.09, biceps femoris: long head 1.76, semitendinosus 1.57, fibulari 1.16, flexor hallucis longus 0.69",
     "new_calf": "g95: ref_male_calf_elastic on the new geometry, 11 of 29 outside both MRI studies (% of leg F0 L0): gluteus maximus 16.71, adductor magnus 6.31, psoas major 5.27, iliacus 3.44, sartorius 3.17, gluteus minimus 0.61, semimembranosus 2.09, biceps femoris: long head 1.76, semitendinosus 1.57, fibulari 1.16, flexor hallucis longus 0.69",
 }
 """Bodies whose leg F0 L0 shares leave both MRI studies. The rigid controls fail through
@@ -81,7 +80,6 @@ ARM_VOLUME_FAILS = {
     "ref_male_native_rigid": "10 of 20 outside both MRI studies (% of arm F0 L0): DELT 14.00, SUBSCAP 10.21, CORACO 2.48, BIC 3.24, BRA 2.15, BRD 0.89, PT 2.12, PQ 0.71, ECR 3.42, FCR+PL 10.40",
     "ref_male_wide_rigid": _CALIBRATED_ARM,
     "ref_male_wide_elastic": _CALIBRATED_ARM,
-    "default": _CALIBRATED_ARM,
     "new_calf": _CALIBRATED_ARM,
 }
 """Bodies whose arm F0 L0 shares leave both MRI studies (the uncalibrated v2 passes all 20;
@@ -97,7 +95,6 @@ TRUNK_SIGMA_FAILS = {
             "ref_male_elastic",
             "ref_male_wide_rigid",
             "ref_male_wide_elastic",
-            "default",
             "new_calf",
         )
         for g, r in (("rectus_abdominis", _RA), ("erector_spinae", _ES))

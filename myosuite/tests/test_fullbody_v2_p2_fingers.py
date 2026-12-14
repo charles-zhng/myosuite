@@ -83,7 +83,9 @@ def _hand_contacts(m: mujoco.MjModel, d: mujoco.MjData) -> list[tuple[str, str, 
 
 
 def test_counts(model: mujoco.MjModel) -> None:
-    base = build_fullbody_v2_spec().compile()
+    base = build_fullbody_v2_spec(
+        dataclasses.replace(FINGERS, enable_fingers=False)
+    ).compile()
     assert model.nv == base.nv + 40 and model.nu == base.nu + 62
 
 
@@ -303,12 +305,8 @@ def test_scenarios_make_hand_contacts(scenarios: dict[str, hs.ScenarioResult]) -
     assert scenarios["floor"].force == pytest.approx(hs.FLOOR_PUSH, rel=0.1)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="g94: with enable_fingers on the default body (wrist range and wraps, arm "
-    "inertia) the pinch scenario makes 0 N; it pinches without those fixes",
-)
 def test_default_body_pinches() -> None:
+    """With ``ref_male_calf_elastic`` on the same geometry the pinch makes 0 N."""
     assert hs.run_scenario(DEFAULT_FINGERS, "pinch").force > 0.0
 
 

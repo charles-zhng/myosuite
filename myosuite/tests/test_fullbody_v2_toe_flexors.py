@@ -73,11 +73,16 @@ STRENGTH_DEFECT = pytest.mark.xfail(
 
 
 def _cfg(body: str = "default", **fields: Any) -> FullbodyV2SpecConfig:
-    """The default body without the foot intrinsics it has by default (``"default"``)
-    or :meth:`rigid`, with *fields*."""
+    """The default geometry with the ``ref_male_calf_elastic`` calibration the fix
+    corrects and without the foot intrinsics (``"default"``), or :meth:`rigid`, with
+    *fields*."""
     if body == "rigid":
         return FullbodyV2SpecConfig.rigid(**fields)
-    return FullbodyV2SpecConfig(**{"enable_foot_intrinsics": False, **fields})
+    base = {
+        "enable_foot_intrinsics": False,
+        "strength_calibration": "ref_male_calf_elastic",
+    }
+    return FullbodyV2SpecConfig(**{**base, **fields})
 
 
 @functools.cache

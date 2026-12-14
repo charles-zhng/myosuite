@@ -2,7 +2,8 @@
 
 The default body and the neck (`enable_neck`) build from the repository alone. The default
 (since 2026-12-13) has elastic-tendon leg muscles (`enable_elastic_muscles`), the
-`ref_male_calf_elastic` strength calibration (`strength_calibration`), the measured toe
+`ref_male_pcsa` strength calibration (`strength_calibration`; `ref_male_calf_elastic` before
+2026-12-14), the measured toe
 dorsiflexion limit (`fix_toe_range`) and the plantar-fascia windlass pulley
 (`fix_windlass_pulley`); `FullbodyV2SpecConfig.rigid()` (model `myofullbody_v2_rigid`) is the
 default before that: rigid tendons, no calibration, myo_sim's toe range, no pulley. The tests, the OpenSim comparison suite

@@ -733,8 +733,8 @@ def new_geometry_config(strength_calibration: str | None) -> Any:
 
 
 def audited_bodies(variants: Sequence[str]) -> list[Body]:
-    """The controls, every variant and ``default`` (the default body, calibrated with
-    ``ref_male_calf_elastic``)."""
+    """The controls, every variant, ``default`` (the default body, calibrated with
+    ``ref_male_pcsa``) and the new-geometry bodies."""
     from myosuite.core.fullbody_v2.strength_variants import (  # noqa: PLC0415
         load_strength_variants,
     )
@@ -745,7 +745,7 @@ def audited_bodies(variants: Sequence[str]) -> list[Body]:
         b = records[v]["base_config"]
         tendon = "elastic" if b["enable_elastic_muscles"] else "rigid"
         out.append(Body(v, v, f"{b['passes']}_{tendon}"))
-    out.append(Body("default", "ref_male_calf_elastic", "v2_elastic"))
+    out.append(Body("default", "ref_male_pcsa", "new_none"))
     out += [Body(n, v, "new_none") for n, v in NEW_GEOMETRY_BODIES.items()]
     return out
 

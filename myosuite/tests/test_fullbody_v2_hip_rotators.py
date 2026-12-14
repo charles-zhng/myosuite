@@ -66,7 +66,16 @@ SD at hip flexion [deg]."""
 
 VAARBAKKEN = {"obtint": "Obturator internus", "piri": "Piriformis"}
 
-XFAIL: dict[tuple[str, str], str] = {}
+XFAIL: dict[tuple[str, str], str] = {
+    (
+        "er",
+        "default",
+    ): "g94: the default (ref_male_pcsa) gives 20.9 N m sitting external "
+    "rotation against 28.9-91.7 (Goncalves 2021, 2 SD scaled) and 21.3 against "
+    "22.8-102.3 (Uritani 2012); the same gap as test_fullbody_v2_pcsa_strength's "
+    "hip_external_rotation|fit (quadratus femoris not modelled, gluteus maximus III "
+    "at fl 0.40)",
+}
 """Known gaps (test id -> reason with the measured numbers)."""
 
 

@@ -231,9 +231,10 @@ def test_contact_poses_are_stable(integrator: str, pose: str) -> None:
 
 STANDING_WRIST_SPIKE = pytest.mark.xfail(
     strict=True,
-    reason="g94: default body, standing pose, ctrl ~ U(0, 1): peak |qvel| 57.8 (euler), "
-    "48.8 (implicitfast), 35.5 (discrete) rad/s on wrist flexion_l at t = 1.26 s against "
-    "35; 21.7 without the anatomy fixes; with one fix off (euler) 22.1 (fix_wrist_range), "
+    reason="g94: default body (ref_male_pcsa), standing pose, ctrl ~ U(0, 1): peak |qvel| "
+    "38.6 (euler), 41.5 (implicitfast) rad/s on wrist flexion_l at t = 1.23 s against 35 "
+    "(discrete 24.5 passes); with ref_male_calf_elastic 57.8, 48.8 and 35.5; 21.7 without "
+    "the anatomy fixes; with one fix off (calf, euler) 22.1 (fix_wrist_range), "
     "24.6 (enable_arm_inertia), 21.7 (enable_deep_hip_rotators), 30.1 "
     "(enable_foot_intrinsics), 33.6-42.3 (hip capsule, spine and trunk fixes), "
     "55.9-61.6 (the others)",
@@ -248,6 +249,7 @@ def _default_cases() -> list:
                 marks = (
                     STANDING_WRIST_SPIKE
                     if (body, pose) == ("default", "standing")
+                    and integrator != "discrete"
                     else ()
                 )
                 cases.append(

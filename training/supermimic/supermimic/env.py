@@ -40,9 +40,10 @@ triceps-surae tendons (``COMPLIANT_TRICEPS_SURAE``), ``rigid`` with the leg refi
 the passive curve), and the elastic one with soleus and gastrocnemius strength refitted to plantarflexion strength
 across knee angle (``ref_male_calf_elastic``); ``_elastic_toe`` is the elastic body with the measured toe
 dorsiflexion limit and the plantar-fascia windlass pulley (``fix_toe_range``, ``fix_windlass_pulley``). The default
-v2 is the calf body with those and the anatomy fixes (capsules, deep hip rotators, foot intrinsics, forefoot
+v2 is the calf body's geometry with those and the anatomy fixes (capsules, deep hip rotators, foot intrinsics, forefoot
 contacts, gastrocnemius wrap, lumbar range and thoracic spine, trunk and erector paths, segment inertias, wrist range
-and wraps), which every ``rigid``-based body here lacks."""
+and wraps), calibrated with ``ref_male_pcsa`` (measured cross-sections); every ``rigid``-based body here lacks
+the anatomy fixes."""
 TOE_BODIES = {"myofullbody_v2_elastic_toe": "myofullbody_v2_elastic"}
 """Each forefoot-corrected body and the body it modifies."""
 CALIBRATIONS = {

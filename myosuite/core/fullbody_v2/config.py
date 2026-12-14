@@ -48,8 +48,9 @@ class FullbodyV2SpecConfig:
     reproduces the options the MuscleMimic full-body envs run with, for A/B
     comparisons.
 
-    The default body has elastic-tendon leg muscles, the ``ref_male_calf_elastic``
-    strength calibration, the measured toe dorsiflexion limit and the windlass
+    The default body has elastic-tendon leg muscles, the ``ref_male_pcsa``
+    strength calibration (since 2026-12-14; ``ref_male_calf_elastic`` before),
+    the measured toe dorsiflexion limit and the windlass
     pulley, and (since 2026-12-14) every verified anatomy fix: knee and hip
     capsules, deep hip rotators, forefoot contacts, intrinsic foot muscles, the
     gastrocnemius condyle wrap, the lumbar range with the thoracic spine, the
@@ -242,10 +243,11 @@ class FullbodyV2SpecConfig:
             (:mod:`~myosuite.core.fullbody_v2.strength_variants`) whose peak-force
             multipliers, and tendon slack, speed and passive-curve shifts if it has
             them, the builder applies to the muscles it builds, before
-            ``strength_factors``; ``None`` for none. Default
-            ``ref_male_calf_elastic`` (fitted on elastic leg muscles and the
-            ``enable_muscle_params`` arm and torso, so a body without either needs
-            ``None``).
+            ``strength_factors``; ``None`` for none. Default ``ref_male_pcsa``
+            (each muscle's measured cross-section times one specific tension per
+            region, on the default geometry); ``ref_male_calf_elastic`` (fitted on
+            elastic leg muscles and the ``enable_muscle_params`` arm and torso of
+            the body without the anatomy fixes) stays selectable.
         strength_scale: Factor on every muscle's peak force, on top of
             ``strength_factors`` (subject bodies: subject over reference mass,
             :mod:`~myosuite.core.fullbody_v2.subject_bodies`).
@@ -329,7 +331,7 @@ class FullbodyV2SpecConfig:
     scapula_thorax_constraint: Literal["contact", "tendon", "none"] = "contact"
 
     scales: Scales | None = None
-    strength_calibration: str | None = "ref_male_calf_elastic"
+    strength_calibration: str | None = "ref_male_pcsa"
     strength_factors: tuple[float, ...] | None = None
     optimal_length_factors: tuple[float, ...] | None = None
     tendon_slack_shifts: tuple[float, ...] | None = None

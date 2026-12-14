@@ -2,13 +2,14 @@
 #
 # This source code is licensed under the Apache 2 license found in the
 # LICENSE file in the root directory of this source tree.
-"""The default ``myofullbody_v2`` is the calf-elastic body with the forefoot fixes and
-the verified anatomy fixes.
+"""The default ``myofullbody_v2`` is the calf-elastic toe body's geometry with the
+verified anatomy fixes and the measured-PCSA strength.
 
 The calf-elastic toe body has elastic leg muscles, the ``ref_male_calf_elastic``
 strength variant, the measured toe dorsiflexion limit and the windlass pulley (the
 body SuperMimic trained as ``myofullbody_v2_calf_elastic_toe`` before 2026-12-13);
-since 2026-12-14 the default adds the anatomy fixes (``ANATOMY_FIXES``).
+since 2026-12-14 the default adds the anatomy fixes (``ANATOMY_FIXES``) and is
+calibrated with ``ref_male_pcsa``. ``ref_male_calf_elastic`` stays selectable on it.
 """
 
 from __future__ import annotations
@@ -45,21 +46,43 @@ def _calf_elastic_toe() -> FullbodyV2SpecConfig:
 def test_default_config_is_rigid_with_the_calibrated_elastic_legs_and_all_fixes() -> (
     None
 ):
+    from myosuite.biomechanics import calibration_audit as ca  # noqa: PLC0415
+
     assert FullbodyV2SpecConfig() == FullbodyV2SpecConfig.rigid(
         enable_elastic_muscles=True,
-        strength_calibration="ref_male_calf_elastic",
+        strength_calibration="ref_male_pcsa",
         fix_toe_range=True,
         fix_windlass_pulley=True,
         **dict.fromkeys(ANATOMY_FIXES, True),
     )
     assert not any(getattr(FullbodyV2SpecConfig.rigid(), f) for f in ANATOMY_FIXES)
+    # the geometry ref_male_pcsa was fitted on
+    assert FullbodyV2SpecConfig() == ca.new_geometry_config("ref_male_pcsa")
 
 
 def test_default_without_the_fixes_builds_the_calf_elastic_toe_body() -> None:
-    default = compile_spec(build_fullbody_v2_spec(FullbodyV2SpecConfig(**FIXES_OFF)))
+    cfg = FullbodyV2SpecConfig(
+        **FIXES_OFF, strength_calibration="ref_male_calf_elastic"
+    )
+    default = compile_spec(build_fullbody_v2_spec(cfg))
     assert_same_model(
         default, compile_spec(build_fullbody_v2_spec(_calf_elastic_toe()))
     )
+
+
+def test_calf_calibration_stays_selectable_on_the_default_geometry() -> None:
+    """``ref_male_calf_elastic`` builds on the default geometry and only peak forces
+    differ from the default's."""
+    calf = compile_spec(
+        build_fullbody_v2_spec(
+            FullbodyV2SpecConfig(strength_calibration="ref_male_calf_elastic")
+        )
+    )
+    pcsa = compile_spec(build_fullbody_v2_spec(FullbodyV2SpecConfig()))
+    assert (calf.nu, calf.nq, calf.ntendon) == (pcsa.nu, pcsa.nq, pcsa.ntendon)
+    np.testing.assert_array_equal(calf.jnt_range, pcsa.jnt_range)
+    np.testing.assert_array_equal(calf.body_mass, pcsa.body_mass)
+    assert not np.array_equal(calf.actuator_gainprm, pcsa.actuator_gainprm)
 
 
 OPTIONS = {
@@ -223,11 +246,13 @@ def test_parts_compose_with_the_default_and_rigid(body: str, option: str) -> Non
 
 NEW_MUSCLES = {"enable_deep_hip_rotators": True, "enable_foot_intrinsics": True}
 """The anatomy fixes that add muscles (on by default)."""
+CALF = {"strength_calibration": "ref_male_calf_elastic"}
 
 
 def test_calibration_finds_new_muscles_by_name() -> None:
-    """With the new muscles the default's calibration stays per muscle name: every
-    other actuator keeps the default's parameters, and each new muscle's peak force is
+    """With the new muscles a group calibration (``ref_male_calf_elastic``) stays per
+    muscle name: every other actuator keeps the parameters without them, and each new
+    muscle's peak force is
     its uncalibrated force times its own group's multiplier (deep hip rotators that of
     piriformis's group, foot intrinsics the leg region scale), never a neighbour's."""
     from myosuite.core.fullbody_v2 import deep_hip_rotators as dhr  # noqa: PLC0415
@@ -238,10 +263,10 @@ def test_calibration_finds_new_muscles_by_name() -> None:
     )
     from myosuite.core.fullbody_v2.toe_flexors import peak_forces  # noqa: PLC0415
 
-    cfg = FullbodyV2SpecConfig(**NEW_MUSCLES)
+    cfg = FullbodyV2SpecConfig(**NEW_MUSCLES, **CALF)
     model = compile_spec(build_fullbody_v2_spec(cfg))
     without = dict.fromkeys(NEW_MUSCLES, False)
-    base = compile_spec(build_fullbody_v2_spec(FullbodyV2SpecConfig(**without)))
+    base = compile_spec(build_fullbody_v2_spec(FullbodyV2SpecConfig(**without, **CALF)))
     raw = compile_spec(
         build_fullbody_v2_spec(FullbodyV2SpecConfig(strength_calibration=None))
     )

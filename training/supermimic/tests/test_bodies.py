@@ -234,8 +234,8 @@ def test_toe_bodies_change_only_the_toe_limit_and_fascia_path(body: str) -> None
     np.testing.assert_array_equal(ours.body_mass, base.body_mass)
 
 
-def test_default_is_the_calf_elastic_body_with_the_toe_and_anatomy_fixes() -> None:
-    """``myofullbody_v2`` is ``myofullbody_v2_calf_elastic`` (calf calibration on the elastic legs) with the toe
+def test_default_is_the_calf_elastic_geometry_with_the_toe_and_anatomy_fixes() -> None:
+    """``myofullbody_v2`` is the geometry of ``myofullbody_v2_calf_elastic`` (elastic legs) with the toe
     fixes and the anatomy fixes, which add the deep hip rotators and foot intrinsics (14 muscles) and the thoracic
     and carpal joints; every muscle of the calf body is kept."""
     from supermimic.env import body_task
@@ -249,7 +249,7 @@ def test_default_is_the_calf_elastic_body_with_the_toe_and_anatomy_fixes() -> No
         compiled_body(body_model("myofullbody_v2")),
         compiled_body(body_model("myofullbody_v2_calf_elastic")),
     )
-    assert FullbodyV2SpecConfig().strength_calibration == "ref_male_calf_elastic"
+    assert FullbodyV2SpecConfig().strength_calibration == "ref_male_pcsa"
     assert (ours.nu, ours.nq) == (base.nu + 14, base.nq + 38)
     names = [base.actuator(i).name for i in range(base.nu)]
     assert {ours.actuator(i).name for i in range(ours.nu)} >= set(names)
