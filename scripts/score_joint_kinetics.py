@@ -142,7 +142,9 @@ def _check_muscles(key: str, m: Any, r: dict[str, Any], rtol: float = 1e-4) -> N
             continue
         rebuilt, recorded = np.asarray(getattr(p, name)), np.asarray(r[name], float)
         if rebuilt.shape != recorded.shape:
-            raise ValueError(f"{key}: the rebuilt model has other muscles than the rollout")
+            raise ValueError(
+                f"{key}: the rebuilt model has other muscles than the rollout"
+            )
         rel = np.abs(rebuilt - recorded) / np.maximum(np.abs(recorded), 1e-12)
         if rel.max() > rtol:
             raise ValueError(
