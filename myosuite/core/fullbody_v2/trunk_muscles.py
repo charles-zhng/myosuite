@@ -199,6 +199,31 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
     return apply_table(spec, load_table())
 
 
+def mirrored_positions(
+    sites: Mapping[str, Mapping[str, Any]], key: str
+) -> dict[str, np.ndarray]:
+    """Site positions of a table section, each left site the mirror of its right one.
+
+    Every site of the table lies on a midline body, whose local ``z`` is normal to
+    the sagittal plane, so a left position is the right one with ``z`` negated.
+
+    Raises:
+        ValueError: If a left site has no right partner on the same body.
+    """
+    from myosuite.core.fullbody_v2.symmetry import MIRROR  # noqa: PLC0415
+
+    out = {}
+    for name, s in sites.items():
+        if name.endswith("_l"):
+            right = sites.get(name[:-2] + "_r")
+            if right is None or right["body"] != s["body"]:
+                raise ValueError(f"fix_trunk_muscle_paths: {name} has no right partner")
+            out[name] = MIRROR @ np.asarray(right[key], dtype=float)
+        else:
+            out[name] = np.asarray(s[key], dtype=float)
+    return out
+
+
 def apply_table(spec: mujoco.MjSpec, table: Mapping[str, Any]) -> mujoco.MjSpec:
     """Apply *table* (:func:`load_table`'s layout) to *spec* in place."""
     from myosuite.core.fullbody_v2.wrapping import (  # noqa: PLC0415
@@ -206,14 +231,16 @@ def apply_table(spec: mujoco.MjSpec, table: Mapping[str, Any]) -> mujoco.MjSpec:
         tendon_path,
     )
 
-    for name, s in table["moved_sites"].items():
+    moved = mirrored_positions(table["moved_sites"], "new_pos")
+    for name, pos in moved.items():
         site = spec.site(name)
         if site is None:
             raise ValueError(f"fix_trunk_muscle_paths: site {name} missing")
-        site.pos = s["new_pos"]
+        site.pos = pos
+    new = mirrored_positions(table["new_sites"], "pos")
     for name, s in table["new_sites"].items():
         if spec.site(name) is None:
-            spec.body(s["body"]).add_site(name=name, pos=s["pos"], group=3)
+            spec.body(s["body"]).add_site(name=name, pos=new[name], group=3)
     tendons = _actuator_tendons(spec)
     paths = {}
     for muscle, edit in table["paths"].items():
@@ -693,6 +720,9 @@ def derive_table(n_random: int = 2000) -> dict[str, Any]:
         if not close:
             break
         skip |= close
+    for section, key in (("moved_sites", "new_pos"), ("new_sites", "pos")):
+        for name, pos in mirrored_positions(table[section], key).items():
+            table[section][name][key] = pos.tolist()
     ranges = []
     built = None
     for cfg in (base, dataclasses.replace(base, enable_flexible_spine=True)):

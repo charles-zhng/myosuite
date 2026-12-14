@@ -160,7 +160,18 @@ def test_symmetry_guard_passes() -> None:
     )
 
     cfg = dataclasses.replace(_config("elastic", True), fix_symmetry=True)
-    symmetry.check_symmetry(build_fullbody_v2_spec(cfg).compile())
+    violations, _, func = symmetry.symmetry_violations(
+        build_fullbody_v2_spec(cfg).compile()
+    )
+    assert violations == []
+    # the bounds of the symmetric myo_sim build (test_fullbody_v2_p0_symmetry)
+    assert func.metrics["max_abs_dma_m"] < 2e-6
+    assert func.metrics["max_abs_dF_n"] < 2e-4
+
+
+def test_needs_fix_symmetry() -> None:
+    with pytest.raises(ValueError, match="fix_symmetry"):
+        dataclasses.replace(_config("elastic", True), fix_symmetry=False)
 
 
 def test_left_sites_mirror_the_right_ones_exactly() -> None:

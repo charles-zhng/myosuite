@@ -193,6 +193,7 @@ class FullbodyV2SpecConfig:
             lengths and the obliques' fibre lengths from cadaver architecture
             (:mod:`~myosuite.core.fullbody_v2.trunk_muscles`; needs
             ``enable_muscle_params``).
+            Needs ``fix_symmetry``: the left sites are placed as mirrors of the right.
         enable_jrf_sensors: P2.12, joint-contact-force and plantar sensors
             (:mod:`~myosuite.core.fullbody_v2.sensors`).
         jrf_sensor_groups: Sensor groups of P2.12: ``"joint_loads"`` (force and
@@ -364,6 +365,8 @@ class FullbodyV2SpecConfig:
             raise ValueError("spine_thoracic needs enable_flexible_spine=True")
         if self.enable_thoracic_spine and not self.fix_lumbar_range:
             raise ValueError("enable_thoracic_spine needs fix_lumbar_range=True")
+        if self.fix_trunk_muscle_paths and not self.fix_symmetry:
+            raise ValueError("fix_trunk_muscle_paths needs fix_symmetry=True")
         if self.fix_lumbar_range and self.enable_flexible_spine:
             raise ValueError(
                 "fix_lumbar_range is the coupled alternative to enable_flexible_spine; "
