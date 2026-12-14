@@ -130,12 +130,17 @@ class MetabolicCost:
         m: The compiled body (actuators in action order).
         body_mass: Normaliser in kg.
         device: Torch device.
+        energy: The env term's energy-model options (``None``: the defaults).
     """
 
-    def __init__(self, m: mujoco.MjModel, body_mass: float, device: str) -> None:
+    def __init__(
+        self, m: mujoco.MjModel, body_mass: float, device: str, energy: Any = None
+    ) -> None:
         from myosuite.terms.metabolic_effort import MetabolicIndex  # noqa: PLC0415
 
-        self.index = MetabolicIndex.from_model(m, body_mass=body_mass).to_torch(device)
+        self.index = MetabolicIndex.from_model(
+            m, body_mass=body_mass, energy=energy
+        ).to_torch(device)
         self.body_mass = float(body_mass)
 
     def __call__(
@@ -172,7 +177,7 @@ def metabolic_of_env(env: Any, m: mujoco.MjModel, device: str) -> MetabolicCost 
         return None
     if len(terms) > 1:
         raise NotImplementedError("more than one metabolic reward term")
-    return MetabolicCost(m, terms[0]._index.body_mass, device)
+    return MetabolicCost(m, terms[0]._index.body_mass, device, terms[0]._index.energy)
 
 
 EXCITATION = "excitation"
@@ -180,9 +185,10 @@ EXCITATION = "excitation"
 noise; absent: the action itself)."""
 
 
-def _metabolic(h: Any, ctx: Any, body_mass: float | None = None) -> torch.Tensor:
-    """Metabolic power per body mass of the state (the heads' :class:`MetabolicCost`)."""
-    del body_mass
+def _metabolic(h: Any, ctx: Any, body_mass: float | None = None, energy: Any = None) -> torch.Tensor:
+    """Metabolic power per body mass of the state (the heads' :class:`MetabolicCost`, which carries the term's
+    body mass and energy model)."""
+    del body_mass, energy
     cost = h.metabolic
     if cost is None:
         raise ValueError("the heads were built without the metabolic term")

@@ -30,9 +30,10 @@ import numpy as np
 
 from myosuite.biomechanics.metabolics import (
     OPENSIM_SLOW_TWITCH_FRACTION,
+    EnergyModelCfg,
     MuscleParameters,
     MuscleState,
-    muscle_mass,
+    muscle_masses,
     umberger2010,
 )
 from myosuite.physics import elastic_muscle as em
@@ -65,6 +66,7 @@ class MetabolicIndex:
         params: :class:`~myosuite.biomechanics.metabolics.MuscleParameters`.
         body_mass: Normaliser in kg.
         curves: The elastic muscles' :class:`~myosuite.physics.elastic_muscle.CurveTables`.
+        energy: The energy-model options the parameters were built with.
     """
 
     actuator_ids: Any
@@ -78,6 +80,7 @@ class MetabolicIndex:
     params: MuscleParameters
     body_mass: float
     curves: Any = None
+    energy: EnergyModelCfg = EnergyModelCfg()
 
     @classmethod
     def from_model(
@@ -85,6 +88,7 @@ class MetabolicIndex:
         model: mujoco.MjModel,
         body_mass: float | None = None,
         slow_twitch_fraction: float = OPENSIM_SLOW_TWITCH_FRACTION,
+        energy: EnergyModelCfg | None = None,
     ) -> MetabolicIndex:
         """The index of every muscle of a compiled model.
 
@@ -93,6 +97,9 @@ class MetabolicIndex:
             body_mass: Normaliser in kg (``None``: ``mj_getTotalmass``).
             slow_twitch_fraction: Slow-twitch fraction of every muscle (the scoring
                 default of :func:`~myosuite.biomechanics.metabolics.mujoco_muscle_inputs`).
+            energy: Energy-model options (muscle masses,
+                :func:`~myosuite.biomechanics.metabolics.muscle_masses`, with the body
+                mass ``mj_getTotalmass``); ``None``: the defaults.
 
         Raises:
             ValueError: If the model has no muscles.
@@ -142,15 +149,18 @@ class MetabolicIndex:
             optimal_fiber_length=lo,
             max_contraction_velocity=vmax,
             slow_twitch_fraction=np.full(len(ids), float(slow_twitch_fraction)),
-            mass=muscle_mass(f_max, lo),
-        )
+            mass=muscle_masses(
+                [model.actuator(int(a)).name for a in ids], f_max, lo,
+                mujoco.mj_getTotalmass(model), energy,
+            ),
+        )  # fmt: skip
         act_adr = model.actuator_actadr[ids] + model.actuator_actnum[ids] - 1
         mass = mujoco.mj_getTotalmass(model) if body_mass is None else body_mass
         return cls(
             actuator_ids=ids.astype(np.int64), act_adr=act_adr.astype(np.int64),
             fib_adr=fib_adr, perm=perm.astype(np.int64), native=nat_pos.astype(np.int64),
             elastic=el_pos.astype(np.int64), nat=nat, el=el, params=params,
-            body_mass=float(mass), curves=curves,
+            body_mass=float(mass), curves=curves, energy=energy or EnergyModelCfg(),
         )  # fmt: skip
 
     @property

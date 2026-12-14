@@ -182,6 +182,47 @@ mean (SD) over the 10 subjects (69.2 kg, 1.715 m mean)."""
 HOLZBAUR2007B_MASS_KG = 69.2
 """Mean body mass of Holzbaur 2007b's subjects [kg] (Table 1)."""
 
+HOLZBAUR2007B_HEIGHT_M = 1.715
+"""Mean stature of Holzbaur 2007b's subjects [m] (Table 1)."""
+
+HOLZBAUR2007B_VOLUME_CM3: dict[str, tuple[float, float]] = {
+    "LAT": (262.3, 147.2),
+    "PEC": (290.0, 169.0),
+    "DELT": (380.5, 157.7),
+    "SUPRA": (50.0, 20.4),
+    "INFRA": (118.6, 46.7),
+    "TMIN": (28.0, 13.9),
+    "SUBSCAP": (164.5, 63.9),
+    "TMAJ": (32.7, 16.3),
+    "CORACO": (25.2, 16.6),
+    "TRI": (372.1, 177.3),
+    "BIC": (143.7, 68.7),
+    "BRA": (143.7, 63.7),
+    "BRD": (65.1, 36.0),
+    "ANC": (10.8, 5.2),
+    "SUP": (19.7, 8.4),
+    "PT": (38.4, 17.2),
+    "PQ": (11.2, 5.8),
+    "ECRB": (21.6, 9.1),
+    "ECRL": (37.5, 19.0),
+    "ECU": (17.0, 7.4),
+    "FCR": (34.8, 17.1),
+    "FCU": (37.1, 13.6),
+    "PL": (10.0, 3.9),
+}
+"""Holzbaur 2007b Table 2: muscle volume [cm^3], mean (SD) over the 10 subjects (dominant
+arm; the SDs include the three-fold range of total volume, 1427-4426 cm^3)."""
+
+
+def holzbaur_group_volumes_cm3() -> dict[str, float]:
+    """Holzbaur 2007b mean volumes [cm^3] summed into :data:`VOLUME_GROUPS`."""
+    out: dict[str, float] = {}
+    for k, (v, _) in HOLZBAUR2007B_VOLUME_CM3.items():
+        g = _HOLZBAUR_TO_GROUP.get(k, k)
+        out[g] = out.get(g, 0.0) + v
+    return {g: out[g] for g in VOLUME_GROUPS}
+
+
 RIEM2026_VOLUME_PCT: dict[str, tuple[float, float]] = {
     "LAT": (14.68, 1.16),
     "PEC": (11.69, 1.22),
