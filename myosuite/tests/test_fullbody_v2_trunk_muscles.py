@@ -151,6 +151,16 @@ def test_thoracic_wraps_kept() -> None:
             assert f"Chest_ellipsoid_{side}" in geoms, (t, side, geoms)
 
 
+def test_paths_stay_continuous() -> None:
+    """No length or moment-arm jump in the single-joint sweeps of every tendon."""
+    from myosuite.biomechanics import fullbody_parity as fp  # noqa: PLC0415
+
+    result = fp.wrap_continuity(_model("elastic", True))
+    assert result.metrics["n_c0_jumps"] == 0, result.details
+    assert result.metrics["n_ma_sign_flips"] == 0, result.details
+    assert result.metrics["n_ma_jumps"] == 0, result.details
+
+
 def test_symmetry_guard_passes() -> None:
     """The builder's left/right guard (site positions, length ranges, gains)."""
     from myosuite.core.fullbody_v2 import (  # noqa: PLC0415
