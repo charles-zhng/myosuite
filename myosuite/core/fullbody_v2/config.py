@@ -194,6 +194,11 @@ class FullbodyV2SpecConfig:
             (:mod:`~myosuite.core.fullbody_v2.trunk_muscles`; needs
             ``enable_muscle_params``).
             Needs ``fix_symmetry``: the left sites are placed as mirrors of the right.
+        fix_thoracic_erector_paths: Erector spinae (longissimus thoracis,
+            iliocostalis) paths at their imaged distance behind the thoracic discs
+            T4/T5-T11/T12, each fascicle's fibre length at neutral kept
+            (:mod:`~myosuite.core.fullbody_v2.thoracic_erectors`; needs
+            ``enable_thoracic_spine``).
         enable_jrf_sensors: P2.12, joint-contact-force and plantar sensors
             (:mod:`~myosuite.core.fullbody_v2.sensors`).
         jrf_sensor_groups: Sensor groups of P2.12: ``"joint_loads"`` (force and
@@ -302,6 +307,7 @@ class FullbodyV2SpecConfig:
     fix_wrist_range: bool = False
     fix_wrist_wraps: bool = False
     fix_trunk_muscle_paths: bool = False
+    fix_thoracic_erector_paths: bool = False
     enable_jrf_sensors: bool = False
     jrf_sensor_groups: tuple[str, ...] = ("joint_loads", "plantar")
 
@@ -367,6 +373,10 @@ class FullbodyV2SpecConfig:
             raise ValueError("enable_thoracic_spine needs fix_lumbar_range=True")
         if self.fix_trunk_muscle_paths and not self.fix_symmetry:
             raise ValueError("fix_trunk_muscle_paths needs fix_symmetry=True")
+        if self.fix_thoracic_erector_paths and not self.enable_thoracic_spine:
+            raise ValueError(
+                "fix_thoracic_erector_paths needs enable_thoracic_spine=True"
+            )
         if self.fix_lumbar_range and self.enable_flexible_spine:
             raise ValueError(
                 "fix_lumbar_range is the coupled alternative to enable_flexible_spine; "
