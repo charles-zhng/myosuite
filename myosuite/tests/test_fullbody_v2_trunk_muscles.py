@@ -151,6 +151,17 @@ def test_thoracic_wraps_kept() -> None:
             assert f"Chest_ellipsoid_{side}" in geoms, (t, side, geoms)
 
 
+def test_symmetry_guard_passes() -> None:
+    """The builder's left/right guard (site positions, length ranges, gains)."""
+    from myosuite.core.fullbody_v2 import (  # noqa: PLC0415
+        build_fullbody_v2_spec,
+        symmetry,
+    )
+
+    cfg = dataclasses.replace(_config("elastic", True), fix_symmetry=True)
+    symmetry.check_symmetry(build_fullbody_v2_spec(cfg).compile())
+
+
 def test_left_and_right_arms_mirror() -> None:
     """Flexion arms equal and lateral-bending arms opposite for every changed pair
     (to 5 um: the source paths already differ by 1.3 um, IL_R10 at L5-S1)."""
