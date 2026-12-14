@@ -126,6 +126,10 @@ class FullbodyV2SpecConfig:
             ``fdl``) set from their measured cross-section relative to the
             triceps surae (:mod:`~myosuite.core.fullbody_v2.toe_flexors`),
             applied after strength factors and subject scaling.
+        fix_gastrocnemius_condyles: Both gastrocnemius heads wrap over the
+            posterior femoral condyles instead of running through them, with
+            their tendon slack lengths re-solved at Arnold et al.'s ankle-muscle
+            slack posture (:mod:`~myosuite.core.fullbody_v2.knee_geometry`).
         enable_neck: P2.10, muscled cervical spine.
         enable_flexible_spine: P2.11, the lumbar spine pass
             (:mod:`~myosuite.core.fullbody_v2.anatomy_spine`); its stages are
@@ -240,6 +244,7 @@ class FullbodyV2SpecConfig:
     fix_windlass_pulley: bool = False
     fix_forefoot_contacts: bool = False
     fix_toe_flexor_strength: bool = False
+    fix_gastrocnemius_condyles: bool = False
     enable_neck: bool = False
     enable_flexible_spine: bool = False
     spine_reconcile_kinematics: bool = True

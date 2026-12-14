@@ -31,7 +31,7 @@ KNEE = "Knee extension(-)/flexion(+)"
 ANKLE = "Ankle plantar(-)/dorsi(+)flexion"
 HEADS = {"gasmed": "Gastrocnemius medialis", "gaslat": "Gastrocnemius lateralis"}
 BODIES = ("elastic", "calf_elastic_toe")
-FIX = False
+FIX = True
 """Whether the bodies under test have ``fix_gastrocnemius_condyles``."""
 
 GASTROC_KNEE_ARM_AT_EXTENSION_MM = (12.0, 42.0)
@@ -42,7 +42,14 @@ ACHILLES_ARM_MM = {-20.0: (35.9, 56.4), 0.0: (35.3, 52.6), 10.0: (34.8, 49.2)}
 """Ankle angle [deg, dorsiflexion +] -> smallest and largest Achilles moment arm of the sources [mm]."""
 
 
-def _config(body: str):  # noqa: ANN202
+LEG_SCALE = 1.1
+"""Uniform scale of both femurs and tibiae of the scaled body."""
+SCALED_BODIES = {
+    f"{seg}_{s}": LEG_SCALE for seg in ("femur", "tibia") for s in ("r", "l")
+}
+
+
+def _config(body: str, fix: bool = FIX):  # noqa: ANN202
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
     from myosuite.core.fullbody_v2.strength_variants import (  # noqa: PLC0415
         strength_variant,
@@ -50,22 +57,30 @@ def _config(body: str):  # noqa: ANN202
 
     if body == "elastic":
         cfg = FullbodyV2SpecConfig(enable_elastic_muscles=True)
+    elif body == "elastic_scaled":
+        cfg = FullbodyV2SpecConfig(enable_elastic_muscles=True, scales=SCALED_BODIES)
     else:
         cfg = dataclasses.replace(
             strength_variant("ref_male_calf_elastic"),
             fix_toe_range=True,
             fix_windlass_pulley=True,
         )
-    return dataclasses.replace(cfg, fix_gastrocnemius_condyles=True) if FIX else cfg
+    return dataclasses.replace(cfg, fix_gastrocnemius_condyles=fix)
 
 
 @cache
-def _probe(body: str):  # noqa: ANN202
-    from myosuite.biomechanics import moment_arm_refs as mar  # noqa: PLC0415
+def _model(body: str, fix: bool = FIX):  # noqa: ANN202
     from myosuite.core.fullbody_v2 import build_fullbody_v2_spec  # noqa: PLC0415
     from myosuite.physics import elastic_muscle as em  # noqa: PLC0415
 
-    return mar.MomentArmProbe(em.compile_spec(build_fullbody_v2_spec(_config(body))))
+    return em.compile_spec(build_fullbody_v2_spec(_config(body, fix)))
+
+
+@cache
+def _probe(body: str, fix: bool = FIX):  # noqa: ANN202
+    from myosuite.biomechanics import moment_arm_refs as mar  # noqa: PLC0415
+
+    return mar.MomentArmProbe(_model(body, fix))
 
 
 @cache
@@ -128,3 +143,145 @@ def test_gastrocnemius_ankle_arm_within_measured_achilles_arm(
     r = -float(_probe(body).moment_arms((head,), ANKLE, np.array([ankle_deg]))[0, 0])
     lo, hi = ACHILLES_ARM_MM[ankle_deg]
     assert lo <= r <= hi, (body, head, ankle_deg, round(r, 1))
+
+
+OPEN_DEFECTS = {
+    "Semimembranosus": (
+        np.arange(40.0, 71.0, 10.0),
+        "semimembranosus knee arm 45.0/46.2/46.0/44.5 mm at 40/50/60/70 deg, above every "
+        "tendon-excursion study (Spoor & van Leeuwen, Arnold 2000, Buford, Sobczak; max "
+        "40.7/40.1/39.5/38.3 mm); Rajagopal's attachments and knee kinematics, not fixed",
+    ),
+    "Biceps femoris (long)": (
+        np.arange(10.0, 81.0, 10.0),
+        "biceps femoris long head knee arm 30.5-36.8 mm at 10-80 deg, above every "
+        "tendon-excursion study (Spoor & van Leeuwen, Buford, Visser; max 20.5-30.5 mm); "
+        "Rajagopal's attachments and knee kinematics, not fixed",
+    ),
+    "Patellar tendon": (
+        np.arange(80.0, 101.0, 10.0),
+        "quadriceps knee extension arm -24.1/-20.1/-19.4 mm at 80/90/100 deg, smaller than "
+        "every tendon-excursion study (Buford, Marshall, Kubo, Son; -26.3 to -39.3 mm); "
+        "the patellar mechanism, not fixed",
+    ),
+}
+"""Measured knee arm defects this round leaves: the angles where at least three
+tendon-excursion studies cover the curve, and the measured gap."""
+
+
+@pytest.mark.biomech_refs("moment_arms/chen2025/chen2025_moment_arms_long.csv")
+@pytest.mark.parametrize("body", BODIES)
+@pytest.mark.parametrize(
+    "muscle",
+    [
+        pytest.param(m, marks=pytest.mark.xfail(strict=True, reason=OPEN_DEFECTS[m][1]))
+        for m in OPEN_DEFECTS
+    ],
+)
+def test_knee_arm_within_the_tendon_excursion_studies(body: str, muscle: str) -> None:
+    from myosuite.biomechanics import moment_arm_refs as mar  # noqa: PLC0415
+    from myosuite.core.fullbody_v2.reference_data import (  # noqa: PLC0415
+        biomech_refs_root,
+    )
+
+    grid = OPEN_DEFECTS[muscle][0]
+    vals, refs = [], []
+    for c in mar.load_measured_curves(biomech_refs_root() / mar.CHEN2025_CSV):
+        if c.muscle != muscle or c.primary_dof != KNEE or c.swept != "primary":
+            continue
+        if not c.method.startswith("TE"):
+            continue
+        x, idx = np.unique(c.primary_deg, return_index=True)
+        y = np.where(
+            (grid >= x[0]) & (grid <= x[-1]),
+            np.interp(grid, x, c.value_mm[idx]),
+            np.nan,
+        )
+        vals.append(y)
+        refs.append(np.where(np.isfinite(y), c.reference, ""))
+    refs = np.array(refs)
+    assert all(len(set(refs[:, i]) - {""}) >= 3 for i in range(grid.size))
+    lo, hi = np.nanmin(vals, axis=0), np.nanmax(vals, axis=0)
+    probe = _probe(body)
+    match = mar.MUSCLE_MAP[muscle]
+    r = mar.weighted_mean(
+        probe.moment_arms(match.muscles, KNEE, grid), probe.peak_forces(match.muscles)
+    )
+    assert np.all((r >= lo) & (r <= hi)), (r.round(1), lo.round(1), hi.round(1))
+
+
+GASTROC = [f"{h}_{s}" for s in ("r", "l") for h in sorted(HEADS)]
+
+
+@pytest.mark.parametrize("body", (*BODIES, "elastic_scaled"))
+def test_fibre_length_at_the_slack_posture_is_kept(body: str) -> None:
+    """The slack re-solve keeps l_opt and the fibre length at Arnold et al.'s posture."""
+    from myosuite.core.fullbody_v2 import knee_geometry as kg  # noqa: PLC0415
+
+    off, on = _model(body, False), _model(body, True)
+    ids = [off.actuator(n).id for n in GASTROC]
+    np.testing.assert_array_equal(
+        on.actuator_gainprm[ids, 1], off.actuator_gainprm[ids, 1]
+    )
+    fibre_off = kg.slack_posture_lengths(off, GASTROC) - off.actuator_gainprm[ids, 2]
+    fibre_on = kg.slack_posture_lengths(on, GASTROC) - on.actuator_gainprm[ids, 2]
+    np.testing.assert_allclose(fibre_on, fibre_off, rtol=0, atol=1e-9)
+    assert np.all(on.actuator_gainprm[ids, 2] < off.actuator_gainprm[ids, 2] - 4e-3)
+
+
+@pytest.mark.parametrize("body", BODIES)
+def test_other_muscles_untouched(body: str) -> None:
+    from myosuite.core.fullbody_v2 import knee_geometry as kg  # noqa: PLC0415
+
+    off, on = _model(body, False), _model(body, True)
+    others = [
+        off.actuator(i).name
+        for i in range(off.nu)
+        if off.actuator(i).name not in GASTROC
+    ]
+    ids = [off.actuator(n).id for n in others]
+    for field in ("actuator_gainprm", "actuator_biasprm", "actuator_lengthrange"):
+        np.testing.assert_array_equal(
+            getattr(on, field)[ids], getattr(off, field)[ids], err_msg=field
+        )
+    np.testing.assert_allclose(
+        kg.slack_posture_lengths(on, others),
+        kg.slack_posture_lengths(off, others),
+        rtol=0,
+        atol=1e-12,
+    )
+
+
+@pytest.mark.parametrize("body", ("elastic", "elastic_scaled"))
+def test_left_and_right_paths_match(body: str) -> None:
+    import mujoco  # noqa: PLC0415
+
+    from myosuite.core.fullbody_v2.data.ligament_params import coupled_qpos  # noqa: PLC0415
+
+    model = _model(body, True)
+    data = mujoco.MjData(model)
+    for knee in np.radians([0.0, 30.0, 60.0, 90.0, 120.0]):
+        data.qpos[:] = coupled_qpos(model, {"knee_angle_r": knee, "knee_angle_l": knee})
+        mujoco.mj_fwdPosition(model, data)
+        for h in HEADS:
+            r, left = (
+                data.actuator_length[model.actuator(f"{h}_{s}").id] for s in ("r", "l")
+            )
+            assert r == pytest.approx(left, abs=1e-9), (h, knee)
+
+
+def test_condyle_cylinder_follows_the_scaled_femur() -> None:
+    from myosuite.core.fullbody_v2 import knee_geometry as kg  # noqa: PLC0415
+
+    ref, scaled = _model("elastic", True), _model("elastic_scaled", True)
+    for h in HEADS:
+        for s in ("r", "l"):
+            g = kg.geom_name(h, s)
+            assert scaled.geom(g).size[0] == pytest.approx(
+                LEG_SCALE * ref.geom(g).size[0], rel=1e-3
+            )
+    r = _probe("elastic_scaled", True).moment_arms(
+        tuple(sorted(HEADS)), KNEE, np.array([0.0])
+    )[0]
+    lo, hi = GASTROC_KNEE_ARM_AT_EXTENSION_MM
+    assert np.all((r >= lo) & (r <= hi)), r.round(1)
