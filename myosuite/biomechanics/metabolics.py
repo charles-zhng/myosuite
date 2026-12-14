@@ -29,6 +29,7 @@ energy, mass-specific power and cost of transport, gross and net.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import sys
 from collections.abc import Sequence
@@ -50,6 +51,32 @@ MIN_HEAT_RATE_W_PER_KG: float = 1.0
 # Whole-body basal rate of the OpenSim probes (1.2 W/kg * body mass), Umberger et al.
 # (2003) p. 105. Never applied implicitly: pass it to :func:`integrate_metabolics`.
 UMBERGER2003_BASAL_W_PER_KG: float = 1.2
+MUSCLE_MASS_SOURCES: tuple[str, ...] = ("force_over_tension", "measured_volume")
+# Stature of the reference person the strength calibration is scaled to (Rajagopal 2016).
+REFERENCE_STATURE_M: float = 1.70
+
+
+@dataclass(frozen=True)
+class EnergyModelCfg:
+    """Options of the muscle energy model, shared by the metabolic reward and scoring.
+
+    Attributes:
+        muscle_mass: ``"force_over_tension"``: :func:`muscle_mass` from ``F_max`` (the
+            OpenSim convention); ``"measured_volume"``: measured volume times density
+            where :mod:`~myosuite.biomechanics.muscle_volumes` has a measurement (legs:
+            Handsfield 2014 regressions, needs ``$MYOSUITE_BIOMECH_REFS``; arms: Holzbaur
+            2007), ``F_max`` over tension for the other muscles (trunk).
+        stature_m: Stature [m] for the volume regressions.
+    """
+
+    muscle_mass: str = "force_over_tension"
+    stature_m: float = REFERENCE_STATURE_M
+
+    def __post_init__(self) -> None:
+        if self.muscle_mass not in MUSCLE_MASS_SOURCES:
+            raise ValueError(
+                f"muscle_mass {self.muscle_mass!r} not in {MUSCLE_MASS_SOURCES}"
+            )
 
 
 def _array_module(x: Any) -> Any:
@@ -201,6 +228,46 @@ def muscle_mass(
     return (
         max_isometric_force / specific_tension_pa * density_kg_m3 * optimal_fiber_length
     )
+
+
+def muscle_masses(
+    names: Sequence[str],
+    max_isometric_force: Any,
+    optimal_fiber_length: Any,
+    body_mass_kg: float,
+    energy: EnergyModelCfg | None = None,
+    *,
+    specific_tension_pa: float = SPECIFIC_TENSION_PA,
+    density_kg_m3: float = MUSCLE_DENSITY_KG_M3,
+) -> np.ndarray:
+    """Muscle masses [kg] of named muscles under ``energy.muscle_mass``.
+
+    Args:
+        names: Muscle actuator names, ``(M,)``.
+        max_isometric_force: ``F_max`` in N, ``(M,)``.
+        optimal_fiber_length: ``l_opt`` in m, ``(M,)``.
+        body_mass_kg: Body mass for the volume regressions.
+        energy: Energy-model options (``None``: the defaults).
+        specific_tension_pa: Specific tension for :func:`muscle_mass`, in Pa.
+        density_kg_m3: Muscle density, in kg/m^3.
+
+    Returns:
+        ``(M,)`` float64 masses.
+    """
+    energy = energy or EnergyModelCfg()
+    f = np.asarray(max_isometric_force, float)
+    lo = np.asarray(optimal_fiber_length, float)
+    mass = muscle_mass(
+        f, lo, specific_tension_pa=specific_tension_pa, density_kg_m3=density_kg_m3
+    )
+    if energy.muscle_mass == "measured_volume":
+        from myosuite.biomechanics.muscle_volumes import (  # noqa: PLC0415
+            measured_volumes_cm3,
+        )
+
+        vol = measured_volumes_cm3(names, f, lo, body_mass_kg, energy.stature_m)
+        mass = np.where(np.isnan(vol), mass, vol * 1e-6 * density_kg_m3)
+    return mass
 
 
 def _recruitment(excitation: Any, slow: Any, xp: Any) -> tuple[Any, Any]:
@@ -505,6 +572,7 @@ def mujoco_muscle_inputs(
     slow_twitch_fraction: Any = OPENSIM_SLOW_TWITCH_FRACTION,
     specific_tension_pa: float = SPECIFIC_TENSION_PA,
     density_kg_m3: float = MUSCLE_DENSITY_KG_M3,
+    energy: EnergyModelCfg | None = None,
 ) -> tuple[MuscleState, MuscleParameters]:
     """Muscle state and parameters of native MuJoCo muscles at the current step.
 
@@ -538,6 +606,8 @@ def mujoco_muscle_inputs(
         slow_twitch_fraction: Slow-twitch fraction, scalar or ``(M,)``.
         specific_tension_pa: Specific tension for :func:`muscle_mass`, in Pa.
         density_kg_m3: Muscle density for :func:`muscle_mass`, in kg/m^3.
+        energy: Energy-model options for the muscle masses (:func:`muscle_masses`;
+            body mass ``mj_getTotalmass``).
 
     Returns:
         ``(state, params)`` as NumPy float64 arrays of shape ``(M,)``.
@@ -618,6 +688,18 @@ def mujoco_muscle_inputs(
             specific_tension_pa,
             density_kg_m3,
         )
+    if energy is not None and energy != EnergyModelCfg():
+        names = [model.actuator(int(i)).name for i in all_ids]
+        mass = muscle_masses(
+            names,
+            params.max_isometric_force,
+            params.optimal_fiber_length,
+            mujoco.mj_getTotalmass(model),
+            energy,
+            specific_tension_pa=specific_tension_pa,
+            density_kg_m3=density_kg_m3,
+        )
+        params = dataclasses.replace(params, mass=mass)
     return state, params
 
 

@@ -22,7 +22,8 @@ import numpy as np
 import pytest
 
 from myosuite.biomechanics import calibration_audit as ca
-from myosuite.biomechanics.metabolics import MUSCLE_DENSITY_KG_M3
+from myosuite.biomechanics import metabolic_speed as ms
+from myosuite.biomechanics.metabolics import MUSCLE_DENSITY_KG_M3, EnergyModelCfg
 from myosuite.core.fullbody_v2.reference_data import biomech_refs_path
 from myosuite.envs.myo.tasks.mimic.tracking.models import (
     V2_MODEL,
@@ -58,12 +59,62 @@ def _leg_mass_kg(model: mujoco.MjModel, index: MetabolicIndex) -> float:
     return float(sum(mass[i] for i, n in enumerate(names) if n in leg))
 
 
-def test_leg_muscle_mass_within_measured_range(model: mujoco.MjModel) -> None:
+MEASURED = EnergyModelCfg(muscle_mass="measured_volume", stature_m=STATURE_M)
+
+
+@pytest.mark.parametrize(
+    "energy",
+    [
+        pytest.param(
+            None,
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="F_max / specific tension (the default): right-leg muscle mass "
+                "1.56 x the Handsfield 2014 regression (8.26 kg at 84.3 kg, 1.70 m); "
+                "band +/- 44 %",
+            ),
+            id="force_over_tension",
+        ),
+        pytest.param(MEASURED, id="measured_volume"),
+    ],
+)
+def test_leg_muscle_mass_within_measured_range(
+    model: mujoco.MjModel, energy: EnergyModelCfg | None
+) -> None:
     """Summed right-leg muscle mass of the reward's index within the MRI band."""
-    index = MetabolicIndex.from_model(model)
+    index = MetabolicIndex.from_model(model, energy=energy)
     measured = _measured_leg_mass_kg(mujoco.mj_getTotalmass(model))
     ratio = _leg_mass_kg(model, index) / measured
     assert abs(ratio - 1) <= 2 * GROUP_REL_SD, (
         f"leg muscle mass {ratio:.2f} x the Handsfield 2014 regression "
         f"({measured:.2f} kg per leg)"
     )
+
+
+def test_reward_and_scorer_use_the_same_masses(model: mujoco.MjModel) -> None:
+    """The reward's index and the rollout scorer give the same masses; the option moves
+    leg and arm muscles only, trunk muscles keep ``F_max`` over specific tension."""
+    index = MetabolicIndex.from_model(model, energy=MEASURED)
+    base = MetabolicIndex.from_model(model)
+    p = index.params
+    names = [model.actuator(int(a)).name for a in index.actuator_ids]
+    n = len(names)
+    r = {
+        "muscle_names": np.array(names),
+        "body_mass_kg": mujoco.mj_getTotalmass(model),
+        "max_isometric_force": np.asarray(p.max_isometric_force),
+        "optimal_fiber_length": np.asarray(p.optimal_fiber_length),
+        "max_contraction_velocity": np.asarray(p.max_contraction_velocity),
+        **{k: np.zeros((1, n)) for k in ("excitation", "activation", "fiber_length",
+           "fiber_velocity", "active_fiber_force", "passive_fiber_force",
+           "active_force_length")},
+    }  # fmt: skip
+    _, scored = ms.muscle_inputs(r, energy=MEASURED)
+    np.testing.assert_allclose(scored.mass, p.mass, rtol=1e-12)
+    moved = ~np.isclose(np.asarray(p.mass), np.asarray(base.params.mass))
+    leg = {f"{m}_{s}" for ms_ in ca.LEG_MUSCLES.values() for m in ms_ for s in "rl"}
+    for i, name in enumerate(names):
+        if name in leg or name.removesuffix("_l") in {"DELT1", "TRIlong", "BIClong"}:
+            assert moved[i], name
+        if name.startswith(("EO", "IO", "IL_", "LTp", "MF_", "Ps_", "QL_", "rect_abd")):
+            assert not moved[i], name

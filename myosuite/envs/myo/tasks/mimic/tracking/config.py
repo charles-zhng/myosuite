@@ -22,6 +22,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from myosuite.biomechanics.metabolics import EnergyModelCfg
 from myosuite.terms.base_action import MotorNoiseCfg
 
 ResetMode = Literal["uniform", "return", "start"]
@@ -138,6 +139,9 @@ class EffortCfg:
         joints: Independent joints whose DOFs the wasted torque scores (``()``: the
             hips, knees and ankles, ``cocontraction.FULLBODY_LEG_JOINTS``).
         body_mass: Normaliser in kg (``None``: the model's total mass).
+        metabolic_model: Options of the metabolic energy model (muscle masses), the
+            same :class:`~myosuite.biomechanics.metabolics.EnergyModelCfg` the scorers
+            take.
     """
 
     activation: float = 0.0
@@ -145,6 +149,7 @@ class EffortCfg:
     joints: tuple[str, ...] = ()
     body_mass: float | None = None
     metabolic: float = 0.0
+    metabolic_model: EnergyModelCfg = EnergyModelCfg()
 
     def __post_init__(self) -> None:
         for name in ("activation", "wasted_torque", "metabolic"):
@@ -331,8 +336,11 @@ class MimicTaskCfg:
             data["motion"].pop(name)
         if self.effort == EffortCfg():  # keeps the fingerprints of earlier configs
             data.pop("effort")
-        elif self.effort.metabolic == 0:
-            data["effort"].pop("metabolic")
+        else:
+            if self.effort.metabolic == 0:
+                data["effort"].pop("metabolic")
+            if self.effort.metabolic_model == EnergyModelCfg():
+                data["effort"].pop("metabolic_model")
         if self.noise == NoiseCfg():
             data.pop("noise")
         blob = json.dumps(data, sort_keys=True, default=str)

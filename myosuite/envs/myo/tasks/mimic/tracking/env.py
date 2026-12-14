@@ -132,7 +132,9 @@ def effort_metabolic_index(m: mujoco.MjModel, effort: EffortCfg) -> Any:
         return None
     from myosuite.terms.metabolic_effort import MetabolicIndex  # noqa: PLC0415
 
-    return MetabolicIndex.from_model(m, body_mass=effort.body_mass)
+    return MetabolicIndex.from_model(
+        m, body_mass=effort.body_mass, energy=effort.metabolic_model
+    )
 
 
 def effort_metrics(

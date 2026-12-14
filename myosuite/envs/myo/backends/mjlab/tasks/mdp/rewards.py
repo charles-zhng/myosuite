@@ -82,6 +82,8 @@ class metabolic_power(ManagerTermBase):  # noqa: N801  (mjlab term style)
 
     Params:
         body_mass: Normaliser in kg (``None``: the scene's total mass).
+        energy: :class:`~myosuite.biomechanics.metabolics.EnergyModelCfg`
+            (``None``: the defaults).
     """
 
     def __init__(self, cfg: Any, env: ManagerBasedRlEnv) -> None:
@@ -90,14 +92,19 @@ class metabolic_power(ManagerTermBase):  # noqa: N801  (mjlab term style)
             raise ValueError("Metabolic reward weight must be finite and non-positive.")
         super().__init__(env)
         index = MetabolicIndex.from_model(
-            env.sim.mj_model, body_mass=cfg.params.get("body_mass")
+            env.sim.mj_model,
+            body_mass=cfg.params.get("body_mass"),
+            energy=cfg.params.get("energy"),
         )
         self._index = index.to_torch(env.device)
 
     def __call__(
-        self, env: ManagerBasedRlEnv, body_mass: float | None = None
+        self,
+        env: ManagerBasedRlEnv,
+        body_mass: float | None = None,
+        energy: Any = None,
     ) -> torch.Tensor:
-        del body_mass
+        del body_mass, energy
         d = env.sim.data
         return metabolic_power_from_data(
             torch, self._index, d.actuator_length, d.actuator_velocity, d.act, d.ctrl

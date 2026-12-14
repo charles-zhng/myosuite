@@ -115,12 +115,16 @@ def displacement_speed(
 
 
 def muscle_inputs(
-    r: Mapping[str, Any], slow_twitch_fraction: float = mb.OPENSIM_SLOW_TWITCH_FRACTION
+    r: Mapping[str, Any],
+    slow_twitch_fraction: float = mb.OPENSIM_SLOW_TWITCH_FRACTION,
+    energy: mb.EnergyModelCfg | None = None,
 ) -> tuple[mb.MuscleState, mb.MuscleParameters]:
     """Metabolic-model inputs ``(T, M)`` rebuilt from a rollout's recorded muscle states.
 
     Matches :func:`myosuite.biomechanics.metabolics.mujoco_muscle_inputs`: excitation is
-    ``excitation`` clipped to ``[0, 1]``; muscle mass from ``F_max`` and ``l_opt``.
+    ``excitation`` clipped to ``[0, 1]``; muscle masses from
+    :func:`~myosuite.biomechanics.metabolics.muscle_masses` under *energy* (the function
+    the metabolic reward's index uses), with the rollout's body mass.
     """
     state = mb.MuscleState(
         excitation=np.clip(np.asarray(r["excitation"], float), 0.0, 1.0),
@@ -138,23 +142,30 @@ def muscle_inputs(
         optimal_fiber_length=lopt,
         max_contraction_velocity=np.asarray(r["max_contraction_velocity"], float),
         slow_twitch_fraction=np.full(fmax.shape, slow_twitch_fraction),
-        mass=mb.muscle_mass(fmax, lopt),
-    )
+        mass=mb.muscle_masses([str(n) for n in r["muscle_names"]], fmax, lopt,
+                              float(r["body_mass_kg"]), energy),
+    )  # fmt: skip
     return state, params
 
 
 def window_metabolics(
     r: Mapping[str, Any], t0: float, t1: float, distance_m: float, basal_w_per_kg: float,
-    standing_w_per_kg: float,
+    standing_w_per_kg: float, energy: mb.EnergyModelCfg | None = None,
+    standing_muscle_w_per_kg: Mapping[str, float] | None = None,
 ) -> dict[str, dict[str, float]]:  # fmt: skip
     """Gross, net and muscle power [W/kg] and CoT [J/(kg m)] per model over ``(t0, t1]``.
 
-    Sample ``k`` at time ``t`` stands for the control step ``(t - dt, t]``.
+    Sample ``k`` at time ``t`` stands for the control step ``(t - dt, t]``. ``net`` is
+    gross minus the constant *standing_w_per_kg*. With *standing_muscle_w_per_kg* (per
+    model, the same body's muscle power standing quietly, e.g.
+    :func:`myosuite.biomechanics.standing_energetics.standing_muscle_power`),
+    ``net_vs_standing`` is the walking muscle power minus it: walking minus standing,
+    as net metabolic power is measured.
     """
     t = np.asarray(r["time"], float)
     dt = float(r["ctrl_dt"])
     sel = (t > t0 + 0.5 * dt) & (t <= t1 + 0.5 * dt)
-    state, params = muscle_inputs(r)
+    state, params = muscle_inputs(r, energy=energy)
     state = mb.MuscleState(**{k: v[sel] for k, v in vars(state).items()})
     mass = float(r["body_mass_kg"])
     out = {}
@@ -163,19 +174,29 @@ def window_metabolics(
                                       basal_w_per_kg=basal_w_per_kg,
                                       standing_w_per_kg=standing_w_per_kg)  # fmt: skip
         ok = distance_m > 0.0
+        muscle = float(res.muscle_energy_j / (mass * res.duration_s))
         out[name] = {
             "gross_power_w_per_kg": float(res.gross.power_w_per_kg),
             "net_power_w_per_kg": float(res.net.power_w_per_kg),
-            "muscle_power_w_per_kg": float(res.muscle_energy_j / (mass * res.duration_s)),
+            "muscle_power_w_per_kg": muscle,
             "gross_cot_j_per_kg_m": float(res.gross.cot_j_per_kg_m) if ok else float("nan"),
             "net_cot_j_per_kg_m": float(res.net.cot_j_per_kg_m) if ok else float("nan"),
         }  # fmt: skip
+        if standing_muscle_w_per_kg is not None and name in standing_muscle_w_per_kg:
+            net = muscle - float(standing_muscle_w_per_kg[name])
+            out[name]["standing_muscle_power_w_per_kg"] = float(
+                standing_muscle_w_per_kg[name]
+            )
+            out[name]["net_vs_standing_power_w_per_kg"] = net
+            out[name]["net_vs_standing_cot_j_per_kg_m"] = (
+                net * res.duration_s / distance_m if ok else float("nan"))  # fmt: skip
     return out
 
 
 def rollout_energetics(
     r: Mapping[str, Any], skip_s: float = 1.0, basal_w_per_kg: float = 1.2,
-    standing_w_per_kg: float = 1.4,
+    standing_w_per_kg: float = 1.4, energy: mb.EnergyModelCfg | None = None,
+    standing_muscle_w_per_kg: Mapping[str, float] | None = None,
 ) -> dict[str, Any]:  # fmt: skip
     """Realised gait and metabolic cost of one rollout over its whole gait cycles.
 
@@ -184,6 +205,9 @@ def rollout_energetics(
         skip_s: Cycles starting earlier are dropped (start-up transient) [s].
         basal_w_per_kg: Whole-body rate added for gross power [W/kg].
         standing_w_per_kg: Rate subtracted from gross for net power [W/kg].
+        energy: Energy-model options (muscle masses).
+        standing_muscle_w_per_kg: Per model, the same body's muscle power standing
+            quietly [W/kg], for ``net_vs_standing`` (:func:`window_metabolics`).
 
     Returns:
         ``window_s`` (t0, t1), ``n_cycles``, ``speed_m_s`` and ``distance_m`` (root),
@@ -213,8 +237,8 @@ def rollout_energetics(
         "f_hat": float(dimensionless_frequency(f, leg)),
         "basal_w_per_kg": basal_w_per_kg, "standing_w_per_kg": standing_w_per_kg,
     }  # fmt: skip
-    for name, m in window_metabolics(r, t0, t1, dist, basal_w_per_kg,
-                                     standing_w_per_kg).items():  # fmt: skip
+    for name, m in window_metabolics(r, t0, t1, dist, basal_w_per_kg, standing_w_per_kg,
+                                     energy, standing_muscle_w_per_kg).items():  # fmt: skip
         m["net_p_hat"] = float(dimensionless_power(m["net_power_w_per_kg"], leg))
         m["net_c_hat"] = m["net_cot_j_per_kg_m"] / G
         out[name] = m

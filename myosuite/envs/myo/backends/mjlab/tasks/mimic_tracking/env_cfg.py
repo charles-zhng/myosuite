@@ -188,7 +188,7 @@ def effort_rewards(
         rewards["effort_metabolic"] = RewardTermCfg(
             func=base_mdp.metabolic_power,
             weight=-effort.metabolic / ref_dt,
-            params={"body_mass": effort.body_mass},
+            params={"body_mass": effort.body_mass, "energy": effort.metabolic_model},
         )
     return rewards
 
