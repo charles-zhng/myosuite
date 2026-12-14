@@ -10,7 +10,7 @@
   85 deg, 20 adults), scaled to the reference male by body mass x height.
 
 The bodies are built from explicit options (:func:`_config`), the uncalibrated elastic
-body (gating) and the calf-elastic body with the toe corrections (the coming default).
+body (gating) and the default (calibrated) body.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ pytestmark = pytest.mark.tier2
 ROTATORS = {"enable_deep_hip_rotators": True}
 """Option under test, added to every body below."""
 
-BODIES = ("v2_elastic", "calf_elastic_toe")
+BODIES = ("elastic", "default")
 
 REF_MASS_KG, REF_HEIGHT_M = 84.3, 1.70
 """``ref_male`` of the strength variants (built model mass; Rajagopal 2016 stature)."""
@@ -75,20 +75,13 @@ def _xfail(key: tuple[str, str]) -> tuple:
 
 
 def _config(body: str) -> FullbodyV2SpecConfig:
-    """Body from explicit options (no default-constructed config)."""
-    from myosuite.core.fullbody_v2 import strength_variants as sv  # noqa: PLC0415
-
-    if body == "v2_elastic":
-        return FullbodyV2SpecConfig(enable_elastic_muscles=True, **ROTATORS)
-    if body == "v2_rigid":
-        return FullbodyV2SpecConfig(enable_elastic_muscles=False, **ROTATORS)
-    base = FullbodyV2SpecConfig(
-        enable_elastic_muscles=True,
-        fix_toe_range=True,
-        fix_windlass_pulley=True,
-        **ROTATORS,
-    )
-    return sv.strength_variant("ref_male_calf_elastic", base)
+    """Body from explicit options: the uncalibrated elastic or rigid body, or the
+    default."""
+    if body == "elastic":
+        return FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True, **ROTATORS)
+    if body == "rigid":
+        return FullbodyV2SpecConfig.rigid(**ROTATORS)
+    return FullbodyV2SpecConfig(**ROTATORS)
 
 
 @cache
@@ -221,7 +214,7 @@ def test_rotation_arm_references_agree(muscle: str, flexion: float) -> None:
 )
 def test_rotator_volume_share_within_mri(group: str) -> None:
     """Uncalibrated elastic body: the group's ``F0 L0`` share within 2 SD of either study."""
-    share = _rotator_shares(_model("v2_elastic"))[group]
+    share = _rotator_shares(_model("elastic"))[group]
     assert _within(share, _rotator_refs()[group]), (share, _rotator_refs()[group])
 
 
@@ -237,7 +230,7 @@ def test_rotation_moment_arm_within_delp(muscle: str, flexion: float) -> None:
     """Uncalibrated elastic body, both sides: rotation moment arm within 2 SD of Delp 1999."""
     mean, sd = DELP1999_ROTATION[muscle][flexion]
     for side in ("r", "l"):
-        arm = _rotation_arm(_model("v2_elastic"), muscle, flexion, side)
+        arm = _rotation_arm(_model("elastic"), muscle, flexion, side)
         assert abs(arm - mean) <= 2 * sd, (side, arm, mean, sd)
 
 
@@ -273,9 +266,9 @@ def test_other_muscles_do_not_move(elastic: bool) -> None:
     from myosuite.core.fullbody_v2 import deep_hip_rotators as dhr  # noqa: PLC0415
     from myosuite.physics import elastic_muscle as em  # noqa: PLC0415
 
-    on = _model("v2_elastic" if elastic else "v2_rigid")
+    on = _model("elastic" if elastic else "rigid")
     off_cfg = dataclasses.replace(
-        _config("v2_elastic" if elastic else "v2_rigid"), enable_deep_hip_rotators=False
+        _config("elastic" if elastic else "rigid"), enable_deep_hip_rotators=False
     )
     off = em.compile_spec(build_fullbody_v2_spec(off_cfg))
     new = {dhr.muscle_name(m, s) for m in dhr.MUSCLES for s in dhr.SIDES}
@@ -301,7 +294,7 @@ def test_other_muscles_do_not_move(elastic: bool) -> None:
     np.testing.assert_allclose(d_on.qfrc_passive, d_off.qfrc_passive, atol=1e-9)
 
 
-@pytest.mark.parametrize("body", ["v2_rigid", "v2_elastic"])
+@pytest.mark.parametrize("body", ["rigid", "elastic"])
 def test_both_sides_match(body: str) -> None:
     """Left and right new muscles: equal parameters, lengths and moment arms."""
     from myosuite.biomechanics import calibration_audit as ca  # noqa: PLC0415
@@ -327,7 +320,7 @@ def test_both_sides_match(body: str) -> None:
 def test_apply_is_idempotent() -> None:
     from myosuite.core.fullbody_v2 import deep_hip_rotators as dhr  # noqa: PLC0415
 
-    cfg = _config("v2_rigid")
+    cfg = _config("rigid")
     spec = build_fullbody_v2_spec(cfg)
     n = len(spec.actuators)
     dhr.apply(spec, cfg)
@@ -345,7 +338,7 @@ def test_subject_scaling(variant: str) -> None:
 
     elastic = variant.endswith("_elastic")
     cfg = sv.strength_variant(
-        variant, FullbodyV2SpecConfig(enable_elastic_muscles=elastic, **ROTATORS)
+        variant, FullbodyV2SpecConfig.rigid(enable_elastic_muscles=elastic, **ROTATORS)
     )
     model = em.compile_spec(build_fullbody_v2_spec(cfg))
     ref = em.compile_spec(build_fullbody_v2_spec(unscaled_config(cfg)))
@@ -401,7 +394,7 @@ def test_paths_continuous_in_combined_motion() -> None:
     from myosuite.biomechanics import fullbody_parity as fp  # noqa: PLC0415
     from myosuite.core.fullbody_v2 import deep_hip_rotators as dhr  # noqa: PLC0415
 
-    result = fp.wrap_continuity_combined(_model("v2_rigid"))
+    result = fp.wrap_continuity_combined(_model("rigid"))
     mine = {f"{m}_{s}_tendon" for m in dhr.MUSCLES for s in dhr.SIDES}
     by_tendon = result.details["by_tendon"]
     jumps = {k: v for k, v in by_tendon.items() if k in mine and v["n_jumps"]}

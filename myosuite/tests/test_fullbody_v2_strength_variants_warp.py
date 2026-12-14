@@ -33,7 +33,7 @@ def _variant(name: str):  # noqa: ANN202
     if not name.endswith(ROTATORS):
         return sv.strength_variant(name)
     name = name.removesuffix(ROTATORS)
-    base = FullbodyV2SpecConfig(
+    base = FullbodyV2SpecConfig.rigid(
         enable_elastic_muscles=name.endswith("_elastic"), enable_deep_hip_rotators=True
     )
     return sv.strength_variant(name, base)
