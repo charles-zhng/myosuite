@@ -20,6 +20,7 @@ from myosuite.core.fullbody_v2 import reference_data as rd
 from myosuite.envs.myo.tasks.mimic.tracking.models import (
     V2_MODEL,
     V2_NATIVE_MODEL,
+    V2_RIGID_MODEL,
     kinematic_fingerprint,
     model_version,
 )
@@ -43,14 +44,30 @@ def _path(entry: dict[str, Any]) -> Path:
     return path if path.is_absolute() else _clips_root() / path
 
 
-@pytest.mark.parametrize("model", [V2_MODEL, V2_NATIVE_MODEL])
-def test_staged_clips_match_the_current_body(model: str) -> None:
-    """Every current clip of *model* carries the body's kinematic fingerprint."""
+DEFAULT_NOT_REFIT = pytest.mark.xfail(
+    strict=True,
+    reason="2026-12-13: the staged myofullbody_v2 clips carry the rigid body's fingerprint "
+    "5c12d6cdd05920de, not the new default's 7decc5d0d5247ee5 (mtp range -0.5236 -> "
+    "-1.2566 rad, two windlass-pulley foot geoms); not refit yet",
+)
+
+
+@pytest.mark.parametrize(
+    ("variant", "model"),
+    [
+        pytest.param(V2_MODEL, V2_MODEL, marks=DEFAULT_NOT_REFIT, id=V2_MODEL),
+        # staged as myofullbody_v2 before 2026-12-13, when that name was the rigid body
+        pytest.param(V2_MODEL, V2_RIGID_MODEL, id=V2_RIGID_MODEL),
+        pytest.param(V2_NATIVE_MODEL, V2_NATIVE_MODEL, id=V2_NATIVE_MODEL),
+    ],
+)
+def test_staged_clips_match_the_current_body(variant: str, model: str) -> None:
+    """Every current clip staged for *variant* carries *model*'s kinematic fingerprint."""
     current = [
         e for e in _entries()
-        if e["model_variant"] == model and "superseded_by" not in e
+        if e["model_variant"] == variant and "superseded_by" not in e
     ]  # fmt: skip
-    assert current, f"no current clips for {model} in {MANIFEST}"
+    assert current, f"no current clips for {variant} in {MANIFEST}"
     fingerprint, version = kinematic_fingerprint(model), model_version(model)
     stale = []
     for entry in current:

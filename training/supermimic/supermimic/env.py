@@ -18,6 +18,7 @@ Body = Literal[
     "myofullbody",
     "myofullbody_v2_native",
     "myofullbody_v2",
+    "myofullbody_v2_rigid",
     "myofullbody_v2_calibrated",
     "myofullbody_v2_elastic",
     "myofullbody_v2_calibrated_elastic",
@@ -27,22 +28,20 @@ Body = Literal[
     "myofullbody_v2_wide_elastic",
     "myofullbody_v2_calf_elastic",
     "myofullbody_v2_elastic_toe",
-    "myofullbody_v2_calf_elastic_toe",
 ]
 BODIES: tuple[str, ...] = Body.__args__
 """Bodies the method trains on: myo_sim's ``myofullbody`` (``myoMimic-v0``) and the ``myofullbody_v2`` family
-(``myoMimicFullbodyV2-v0``): unmodified (every v2 pass off), the default v2, v2 with the ``ref_male_rigid`` strength
-calibration, v2 with elastic leg muscles, v2 with both (``ref_male_elastic``), the unmodified body with its own
-calibration (``ref_male_native_rigid``), the elastic body with the more compliant triceps-surae tendons
-(``COMPLIANT_TRICEPS_SURAE``) and v2 with the leg refitted to joint-moment data (``ref_male_wide_rigid``,
-``ref_male_wide_elastic``: strength, tendon slack, shortening speed and, elastic only, the passive curve), and
-the elastic one with soleus and gastrocnemius strength refitted to plantarflexion strength across knee angle
-(``ref_male_calf_elastic``); the ``_toe`` bodies are the elastic and calf bodies with the measured toe
-dorsiflexion limit and the plantar-fascia windlass pulley (``fix_toe_range``, ``fix_windlass_pulley``)."""
-TOE_BODIES = {
-    "myofullbody_v2_elastic_toe": "myofullbody_v2_elastic",
-    "myofullbody_v2_calf_elastic_toe": "myofullbody_v2_calf_elastic",
-}
+(``myoMimicFullbodyV2-v0``): unmodified (every v2 pass off), the default v2, and bodies built on ``rigid`` (the
+default before 2026-12-13: rigid tendons, no strength calibration, myo_sim's toe range): ``rigid`` itself, with
+the ``ref_male_rigid`` strength calibration, with elastic leg muscles, with both (``ref_male_elastic``), the
+unmodified body with its own calibration (``ref_male_native_rigid``), the elastic body with the more compliant
+triceps-surae tendons (``COMPLIANT_TRICEPS_SURAE``), ``rigid`` with the leg refitted to joint-moment data
+(``ref_male_wide_rigid``, ``ref_male_wide_elastic``: strength, tendon slack, shortening speed and, elastic only,
+the passive curve), and the elastic one with soleus and gastrocnemius strength refitted to plantarflexion strength
+across knee angle (``ref_male_calf_elastic``); ``_elastic_toe`` is the elastic body with the measured toe
+dorsiflexion limit and the plantar-fascia windlass pulley (``fix_toe_range``, ``fix_windlass_pulley``). The calf
+body with those is the default v2."""
+TOE_BODIES = {"myofullbody_v2_elastic_toe": "myofullbody_v2_elastic"}
 """Each forefoot-corrected body and the body it modifies."""
 CALIBRATIONS = {
     "myofullbody_v2_calibrated": "ref_male_rigid",
@@ -53,7 +52,7 @@ CALIBRATIONS = {
     "myofullbody_v2_calf_elastic": "ref_male_calf_elastic",
 }
 """Strength variant (``myosuite.core.fullbody_v2.strength_variants``) of each calibrated body, built on the
-variant's own base body (v2 or native, rigid or elastic tendons)."""
+variant's own base body (``rigid`` or native, rigid or elastic tendons)."""
 
 
 _SUBJECT_MODELS: dict[str, tuple[str, str]] = {}
@@ -76,19 +75,14 @@ def body_task(body: str, subject: str = "") -> tuple[str, str, Any]:
         return env_id, model, cfg
     if body == "myofullbody":
         raise ValueError("subject bodies are built on the myofullbody_v2 bodies only")
-    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
     from myosuite.core.fullbody_v2.subject_bodies import load_record  # noqa: PLC0415
     from myosuite.envs.myo.tasks.mimic.tracking.models import (  # noqa: PLC0415
-        native_v2_config,
+        model_cfg,
         resolve_model,
     )
 
     if cfg is None:
-        cfg = (
-            native_v2_config()
-            if body == "myofullbody_v2_native"
-            else FullbodyV2SpecConfig()
-        )
+        cfg = model_cfg(resolve_model(model)).body_cfg
     cfg = load_record(subject).config(cfg)
     _SUBJECT_MODELS[resolve_model("myofullbody_v2", cfg)] = (body, str(subject))
     return MIMIC_V2_ENV_ID, "myofullbody_v2", cfg
@@ -97,7 +91,7 @@ def body_task(body: str, subject: str = "") -> tuple[str, str, Any]:
 def _base_task(body: str) -> tuple[str, str, Any]:
     if body == "myofullbody":
         return MIMIC_ENV_ID, body, None
-    if body in ("myofullbody_v2", "myofullbody_v2_native"):
+    if body in ("myofullbody_v2", "myofullbody_v2_native", "myofullbody_v2_rigid"):
         return MIMIC_V2_ENV_ID, body, None
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
 
@@ -118,7 +112,7 @@ def _base_task(body: str) -> tuple[str, str, Any]:
         return (
             MIMIC_V2_ENV_ID,
             "myofullbody_v2",
-            FullbodyV2SpecConfig(enable_elastic_muscles=True),
+            FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True),
         )
     if body == "myofullbody_v2_elastic_compliant":
         from myosuite.core.fullbody_v2.elastic_muscles import (  # noqa: PLC0415
@@ -128,7 +122,7 @@ def _base_task(body: str) -> tuple[str, str, Any]:
         return (
             MIMIC_V2_ENV_ID,
             "myofullbody_v2",
-            FullbodyV2SpecConfig(
+            FullbodyV2SpecConfig.rigid(
                 enable_elastic_muscles=True,
                 elastic_tendon_strain=COMPLIANT_TRICEPS_SURAE,
             ),

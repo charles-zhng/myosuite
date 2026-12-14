@@ -24,7 +24,7 @@ V2_BODIES = (
     "myofullbody_v2_wide_elastic",
     "myofullbody_v2_calf_elastic",
     "myofullbody_v2_elastic_toe",
-    "myofullbody_v2_calf_elastic_toe",
+    "myofullbody_v2_rigid",
 )
 """The ``myofullbody_v2`` bodies (``supermimic.env.BODIES`` without ``myofullbody``)."""
 TRAINABLE_V2_BODIES = V2_BODIES

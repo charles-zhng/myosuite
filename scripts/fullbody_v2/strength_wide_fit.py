@@ -544,7 +544,7 @@ def body_cfg(record: dict[str, Any]) -> Any:
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
 
     toggles = record.get("wide_fit", {}).get("body_toggles", {})
-    return FullbodyV2SpecConfig(
+    return FullbodyV2SpecConfig.rigid(
         enable_elastic_muscles=bool(record["base_config"]["enable_elastic_muscles"]),
         **toggles,
     )

@@ -2,7 +2,7 @@
 #
 # This source code is licensed under the Apache 2 license found in the
 # LICENSE file in the root directory of this source tree.
-"""Passive hip flexion-extension moment of the calf elastic toe body against two measured sources.
+"""Passive hip flexion-extension moment of the default body (the calf elastic toe body) against two measured sources.
 
 * Silder, Whittington, Heiderscheit & Thelen 2007 (J Biomech 40:2628): 20 young adults, relaxed
   limbs moved by a therapist, EMG-checked; mean curves as digitised by Uhlrich et al. 2022 (refs
@@ -19,7 +19,6 @@ check takes the range of the two sources +/- :data:`TOL_NM`.
 
 from __future__ import annotations
 
-import dataclasses
 import math
 from functools import cache
 
@@ -49,33 +48,31 @@ def riener1999_hip(hip: float, knee: float) -> float:
     )
 
 
-def _config(capsule: bool = True):  # noqa: ANN202
-    from myosuite.core.fullbody_v2.strength_variants import strength_variant
+def _config(body: str = "default", capsule: bool = True):  # noqa: ANN202
+    """The default body (the calf elastic toe body) or :meth:`rigid`, with or without the capsule."""
+    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig
 
-    return dataclasses.replace(
-        strength_variant("ref_male_calf_elastic"),
-        fix_toe_range=True,
-        fix_windlass_pulley=True,
-        enable_hip_capsule=capsule,
-    )
+    make = FullbodyV2SpecConfig.rigid if body == "rigid" else FullbodyV2SpecConfig
+    return make(enable_hip_capsule=capsule)
 
 
 @cache
-def _model(capsule: bool = True) -> mujoco.MjModel:
+def _model(body: str = "default", capsule: bool = True) -> mujoco.MjModel:
     from myosuite.core.fullbody_v2 import build_fullbody_v2_spec
     from myosuite.physics import elastic_muscle as em
 
-    return em.compile_spec(build_fullbody_v2_spec(_config(capsule)))
+    return em.compile_spec(build_fullbody_v2_spec(_config(body, capsule)))
 
 
-def test_hip_capsule_reproduces_van_arkel_and_is_opt_in() -> None:
+@pytest.mark.parametrize("body", ["default", "rigid"])
+def test_hip_capsule_reproduces_van_arkel_and_is_opt_in(body: str) -> None:
     """The capsule adds 5 N m at 12 deg extension, 0.8 N m/deg beyond, nothing above engagement,
     and is off unless enabled."""
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig
     from myosuite.core.fullbody_v2 import ligaments as lg
 
     assert not FullbodyV2SpecConfig().enable_hip_capsule
-    on, off = _model(True), _model(False)
+    on, off = _model(body, True), _model(body, False)
     assert off.ntendon == on.ntendon - 2
     hips = np.radians([-20.0, -15.0, -12.0, -6.0, 0.0, 30.0, 90.0])
     for side in ("r", "l"):

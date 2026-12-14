@@ -18,7 +18,7 @@ pytest.importorskip("myo_sim")
 
 pytestmark = pytest.mark.tier2
 
-BODIES = ("v2", "calf_elastic_toe")
+BODIES = ("rigid", "default")
 
 CALF_VOLUME_FAILS = {
     "DELT": "deltoid 25.2 % of arm volume against 16.9 +/- 2.5 (Holzbaur 2007b) and 16.0 (Riem 2026)",
@@ -35,25 +35,14 @@ CALF_VOLUME_FAILS = {
 
 
 def _config(body: str):  # noqa: ANN202
-    import dataclasses  # noqa: PLC0415
-
+    """:meth:`rigid` (the default before 2026-12-13) or the default (calf elastic toe) body."""
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
-    from myosuite.core.fullbody_v2.strength_variants import (  # noqa: PLC0415
-        strength_variant,
-    )
 
     base, _, fixed = body.partition("+")
     arm = {"fix_wrist_range": True, "enable_arm_inertia": True} if fixed else {}
-    if base == "v2":
-        return FullbodyV2SpecConfig(**arm)
-    return dataclasses.replace(
-        strength_variant(
-            "ref_male_calf_elastic",
-            FullbodyV2SpecConfig(enable_elastic_muscles=True, **arm),
-        ),
-        fix_toe_range=True,
-        fix_windlass_pulley=True,
-    )
+    if base == "rigid":
+        return FullbodyV2SpecConfig.rigid(**arm)
+    return FullbodyV2SpecConfig(**arm)
 
 
 FIXED = tuple(f"{b}+arm" for b in BODIES)
@@ -82,7 +71,7 @@ def _volume_cases() -> list:
     cases = []
     for body in BODIES:
         for g in ul.VOLUME_GROUPS:
-            why = CALF_VOLUME_FAILS.get(g) if body == "calf_elastic_toe" else None
+            why = CALF_VOLUME_FAILS.get(g) if body == "default" else None
             marks = pytest.mark.xfail(strict=True, reason=f"g68: {why}") if why else ()
             cases.append(pytest.param(body, g, marks=marks, id=f"{body}-{g}"))
     return cases
@@ -161,7 +150,7 @@ def test_wrist_arm_at_neutral_within_cadaver(body: str, muscle: str, axis: str) 
     "action",
     ("shoulder_abduction", "elbow_flexion", "wrist_flexion", "wrist_extension"),
 )
-@pytest.mark.parametrize("body", ("calf_elastic_toe", "calf_elastic_toe+arm"))
+@pytest.mark.parametrize("body", ("default", "default+arm"))
 def test_calibrated_isometric_strength_within_two_studies(
     action: str, body: str
 ) -> None:
@@ -217,7 +206,7 @@ def test_wrist_deviation_is_radial_positive(side: str) -> None:
     positive, and a positive angle turns the third metacarpal toward the radius."""
     from myosuite.biomechanics import upper_limb_refs as ul  # noqa: PLC0415
 
-    model = _model("v2")
+    model = _model("rigid")
     sfx = "" if side == "r" else "_l"
     names = [f"{m}{sfx}" for m in ("ECU", "FCU", "ECRL", "ECRB")]
     pose = {f"pro_sup_{side}": 0.0, f"elbow_flexion_{side}": 90.0}
@@ -369,38 +358,28 @@ def test_segment_centre_of_mass_matches_de_leva(body: str, segment: str) -> None
     )
 
 
+@pytest.mark.parametrize("body", BODIES)
 @pytest.mark.parametrize("bone", ("humerus", "radius", "ulna"))
-def test_bone_length_within_cadaver(bone: str) -> None:
+def test_bone_length_within_cadaver(body: str, bone: str) -> None:
     from myosuite.biomechanics import upper_limb_refs as ul  # noqa: PLC0415
 
     refs = ul.BONE_LENGTH_CM[bone]
-    cm = 100 * ul.bone_length(_model("v2"), bone)
+    cm = 100 * ul.bone_length(_model(body), bone)
     assert ul.agree(refs)
     assert ul.within_any(cm, refs), (bone, round(cm, 1))
 
 
 @cache
 def _hand_strength() -> dict:
-    import dataclasses  # noqa: PLC0415
-
     from myosuite.biomechanics import hand_strength as hs  # noqa: PLC0415
-    from myosuite.core.fullbody_v2.strength_variants import (  # noqa: PLC0415
-        base_body,
-        strength_variant,
-    )
+    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
 
-    cfg = strength_variant(
-        "ref_male_calf_elastic",
-        dataclasses.replace(base_body("v2", True), enable_fingers=True),
-    )
-    return hs.strength_report(
-        dataclasses.replace(cfg, fix_toe_range=True, fix_windlass_pulley=True)
-    )
+    return hs.strength_report(FullbodyV2SpecConfig(enable_fingers=True))
 
 
 @pytest.mark.xfail(
     strict=True,
-    reason="g68: grip 182 N (calf_elastic_toe with fingers) against Mathiowetz 1985's 538 +/- 92 N "
+    reason="g68: grip 182 N (the default, calf_elastic_toe, with fingers) against Mathiowetz 1985's 538 +/- 92 N "
     "(right hands, men 20-24, n = 29; Jamar norm), -3.9 SD",
 )
 def test_grip_within_mathiowetz_norm() -> None:
@@ -435,12 +414,12 @@ def _option_model(**changes: bool):  # noqa: ANN202
     from myosuite.core.fullbody_v2 import build_fullbody_v2_spec  # noqa: PLC0415
 
     return build_fullbody_v2_spec(
-        dataclasses.replace(_config("v2"), **changes)
+        dataclasses.replace(_config("rigid"), **changes)
     ).compile()
 
 
 def test_options_off_by_default() -> None:
-    cfg = _config("v2")
+    cfg = _config("default")
     assert not cfg.fix_wrist_range and not cfg.enable_arm_inertia
 
 
@@ -449,7 +428,7 @@ def test_wrist_range_keeps_muscle_mechanics() -> None:
     widened length ranges bracket a fresh sweep of the paths."""
     from myosuite.core.fullbody_v2 import muscle_params, wrist_range  # noqa: PLC0415
 
-    a, b = _model("v2"), _option_model(fix_wrist_range=True)
+    a, b = _model("rigid"), _option_model(fix_wrist_range=True)
     muscle = a.actuator_gaintype == 2
     np.testing.assert_allclose(
         _muscle_l0_lt(b)[muscle], _muscle_l0_lt(a)[muscle], rtol=1e-9, atol=1e-12
@@ -472,7 +451,7 @@ def test_wrist_range_keeps_muscle_mechanics() -> None:
 
 
 def test_arm_inertia_keeps_masses_and_kinematics() -> None:
-    a, b = _model("v2"), _option_model(enable_arm_inertia=True)
+    a, b = _model("rigid"), _option_model(enable_arm_inertia=True)
     np.testing.assert_allclose(b.body_mass, a.body_mass, rtol=1e-12)
     for f in ("jnt_pos", "jnt_axis", "jnt_range", "body_pos", "body_quat",
               "actuator_lengthrange", "actuator_gainprm"):  # fmt: skip
@@ -489,7 +468,7 @@ def test_arm_passes_are_idempotent(module: str, field: str) -> None:
 
     from myosuite.core.fullbody_v2 import build_fullbody_v2_spec  # noqa: PLC0415
 
-    cfg = dataclasses.replace(_config("v2"), **{field: True})
+    cfg = dataclasses.replace(_config("rigid"), **{field: True})
     fn = importlib.import_module(f"myosuite.core.fullbody_v2.{module}").apply
     twice = fn(build_fullbody_v2_spec(cfg), cfg).compile()
     once = _option_model(**{field: True})
@@ -507,7 +486,7 @@ def test_arm_inertia_with_fingers() -> None:
     from myosuite.biomechanics import upper_limb_refs as ul  # noqa: PLC0415
     from myosuite.core.fullbody_v2 import build_fullbody_v2_spec  # noqa: PLC0415
 
-    cfg = dataclasses.replace(_config("v2"), enable_fingers=True)
+    cfg = dataclasses.replace(_config("rigid"), enable_fingers=True)
     a = build_fullbody_v2_spec(cfg).compile()
     b = build_fullbody_v2_spec(
         dataclasses.replace(cfg, enable_arm_inertia=True)
@@ -539,7 +518,7 @@ def test_arm_inertia_leaves_the_neck_alone() -> None:
 
     from myosuite.core.fullbody_v2 import build_fullbody_v2_spec  # noqa: PLC0415
 
-    cfg = dataclasses.replace(_config("v2"), enable_neck=True)
+    cfg = dataclasses.replace(_config("rigid"), enable_neck=True)
     a = build_fullbody_v2_spec(cfg).compile()
     b = build_fullbody_v2_spec(
         dataclasses.replace(cfg, enable_arm_inertia=True)

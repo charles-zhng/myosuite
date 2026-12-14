@@ -585,7 +585,7 @@ def subtree(model: mujoco.MjModel, root: int) -> set[int]:
 
 
 def test_full_body_sensors_are_subtree_statics_without_tendons() -> None:
-    """``myofullbody_v2`` held static with active muscles and taut ligaments.
+    """``myofullbody_v2_rigid`` held static with active muscles and taut ligaments.
 
     At every joint cut, the sensed force and moment equal the statics of the child's
     subtree: minus its weight and minus every tendon's path forces on it (muscles with
@@ -595,7 +595,7 @@ def test_full_body_sensors_are_subtree_statics_without_tendons() -> None:
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
     from myosuite.core.fullbody_v2 import sensors
 
-    cfg = FullbodyV2SpecConfig(
+    cfg = FullbodyV2SpecConfig.rigid(
         enable_jrf_sensors=True, jrf_sensor_groups=("joint_loads",)
     )
     model = build_fullbody_v2_spec(cfg).compile()

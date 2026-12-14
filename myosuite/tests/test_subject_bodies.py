@@ -263,11 +263,19 @@ def test_unscaled_config():
     cfg = FullbodyV2SpecConfig(
         scales={"femur_r": 1.1}, total_mass=70.0, strength_scale=0.8
     )
-    assert unscaled_config(cfg) == FullbodyV2SpecConfig()
+    assert unscaled_config(cfg) == FullbodyV2SpecConfig.rigid(
+        fix_toe_range=True, fix_windlass_pulley=True
+    )
 
 
 def test_geometry_fields():
-    assert geometry_fields(FullbodyV2SpecConfig(enable_elastic_muscles=True)) == {}
+    assert geometry_fields(FullbodyV2SpecConfig()) == {}
+    toe = {"fix_toe_range": True, "fix_windlass_pulley": True}
+    assert geometry_fields(FullbodyV2SpecConfig.rigid(**toe)) == {}
+    assert geometry_fields(FullbodyV2SpecConfig.rigid()) == {
+        "fix_toe_range": False,
+        "fix_windlass_pulley": False,
+    }
     assert geometry_fields(FullbodyV2SpecConfig.all_passes_off()) != {}
 
 
@@ -296,10 +304,9 @@ def test_record_round_trip(tmp_path):
 
 
 def test_config_applies_subject_fields():
-    cfg = _body(length_refit=("soleus_r",)).config(
-        FullbodyV2SpecConfig(enable_elastic_muscles=True)
-    )
+    cfg = _body(length_refit=("soleus_r",)).config()
     assert cfg.enable_elastic_muscles
+    assert cfg.strength_calibration == FullbodyV2SpecConfig().strength_calibration
     assert cfg.total_mass == 70.0
     assert cfg.length_refit == ("soleus_r",)
     assert cfg.strength_scale == pytest.approx(70.0 / REFERENCE_MASS_KG)
@@ -389,12 +396,19 @@ def test_reset_height_scaled_and_unscaled(height_body):
 def test_strength_variant_on_subject_body(height_body):
     from myosuite.core.fullbody_v2.strength_variants import strength_variant
 
-    base = FullbodyV2SpecConfig(enable_elastic_muscles=True)
+    base = FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True)
+    body = subject_body(
+        SubjectData(subject="X01", height=1.6, mass=65.0), base=base, check=False
+    )
+    assert body.base == {"fix_toe_range": False, "fix_windlass_pulley": False}
+    assert height_body.base == {}
     plain = strength_variant("ref_male_elastic", base)
-    subject = strength_variant("ref_male_elastic", height_body.config(base))
+    subject = strength_variant("ref_male_elastic", body.config(base))
     assert subject.strength_factors == plain.strength_factors
-    assert subject.scales == height_body.config(base).scales
-    assert subject.strength_scale == height_body.strength_scale
+    assert subject.scales == body.config(base).scales
+    assert subject.strength_scale == body.strength_scale
+    with pytest.raises(ValueError, match="geometry"):
+        height_body.config(base)
 
 
 READERS = [

@@ -14,7 +14,8 @@ This suite owns canonical Mimic IDs and their legacy aliases:
 - ``myoMimic-v0`` (multi-clip motion tracking, :mod:`.tracking`)
 - ``myoMimicFullbodyV2-v0`` (the same task on ``myofullbody_v2``; ``task_kwargs``
   ``{"body": FullbodyV2SpecConfig(...)}`` picks the variant, ``model=
-  "myofullbody_v2_native"`` the unmodified body)
+  "myofullbody_v2_native"`` the unmodified body, ``model="myofullbody_v2_rigid"``
+  the default before 2026-12-13)
 - ``myoFullBodyDirectionalV2-v0`` (walk at a commanded velocity, no clip, on the same
   bodies, :mod:`.directional`)
 """
@@ -114,7 +115,7 @@ _registry.register_env(
     entry_point="myosuite.envs.myo.tasks.mimic.tracking.env:MimicEnv",
     max_episode_steps=150_000,
     mjlab_task_kwargs=True,
-    models=("myofullbody_v2", "myofullbody_v2_native"),
+    models=("myofullbody_v2", "myofullbody_v2_native", "myofullbody_v2_rigid"),
     kwargs={"frame_skip": 5, "preset": "fullbody_v2", "model": "myofullbody_v2"},
 )
 
@@ -124,6 +125,6 @@ _registry.register_env(
     entry_point="myosuite.envs.myo.tasks.mimic.directional.env:DirectionalEnv",
     max_episode_steps=150_000,
     mjlab_task_kwargs=True,
-    models=("myofullbody_v2", "myofullbody_v2_native"),
+    models=("myofullbody_v2", "myofullbody_v2_native", "myofullbody_v2_rigid"),
     kwargs={"frame_skip": 5, "preset": "fullbody_v2", "model": "myofullbody_v2"},
 )

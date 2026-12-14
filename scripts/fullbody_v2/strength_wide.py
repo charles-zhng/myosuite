@@ -64,9 +64,9 @@ def body_config(name: str, variants_json: Path | None = None) -> Any:
     if name == "original":
         return FullbodyV2SpecConfig.all_passes_off()
     if name == "v2":
-        return FullbodyV2SpecConfig()
+        return FullbodyV2SpecConfig.rigid()
     if name == "v2_elastic":
-        return FullbodyV2SpecConfig(enable_elastic_muscles=True)
+        return FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True)
     if name == "v2_ref_male_rigid":
         return sv.strength_variant("ref_male_rigid", path=path)
     if name == "v2_elastic_ref_male_elastic":

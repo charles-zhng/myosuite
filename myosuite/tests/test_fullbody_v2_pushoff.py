@@ -52,7 +52,8 @@ weak = pytest.mark.xfail(
     strict=True, reason="plantarflexor strength below the measured push-off demand"
 )
 BODIES = [
-    pytest.param("v2", marks=needs_refs),
+    pytest.param("rigid", marks=needs_refs),
+    pytest.param("default", marks=needs_refs),
     pytest.param("elastic", marks=needs_refs),
     pytest.param("native", marks=needs_refs),
     pytest.param("calibrated", marks=(needs_refs, weak)),
@@ -63,7 +64,8 @@ BODIES = [
     pytest.param("calf_elastic", marks=needs_refs),
 ]
 EMG_BODIES = [
-    pytest.param("v2", marks=needs_refs),
+    pytest.param("rigid", marks=needs_refs),
+    pytest.param("default", marks=needs_refs),
     pytest.param("elastic", marks=needs_refs),
     pytest.param("native", marks=needs_refs),
     pytest.param("calibrated", marks=(needs_refs, weak)),
@@ -101,7 +103,9 @@ def _body_config(body: str) -> Any:
         return strength_variant(CALIBRATION[body])
     if body == "native":
         return FullbodyV2SpecConfig.all_passes_off()
-    return FullbodyV2SpecConfig(enable_elastic_muscles=body == "elastic")
+    if body == "default":
+        return FullbodyV2SpecConfig()
+    return FullbodyV2SpecConfig.rigid(enable_elastic_muscles=body == "elastic")
 
 
 def _stature(model: mujoco.MjModel) -> float:
