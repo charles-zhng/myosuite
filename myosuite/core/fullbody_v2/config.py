@@ -188,6 +188,11 @@ class FullbodyV2SpecConfig:
             holds ECU off the carpus, so their flexion moment arms stay at measured
             values over the measured range instead of falling through zero beyond
             about 55 deg (:mod:`~myosuite.core.fullbody_v2.wrist_wraps`).
+        fix_trunk_muscle_paths: Rectus abdominis, erector spinae and multifidus
+            paths at their imaged distance from the lumbar discs, their operating
+            lengths and the obliques' fibre lengths from cadaver architecture
+            (:mod:`~myosuite.core.fullbody_v2.trunk_muscles`; needs
+            ``enable_muscle_params``).
         enable_jrf_sensors: P2.12, joint-contact-force and plantar sensors
             (:mod:`~myosuite.core.fullbody_v2.sensors`).
         jrf_sensor_groups: Sensor groups of P2.12: ``"joint_loads"`` (force and
@@ -295,6 +300,7 @@ class FullbodyV2SpecConfig:
     enable_arm_inertia: bool = False
     fix_wrist_range: bool = False
     fix_wrist_wraps: bool = False
+    fix_trunk_muscle_paths: bool = False
     enable_jrf_sensors: bool = False
     jrf_sensor_groups: tuple[str, ...] = ("joint_loads", "plantar")
 
