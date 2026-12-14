@@ -442,3 +442,21 @@ def test_body_segments_keep_head_neck_mass_with_the_neck() -> None:
     assert with_neck.keys() == without.keys()
     for seg, kg in without.items():
         assert with_neck[seg] == pytest.approx(kg, abs=1e-9), seg
+
+
+def test_trunk_spec_drops_the_capsules_of_welded_joints() -> None:
+    """The trunk probes weld every non-trunk joint; the knee and hip capsules are fixed
+    tendons on those joints, so they go with them and the trunk model compiles."""
+    from myosuite.biomechanics import trunk_neck_refs as tn  # noqa: PLC0415
+    from myosuite.core.fullbody_v2 import (  # noqa: PLC0415
+        FullbodyV2SpecConfig,
+        build_fullbody_v2_spec,
+    )
+    from myosuite.core.fullbody_v2 import ligaments as lg  # noqa: PLC0415
+
+    cfg = FullbodyV2SpecConfig.rigid(enable_knee_capsule=True, enable_hip_capsule=True)
+    model = tn.trunk_spec(build_fullbody_v2_spec(cfg), tn.is_trunk_body).compile()
+    names = [model.tendon(t).name for t in range(model.ntendon)]
+    prefixes = (lg.KNEE_CAPSULE_PREFIX, lg.HIP_CAPSULE_PREFIX)
+    assert not [n for n in names if n.startswith(prefixes)]
+    assert model.nu > 0
