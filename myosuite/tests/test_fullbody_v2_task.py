@@ -28,15 +28,12 @@ from myosuite.envs.myo.tasks.mimic.tracking.config import (
     RewardTermCfg,
 )
 from myosuite.envs.myo.tasks.mimic.tracking.models import (
-    LEGACY_CONFIG_HASHES,
-    LEGACY_NAMES,
     V2_MODEL,
     V2_NATIVE_MODEL,
     V2_RIGID_MODEL,
     changed_fields,
     compiled_body,
     compiled_scene,
-    current_body_id,
     kinematic_fingerprint,
     model_cfg,
     native_v2_config,
@@ -138,23 +135,6 @@ def test_body_names_hash_changed_fields_only() -> None:
         assert changed_fields(new) == changed_fields(value)
     assert changed_fields(outer(inner=inner())) == {"inner": {}}
     assert changed_fields(outer(inner=inner2(b=1))) == {"inner": {"b": 1}}
-
-
-def test_legacy_body_ids_resolve() -> None:
-    """Every old config hash (and its ``myofullbody_v2@`` name) maps to a current hash,
-    every old name in :data:`LEGACY_NAMES` to a current name; other values pass
-    through."""
-    for old, new in LEGACY_CONFIG_HASHES.items():
-        assert current_body_id(old) == new
-        name = f"{V2_MODEL}@{old}"
-        assert current_body_id(name) == LEGACY_NAMES.get(name, f"{V2_MODEL}@{new}")
-    for old, new in LEGACY_NAMES.items():
-        assert current_body_id(old) == new
-    # the old default's hash and name also belong to the new default: not mapped
-    assert "44136fa355b3" not in LEGACY_CONFIG_HASHES
-    passthrough = (None, V2_MODEL, V2_NATIVE_MODEL, V2_RIGID_MODEL, "myofullbody")
-    for value in (*passthrough, f"{V2_MODEL}@x"):
-        assert current_body_id(value) == value
 
 
 def test_effort_preset_leaves_mimic_v0_alone() -> None:

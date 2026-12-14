@@ -247,67 +247,6 @@ def _config_hash(body: Any) -> str:
     return hashlib.sha256(blob.encode()).hexdigest()[:12]
 
 
-LEGACY_CONFIG_HASHES: dict[str, str] = {
-    # every field hashed (before 2026-12-09)
-    "575ed7692495": "e2479877a8f1",  # v2 defaults, now rigid
-    "6740ca3a7c19": "a932222738db",  # native (every pass off)
-    "15edafc66793": "75f645f304da",  # ref_male_rigid
-    "4686b90043d9": "20635ca6dc16",  # elastic
-    "aeb05a361c29": "5068c570559d",  # ref_male_elastic
-    "63ed53149cd6": "adcf24d61e39",  # ref_male_native_rigid
-    "f8956adb4b03": "84ee91bedd72",  # elastic, COMPLIANT_TRICEPS_SURAE
-    "771f47cd270b": "94f97770e72c",  # ref_male_wide_rigid
-    "9260847b7dde": "dde29d124e90",  # ref_male_wide_elastic
-    # changed fields of the rigid default hashed (2026-12-09 to 2026-12-13)
-    "3b80048816be": "a932222738db",  # native
-    "11f27c9c6331": "75f645f304da",  # ref_male_rigid
-    "8903499be40a": "20635ca6dc16",  # elastic
-    "3cc58d702c93": "5068c570559d",  # ref_male_elastic
-    "6c9a350bf921": "adcf24d61e39",  # ref_male_native_rigid
-    "4e308be5c9a0": "84ee91bedd72",  # elastic, COMPLIANT_TRICEPS_SURAE
-    "237ab0daa6ee": "94f97770e72c",  # ref_male_wide_rigid
-    "e98bec11b8aa": "dde29d124e90",  # ref_male_wide_elastic
-    "31be8d893d1e": "022660e65115",  # ref_male_calf_elastic
-    "273bdce1a62d": "c6d91628cc1a",  # elastic, toe range and windlass pulley
-    "ce219ec110fc": "44136fa355b3",  # ref_male_calf_elastic, toe and pulley: default
-}
-"""Config hash of a ``myofullbody_v2`` body under an older rule -> its hash now
-(:func:`current_body_id`). Until 2026-12-09 every field was hashed; until
-2026-12-13 the fields that differ from the rigid default
-(``FullbodyV2SpecConfig.rigid()``, :data:`V2_RIGID_MODEL` now). That default's hash
-then, ``44136fa355b3``, and its name :data:`V2_MODEL` are the new default's now,
-so they are not mapped: a checkpoint of the rigid default written in that window
-is told apart by its kinematic fingerprint only."""
-
-LEGACY_NAMES: dict[str, str] = {
-    f"{V2_MODEL}@ce219ec110fc": V2_MODEL,
-    "myofullbody_v2_calf_elastic_toe": V2_MODEL,
-}
-"""Model and body names of the body that became the default (2026-12-13) -> the
-default's (:func:`current_body_id`)."""
-
-
-def current_body_id(value: str | None) -> str | None:
-    """A stored config hash, model name or body name in the current naming.
-
-    Checkpoints and reports written under an older naming carry other hashes and
-    names; :data:`LEGACY_NAMES` and :data:`LEGACY_CONFIG_HASHES` map them.
-
-    Args:
-        value: A config hash, a model or body name, or ``None``.
-    """
-    if value is None:
-        return None
-    if value in LEGACY_NAMES:
-        return LEGACY_NAMES[value]
-    prefix = f"{V2_MODEL}@"
-    if value.startswith(prefix):
-        return prefix + LEGACY_CONFIG_HASHES.get(
-            value[len(prefix) :], value[len(prefix) :]
-        )
-    return LEGACY_CONFIG_HASHES.get(value, value)
-
-
 def fullbody_v2_model(body: Any = None) -> str:
     """Register the ``myofullbody_v2`` body of config *body* in :data:`MODELS`.
 
