@@ -317,7 +317,7 @@ def cmd_joints(args: argparse.Namespace) -> dict[str, Any]:
     items = msv.items_for(person)
     bodies = {b.name: b for b in ca.audited_bodies(sv.strength_variant_names())}
     probe = {}
-    for name in ("v2_rigid", "v2_elastic", "ref_male_rigid", "calf_elastic_toe"):
+    for name in ("v2_rigid", "v2_elastic", "ref_male_rigid", "default"):
         model = ca.compile_body(bodies[name])
         use = [
             i
@@ -361,7 +361,7 @@ EXPLAIN_ACTIONS = (
 def cmd_explain(args: argparse.Namespace) -> dict[str, Any]:
     """Per-muscle decomposition at the largest target of each action: force, moment
     arm about the coordinate (and about the glenohumeral joint for the shoulder),
-    force-length factor and torque share, on v2 elastic and calf_elastic_toe."""
+    force-length factor and torque share, on v2 elastic and the default."""
     person = msv.PERSONS["ref_male"]
     items = [
         i
@@ -370,7 +370,7 @@ def cmd_explain(args: argparse.Namespace) -> dict[str, Any]:
     ]
     bodies = {b.name: b for b in ca.audited_bodies(sv.strength_variant_names())}
     out: dict[str, Any] = {}
-    for name in ("v2_elastic", "calf_elastic_toe"):
+    for name in ("v2_elastic", "default"):
         model = ca.compile_body(bodies[name])
         rows, geom, contrib, protocol, ratios = per_target_ratios(model, items)
         f0 = np.array([ca.fp.peak_isometric_force(model, int(m)) for m in geom.muscles])

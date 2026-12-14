@@ -83,11 +83,15 @@ OPT_IN = {
     "hip_capsule": {"enable_hip_capsule": True},
     "forefoot_contacts": {"fix_forefoot_contacts": True},
     "toe_flexor_strength": {"fix_toe_flexor_strength": True},
+    "wrist_range": {"fix_wrist_range": True},
+    "arm_inertia": {"enable_arm_inertia": True},
     "all": {
         "enable_knee_capsule": True,
         "enable_hip_capsule": True,
         "fix_forefoot_contacts": True,
         "fix_toe_flexor_strength": True,
+        "fix_wrist_range": True,
+        "enable_arm_inertia": True,
         "enable_midfoot": True,
     },
     "toe_flexors_strength_scale": {
@@ -105,12 +109,19 @@ def test_opt_in_parts_compose_with_the_default_and_rigid(
 ) -> None:
     """Each builds on both bodies and adds only its own part: two capsule tendons, two
     metatarsal-head geoms, long toe flexors at their cross-section share of the
-    triceps (after the calibration and any strength scale). The soleus keeps the
-    body's tendon model and strength, and 0.2 s under the CPU callbacks stays finite."""
+    triceps (after the calibration and any strength scale), the wrist deviation
+    range, de Leva's upper-arm centre of mass at unchanged arm masses. The soleus
+    keeps the body's tendon model and strength, and 0.2 s under the CPU callbacks
+    stays finite."""
+    from myosuite.biomechanics import upper_limb_refs as ul  # noqa: PLC0415
     from myosuite.core.fullbody_v2.toe_flexors import (  # noqa: PLC0415
         PCSA_RATIO_TO_TRICEPS,
         TRICEPS,
         peak_forces,
+    )
+    from myosuite.core.fullbody_v2.wrist_range import (  # noqa: PLC0415
+        DEVIATION_RANGE_DEG,
+        JOINTS,
     )
 
     make = FullbodyV2SpecConfig.rigid if body == "rigid" else FullbodyV2SpecConfig
@@ -137,6 +148,24 @@ def test_opt_in_parts_compose_with_the_default_and_rigid(
             i = model.actuator(f"{muscle}_{side}").id
             want = ratio * triceps if "fix_toe_flexor_strength" in fields else force0[i]
             assert force[i] == pytest.approx(want, rel=1e-9), (muscle, side)
+    wrist = [model.joint(j).id for j in JOINTS]
+    others = np.setdiff1d(np.arange(model.njnt), wrist)
+    np.testing.assert_array_equal(model.jnt_range[others], base.jnt_range[others])
+    want_range = (
+        np.radians(DEVIATION_RANGE_DEG)
+        if fields.get("fix_wrist_range")
+        else base.jnt_range[wrist]
+    )
+    np.testing.assert_allclose(
+        model.jnt_range[wrist], np.broadcast_to(want_range, (2, 2)), atol=1e-12
+    )
+    arm = [model.body(f"{b}_{s}").id for b in ("humerus", "ulna", "radius") for s in "rl"]
+    np.testing.assert_allclose(model.body_mass[arm], base.body_mass[arm], rtol=1e-12)
+    com = ul.segment_inertia(model)["upper_arm"]["com_pct"]
+    if fields.get("enable_arm_inertia"):
+        assert com == pytest.approx(ul.DE_LEVA_COM_PCT["upper_arm"], abs=0.1)
+    else:
+        assert com == pytest.approx(ul.segment_inertia(base)["upper_arm"]["com_pct"])
     with em.install_cpu_callbacks():
         data = mujoco.MjData(model)
         mujoco.mj_forward(model, data)

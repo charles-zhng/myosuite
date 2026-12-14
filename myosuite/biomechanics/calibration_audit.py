@@ -669,7 +669,8 @@ CONTROLS = ("v2_rigid", "v2_elastic", "native_rigid")
 
 
 def audited_bodies(variants: Sequence[str]) -> list[Body]:
-    """The controls, every variant and ``calf_elastic_toe`` (the default-body candidate)."""
+    """The controls, every variant and ``default`` (the default body, calibrated with
+    ``ref_male_calf_elastic``)."""
     from myosuite.core.fullbody_v2.strength_variants import (  # noqa: PLC0415
         load_strength_variants,
     )
@@ -680,7 +681,7 @@ def audited_bodies(variants: Sequence[str]) -> list[Body]:
         b = records[v]["base_config"]
         tendon = "elastic" if b["enable_elastic_muscles"] else "rigid"
         out.append(Body(v, v, f"{b['passes']}_{tendon}"))
-    out.append(Body("calf_elastic_toe", "ref_male_calf_elastic", "v2_elastic"))
+    out.append(Body("default", "ref_male_calf_elastic", "v2_elastic"))
     return out
 
 
@@ -695,11 +696,10 @@ def body_config(body: Body) -> Any:
         elastic = body.name.endswith("elastic")
         if body.name.startswith("native"):
             return FullbodyV2SpecConfig.all_passes_off(enable_elastic_muscles=elastic)
-        return FullbodyV2SpecConfig(enable_elastic_muscles=elastic)
-    cfg = strength_variant(body.variant)
-    if body.name == "calf_elastic_toe":
-        cfg = dataclasses.replace(cfg, fix_toe_range=True, fix_windlass_pulley=True)
-    return cfg
+        return FullbodyV2SpecConfig.rigid(enable_elastic_muscles=elastic)
+    if body.name == "default":
+        return FullbodyV2SpecConfig()
+    return strength_variant(body.variant)
 
 
 def compile_body(body: Body) -> mujoco.MjModel:
