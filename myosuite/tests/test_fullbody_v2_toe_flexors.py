@@ -77,7 +77,10 @@ STRENGTH_DEFECT = pytest.mark.xfail(
 
 
 def _cfg(**fields: bool) -> Any:
-    return dataclasses.replace(sv.strength_variant(CALF), **TOE_BODY_FIELDS, **fields)
+    body = sv.base_body("v2", elastic=True)
+    return sv.strength_variant(
+        CALF, dataclasses.replace(body, **TOE_BODY_FIELDS, **fields)
+    )
 
 
 @functools.cache
@@ -109,6 +112,11 @@ FIELDS = [
         {"fix_toe_flexor_strength": True},
         marks=STRENGTH_DEFECT,
         id="fix_toe_flexor_strength",
+    ),
+    pytest.param({"enable_foot_intrinsics": True}, id="enable_foot_intrinsics"),
+    pytest.param(
+        {"enable_foot_intrinsics": True, "fix_toe_flexor_strength": True},
+        id="enable_foot_intrinsics+fix_toe_flexor_strength",
     ),
 ]
 

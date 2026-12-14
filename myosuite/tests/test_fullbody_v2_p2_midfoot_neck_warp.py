@@ -18,6 +18,9 @@ pytestmark = pytest.mark.tier2
 CFGS = {
     "midfoot": FullbodyV2SpecConfig(enable_midfoot=True),
     "neck": FullbodyV2SpecConfig(enable_neck=True),
+    "foot_intrinsics": FullbodyV2SpecConfig(
+        enable_midfoot=True, fix_windlass_pulley=True, enable_foot_intrinsics=True
+    ),
 }
 
 LENGTH_ATOL = 1e-5

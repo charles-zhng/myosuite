@@ -126,6 +126,10 @@ class FullbodyV2SpecConfig:
             ``fdl``) set from their measured cross-section relative to the
             triceps surae (:mod:`~myosuite.core.fullbody_v2.toe_flexors`),
             applied after strength factors and subject scaling.
+        enable_foot_intrinsics: Plantar intrinsic foot muscles (abductor
+            hallucis, flexor digitorum brevis, abductor digiti minimi, quadratus
+            plantae, flexor hallucis brevis) from measured architecture
+            (:mod:`~myosuite.core.fullbody_v2.foot_intrinsics`); adds 10 actuators.
         enable_neck: P2.10, muscled cervical spine.
         enable_flexible_spine: P2.11, the lumbar spine pass
             (:mod:`~myosuite.core.fullbody_v2.anatomy_spine`); its stages are
@@ -240,6 +244,7 @@ class FullbodyV2SpecConfig:
     fix_windlass_pulley: bool = False
     fix_forefoot_contacts: bool = False
     fix_toe_flexor_strength: bool = False
+    enable_foot_intrinsics: bool = False
     enable_neck: bool = False
     enable_flexible_spine: bool = False
     spine_reconcile_kinematics: bool = True

@@ -118,6 +118,15 @@ def _neck_muscles() -> frozenset[str]:
     return frozenset(r.split(",", 1)[0].lower() for r in rows if r)
 
 
+@functools.cache
+def _foot_intrinsics() -> frozenset[str]:
+    from myosuite.core.fullbody_v2.foot_intrinsics import (  # noqa: PLC0415
+        ARCHITECTURE,
+    )
+
+    return frozenset(ARCHITECTURE)
+
+
 def strength_group(name: str) -> tuple[str, str]:
     """``(region, group)`` of a muscle actuator.
 
@@ -125,6 +134,9 @@ def strength_group(name: str) -> tuple[str, str]:
     lumbar ``Trunk`` group split by function, the wrist movers (ECRL/ECRB, ECU,
     FCR, FCU) split by deviation side, and the cervical muscles of the neck pass
     in one ``Neck`` group. Left and right share a group.
+    The plantar intrinsic foot muscles of ``enable_foot_intrinsics`` form the
+    leg group ``Foot-Intrinsic``, which no variant fits, so they take the leg
+    region scale.
 
     Args:
         name: Actuator name.
@@ -135,6 +147,8 @@ def strength_group(name: str) -> tuple[str, str]:
     from myo_sim.physics.muscle_groups import MUSCLE_FMG  # noqa: PLC0415
 
     base = _SIDE.sub("", name)
+    if base in _foot_intrinsics():
+        return "leg", "Foot-Intrinsic"
     fmg = MUSCLE_FMG.get(name, MUSCLE_FMG.get(base, "other"))
     if fmg == "Trunk":
         for prefix, group in _TRUNK:

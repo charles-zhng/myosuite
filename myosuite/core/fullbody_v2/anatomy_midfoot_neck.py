@@ -1003,6 +1003,7 @@ def arch_state(
     side: str = "r",
     mtp: float = 0.0,
     stiffness: float | None = None,
+    muscles: Mapping[str, float] | None = None,
 ) -> ArchState:
     """Equilibrium of the arch under a vertical *load* at the ankle (sagittal statics).
 
@@ -1019,6 +1020,8 @@ def arch_state(
         side: Foot.
         mtp: MTP angle [rad] (negative = toe dorsiflexion, the windlass).
         stiffness: Midfoot spring [N m/rad]; default the model's.
+        muscles: Native MuJoCo muscles (actuator name -> activation) whose
+            isometric force, passive force included, also acts on the midfoot.
 
     Returns:
         The equilibrium state.
@@ -1033,6 +1036,7 @@ def arch_state(
     kf = float(model.tendon_stiffness[tendon])
     data = mujoco.MjData(model)
     dof = model.jnt_dofadr[jid]
+    acts = {model.actuator(n).id: float(a) for n, a in (muscles or {}).items()}
 
     def fascia(theta: float) -> tuple[float, float]:
         data.qpos[:] = model.qpos0
@@ -1044,6 +1048,14 @@ def arch_state(
         stretch = float(data.ten_length[tendon]) - slack
         dl = tendon_jacobian(model, data, tendon)[dof]
         return max(stretch, 0.0), dl
+
+    def muscle_moment() -> float:
+        total = 0.0
+        for a, act in acts.items():
+            t = model.actuator_trnid[a, 0]
+            tension = native_muscle_tension(model, a, float(data.ten_length[t]), act)
+            total -= tension * tendon_jacobian(model, data, t)[dof]
+        return total
 
     def geometry(theta: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         r = _rot(pts["axis"], theta)
@@ -1063,7 +1075,7 @@ def arch_state(
         lever = np.cross(pts["axis"], ball - pts["joint"])
         q_ground = ball_force * float(n @ lever)
         stretch, dl = fascia(theta)
-        return q_ground - k * theta - kf * stretch * dl
+        return q_ground - k * theta - kf * stretch * dl + muscle_moment()
 
     lo, hi = model.jnt_range[jid]
     theta = brentq(residual, lo, hi, xtol=1e-10)
@@ -1078,6 +1090,26 @@ def arch_state(
         fascia_force=kf * stretch,
         ball_force=float(ball_force),
     )
+
+
+def native_muscle_tension(
+    model: mujoco.MjModel, actuator: int, length: float, activation: float
+) -> float:
+    """Isometric tension [N] of a native MuJoCo muscle at *length*, passive included.
+
+    Args:
+        model: Compiled model.
+        actuator: Muscle actuator id (gear 1 on a tendon).
+        length: Actuator length [m].
+        activation: Activation in ``[0, 1]``.
+    """
+    lr = model.actuator_lengthrange[actuator]
+    acc0 = float(model.actuator_acc0[actuator])
+    gain = mujoco.mju_muscleGain(
+        length, 0.0, lr, acc0, model.actuator_gainprm[actuator, :9]
+    )
+    bias = mujoco.mju_muscleBias(length, lr, acc0, model.actuator_biasprm[actuator, :9])
+    return -float(gain * activation + bias)
 
 
 def tendon_jacobian(
