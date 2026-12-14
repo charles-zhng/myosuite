@@ -105,6 +105,7 @@ PASSES: tuple[PassEntry, ...] = (
     PassEntry("passive_params", ("segment_passive_params",), after_scaling=True),
     PassEntry("elastic_muscles", ("enable_elastic_muscles",), after_scaling=True),
     PassEntry("toe_flexors", ("fix_toe_flexor_strength",), after_scaling=True),
+    PassEntry("knee_geometry", ("fix_gastrocnemius_condyles",), after_scaling=True),
 )
 """Every toggled pass, in build order."""
 
@@ -176,6 +177,7 @@ def unscaled_config(cfg: FullbodyV2SpecConfig) -> FullbodyV2SpecConfig:
         strength_scale=None,
         enable_elastic_muscles=False,
         fix_toe_flexor_strength=False,
+        fix_gastrocnemius_condyles=False,
     )
 
 
