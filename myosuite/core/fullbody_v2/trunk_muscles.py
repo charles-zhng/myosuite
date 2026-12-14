@@ -585,6 +585,14 @@ def solve_parameters(
             "lnorm0": (length - l_tendon) / l_opt,
             "rule": rule,
         }
+    # Mirror pairs share one set: the right side's, over both sides' swept range.
+    for name in [n for n in out if n.endswith("_r")]:
+        left = name[:-2] + "_l"
+        if left in out:
+            r, lft = out[name], out[left]
+            r["lr_min"] = min(float(r["lr_min"]), float(lft["lr_min"]))  # type: ignore[arg-type]
+            r["lr_max"] = max(float(r["lr_max"]), float(lft["lr_max"]))  # type: ignore[arg-type]
+            out[left] = dict(r)
     return out
 
 
