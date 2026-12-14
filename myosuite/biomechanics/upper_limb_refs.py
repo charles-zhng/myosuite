@@ -379,6 +379,36 @@ WRIST_ARM_TOLERANCE_MM = 3.0
 digitising error (about 1 mm) plus typical inter-specimen spread of wrist tendon
 moment arms (judgement; no SDs are printed in the figure)."""
 
+GARLAND2018 = (
+    "Garland, Shah & Kedgley 2018, J Biomech 68:136 (PMC5793998), Table 1: "
+    "tendon excursion over each specimen's flexion-extension range, forearm mid-prone"
+)
+
+WRIST_FE_ARM_MM: dict[str, Measurement] = {
+    "FCR": Measurement(12.2, 2.1, GARLAND2018, "10 cadaver wrists"),
+    "FCU": Measurement(11.3, 2.1, GARLAND2018, "10 cadaver wrists"),
+    "ECRL": Measurement(-6.6, 3.0, GARLAND2018, "10 cadaver wrists"),
+    "ECRB": Measurement(-10.8, 2.8, GARLAND2018, "10 cadaver wrists"),
+    "ECU": Measurement(-4.0, 0.9, GARLAND2018, "10 cadaver wrists"),
+}
+"""Flexion-extension moment arms [mm] (flexion positive) averaged over the measured
+range. Garland et al. report these tendons' moment arms as about constant over the
+range and their values within 2 SD of Brand & Hollister's, Horii et al. 1993's (7
+wrists) and Loren et al. 1996's (5 wrists), so with :data:`WRIST_ARM_NEUTRAL_MM` a
+moment arm is gating over the whole goniometric range: within 2 SD of Garland's or
+within :data:`WRIST_ARM_TOLERANCE_MM` of a neutral cadaver value."""
+
+
+def wrist_fe_arm_band(muscle: str) -> tuple[float, float]:
+    """Union [mm] of Garland's ``mean +/- 2 SD`` and the neutral cadaver values
+    ``+/-`` :data:`WRIST_ARM_TOLERANCE_MM` (the bands overlap for every muscle)."""
+    lo, hi = WRIST_FE_ARM_MM[muscle].band()
+    for ref in WRIST_ARM_NEUTRAL_MM[muscle].values():
+        lo = min(lo, ref["flex"] - WRIST_ARM_TOLERANCE_MM)
+        hi = max(hi, ref["flex"] + WRIST_ARM_TOLERANCE_MM)
+    return lo, hi
+
+
 ACKLAND2008 = (
     "Ackland, Pak, Richardson & Pandy 2008, J Anat 213:383, abstract "
     "(8 cadaver shoulders, tendon excursion)"

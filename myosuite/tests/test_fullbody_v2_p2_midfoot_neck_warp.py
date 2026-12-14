@@ -8,6 +8,7 @@ import pytest
 
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
 from myosuite.core.fullbody_v2 import anatomy_midfoot_neck as amn
+from myosuite.core.fullbody_v2 import wrist_wraps as ww
 
 pytest.importorskip("myo_sim")
 wp = pytest.importorskip("warp")
@@ -18,6 +19,9 @@ pytestmark = pytest.mark.tier2
 CFGS = {
     "midfoot": FullbodyV2SpecConfig(enable_midfoot=True),
     "neck": FullbodyV2SpecConfig(enable_neck=True),
+    "wrist_wraps": FullbodyV2SpecConfig(
+        enable_elastic_muscles=True, fix_wrist_wraps=True
+    ),
 }
 
 LENGTH_ATOL = 1e-5
@@ -38,6 +42,12 @@ def _pose(model: mujoco.MjModel) -> np.ndarray:
         for s, v in (("r", -0.1), ("l", 0.08)):
             q[model.jnt_qposadr[model.joint(amn.midfoot_joint(s)).id]] = v
             q[model.jnt_qposadr[model.joint(f"mtp_angle_{s}").id]] = -0.3
+    elif ww.row_joint("r") in names:
+        for s, v in (("r", 1.2), ("l", -1.2)):
+            q[model.jnt_qposadr[model.joint(f"flexion_{s}").id]] = v
+            q[model.jnt_qposadr[model.joint(ww.row_joint(s)).id]] = (
+                ww.ROW_SHARE - 1
+            ) * v
     else:
         for j, v in amn.neck_pose({"pitch2": 0.4, "roll2": -0.3, "yaw1": 0.4}).items():
             q[model.jnt_qposadr[model.joint(j).id]] = v
@@ -75,7 +85,9 @@ def test_steps_stay_finite_and_close(model) -> None:
     new = [
         model.jnt_qposadr[j]
         for j in range(model.njnt)
-        if model.joint(j).name.startswith(("midfoot_angle", "C7_T1", "C1_C2"))
+        if model.joint(j).name.startswith(
+            ("midfoot_angle", "C7_T1", "C1_C2", "proximal_row_flexion")
+        )
     ]
     with wp.ScopedDevice("cuda:0"):
         wm, wd = _put(model, data, nworld=64)

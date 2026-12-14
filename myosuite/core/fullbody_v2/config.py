@@ -161,6 +161,13 @@ class FullbodyV2SpecConfig:
         fix_wrist_range: Wrist deviation range at measured norms with myo_sim's
             radial-positive sign, 40 deg ulnar to 25 deg radial instead of 10 deg
             ulnar to 25 deg radial (:mod:`~myosuite.core.fullbody_v2.wrist_range`).
+            Also flexion 75 deg and extension 73 deg (measured norms), which turns
+            on ``fix_wrist_wraps``.
+        fix_wrist_wraps: A proximal carpal row turning with half the wrist flexion
+            carries the FCR, FCU, ECRL and ECRB via points, and a dorsal floor
+            holds ECU off the carpus, so their flexion moment arms stay at measured
+            values over the measured range instead of falling through zero beyond
+            about 55 deg (:mod:`~myosuite.core.fullbody_v2.wrist_wraps`).
         enable_jrf_sensors: P2.12, joint-contact-force and plantar sensors
             (:mod:`~myosuite.core.fullbody_v2.sensors`).
         jrf_sensor_groups: Sensor groups of P2.12: ``"joint_loads"`` (force and
@@ -263,6 +270,7 @@ class FullbodyV2SpecConfig:
     enable_leg_inertia: bool = False
     enable_arm_inertia: bool = False
     fix_wrist_range: bool = False
+    fix_wrist_wraps: bool = False
     enable_jrf_sensors: bool = False
     jrf_sensor_groups: tuple[str, ...] = ("joint_loads", "plantar")
 

@@ -20,10 +20,12 @@ end of Peleg et al. 2025's test span (40 adults) and the most ulnar deviation da
 tasks need (Ryu et al. 1991), and 25 deg radial lies within Delp et al. 1996's
 full-radial span (20-40 deg, mean 29).
 
-Wrist flexion stays at myo_sim's +/- 45 deg although the same norms put it at
-about 75 deg: beyond about 55 deg of flexion the FCR, FCU and PL paths cross the
-joint axis (FCR moment arm 4.6 mm at 55 deg, -7.9 mm at 70 deg) and ECRL's does in
-extension beyond about 65 deg, so a wider range would need the wrist wraps fixed
+Wrist flexion and extension go from myo_sim's +/- 45 deg to :data:`FLEXION_RANGE_DEG`,
+75 deg of flexion and 73 deg of extension, the means of the same two norms (both
+limits within 2 SD of each). Beyond about 55 deg the myo_sim paths of FCR, FCU and PL
+cross the flexion axis (FCR moment arm 4.6 mm at 55 deg, -7.9 mm at 70 deg) and
+ECRL's does beyond about 65 deg of extension, so this option also turns on the
+retinacular pulleys of :mod:`~myosuite.core.fullbody_v2.wrist_wraps`, which run
 first.
 
 Muscles whose paths now sweep beyond their ``lengthrange`` get it widened with their
@@ -49,13 +51,17 @@ from myosuite.core.fullbody_v2.muscle_params import (
 DEVIATION_RANGE_DEG = (-40.0, 25.0)
 """Wrist deviation range [deg]: ulnar (negative) to radial (positive)."""
 
+FLEXION_RANGE_DEG = (-73.0, 75.0)
+"""Wrist flexion range [deg]: extension (negative) to flexion (positive)."""
+
 JOINTS = ("deviation_r", "deviation_l")
+FLEXION_JOINTS = ("flexion_r", "flexion_l")
 _PROBE = 0.3
 """Wrist perturbation [rad] that selects the muscles whose length it changes."""
 
 
 def wrist_muscles(model: mujoco.MjModel) -> list[int]:
-    """Muscle actuators whose length changes with wrist deviation."""
+    """Muscle actuators whose length changes with wrist deviation or flexion."""
     data = mujoco.MjData(model)
     muscles = [
         a
@@ -73,7 +79,7 @@ def wrist_muscles(model: mujoco.MjModel) -> list[int]:
 
     base = lengths(model.qpos0)
     moved = np.zeros(len(muscles), dtype=bool)
-    for name in JOINTS:
+    for name in (*JOINTS, *FLEXION_JOINTS):
         for s in (-1, 1):
             q = model.qpos0.copy()
             q[model.jnt_qposadr[model.joint(name).id]] += s * _PROBE
@@ -81,31 +87,27 @@ def wrist_muscles(model: mujoco.MjModel) -> list[int]:
     return [a for a, m in zip(muscles, moved, strict=True) if m]
 
 
-def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
-    """Set both wrists' deviation range; widen the affected length ranges.
+def widen_length_ranges(
+    spec: mujoco.MjSpec,
+    before: mujoco.MjModel,
+    after: mujoco.MjModel,
+    acts: list[int],
+) -> mujoco.MjSpec:
+    """Widen the length ranges of *acts* to bracket their paths in *after*.
 
-    Idempotent: a second application finds the range set and the paths inside the
-    length ranges.
+    Optimal fibre and tendon lengths are kept from *before* (MuJoCo derives both
+    from ``lengthrange`` and ``gainprm[0:2]``), so muscle forces at any pose of the
+    same path are unchanged.
 
     Args:
-        spec: Uncompiled full-body spec (after the muscle-parameter pass).
-        cfg: Builder config (unused; the pass has no parameters).
+        spec: Uncompiled spec of *after*, edited in place.
+        before: Compiled model whose muscle parameters are kept.
+        after: Compiled *spec* (the new paths and ranges).
+        acts: Actuator ids (the same in both models).
 
     Returns:
         *spec*.
-
-    Raises:
-        ValueError: If a wrist joint is missing.
     """
-    del cfg
-    before = spec.copy().compile()
-    for name in JOINTS:
-        joint = spec.joint(name)
-        if joint is None:
-            raise ValueError(f"wrist joint {name} not found")
-        joint.range = [math.radians(a) for a in DEVIATION_RANGE_DEG]
-    after = spec.copy().compile()
-    acts = wrist_muscles(after)
     lo, hi = path_length_ranges(after, acts)
     for a, lo_a, hi_a in zip(acts, lo, hi, strict=True):
         # written even when unchanged, so a compiler-computed range is not redone
@@ -123,3 +125,37 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
             lt = lr0 - old[0] * l0
             prm[:2] = [float((new0 - lt) / l0), float((new1 - lt) / l0)]
     return spec
+
+
+def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
+    """Set both wrists' deviation and flexion ranges; widen the affected length ranges.
+
+    Runs the :mod:`~myosuite.core.fullbody_v2.wrist_wraps` pass first (a no-op if it
+    has run), so the flexion moment arms hold over the wider range. Idempotent: a
+    second application finds the ranges set and the paths inside the length ranges.
+
+    Args:
+        spec: Uncompiled full-body spec (after the muscle-parameter pass).
+        cfg: Builder config, passed to the wrist_wraps pass.
+
+    Returns:
+        *spec*.
+
+    Raises:
+        ValueError: If a wrist joint is missing.
+    """
+    from myosuite.core.fullbody_v2 import wrist_wraps  # noqa: PLC0415
+
+    spec = wrist_wraps.apply(spec, cfg)
+    before = spec.copy().compile()
+    for names, rng in (
+        (JOINTS, DEVIATION_RANGE_DEG),
+        (FLEXION_JOINTS, FLEXION_RANGE_DEG),
+    ):
+        for name in names:
+            joint = spec.joint(name)
+            if joint is None:
+                raise ValueError(f"wrist joint {name} not found")
+            joint.range = [math.radians(a) for a in rng]
+    after = spec.copy().compile()
+    return widen_length_ranges(spec, before, after, wrist_muscles(after))
