@@ -87,6 +87,36 @@ def wrist_muscles(model: mujoco.MjModel) -> list[int]:
     return [a for a, m in zip(muscles, moved, strict=True) if m]
 
 
+def mirrored_path_length_ranges(
+    model: mujoco.MjModel, acts: list[int]
+) -> tuple[np.ndarray, np.ndarray]:
+    """:func:`~myosuite.core.fullbody_v2.muscle_params.path_length_ranges` over both arms.
+
+    The random poses set each arm's joints independently, so a muscle and its mirror
+    reach different extremes. A path's length at a pose equals its mirror's at the
+    mirrored pose, so each of a mirrored pair in *acts* gets the extremes over both
+    sides' poses.
+
+    Args:
+        model: Compiled model.
+        acts: Actuator ids.
+
+    Returns:
+        ``(lo, hi)``, each ``(len(acts),)`` [m].
+    """
+    from myosuite.biomechanics.fullbody_parity import symmetry_maps  # noqa: PLC0415
+
+    lo, hi = path_length_ranges(model, acts)
+    index = {a: k for k, a in enumerate(acts)}
+    maps, _ = symmetry_maps(model)
+    for right, left in maps.actuators.pairs:
+        r, le = index.get(model.actuator(right).id), index.get(model.actuator(left).id)
+        if r is not None and le is not None:
+            lo[[r, le]] = min(lo[r], lo[le])
+            hi[[r, le]] = max(hi[r], hi[le])
+    return lo, hi
+
+
 def widen_length_ranges(
     spec: mujoco.MjSpec,
     before: mujoco.MjModel,
@@ -95,7 +125,8 @@ def widen_length_ranges(
 ) -> mujoco.MjSpec:
     """Widen the length ranges of *acts* to bracket their paths in *after*.
 
-    Optimal fibre and tendon lengths are kept from *before* (MuJoCo derives both
+    The paths are swept by :func:`mirrored_path_length_ranges`, so a muscle and its
+    mirror in *acts* get the same range. Optimal fibre and tendon lengths are kept from *before* (MuJoCo derives both
     from ``lengthrange`` and ``gainprm[0:2]``), so muscle forces at any pose of the
     same path are unchanged.
 
@@ -108,7 +139,7 @@ def widen_length_ranges(
     Returns:
         *spec*.
     """
-    lo, hi = path_length_ranges(after, acts)
+    lo, hi = mirrored_path_length_ranges(after, acts)
     for a, lo_a, hi_a in zip(acts, lo, hi, strict=True):
         # written even when unchanged, so a compiler-computed range is not redone
         lr0, lr1 = (float(x) for x in before.actuator_lengthrange[a])
