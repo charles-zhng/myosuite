@@ -185,7 +185,9 @@ EXCITATION = "excitation"
 noise; absent: the action itself)."""
 
 
-def _metabolic(h: Any, ctx: Any, body_mass: float | None = None, energy: Any = None) -> torch.Tensor:
+def _metabolic(
+    h: Any, ctx: Any, body_mass: float | None = None, energy: Any = None
+) -> torch.Tensor:
     """Metabolic power per body mass of the state (the heads' :class:`MetabolicCost`, which carries the term's
     body mass and energy model)."""
     del body_mass, energy
