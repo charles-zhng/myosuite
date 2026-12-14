@@ -193,13 +193,8 @@ class SubjectBody:
 
 
 def geometry_fields(cfg: FullbodyV2SpecConfig) -> dict[str, Any]:
-    """The fields of *cfg* that change its bones or muscle paths (JSON values).
-
-    Compared with :meth:`~myosuite.core.fullbody_v2.FullbodyV2SpecConfig.rigid`
-    (the default when the record format was defined), so a record's ``base`` keeps
-    naming the geometry it was derived on.
-    """
-    default = FullbodyV2SpecConfig.rigid()
+    """The non-default fields of *cfg* that change its bones or muscle paths (JSON values)."""
+    default = FullbodyV2SpecConfig()
     out = {
         f.name: getattr(cfg, f.name)
         for f in dataclasses.fields(cfg)
