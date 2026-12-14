@@ -207,7 +207,9 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
     """Convert the muscles with OpenSim parameters to elastic-tendon muscles.
 
     Idempotent: muscles that are already elastic are not native muscles any more, so
-    the loader skips them. Compile the result with
+    the loader skips them. On a spec whose gastrocnemii already run over the femoral
+    condyles (``fix_gastrocnemius_condyles``) their slack offsets are added back
+    (:func:`~myosuite.core.fullbody_v2.knee_geometry.slack_offsets`). Compile the result with
     :func:`myosuite.physics.elastic_muscle.compile_spec` when CPU callbacks may be
     installed in the process.
 
@@ -225,4 +227,11 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
     names, params = elastic_params(spec, cfg)
     if params is not None:
         em.convert_spec_muscles(spec, names, params)
+    if cfg.fix_gastrocnemius_condyles:
+        from myosuite.core.fullbody_v2 import knee_geometry  # noqa: PLC0415
+
+        offsets = knee_geometry.slack_offsets(spec)
+        knee_geometry.shift_slack(
+            spec, {n: dl for n, dl in offsets.items() if n in names}
+        )
     return spec
