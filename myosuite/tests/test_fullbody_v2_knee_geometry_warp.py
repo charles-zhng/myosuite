@@ -98,7 +98,10 @@ def test_calf_body_runs_the_mjlab_twin_for_five_seconds(
         EnvConfig(MIMIC_V2_ENV_ID, backend="mjlab", num_envs=NENV, task_kwargs=tk),
         device="cuda:0",
     )
-    assert env.unwrapped.sim.mj_model.geom(kg.geom_name("gasmed", "r")).size[0] > 0
+    assert (
+        env.unwrapped.sim.mj_model.geom(f"robot/{kg.geom_name('gasmed', 'r')}").size[0]
+        > 0
+    )
     env.reset()
     nu = env.unwrapped.action_manager.total_action_dim
     gen = torch.Generator(device="cuda:0").manual_seed(0)
