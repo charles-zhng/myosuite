@@ -1204,3 +1204,201 @@ def glenohumeral_load(
 
 VOLUME_GROUPS_FLAT = tuple(m for ms in VOLUME_GROUPS.values() for m in ms)
 """Every right-arm muscle of the model without fingers."""
+
+
+# ------------------------------------------------ glenohumeral moment arms
+
+HIK2019 = (
+    "Hik & Ackland 2019, J Anat 234:1, doi:10.1111/joa.12903 (PMC6284439), Table 2 "
+    "and Results: mean of the peak moment arms of the experimental studies, +/- SE"
+)
+"""Systematic review of 20 experimental studies (14 cadaver tendon-excursion or
+geometric, 6 in vivo imaging); the cadaver studies fix the scapula and move the
+humerus, so they report glenohumeral moment arms."""
+
+
+@dataclasses.dataclass(frozen=True)
+class PeakArm:
+    """A pooled peak moment arm of one muscle in one plane of glenohumeral motion.
+
+    Attributes:
+        plane: ``coronal``, ``scaption`` (30 deg anterior to coronal), ``flexion``
+            or ``rotation`` (axial rotation at about 0 deg elevation).
+        muscles: Model muscles whose moment arms are averaged (sub-regions pooled,
+            as the review pools them).
+        direction: Primary action of the peak: ``+1`` elevating (abduction, flexion)
+            or external rotation, ``-1`` depressing or internal rotation.
+        ref: Mean of the studies' peaks [mm]; its ``sd`` is the between-study SD,
+            ``SE sqrt(n)``.
+        n: Number of studies pooled.
+    """
+
+    plane: str
+    muscles: tuple[str, ...]
+    direction: int
+    ref: Measurement
+    n: int
+
+
+def _hik(mean: float, se: float, n: int, counted: bool = False) -> Measurement:
+    how = "n counted in the review's figure" if counted else "n stated in the text"
+    return Measurement(
+        mean,
+        se * math.sqrt(n),
+        HIK2019,
+        f"{n} studies ({how}); SD = SE sqrt(n) between studies",
+    )
+
+
+def _peak(
+    plane: str,
+    muscles: tuple[str, ...],
+    direction: int,
+    mean: float,
+    se: float,
+    n: int,
+    counted: bool = False,
+) -> PeakArm:
+    return PeakArm(plane, muscles, direction, _hik(mean, se, n, counted), n)
+
+
+GH_PEAK_ARMS: dict[str, PeakArm] = {
+    "coronal/DELT1": _peak("coronal", ("DELT1",), 1, 36.2, 8.0, 4),
+    "coronal/DELT2": _peak("coronal", ("DELT2",), 1, 26.8, 1.7, 3),
+    "coronal/SUPSP": _peak("coronal", ("SUPSP",), 1, 28.2, 1.6, 3),
+    "coronal/SUBSC": _peak("coronal", ("SUBSC",), -1, 8.1, 2.3, 4),
+    "coronal/TMIN": _peak("coronal", ("TMIN",), 1, 6.4, 2.6, 4),
+    "coronal/LAT": _peak("coronal", ("LAT1", "LAT2", "LAT3"), -1, 37.3, 1.7, 2),
+    "coronal/TMAJ": _peak("coronal", ("TMAJ",), -1, 47.6, 1.5, 2, counted=True),
+    "scaption/DELT1": _peak("scaption", ("DELT1",), 1, 33.9, 5.0, 5),
+    "scaption/DELT2": _peak("scaption", ("DELT2",), 1, 33.4, 1.5, 6),
+    "scaption/DELT3": _peak("scaption", ("DELT3",), -1, 16.9, 4.8, 6),
+    "scaption/SUPSP": _peak("scaption", ("SUPSP",), 1, 26.4, 1.3, 10),
+    "flexion/DELT1": _peak("flexion", ("DELT1",), 1, 35.5, 3.3, 3, counted=True),
+    "flexion/DELT3": _peak("flexion", ("DELT3",), -1, 36.4, 10.5, 3),
+    "flexion/TMAJ": _peak("flexion", ("TMAJ",), -1, 51.7, 2.7, 2, counted=True),
+    "rotation/INFSP": _peak("rotation", ("INFSP",), 1, 24.5, 0.9, 3),
+    "rotation/SUBSC": _peak("rotation", ("SUBSC",), -1, 20.6, 2.8, 3),
+}
+"""Peak glenohumeral moment arms [mm] pooled over independent studies (gating:
+each pools at least two). Peaks are magnitudes in the muscle's primary
+direction; the model's are taken over :data:`GH_ELEVATION_SPAN_DEG` (elevation)
+or :data:`GH_ROTATION_SPAN_DEG` (rotation)."""
+
+GH_PLANE_DEG = {"coronal": 0.0, "scaption": 30.0, "flexion": 90.0}
+"""``elv_angle`` of each plane of glenohumeral elevation (Hik 2019's definitions)."""
+
+GH_ELEVATION_SPAN_DEG = (15.0, 120.0)
+"""Glenohumeral elevations [deg] the cadaver studies span (Hik 2019, Figs 2-6)."""
+
+GH_ROTATION_SPAN_DEG = (-60.0, 60.0)
+"""Axial rotations [deg] at the arm's side the rotation studies span (Fig. 8)."""
+
+ACKLAND_KUECHLE_ANGLES_DEG = (15.0, 30.0, 45.0, 60.0, 75.0, 90.0)
+
+ACKLAND_KUECHLE_CORONAL_MM: dict[str, dict[str, tuple[float, ...]]] = {
+    "DELT1": {
+        "ackland": (5, 10, 15, 20, 25, 27),
+        "kuechle": (5, 10.5, 16, 21, 24.5, 26),
+    },
+    "DELT2": {
+        "ackland": (15, 21, 25, 27.5, 30, 30),
+        "kuechle": (19.5, 21, 24, 26, 27, 24),
+    },
+    "DELT3": {"ackland": (-10, -5, -3, -1, 0, 0), "kuechle": (7, 8, 11, 15, 21, 28)},
+    "SUPSP": {
+        "ackland": (23, 20, 19, 17, 15, 13),
+        "kuechle": (26, 19.5, 16, 14, 11, 4),
+    },
+    "SUBSC": {
+        "ackland": (1, -2, -5, -8, -11.5, -13.5),
+        "kuechle": (1, -2.5, -5, -8, -9.5, -9),
+    },
+    "TMAJ": {
+        "ackland": (-16, -26, -34, -40, -45, -46),
+        "kuechle": (-43, -48, -49, -48, -46, -44),
+    },
+}
+"""Coronal-plane abduction moment arms [mm] at :data:`ACKLAND_KUECHLE_ANGLES_DEG`
+of glenohumeral abduction from Ackland et al. 2008 (8 cadaver shoulders) and
+Kuechle et al. 1997 (12 cadaver shoulders), both tendon excursion with the scapula
+fixed, digitised from Hik & Ackland 2019 Fig. 2 (means only, no spread:
+informational)."""
+
+
+def glenohumeral_moment_arms(
+    model: mujoco.MjModel,
+    muscles: Sequence[str],
+    plane: str,
+    angles_deg: Sequence[float],
+    *,
+    side: str = "r",
+) -> np.ndarray:
+    """``(angles, muscles)`` glenohumeral moment arms [mm], scapula held at rest.
+
+    Reproduces the cadaver protocol: clavicle and scapula stay where the shoulder
+    rhythm puts them with the arm at the side (couplings projected at
+    ``shoulder_elv = 0`` and the ``elv_angle`` of *plane*), and the humerus alone
+    is moved by its coordinate (``shoulder_elv`` in the elevation planes,
+    ``shoulder_rot`` at the side for ``rotation``). ``r = -dL/dq`` with every other
+    joint held, so it is the arm about that coordinate's glenohumeral axis.
+    Elevation arms are positive when elevating, rotation arms when rotating
+    externally (``shoulder_rot`` is internal-positive).
+
+    Args:
+        model: Compiled model.
+        muscles: Right-arm muscle stems (``_l`` is appended for the left side).
+        plane: Key of :data:`GH_PLANE_DEG`, or ``rotation``.
+        angles_deg: Elevation, or axial rotation, angles [deg].
+        side: ``r`` or ``l``.
+
+    Returns:
+        Moment arms [mm].
+    """
+    from myosuite.physics.joint_coupling import (  # noqa: PLC0415
+        JointCouplings,
+        project_joint_couplings,
+    )
+
+    suffix = "" if side == "r" else "_l"
+    elv = model.joint(f"shoulder_elv_{side}")
+    rot = model.joint(f"shoulder_rot_{side}")
+    moving, sign = (rot, -1.0) if plane == "rotation" else (elv, 1.0)
+    q0 = model.qpos0.copy()
+    if plane != "rotation":
+        q0[model.joint(f"elv_angle_{side}").qposadr[0]] = math.radians(
+            GH_PLANE_DEG[plane]
+        )
+    q0[elv.qposadr[0]] = 0.0
+    project_joint_couplings(JointCouplings.from_model(model), q0)
+    ids = [model.actuator(f"{m}{suffix}").id for m in muscles]
+    data = mujoco.MjData(model)
+    moment = np.zeros((model.nu, model.nv))
+    out = np.zeros((len(angles_deg), len(ids)))
+    for k, a in enumerate(angles_deg):
+        data.qpos[:] = q0
+        data.qpos[moving.qposadr[0]] = math.radians(a)
+        mujoco.mj_fwdPosition(model, data)
+        mujoco.mju_sparse2dense(
+            moment,
+            data.actuator_moment,
+            data.moment_rownnz,
+            data.moment_rowadr,
+            data.moment_colind,
+        )
+        out[k] = -sign * 1e3 * moment[ids, moving.dofadr[0]]
+    return out
+
+
+def glenohumeral_peak(model: mujoco.MjModel, key: str, *, side: str = "r") -> float:
+    """Model peak [mm] of the :data:`GH_PEAK_ARMS` entry *key*, in its primary direction.
+
+    Sub-regions are averaged at each angle; the result is the largest
+    ``direction * arm`` over the span (negative if the muscle never acts in its
+    primary direction there).
+    """
+    ref = GH_PEAK_ARMS[key]
+    span = GH_ROTATION_SPAN_DEG if ref.plane == "rotation" else GH_ELEVATION_SPAN_DEG
+    angles = np.arange(span[0], span[1] + 1e-9, 5.0)
+    arms = glenohumeral_moment_arms(model, ref.muscles, ref.plane, angles, side=side)
+    return float((ref.direction * arms.mean(axis=1)).max())
