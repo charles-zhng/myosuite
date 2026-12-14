@@ -112,7 +112,10 @@ def group_force_sums(
 def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
     """Write Rajagopal's ``L0``, ``LT`` and force shares into the native leg muscles.
 
-    Idempotent: each group's force sum and the length ranges are unchanged by it.
+    Idempotent: each group's force sum and the length ranges are unchanged by it. On
+    a spec whose gastrocnemii already run over the femoral condyles their slack
+    offsets are added to ``LT``
+    (:func:`~myosuite.core.fullbody_v2.knee_geometry.slack_offsets`).
 
     Args:
         spec: Uncompiled spec after the wrapping pass, before scaling.
@@ -136,10 +139,16 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
     if any(lr[n][1] <= lr[n][0] for n in targets):
         model = spec.copy().compile()
         lr = {n: np.array(model.actuator(n).lengthrange, dtype=float) for n in targets}
+    offsets = {}
+    if cfg.fix_gastrocnemius_condyles:
+        from myosuite.core.fullbody_v2 import knee_geometry  # noqa: PLC0415
+
+        offsets = knee_geometry.slack_offsets(spec)
     for act in acts:
         if act.name not in targets:
             continue
         force, l0, lt = targets[act.name]
+        lt += offsets.get(act.name, 0.0)
         lo, hi = lr[act.name]
         prm = [(lo - lt) / l0, (hi - lt) / l0, force]
         act.gainprm[:3] = prm

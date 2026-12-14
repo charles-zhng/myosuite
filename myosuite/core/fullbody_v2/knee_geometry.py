@@ -28,7 +28,10 @@ The path is about 7 mm shorter at every knee angle, so each head's tendon slack
 length is re-solved: the fibre length at Arnold et al.'s (2010) tendon-slack
 posture for the muscles crossing the ankle (:data:`SLACK_POSTURE_DEG`; there the
 model matches Ward et al.'s 2009 cadaver fibre lengths) is what it was with the
-original path. Peak forces and strength multipliers are unchanged.
+original path. Peak forces and strength multipliers are unchanged. The shift depends
+only on the geometry (:func:`slack_offsets`), so the elastic-muscle and leg-architecture
+passes, which write tendon slack from their source parameters, add it back when they
+run on a spec that already has the condyle paths.
 
 Runs after scaling and the elastic-muscle pass, on native or elastic muscles, so the
 cylinder follows the scaled femur. The unscaled reference body that the elastic pass
@@ -46,7 +49,6 @@ import numpy as np
 from myosuite.core.fullbody_v2 import wrapping
 from myosuite.core.fullbody_v2.config import FullbodyV2SpecConfig
 from myosuite.core.fullbody_v2.data.ligament_params import coupled_qpos
-from myosuite.core.muscle_strength import adjust_muscle_mechanics_spec
 from myosuite.physics import elastic_muscle as em
 
 SIDES = ("r", "l")
@@ -169,16 +171,107 @@ def slack_posture_lengths(model: mujoco.MjModel, names: list[str]) -> np.ndarray
     return np.array([data.actuator_length[model.actuator(n).id] for n in names])
 
 
-def _optimal_length(model: mujoco.MjModel, a: int, elastic: bool) -> float:
-    if elastic:
-        return float(model.actuator_gainprm[a, 1])
-    lr = model.actuator_lengthrange[a]
-    rng = model.actuator_gainprm[a, :2]
-    return float((lr[1] - lr[0]) / max(rng[1] - rng[0], mujoco.mjMINVAL))
+def shank_path(head: str, side: str) -> list[wrapping.PathElement]:
+    """myo_sim's path of a head: origin, Rajagopal's shank cylinder, calcaneus."""
+    shank = HEADS[head]
+    return [
+        (_SITE, f"{head}-P1_{side}", None, None, None),
+        (
+            _CYLINDER,
+            f"{shank}_{side}",
+            f"{shank.removesuffix('_wrap')}_site_{head}_{side}",
+            None,
+            None,
+        ),
+        (_SITE, f"{head}-P2_{side}", None, None, None),
+    ]
+
+
+def condyle_path(head: str, side: str) -> list[wrapping.PathElement]:
+    """This pass's path of a head: origin, condyle cylinder, calcaneus."""
+    path = shank_path(head, side)
+    path[1] = (_CYLINDER, geom_name(head, side), side_site_name(head, side), None, None)
+    return path
+
+
+def _signature(path: list[wrapping.PathElement]) -> list[tuple[bool, str | None, str | None]]:
+    # spec wraps report a geom wrap's type as sphere whatever the geom
+    return [(w[0] == _SITE, w[1], w[2]) for w in path]
+
+
+def _on_condyles(spec: mujoco.MjSpec, head: str, side: str) -> bool:
+    """Whether a head runs over its condyle cylinder (``False``: myo_sim's path).
+
+    Raises:
+        ValueError: If the path is neither.
+    """
+    tendon = spec.tendon(f"{head}_{side}_tendon")
+    path = _signature(wrapping.tendon_path(tendon))
+    if path == _signature(condyle_path(head, side)):
+        return True
+    if path != _signature(shank_path(head, side)):
+        raise ValueError(
+            f"{tendon.name} path is {path}, not myo_sim's or the condyle path"
+        )
+    return False
+
+
+def slack_offsets(spec: mujoco.MjSpec) -> dict[str, float]:
+    """Tendon slack length change [m] of each head that runs over its condyle cylinder.
+
+    The path length at :data:`SLACK_POSTURE_DEG` over the condyle cylinder minus that
+    over the shank cylinder, so the fibre length there is what it is with myo_sim's
+    path. It depends only on the geometry: a pass that writes a head's tendon slack
+    length from its source parameters adds it when the condyle path is already there.
+    The right side's value is used for both sides.
+
+    Args:
+        spec: Uncompiled spec (not edited).
+
+    Returns:
+        Actuator name -> offset; empty if no head is on its condyle cylinder.
+    """
+    heads = [(h, s) for s in SIDES for h in HEADS if _on_condyles(spec, h, s)]
+    if not heads:
+        return {}
+    names = [f"{h}_{s}" for h, s in heads]
+    shank = spec.copy()
+    wrapping.rewrite_tendon_paths(
+        shank, {f"{h}_{s}_tendon": shank_path(h, s) for h, s in heads}
+    )
+    on = slack_posture_lengths(em.compile_spec(spec.copy()), names)
+    off = slack_posture_lengths(em.compile_spec(shank), names)
+    delta = {n: float(a - b) for n, a, b in zip(names, on, off, strict=True)}
+    return {n: delta.get(f"{n[:-2]}_r", delta[n]) for n in names}
+
+
+def shift_slack(spec: mujoco.MjSpec, offsets: Mapping[str, float]) -> mujoco.MjSpec:
+    """Lengthen the tendon slack of the named muscles by *offsets* [m], in place.
+
+    Elastic muscles shift ``l_ts``, native muscles their ``lengthrange`` (their
+    normalised operating range is kept).
+    """
+    if not offsets:
+        return spec
+    model = em.compile_spec(spec.copy())
+    elastic = em.elastic_actuator_mask(model)
+    for name, dl in offsets.items():
+        act = spec.actuator(name)
+        if elastic[model.actuator(name).id]:
+            g = list(act.gainprm)
+            g[2] += dl
+            act.gainprm = g
+        else:
+            act.lengthrange = [float(v) + dl for v in act.lengthrange]
+    return spec
 
 
 def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
     """Wrap both gastrocnemius heads over the posterior femoral condyles (both sides).
+
+    Idempotent: a head already on its condyle cylinder is left as it is. The slack
+    shift (:func:`slack_offsets`) of a mirrored pair is the right side's, so the two
+    sides stay bit-identical.
 
     Args:
         spec: Uncompiled spec after scaling and the muscle-model passes.
@@ -188,64 +281,38 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
         *spec*.
 
     Raises:
-        ValueError: If a head's path is not myo_sim's ``origin, shank cylinder,
-            calcaneus`` (already edited or changed upstream).
+        ValueError: If a head's path is neither myo_sim's ``origin, shank
+            cylinder, calcaneus`` nor this pass's condyle path.
     """
     del cfg
+    edits = [(h, s) for s in SIDES for h in HEADS if not _on_condyles(spec, h, s)]
+    if not edits:
+        return spec
     before = em.compile_spec(spec.copy())
-    names = [f"{h}_{s}" for s in SIDES for h in HEADS]
-    old_len = slack_posture_lengths(before, names)
-    paths = {}
-    for side in SIDES:
-        for head, shank in HEADS.items():
-            tendon = spec.tendon(f"{head}_{side}_tendon")
-            path = wrapping.tendon_path(tendon)
-            kinds = [(w[0] == _SITE, w[1]) for w in path]
-            want = [
-                (True, f"{head}-P1_{side}"),
-                (False, f"{shank}_{side}"),
-                (True, f"{head}-P2_{side}"),
-            ]
-            if kinds != want:
-                raise ValueError(f"{tendon.name} path is {kinds}, not {want}")
-            centre, axis, radius, femur_length = condyle_cylinder(before, head, side)
-            template = spec.geom(f"{shank}_{side}")
-            quat = np.zeros(4)
-            mujoco.mju_quatZ2Vec(quat, axis)
-            femur = spec.body(f"femur_{side}")
-            femur.add_geom(
-                name=geom_name(head, side),
-                type=mujoco.mjtGeom.mjGEOM_CYLINDER,
-                size=[radius, CYLINDER_HALF_LENGTH * femur_length, 0.0],
-                pos=centre.tolist(),
-                quat=quat.tolist(),
-                contype=template.contype,
-                conaffinity=template.conaffinity,
-                group=template.group,
-                rgba=list(template.rgba),
-            )
-            femur.add_site(
-                name=side_site_name(head, side),
-                pos=(centre + np.array([-2.0 * radius, 0.0, 0.0])).tolist(),
-                group=template.group,
-            )
-            paths[tendon.name] = [
-                path[0],
-                (
-                    _CYLINDER,
-                    geom_name(head, side),
-                    side_site_name(head, side),
-                    None,
-                    None,
-                ),
-                path[2],
-            ]
-    wrapping.rewrite_tendon_paths(spec, paths)
-    after = em.compile_spec(spec.copy())
-    delta = slack_posture_lengths(after, names) - old_len
-    elastic = em.elastic_actuator_mask(after)
-    shifts = np.zeros(after.nu)
-    for n, dl in zip(names, delta, strict=True):
-        a = after.actuator(n).id
-        shifts[a] = dl / _optimal_length(after, a, bool(elastic[a]))
-    return adjust_muscle_mechanics_spec(spec, slack_shifts=shifts)
+    for head, side in edits:
+        centre, axis, radius, femur_length = condyle_cylinder(before, head, side)
+        template = spec.geom(f"{HEADS[head]}_{side}")
+        quat = np.zeros(4)
+        mujoco.mju_quatZ2Vec(quat, axis)
+        femur = spec.body(f"femur_{side}")
+        femur.add_geom(
+            name=geom_name(head, side),
+            type=mujoco.mjtGeom.mjGEOM_CYLINDER,
+            size=[radius, CYLINDER_HALF_LENGTH * femur_length, 0.0],
+            pos=centre.tolist(),
+            quat=quat.tolist(),
+            contype=template.contype,
+            conaffinity=template.conaffinity,
+            group=template.group,
+            rgba=list(template.rgba),
+        )
+        femur.add_site(
+            name=side_site_name(head, side),
+            pos=(centre + np.array([-2.0 * radius, 0.0, 0.0])).tolist(),
+            group=template.group,
+        )
+    wrapping.rewrite_tendon_paths(
+        spec, {f"{h}_{s}_tendon": condyle_path(h, s) for h, s in edits}
+    )
+    offsets = slack_offsets(spec)
+    return shift_slack(spec, {f"{h}_{s}": offsets[f"{h}_{s}"] for h, s in edits})

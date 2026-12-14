@@ -372,7 +372,7 @@ GLUTEUS_EDITS: tuple[PathEdit, ...] = tuple(
 """Rajagopal's gluteus maximus wraps, for :func:`apply_opensim_hip_wraps` only."""
 
 _TENDON_SKIP = frozenset(
-    {"name", "path", "id", "signature", "default", "compiler", "info"}
+    {"name", "path", "id", "signature", "default", "compiler"}
 )
 _TENDON_ATTRS: tuple[str, ...] = tuple(
     a
