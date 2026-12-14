@@ -133,6 +133,24 @@ def test_calibrated_body_has_the_same_arms() -> None:
             )
 
 
+def test_thoracic_wraps_kept() -> None:
+    """The chest wrap of the upper longissimus slips lies above every lumbar via
+    site, so the pass keeps it (the vias replace only the lumbar wraps)."""
+    import mujoco  # noqa: PLC0415
+
+    m = _model("elastic", True)
+    for t in range(1, 6):
+        for side in ("r", "l"):
+            tendon = m.actuator_trnid[m.actuator(f"LTpT_T{t}_{side}").id, 0]
+            adr, num = m.tendon_adr[tendon], m.tendon_num[tendon]
+            geoms = [
+                m.geom(m.wrap_objid[w]).name
+                for w in range(adr, adr + num)
+                if m.wrap_type[w] != mujoco.mjtWrap.mjWRAP_SITE
+            ]
+            assert f"Chest_ellipsoid_{side}" in geoms, (t, side, geoms)
+
+
 def test_left_and_right_arms_mirror() -> None:
     """Flexion arms equal and lateral-bending arms opposite for every changed pair
     (to 5 um: the source paths already differ by 1.3 um, IL_R10 at L5-S1)."""
