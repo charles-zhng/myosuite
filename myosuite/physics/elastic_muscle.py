@@ -50,18 +50,21 @@ MuJoCo 4.1 user-actuator conventions this module relies on (measured, see tests)
   ``actrange``, so elastic muscles must be ``actlimited="false"``.
 * Implicit integrators take no velocity derivative from user gain/bias.
 * A Python callback cannot be called on a model being compiled: compiling a model with
-  user actuators while any Python ``mjcb_act_*`` is installed fails with
-  ``engine error: Python exception raised``. Compile inside :func:`suspended_callbacks`.
+  user actuators while any plain Python ``mjcb_act_*`` is installed fails with
+  ``engine error: Python exception raised``. The installed engine sits behind C-level
+  gates that keep such models away from the Python callbacks (:class:`_Gates`).
 """
 
 from __future__ import annotations
 
+import builtins
 import contextlib
+import ctypes
 import weakref
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, fields
-from functools import cached_property
+from functools import cache, cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -1502,19 +1505,118 @@ _CALLBACK_SETTERS = (
     mujoco.set_mjcb_act_bias,
 )
 ActCallback = Callable[[mujoco.MjModel, mujoco.MjData, int], float]
+_NO_CALLBACK_VALUES = (0.0, 1.0, 0.0)
+"""What MuJoCo uses for user dyn / gain / bias when no callback is set."""
+_ActFn = ctypes.CFUNCTYPE(
+    ctypes.c_double, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int
+)
+_TrampolineFn = ctypes.PYFUNCTYPE(
+    ctypes.c_double, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int
+)
+
+
+class _Gates:
+    """C-level gates in front of the binding's ``mjcb_act_*`` trampolines.
+
+    The binding runs a Python callback only after finding the Python wrappers of the raw
+    ``mjModel`` / ``mjData``. MuJoCo's compiler steps a fresh model that has none, so with
+    any Python callback installed every user-actuator model fails to compile
+    (``engine error: Python exception raised``, hiding ``UnexpectedError: cannot find the
+    corresponding wrapper for the raw mjStruct``). A gate passes wrapped pointers on to the
+    trampoline and gives the others MuJoCo's no-callback value. Only the engine's own
+    callbacks are gated: they never raise through a gate (:meth:`_Engine._defer`).
+    """
+
+    def __init__(self) -> None:
+        root = Path(mujoco.__file__).parent
+        lib = ctypes.CDLL(
+            str(
+                next(
+                    p
+                    for pattern in ("libmujoco.so*", "libmujoco*.dylib", "mujoco.dll")
+                    for p in sorted(root.glob(pattern))
+                )
+            )
+        )
+        self.slots = [
+            ctypes.c_void_p.in_dll(lib, f"mjcb_act_{name}")
+            for name in ("dyn", "gain", "bias")
+        ]
+        lookup = ctypes.PYFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p)
+        has_model = lookup(getattr(builtins, "__MUJOCO_STRUCTS_MJMODELWRAPPER_LOOKUP"))
+        has_data = lookup(getattr(builtins, "__MUJOCO_STRUCTS_MJDATAWRAPPER_LOOKUP"))
+        saved = [get() for get in _CALLBACK_GETTERS]
+        for set_ in _CALLBACK_SETTERS:
+            set_(lambda m, d, i: 0.0)
+        self.trampolines = [slot.value for slot in self.slots]
+        for set_, cb in zip(_CALLBACK_SETTERS, saved, strict=True):
+            set_(cb)
+
+        def gate(address: int, default: float) -> Callable[[int, int, int], float]:
+            trampoline = _TrampolineFn(address)
+
+            def call(m: int, d: int, i: int) -> float:
+                if has_model(m) and has_data(d):
+                    return trampoline(m, d, i)
+                return default
+
+            return call
+
+        self.gates = [
+            _ActFn(gate(t, v))
+            for t, v in zip(self.trampolines, _NO_CALLBACK_VALUES, strict=True)
+        ]
+        self.held = 0
+
+    def apply(self) -> None:
+        """Gates every slot that holds an :class:`_Engine` callback (unless held)."""
+        if self.held:
+            return
+        for get, slot, trampoline, fn in zip(
+            _CALLBACK_GETTERS, self.slots, self.trampolines, self.gates, strict=True
+        ):
+            if slot.value == trampoline and isinstance(
+                getattr(get(), "__self__", None), _Engine
+            ):
+                slot.value = ctypes.cast(fn, ctypes.c_void_p).value
+
+    def hold(self) -> None:
+        """Lets the slots call the trampolines directly until :meth:`release`."""
+        self.held += 1
+        for slot, trampoline, fn in zip(
+            self.slots, self.trampolines, self.gates, strict=True
+        ):
+            if slot.value == ctypes.cast(fn, ctypes.c_void_p).value:
+                slot.value = trampoline
+
+    def release(self) -> None:
+        """Ends one :meth:`hold`."""
+        self.held -= 1
+        self.apply()
+
+
+@cache
+def _gates() -> _Gates:
+    return _Gates()
+
+
+def _set_callbacks(callbacks: Sequence[ActCallback | None]) -> None:
+    """Installs ``mjcb_act_dyn/gain/bias`` and gates the engine's ones (:class:`_Gates`)."""
+    for set_, cb in zip(_CALLBACK_SETTERS, callbacks, strict=True):
+        set_(cb)
+    _gates().apply()
 
 
 @contextlib.contextmanager
 def suspended_callbacks() -> Iterator[None]:
-    """Temporarily removes all ``mjcb_act_*`` callbacks (needed to compile user-actuator models)."""
+    """Temporarily removes all ``mjcb_act_*`` callbacks."""
     saved = [get() for get in _CALLBACK_GETTERS]
     for set_ in _CALLBACK_SETTERS:
         set_(None)
     try:
         yield
     finally:
-        for set_, cb in zip(_CALLBACK_SETTERS, saved, strict=True):
-            set_(cb)
+        _set_callbacks(saved)
 
 
 def compile_spec(spec: mujoco.MjSpec) -> mujoco.MjModel:
@@ -1575,6 +1677,7 @@ class _Engine:
         self._bias: list[float] = []
         self._fiber_rate: list[float] = []
         self._act_rate: list[float] = []
+        self.error: BaseException | None = None
 
     def info(self, m: mujoco.MjModel) -> _ModelInfo:
         ref = self._model
@@ -1622,7 +1725,7 @@ class _Engine:
             return None
         return self._gain, self._bias, self._fiber_rate, self._act_rate
 
-    def dyn(self, m: mujoco.MjModel, d: mujoco.MjData, i: int) -> float:
+    def _eval_dyn(self, m: mujoco.MjModel, d: mujoco.MjData, i: int) -> float:
         info = self.info(m)
         if not info.is_elastic[i]:
             prev = self.previous[0]
@@ -1639,7 +1742,7 @@ class _Engine:
         act_dot[adr + 1] = rate
         return rate
 
-    def gain(self, m: mujoco.MjModel, d: mujoco.MjData, i: int) -> float:
+    def _eval_gain(self, m: mujoco.MjModel, d: mujoco.MjData, i: int) -> float:
         info = self.info(m)
         if not info.is_elastic[i]:
             prev = self.previous[1]
@@ -1649,7 +1752,7 @@ class _Engine:
             self.compute(m, d, info)
         return self._gain[i]
 
-    def bias(self, m: mujoco.MjModel, d: mujoco.MjData, i: int) -> float:
+    def _eval_bias(self, m: mujoco.MjModel, d: mujoco.MjData, i: int) -> float:
         info = self.info(m)
         if not info.is_elastic[i]:
             prev = self.previous[2]
@@ -1658,6 +1761,44 @@ class _Engine:
         if ref is None or ref() is not d:
             self.compute(m, d, info)
         return self._bias[i]
+
+    def _defer(self, exc: BaseException, k: int) -> float:
+        # An exception must not unwind through a gate's ctypes frames (MuJoCo raises it
+        # with a longjmp): keep it, let the trampolines run ungated and raise it on the
+        # next call, which then reaches Python through mj_step / mj_forward as usual.
+        self.error = exc
+        _gates().hold()
+        return _NO_CALLBACK_VALUES[k]
+
+    def _raise_pending(self) -> None:
+        exc, self.error = self.error, None
+        _gates().release()
+        assert exc is not None
+        raise exc
+
+    def dyn(self, m: mujoco.MjModel, d: mujoco.MjData, i: int) -> float:
+        if self.error is not None:
+            self._raise_pending()
+        try:
+            return self._eval_dyn(m, d, i)
+        except BaseException as exc:
+            return self._defer(exc, 0)
+
+    def gain(self, m: mujoco.MjModel, d: mujoco.MjData, i: int) -> float:
+        if self.error is not None:
+            self._raise_pending()
+        try:
+            return self._eval_gain(m, d, i)
+        except BaseException as exc:
+            return self._defer(exc, 1)
+
+    def bias(self, m: mujoco.MjModel, d: mujoco.MjData, i: int) -> float:
+        if self.error is not None:
+            self._raise_pending()
+        try:
+            return self._eval_bias(m, d, i)
+        except BaseException as exc:
+            return self._defer(exc, 2)
 
 
 @dataclass
@@ -1671,8 +1812,7 @@ class CallbackHandle:
     def restore(self) -> None:
         """Reinstalls the previous callbacks (idempotent)."""
         if self.active:
-            for set_, cb in zip(_CALLBACK_SETTERS, self.previous, strict=True):
-                set_(cb)
+            _set_callbacks(self.previous)
             self.active = False
 
     def __enter__(self) -> CallbackHandle:
@@ -1687,17 +1827,16 @@ def install_cpu_callbacks() -> CallbackHandle:
 
     Actuators that are not tagged elastic muscles are forwarded to the callbacks installed
     before (or get MuJoCo's defaults when there were none), so other models in the process
-    keep their behaviour. Compile models with user actuators through :func:`compile_spec`
-    (or inside :func:`suspended_callbacks`) while the callbacks are installed.
+    keep their behaviour. Models without a Python wrapper, such as the one MuJoCo's compiler
+    steps, get MuJoCo's defaults (:class:`_Gates`), so any model compiles while the callbacks
+    are installed.
 
     Returns:
         A handle whose :meth:`CallbackHandle.restore` reinstalls the previous callbacks.
     """
     previous = tuple(get() for get in _CALLBACK_GETTERS)
     engine = _Engine(previous)  # type: ignore[arg-type]
-    mujoco.set_mjcb_act_dyn(engine.dyn)
-    mujoco.set_mjcb_act_gain(engine.gain)
-    mujoco.set_mjcb_act_bias(engine.bias)
+    _set_callbacks((engine.dyn, engine.gain, engine.bias))
     return CallbackHandle(previous=previous, engine=engine)  # type: ignore[arg-type]
 
 

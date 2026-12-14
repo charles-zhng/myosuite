@@ -667,6 +667,26 @@ def test_installed_callbacks_leave_user_actuator_compiles_alone() -> None:
     assert mujoco.get_mjcb_act_dyn() is None
 
 
+def test_callback_errors_reach_python_through_the_gates(
+    callbacks: em.CallbackHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An exception inside the gated engine is raised by mj_step as itself."""
+    spec_xml = build_spec(rajagopal_params(PAIR)).to_xml()
+    model = mujoco.MjModel.from_xml_string(spec_xml)
+    data = mujoco.MjData(model)
+
+    def boom(*args: object) -> float:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(callbacks.engine, "_eval_gain", boom)
+    with pytest.raises(RuntimeError, match="boom"):
+        mujoco.mj_step(model, data)
+    monkeypatch.undo()
+    mujoco.mj_step(model, data)
+    assert np.isfinite(data.qpos).all()
+    mujoco.MjModel.from_xml_string(spec_xml)
+
+
 def test_actdim2_callback_convention_and_force_composition(
     callbacks: em.CallbackHandle,
 ) -> None:
