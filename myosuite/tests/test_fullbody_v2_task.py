@@ -62,6 +62,23 @@ def clips(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
     return out
 
 
+_OPEN: list = []
+
+
+@pytest.fixture(autouse=True)
+def _close_cpu_envs():
+    """Closes the test's CPU envs, which releases the elastic-muscle callbacks."""
+    yield
+    while _OPEN:
+        _OPEN.pop().close()
+
+
+def _cpu(*args, **kwargs):
+    env = make_env(*args, **kwargs)
+    _OPEN.append(env)
+    return env
+
+
 def _task_kwargs(clip: str, **overrides) -> dict:
     return {"overrides": {"motion.clips": clip, **overrides}}
 
@@ -171,7 +188,7 @@ def test_activation_preset_cpu_and_twin_match_fullbody_v2(
     out = {}
     for p in presets:
         tk = {**_task_kwargs(clips[V2_MODEL]), "preset": p}
-        env = make_env(EnvConfig(MIMIC_V2_ENV_ID, task_kwargs=tk), model=V2_MODEL)
+        env = _cpu(EnvConfig(MIMIC_V2_ENV_ID, task_kwargs=tk), model=V2_MODEL)
         u = env.unwrapped
         assert u.task.effort == PRESETS[p].effort
         obs, _ = env.reset(seed=3)
@@ -251,7 +268,7 @@ def test_contact_preset_cpu_and_twin_match_fullbody_v2(
     out = {}
     for p in presets:
         tk = {**_task_kwargs(clip), "preset": p}
-        env = make_env(EnvConfig(MIMIC_V2_ENV_ID, task_kwargs=tk), model=V2_MODEL)
+        env = _cpu(EnvConfig(MIMIC_V2_ENV_ID, task_kwargs=tk), model=V2_MODEL)
         obs, _ = env.reset(seed=3)
         out[p] = (
             env.unwrapped,
@@ -302,14 +319,14 @@ def test_cpu_physics_options(model: str) -> None:
 @pytest.mark.parametrize("model", MODELS)
 def test_cpu_env_contract(clips: dict[str, str], model: str) -> None:
     cfg = EnvConfig(MIMIC_V2_ENV_ID, task_kwargs=_task_kwargs(clips[model]))
-    env = make_env(cfg, model=model)
+    env = _cpu(cfg, model=model)
     u = env.unwrapped
     assert u.model_name == resolve_model(model)
     assert u.observation_space.shape == (POLICY_DIM + GOAL_DIM,)
     assert u.action_space.shape == (NU,) and u._ctrl_dt == pytest.approx(0.01)
     obs, _ = env.reset(seed=3)
     assert obs.dtype == np.float32 and np.isfinite(obs).all()
-    obs2, _ = make_env(cfg, model=model).reset(seed=3)
+    obs2, _ = _cpu(cfg, model=model).reset(seed=3)
     np.testing.assert_array_equal(obs, obs2)
     out = env.step(np.full(NU, 0.1))
     assert len(out) == 5

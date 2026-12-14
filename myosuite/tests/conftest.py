@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 import sys
 import warnings
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -144,3 +145,30 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[Any]) -> No
             continue
         if orig in _DARWIN_SKIP_ORIGINAL_NAMES:
             item.add_marker(skip)
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _elastic_callbacks_released(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Fails a test module that leaves the elastic-muscle CPU callbacks installed.
+
+    CPU envs with elastic muscles install them on reset and release them on ``close()``.
+    The leak is cleaned up so it does not carry over into the next module.
+    """
+    import mujoco  # noqa: PLC0415
+
+    before = mujoco.get_mjcb_act_dyn()
+    yield
+    if before is not None or mujoco.get_mjcb_act_dyn() is None:
+        return
+    from myosuite.physics import elastic_muscle as em  # noqa: PLC0415
+
+    shared = em._SHARED
+    users = shared["users"]
+    handle = shared["handle"]
+    if isinstance(handle, em.CallbackHandle):
+        handle.restore()
+    shared.update(handle=None, users=0)
+    pytest.fail(
+        f"{request.module.__name__} left the elastic-muscle callbacks installed "
+        f"({users} unreleased CPU runtimes): close the envs it opens"
+    )
