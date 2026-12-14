@@ -6,7 +6,7 @@
 
 The scoring reference is ``umberger2010(*mujoco_muscle_inputs(m, d))`` summed over
 muscles per body mass, evaluated on states the CPU env recorded, for the rigid-tendon
-v2 body and its elastic-leg variant.
+body (``FullbodyV2SpecConfig.rigid()``) and the default body (elastic leg muscles).
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ from myosuite.terms.metabolic_effort import (
 pytestmark = pytest.mark.tier2
 
 NU = 354
-BODIES = {"rigid": None, "elastic": FullbodyV2SpecConfig(enable_elastic_muscles=True)}
+BODIES = {"rigid": FullbodyV2SpecConfig.rigid(), "default": None}
 
 
 @pytest.fixture(scope="module")
@@ -57,11 +57,16 @@ def _scored(m: mujoco.MjModel, d: mujoco.MjData) -> float:
 
 
 @pytest.fixture(scope="module", params=list(BODIES))
-def recorded(request: pytest.FixtureRequest, clip: str) -> tuple[mujoco.MjModel, list]:
+def recorded(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> tuple[mujoco.MjModel, list]:
     """``(model, [(info, MjData copy), ...])`` of four steps of random excitations."""
     body = BODIES[request.param]
+    name = resolve_model(V2_MODEL, body)
+    clip = tmp_path_factory.mktemp(f"clips_{request.param}") / "v2.npz"
+    write_synthetic_clip(clip, compiled_body(name), 1.5, 1.0, 0.3, 0, model_name=name)
     tk = {"preset": "fullbody_v2_metabolic",
-          "overrides": {"motion.clips": clip, "reset.mode": "start"}}  # fmt: skip
+          "overrides": {"motion.clips": str(clip), "reset.mode": "start"}}  # fmt: skip
     if body is not None:
         tk["body"] = body
     env = make_env(EnvConfig(MIMIC_V2_ENV_ID, task_kwargs=tk))

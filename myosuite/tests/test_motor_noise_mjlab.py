@@ -380,7 +380,7 @@ def test_twin_noises_elastic_muscles(tmp_path) -> None:
     clip = tmp_path / "clip.npz"
     write_synthetic_clip(clip, compiled_body(resolve_model(V2_MODEL)), 1.5, 1.0, 0.3, 0,
                          model_name=V2_MODEL)  # fmt: skip
-    body = FullbodyV2SpecConfig(enable_elastic_muscles=True)
+    body = FullbodyV2SpecConfig()  # the default body: elastic leg muscles
     tk = {"overrides": {"motion.clips": str(clip)}, "model": V2_MODEL, "body": body}
     cfg = rebuild_twin_cfg(MIMIC_V2_ENV_ID, task_kwargs=tk)
     cfg.scene.num_envs = 2

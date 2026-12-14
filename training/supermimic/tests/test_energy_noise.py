@@ -23,12 +23,12 @@ pytest.importorskip("mjlab")
 
 pytestmark = pytest.mark.tier2
 
-# Bounds about 3x the largest relative gaps measured over 10 steps on 4 worlds: 2.0e-4 on the rigid-tendon body (the
-# method's muscle geometry against MuJoCo's lengths and velocities), 2.1e-3 on the elastic one (its fiber velocity
-# from the force equilibrium on that geometry).
+# Bounds about 3x the largest relative gaps measured over 10 steps on 4 worlds: 2.0e-4 on the rigid-tendon calibrated
+# body (the method's muscle geometry against MuJoCo's lengths and velocities), 2.1e-3 on the default, elastic one (its
+# fiber velocity from the force equilibrium on that geometry).
 _METABOLIC_RTOL = {
     "myofullbody_v2_calibrated": 6e-4,
-    "myofullbody_v2_calf_elastic_toe": 6e-3,
+    "myofullbody_v2": 6e-3,
 }
 
 
@@ -148,7 +148,7 @@ def test_metabolic_term_reads_the_applied_excitation(metabolic_setup: Any) -> No
 # ---------------------------------------------------------------- motor noise
 
 
-BODY = "myofullbody_v2_calf_elastic_toe"
+BODY = "myofullbody_v2"
 
 
 @pytest.fixture(scope="module")

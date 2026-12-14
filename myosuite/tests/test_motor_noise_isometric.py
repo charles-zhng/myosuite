@@ -40,7 +40,8 @@ LEVELS = (0.1, 0.3, 0.6)
 MUSCLES = ("soleus_r", "vaslat_r", "tibant_r")
 CTRL_DT = 0.02
 SEGMENT_S, SEGMENTS, WARMUP_S = 4.0, 5, 1.0
-ELASTIC = FullbodyV2SpecConfig(enable_elastic_muscles=True)
+DEFAULT = FullbodyV2SpecConfig()
+"""The default body (elastic leg muscles), which training uses."""
 
 
 def _isometric_forces(
@@ -48,7 +49,7 @@ def _isometric_forces(
 ) -> tuple[np.ndarray, float]:
     """``(T, n)`` tendon forces (N) of :data:`MUSCLES` and one native muscle held at the
     default pose with excitation *level* under the noise *cfg*, sampled every physics step."""
-    m = compiled_body(resolve_model(V2_MODEL, ELASTIC))
+    m = compiled_body(resolve_model(V2_MODEL, DEFAULT))
     m.opt.disableflags |= int(
         mujoco.mjtDisableBit.mjDSBL_CONTACT | mujoco.mjtDisableBit.mjDSBL_CONSTRAINT
     )
@@ -171,7 +172,7 @@ def _task(clip: str, noise: MotorNoiseCfg | None) -> dict:
     if noise is not None:
         over |= {"noise.motor.signal_dependent_std": noise.signal_dependent_std,
                  "noise.motor.correlation_s": noise.correlation_s}  # fmt: skip
-    return {"preset": "fullbody_v2_activation", "overrides": over, "body": ELASTIC}
+    return {"preset": "fullbody_v2_activation", "overrides": over, "body": DEFAULT}
 
 
 def _ctrl_rollout(
@@ -204,10 +205,10 @@ def test_cpu_task_noise_is_seeded_and_reaches_elastic_muscles(clip: str) -> None
     assert not np.array_equal(c3, c4)
     clean, _ = _ctrl_rollout(clip, None, 3)
     np.testing.assert_array_equal(clean[1], np.full(clean.shape[1], 0.5))
-    m = compiled_body(resolve_model(V2_MODEL, ELASTIC))
+    m = compiled_body(resolve_model(V2_MODEL, DEFAULT))
     elastic = em.elastic_actuator_mask(m)
     rel = c3[1] / 0.5 - 1
-    assert (rel[elastic] != 0).all() and (rel[~elastic] != 0).all()
+    assert elastic.any() and (rel[elastic] != 0).all() and (rel[~elastic] != 0).all()
     assert np.abs(rel).max() < 6 * noise.signal_dependent_std
 
 
