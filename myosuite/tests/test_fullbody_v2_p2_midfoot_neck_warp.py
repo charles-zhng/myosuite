@@ -9,6 +9,7 @@ import pytest
 
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
 from myosuite.core.fullbody_v2 import anatomy_midfoot_neck as amn
+from myosuite.core.fullbody_v2 import clavicle_length as cl
 from myosuite.core.fullbody_v2 import thoracic_spine as ts
 from myosuite.core.fullbody_v2 import wrist_wraps as ww
 
@@ -28,6 +29,15 @@ CFGS = {
     "deep_hip_rotators": FullbodyV2SpecConfig(enable_deep_hip_rotators=True),
     "thoracic_spine": FullbodyV2SpecConfig(
         fix_lumbar_range=True, enable_thoracic_spine=True
+    ),
+    "clavicle_length": FullbodyV2SpecConfig(fix_clavicle_length=True),
+    "geometry_all+clavicle_length": FullbodyV2SpecConfig(
+        fix_clavicle_length=True,
+        fix_wrist_range=True,
+        enable_deep_hip_rotators=True,
+        enable_foot_intrinsics=True,
+        fix_lumbar_range=True,
+        enable_thoracic_spine=True,
     ),
     "geometry_all": FullbodyV2SpecConfig(
         fix_wrist_range=True,
@@ -59,6 +69,14 @@ def model(request) -> mujoco.MjModel:
 
 def _has_rotators(model: mujoco.MjModel) -> bool:
     return mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, "obtint_r") >= 0
+
+
+def _has_long_clavicles(model: mujoco.MjModel) -> bool:
+    from myosuite.biomechanics.shoulder_girdle_refs import (  # noqa: PLC0415
+        clavicle_length,
+    )
+
+    return abs(clavicle_length(model) - cl.TARGET_LENGTH_M) < 1e-4
 
 
 def _pose(model: mujoco.MjModel) -> np.ndarray:
@@ -127,6 +145,8 @@ def test_steps_stay_finite_and_close(model) -> None:
         and ts.has_thoracic_spine(model)
         or model.joint(j).name.startswith("hip_rotation")
         and _has_rotators(model)
+        or model.joint(j).name.startswith(("elv_angle", "shoulder_elv", "shoulder_rot"))
+        and _has_long_clavicles(model)
     ]
     with wp.ScopedDevice("cuda:0"):
         wm, wd = _put(model, data, nworld=64)

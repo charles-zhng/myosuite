@@ -16,6 +16,15 @@ pytest.importorskip("myo_sim")
 pytestmark = pytest.mark.tier2
 
 OPTIONS = {
+    "clavicle_length+elastic": {
+        "fix_clavicle_length": True,
+        "enable_elastic_muscles": True,
+    },
+    "default+clavicle_length+arm_inertia+wrist_range": {
+        "fix_clavicle_length": True,
+        "enable_arm_inertia": True,
+        "fix_wrist_range": True,
+    },
     "arm_inertia+wrist_range": {"enable_arm_inertia": True, "fix_wrist_range": True},
     "wrist_range": {"fix_wrist_range": True},
     "wrist_wraps": {"fix_wrist_wraps": True},

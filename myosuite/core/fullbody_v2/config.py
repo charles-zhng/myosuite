@@ -203,6 +203,10 @@ class FullbodyV2SpecConfig:
             T4/T5-T11/T12, each fascicle's fibre length at neutral kept
             (:mod:`~myosuite.core.fullbody_v2.thoracic_erectors`; needs
             ``enable_thoracic_spine``).
+        fix_clavicle_length: Both clavicles at the measured adult male length for
+            the body's stature (CT morphometry), which moves the scapula and arm
+            laterally to the measured shoulder breadth; neutral fibre lengths kept
+            (:mod:`~myosuite.core.fullbody_v2.clavicle_length`).
         enable_jrf_sensors: P2.12, joint-contact-force and plantar sensors
             (:mod:`~myosuite.core.fullbody_v2.sensors`).
         jrf_sensor_groups: Sensor groups of P2.12: ``"joint_loads"`` (force and
@@ -313,6 +317,7 @@ class FullbodyV2SpecConfig:
     fix_wrist_wraps: bool = False
     fix_trunk_muscle_paths: bool = False
     fix_thoracic_erector_paths: bool = False
+    fix_clavicle_length: bool = False
     enable_jrf_sensors: bool = False
     jrf_sensor_groups: tuple[str, ...] = ("joint_loads", "plantar")
 
