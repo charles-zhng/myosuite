@@ -172,10 +172,12 @@ def test_opt_in_parts_compose_with_the_default_and_rigid(
         np.testing.assert_allclose(
             model.jnt_range[ids], np.broadcast_to(want_range, (2, 2)), atol=1e-12
         )
-    arm = [
-        model.body(f"{b}_{s}").id for b in ("humerus", "ulna", "radius") for s in "rl"
-    ]
-    np.testing.assert_allclose(model.body_mass[arm], base.body_mass[arm], rtol=1e-12)
+    arm = [f"{b}_{s}" for b in ("humerus", "ulna", "radius") for s in "rl"]
+    np.testing.assert_allclose(
+        [model.body(b).mass[0] for b in arm],
+        [base.body(b).mass[0] for b in arm],
+        rtol=1e-12,
+    )
     com = ul.segment_inertia(model)["upper_arm"]["com_pct"]
     if fields.get("enable_arm_inertia"):
         assert com == pytest.approx(ul.DE_LEVA_COM_PCT["upper_arm"], abs=0.1)
