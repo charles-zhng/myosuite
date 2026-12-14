@@ -19,7 +19,7 @@ pytest.importorskip("myo_sim")
 
 pytestmark = pytest.mark.tier2
 
-BODIES = ("v2_elastic", "calf_elastic_toe")
+BODIES = ("elastic", "default")
 
 GH_PEAK_FAILS = {
     "coronal/DELT1": (
@@ -43,28 +43,21 @@ GH_PEAK_FAILS = {
 
 
 def _config(body: str):  # noqa: ANN202
-    import dataclasses  # noqa: PLC0415
-
+    """The uncalibrated elastic body or the default, from explicit options."""
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
-    from myosuite.core.fullbody_v2.strength_variants import (  # noqa: PLC0415
-        strength_variant,
-    )
 
-    elastic = FullbodyV2SpecConfig(enable_elastic_muscles=True)
-    if body == "v2_elastic":
-        return elastic
-    return dataclasses.replace(
-        strength_variant("ref_male_calf_elastic", elastic),
-        fix_toe_range=True,
-        fix_windlass_pulley=True,
-    )
+    if body == "elastic":
+        return FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True)
+    return FullbodyV2SpecConfig()
 
 
 @cache
 def _model(body: str):  # noqa: ANN202
     from myosuite.core.fullbody_v2 import build_fullbody_v2_spec  # noqa: PLC0415
 
-    return build_fullbody_v2_spec(_config(body)).compile()
+    from myosuite.physics.elastic_muscle import compile_spec  # noqa: PLC0415
+
+    return compile_spec(build_fullbody_v2_spec(_config(body)))
 
 
 def _peak_cases() -> list:
@@ -103,7 +96,7 @@ def test_glenohumeral_peak_within_pooled_studies(body: str, key: str) -> None:
 def test_glenohumeral_arms_left_mirror_right() -> None:
     from myosuite.biomechanics import upper_limb_refs as ul  # noqa: PLC0415
 
-    model = _model("v2_elastic")
+    model = _model("elastic")
     for key in ul.GH_PEAK_ARMS:
         right = ul.glenohumeral_peak(model, key)
         assert ul.glenohumeral_peak(model, key, side="l") == pytest.approx(
@@ -124,7 +117,7 @@ def test_glenohumeral_probe_holds_the_scapula() -> None:
         project_joint_couplings,
     )
 
-    model = _model("v2_elastic")
+    model = _model("elastic")
     data = mujoco.MjData(model)
     q = model.qpos0.copy()
     project_joint_couplings(JointCouplings.from_model(model), q)

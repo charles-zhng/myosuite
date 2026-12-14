@@ -25,7 +25,6 @@ from myosuite.biomechanics import cmaes_calibration as cc
 from myosuite.biomechanics import cmaes_calibration_refs as cr
 from myosuite.biomechanics import upper_limb_refs as ul
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
-from myosuite.core.fullbody_v2.strength_variants import strength_variant
 from myosuite.physics.joint_coupling import JointCouplings, project_joint_couplings
 
 SHOULDER = (
@@ -52,13 +51,10 @@ SHOULDER = (
 
 def bodies() -> dict[str, FullbodyV2SpecConfig]:
     """The two evaluation bodies of the geometry round, from explicit options."""
-    elastic = FullbodyV2SpecConfig(enable_elastic_muscles=True)
-    calf = dataclasses.replace(
-        strength_variant("ref_male_calf_elastic", elastic),
-        fix_toe_range=True,
-        fix_windlass_pulley=True,
-    )
-    return {"v2_elastic": elastic, "calf_elastic_toe": calf}
+    return {
+        "elastic": FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True),
+        "default": FullbodyV2SpecConfig(),
+    }
 
 
 def gh_per_coordinate(model: mujoco.MjModel, plane_deg: float, elv_deg: float) -> float:
