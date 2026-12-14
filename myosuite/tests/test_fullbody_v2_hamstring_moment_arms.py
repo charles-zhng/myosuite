@@ -3,7 +3,7 @@
 Moment arms follow :mod:`myosuite.biomechanics.moment_arm_refs` (``r = -dL/dtheta``, positive in
 the DoF's positive direction: hip flexion, adduction and internal rotation, knee flexion), with
 every other joint at zero. The geometry is shared by the rigid, calibrated and elastic bodies, so
-each check runs on the default body and on the calf elastic body.
+each check runs on the uncalibrated elastic body and on the default body.
 
 Sources (values in mm):
 
@@ -16,14 +16,32 @@ Sources (values in mm):
 * Duda, Brand & Claes 1996, J Biomech 29:1185 (doi:10.1016/0021-9290(96)00025-5): attachments of
   six cadavers; hip extension at 0 deg, via Kellis & Blazevich 2022, Table 1.
 * Arnold, Salinas, Asakawa & Delp 2000, Comput Aided Surg 5:108: cadaver tendon excursion;
-  hip extension at 30 deg flexion and knee flexion, via Kellis & Blazevich 2022, Table 1.
-* Buford et al. 1997, IEEE Trans Rehabil Eng 5:367 (doi:10.1109/86.650292): tendon excursion,
-  15 cadaver knees; knee flexion near the arm's peak, via Kellis & Blazevich 2022, Table 1.
+  hip extension at 30 deg flexion, via Kellis & Blazevich 2022, Table 1.
+
+Knee flexion moment arm peaks are those of the tendon-excursion (TE) cadaver curves in Chen &
+Franklin's compilation (2025, data doi:10.6084/m9.figshare.26018563, CC BY 4.0), read at test time
+(:data:`KNEE_TE_STUDIES`); the spread is the range of the studies' peaks:
+
+* semimembranosus 37.7-40.8 mm: Buford et al. 1997 (IEEE Trans Rehabil Eng 5:367; 15 cadaver
+  specimens, 56.7 +/- 8.5 years; not read, values as digitised by Chen & Franklin) 37.7 mm at 30 deg; Arnold et al. 2000 (3 specimens, hip at 0 deg;
+  Fig. 6, read: per-specimen peaks about 37, 39 and 41 mm) mean curve 38.2 mm at 70 deg; Spoor &
+  van Leeuwen 1992 (J Biomech 25:201; one leg, 89 years) 39.8 mm at 62 deg; Sobczak et al. 2013
+  (5 cadavers, 84 +/- 9 years) 40.8 mm at 45 deg;
+* semitendinosus 44.0-62.1 mm: Snoeck et al. 2021 (7 cadavers) 44.0 mm at 65 deg; Buford 48.2 mm
+  at 80 deg; Arnold 48.5 mm at 60 deg (per specimen about 47, 49 and 51 mm); Spoor & van Leeuwen
+  52.9 mm at 62 deg; Sobczak 62.1 mm at 75 deg;
+* biceps femoris long head 10.6-30.5 mm: Visser et al. 1990 (J Biomech 23:1129; 5 cadavers) a
+  constant 10.6 mm; Spoor & van Leeuwen 21.7 mm at 62 deg; Buford 30.5 mm at 60 deg (Arnold
+  measured only the medial hamstrings).
+
+Kellis & Blazevich 2022's Table 1 lists "Buford ST 55.4 / SM 46.3" and "Arnold ST 55.3 / SM 46.4";
+neither matches the measured curves (Arnold 2000 Fig. 6 above; Arnold states its peaks lie within
+4 mm of Buford's), and the values are those of Rajagopal 2016's paths, so they are not used.
 
 A single specimen (Dostal) has no spread, so its values get a tolerance of
 :data:`SINGLE_SPECIMEN_TOL_MM`: half the largest spread between Dostal's and Duda's hip-extension
 arms of one hamstring at the same posture (biceps femoris long head, 43 against 54-58 mm), rounded
-up. Multi-source checks use the range of the sources +/- :data:`SOURCE_TOL_MM`.
+up. The hip checks use the range of the sources +/- :data:`SOURCE_TOL_MM`.
 """
 
 from __future__ import annotations
@@ -59,26 +77,33 @@ HIP_EXTENSION_0DEG_MM = {
 """Hip extension moment arm at 0 deg [mm], range of Duda et al. 1996 and Dostal et al. 1986."""
 ARNOLD2000_EXTENSION_30DEG_MM = {"semiten": 66.7, "semimem": 55.5}
 """Arnold et al. 2000: hip extension moment arm at 30 deg hip flexion [mm]."""
-KNEE_FLEXION_PEAK_MM = {
-    "semiten": (55.0, (55.3, 55.4)),
-    "semimem": (50.0, (46.3, 46.4)),
-    "bflh": (55.0, (30.0, 30.0)),
+KNEE_TE_STUDIES = {
+    "semimem": ("Semimembranosus", 4),
+    "semiten": ("Semitendinosus", 5),
+    "bflh": ("Biceps femoris (long)", 3),
 }
-"""Knee flexion moment arm near its peak: (knee angle [deg], (min, max) [mm]) of Buford et al. 1997
-(ST 55.4 at 57 deg, SM 46.3 at 53 deg, BFLH 30 at 55 deg) and Arnold et al. 2000 (ST 55.3 at 60 deg,
-SM 46.4 at 50 deg; its BFLH entry is not used, Arnold measured only the medial hamstrings)."""
+"""Model muscle -> (compilation's muscle, number of tendon-excursion cadaver studies)."""
+KNEE_GRID_DEG = np.arange(0.0, 120.1, 5.0)
+"""Knee angles over which the model's peak arm is taken [deg]."""
 
-BODIES = ("v2", "calf_elastic")
+BODIES = ("elastic", "default")
 
 ADDUCTION_TOO_LONG = pytest.mark.xfail(
     strict=True,
     reason="g51: hip adduction arm about 3x Dostal 1986's single-specimen value "
     "(ST 25.7 vs 9 mm, SM 15.4 vs 4 mm at the anatomical position)",
 )
+SM_KNEE_TOO_LONG = pytest.mark.xfail(
+    strict=True,
+    reason="g89: semimembranosus peak knee flexion arm 46.2 mm (50 deg) against the four "
+    "tendon-excursion studies' peaks 37.7-40.8 mm (Buford, Arnold 2000, Spoor & van Leeuwen, "
+    "Sobczak); Rajagopal 2016's tibial SM_at_condyles cylinder, not fixed",
+)
 BFLH_KNEE_TOO_LONG = pytest.mark.xfail(
     strict=True,
-    reason="g51: biceps femoris long head knee flexion arm 36.6 mm at 55 deg against "
-    "30 mm (Buford 1997, 15 cadavers); inherited from Rajagopal 2016",
+    reason="g89: biceps femoris long head peak knee flexion arm 36.8 mm (60 deg) against the "
+    "tendon-excursion studies' peaks 10.6-30.5 mm (Visser, Spoor & van Leeuwen, Buford 1997); "
+    "inherited from Rajagopal 2016, not fixed",
 )
 
 
@@ -89,15 +114,33 @@ def _probe(body: str):  # noqa: ANN202
         FullbodyV2SpecConfig,
         build_fullbody_v2_spec,
     )
-    from myosuite.core.fullbody_v2.strength_variants import (  # noqa: PLC0415
-        strength_variant,
-    )
 
     cfg = {
-        "v2": FullbodyV2SpecConfig,
-        "calf_elastic": lambda: strength_variant("ref_male_calf_elastic"),
-    }[body]()
+        "elastic": FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True),
+        "default": FullbodyV2SpecConfig(),
+    }[body]
     return mar.MomentArmProbe(build_fullbody_v2_spec(cfg).compile())
+
+
+@cache
+def _te_peaks(muscle: str) -> dict[str, float]:
+    """Peak knee flexion arm [mm] of each tendon-excursion cadaver curve of *muscle*, by study."""
+    from myosuite.biomechanics import moment_arm_refs as mar  # noqa: PLC0415
+    from myosuite.core.fullbody_v2.reference_data import (  # noqa: PLC0415
+        biomech_refs_root,
+    )
+
+    name = KNEE_TE_STUDIES[muscle][0]
+    out: dict[str, float] = {}
+    for c in mar.load_measured_curves(biomech_refs_root() / mar.CHEN2025_CSV):
+        if (
+            c.muscle == name
+            and c.primary_dof == KNEE
+            and c.method.startswith("TE")
+            and c.subject_type.endswith("C")
+        ):
+            out[c.reference] = max(out.get(c.reference, 0.0), float(c.value_mm.max()))
+    return out
 
 
 def _arm(body: str, muscle: str, dof: str, deg: float) -> float:
@@ -148,16 +191,30 @@ def test_hip_extension_arm_at_30deg_matches_arnold2000(body: str, muscle: str) -
     assert abs(r - ref) <= SOURCE_TOL_MM, (body, muscle, round(r, 1), ref)
 
 
+@pytest.mark.biomech_refs("moment_arms/chen2025/chen2025_moment_arms_long.csv")
 @pytest.mark.parametrize(
     ("body", "muscle"),
-    _cases(("semiten", "semimem", "bflh"), {"bflh": BFLH_KNEE_TOO_LONG}),
+    _cases(
+        ("semiten", "semimem", "bflh"),
+        {"semimem": SM_KNEE_TOO_LONG, "bflh": BFLH_KNEE_TOO_LONG},
+    ),
 )
-def test_knee_flexion_arm_near_peak_matches_tendon_excursion(
+def test_knee_flexion_arm_peak_within_tendon_excursion_studies(
     body: str, muscle: str
 ) -> None:
-    deg, (lo, hi) = KNEE_FLEXION_PEAK_MM[muscle]
-    r = _arm(body, muscle, KNEE, deg)
-    assert lo - SOURCE_TOL_MM <= r <= hi + SOURCE_TOL_MM, (body, muscle, round(r, 1))
+    """The model's peak knee flexion arm lies within the range of the measured studies' peaks."""
+    peaks = _te_peaks(muscle)
+    assert len(peaks) == KNEE_TE_STUDIES[muscle][1], sorted(peaks)
+    r = _probe(body).moment_arms((muscle,), KNEE, KNEE_GRID_DEG)[:, 0]
+    lo, hi = min(peaks.values()), max(peaks.values())
+    peak = float(r.max())
+    assert lo <= peak <= hi, (
+        body,
+        muscle,
+        round(peak, 1),
+        float(KNEE_GRID_DEG[r.argmax()]),
+        {k: round(v, 1) for k, v in peaks.items()},
+    )
 
 
 @pytest.mark.parametrize("body", BODIES)
