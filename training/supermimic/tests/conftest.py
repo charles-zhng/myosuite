@@ -26,7 +26,7 @@ V2_BODIES = (
     "myofullbody_v2_elastic_toe",
     "myofullbody_v2_rigid",
 )
-"""The ``myofullbody_v2`` bodies (``supermimic.env.BODIES`` without ``myofullbody`` and ``DEFAULT_ALIASES``)."""
+"""The ``myofullbody_v2`` bodies (``supermimic.env.BODIES`` without ``myofullbody``)."""
 TRAINABLE_V2_BODIES = V2_BODIES
 """The ``myofullbody_v2`` bodies the method trains on (all of them)."""
 

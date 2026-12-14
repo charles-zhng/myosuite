@@ -28,7 +28,6 @@ Body = Literal[
     "myofullbody_v2_wide_elastic",
     "myofullbody_v2_calf_elastic",
     "myofullbody_v2_elastic_toe",
-    "myofullbody_v2_calf_elastic_toe",
 ]
 BODIES: tuple[str, ...] = Body.__args__
 """Bodies the method trains on: myo_sim's ``myofullbody`` (``myoMimic-v0``) and the ``myofullbody_v2`` family
@@ -41,7 +40,7 @@ triceps-surae tendons (``COMPLIANT_TRICEPS_SURAE``), ``rigid`` with the leg refi
 the passive curve), and the elastic one with soleus and gastrocnemius strength refitted to plantarflexion strength
 across knee angle (``ref_male_calf_elastic``); ``_elastic_toe`` is the elastic body with the measured toe
 dorsiflexion limit and the plantar-fascia windlass pulley (``fix_toe_range``, ``fix_windlass_pulley``). The calf
-body with those (``_calf_elastic_toe``) is the default v2 and builds the same model."""
+body with those is the default v2."""
 TOE_BODIES = {"myofullbody_v2_elastic_toe": "myofullbody_v2_elastic"}
 """Each forefoot-corrected body and the body it modifies."""
 CALIBRATIONS = {
@@ -54,9 +53,6 @@ CALIBRATIONS = {
 }
 """Strength variant (``myosuite.core.fullbody_v2.strength_variants``) of each calibrated body, built on the
 variant's own base body (``rigid`` or native, rigid or elastic tendons)."""
-DEFAULT_ALIASES = ("myofullbody_v2_calf_elastic_toe",)
-"""Bodies that are the default v2 (``FullbodyV2SpecConfig()``) under their name from before it became the
-default."""
 
 
 _SUBJECT_MODELS: dict[str, tuple[str, str]] = {}
@@ -97,8 +93,6 @@ def _base_task(body: str) -> tuple[str, str, Any]:
         return MIMIC_ENV_ID, body, None
     if body in ("myofullbody_v2", "myofullbody_v2_native", "myofullbody_v2_rigid"):
         return MIMIC_V2_ENV_ID, body, None
-    if body in DEFAULT_ALIASES:
-        return MIMIC_V2_ENV_ID, "myofullbody_v2", None
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
 
     if body in TOE_BODIES:
