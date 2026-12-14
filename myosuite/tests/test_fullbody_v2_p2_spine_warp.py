@@ -22,6 +22,8 @@ COUPLED = dataclasses.replace(
     SPINE, spine_compliant_axes=(), spine_wrap_body=False, spine_ligaments=True
 )
 THORACIC = dataclasses.replace(SPINE, spine_thoracic=True)
+SEGMENTAL = FullbodyV2SpecConfig(fix_lumbar_range=True, enable_thoracic_spine=True)
+"""The coupled lumbar spine with the twelve thoracic levels (``thoracic_spine``)."""
 
 TORSO = ("IL_", "LTpT", "LTpL", "MF_", "QL_", "Ps_", "EO", "IO", "rect_abd", "lig_")
 
@@ -37,8 +39,8 @@ FORCE_RTOL, FORCE_ATOL = 1e-3, 0.05
 
 @pytest.fixture(
     scope="module",
-    params=[SPINE, COUPLED, THORACIC],
-    ids=["compliant", "coupled", "thoracic"],
+    params=[SPINE, COUPLED, THORACIC, SEGMENTAL],
+    ids=["compliant", "coupled", "thoracic", "segmental"],
 )
 def model(request) -> mujoco.MjModel:
     if not wp.is_cuda_available():
@@ -121,12 +123,13 @@ def test_thoracic_pose_lengths_match_cpu(axis: str) -> None:
     )
 
 
-def test_thoracic_drop_1024_worlds() -> None:
+@pytest.mark.parametrize("cfg", [THORACIC, SEGMENTAL], ids=["lumped", "segmental"])
+def test_thoracic_drop_1024_worlds(cfg: FullbodyV2SpecConfig) -> None:
     """1024 worlds, 1 s passive drop from 5 cm: finite, no buffer overflow (the
     solver iteration caps are hit with or without the joint)."""
     if not wp.is_cuda_available():
         pytest.skip("needs a CUDA device")
-    m = build_fullbody_v2_spec(THORACIC).compile()
+    m = build_fullbody_v2_spec(cfg).compile()
     data = mujoco.MjData(m)
     data.qpos[2] += 0.05
     mujoco.mj_forward(m, data)
@@ -141,3 +144,29 @@ def test_thoracic_drop_1024_worlds() -> None:
     solver = int(mjwarp.OverflowType.ITERATIONS | mjwarp.OverflowType.LS_ITERATIONS)
     assert overflow & ~solver == 0, mjwarp.OverflowType(overflow)
     assert np.isfinite(wd.qpos.numpy()).all() and np.isfinite(wd.qvel.numpy()).all()
+
+
+@pytest.mark.parametrize("axis", ["FE", "LB", "AR"])
+def test_segmental_thoracic_pose_lengths_match_cpu(axis: str) -> None:
+    """Torso tendon lengths and springs with the twelve thoracic levels at 80 % of
+    the thoracic range on their rhythm."""
+    from myosuite.core.fullbody_v2 import thoracic_spine as ts  # noqa: PLC0415
+
+    if not wp.is_cuda_available():
+        pytest.skip("needs a CUDA device")
+    m = build_fullbody_v2_spec(SEGMENTAL).compile()
+    data = mujoco.MjData(m)
+    total = 0.8 * ts.load_thoracic_params().range_of(axis)[1]
+    data.qpos[:] = ts.rhythm_qpos(m, axis, total)
+    mujoco.mj_forward(m, data)
+    ids = [i for i in range(m.ntendon) if m.tendon(i).name.startswith(TORSO)]
+    with wp.ScopedDevice("cuda:0"):
+        wm, wd = _put(m, data)
+        mjwarp.forward(wm, wd)
+        wp.synchronize()
+    np.testing.assert_allclose(
+        wd.ten_length.numpy()[0][ids], data.ten_length[ids], rtol=0, atol=LENGTH_ATOL
+    )
+    np.testing.assert_allclose(
+        wd.qfrc_spring.numpy()[0], data.qfrc_spring, rtol=FORCE_RTOL, atol=FORCE_ATOL
+    )
