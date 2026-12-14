@@ -68,6 +68,10 @@ import mujoco
 import numpy as np
 
 from myosuite.core.fullbody_v2.config import FullbodyV2SpecConfig
+from myosuite.core.fullbody_v2.deep_hip_rotators import MUSCLES as DEEP_HIP_ROTATORS
+from myosuite.core.fullbody_v2.deep_hip_rotators import (
+    STRENGTH_GROUP as DEEP_HIP_ROTATOR_GROUP,
+)
 
 VARIANTS_JSON = Path(__file__).with_name("data") / "strength_variants.json"
 """The calibrated variants."""
@@ -143,6 +147,8 @@ def strength_group(name: str) -> tuple[str, str]:
 
     base = _SIDE.sub("", name)
     fmg = MUSCLE_FMG.get(name, MUSCLE_FMG.get(base, "other"))
+    if base in DEEP_HIP_ROTATORS:
+        fmg = DEEP_HIP_ROTATOR_GROUP
     if fmg == "Trunk":
         for prefix, group in _TRUNK:
             if base.startswith(prefix):

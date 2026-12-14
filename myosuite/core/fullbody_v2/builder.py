@@ -78,6 +78,7 @@ PASSES: tuple[PassEntry, ...] = (
     PassEntry(
         "ligaments", ("enable_ligaments", "enable_knee_capsule", "enable_hip_capsule")
     ),
+    PassEntry("deep_hip_rotators", ("enable_deep_hip_rotators",)),
     PassEntry("contacts", ("enable_elliptic_contacts",)),
     PassEntry(
         "anatomy_midfoot_neck",
