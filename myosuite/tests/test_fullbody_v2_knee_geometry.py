@@ -145,19 +145,25 @@ OPEN_DEFECTS = {
         np.arange(40.0, 71.0, 10.0),
         "semimembranosus knee arm 45.0/46.2/46.0/44.5 mm at 40/50/60/70 deg, above every "
         "tendon-excursion study (Spoor & van Leeuwen, Arnold 2000, Buford, Sobczak; max "
-        "40.7/40.1/39.5/38.3 mm); Rajagopal's attachments and knee kinematics, not fixed",
+        "40.7/40.1/39.5/38.3 mm); not fixed: the insertion lies 4 mm off the tibia mesh about "
+        "12 mm below the posterior plateau (LaPrade 2007: 11.6, 5-16 mm), the SM_at_condyles "
+        "wrap acts only below 20 deg, and a pure-hinge knee still gives a 42.1 mm peak",
     ),
     "Biceps femoris (long)": (
         np.arange(10.0, 81.0, 10.0),
         "biceps femoris long head knee arm 30.5-36.8 mm at 10-80 deg, above every "
         "tendon-excursion study (Spoor & van Leeuwen, Buford, Visser; max 20.5-30.5 mm); "
-        "Rajagopal's attachments and knee kinematics, not fixed",
+        "not fixed: the insertion lies 3 mm off the fibula mesh, the tibial via point lowers "
+        "the arm, and a pure-hinge knee gives a 41.9 mm peak",
     ),
     "Patellar tendon": (
         np.arange(80.0, 101.0, 10.0),
         "quadriceps knee extension arm -24.1/-20.1/-19.4 mm at 80/90/100 deg, smaller than "
         "every tendon-excursion study (Buford, Marshall, Kubo, Son; -26.3 to -39.3 mm); "
-        "the patellar mechanism, not fixed",
+        "the patellar mechanism (Rajagopal's patella kinematics), not fixed: the tibial "
+        "kinematics change it by under 1 mm at 90 deg, the patellar-tendon line arm is -38.8 mm "
+        "(in vivo -41 +/- 6), so the excursion arm is 0.52 of it against Huberti 1984's force "
+        "ratio of 0.7",
     ),
 }
 """Measured knee arm defects this round leaves: the angles where at least three
@@ -280,3 +286,73 @@ def test_condyle_cylinder_follows_the_scaled_femur() -> None:
     )[0]
     lo, hi = GASTROC_KNEE_ARM_AT_EXTENSION_MM
     assert np.all((r >= lo) & (r <= hi)), r.round(1)
+
+
+@pytest.mark.parametrize("body", BODIES)
+def test_pass_is_idempotent(body: str) -> None:
+    """A second run leaves a spec whose heads are already on the condyles unchanged."""
+    from myosuite.core.fullbody_v2 import build_fullbody_v2_spec  # noqa: PLC0415
+    from myosuite.core.fullbody_v2 import knee_geometry as kg  # noqa: PLC0415
+
+    cfg = _config(body, True)
+    spec = build_fullbody_v2_spec(cfg)
+    once = spec.to_xml()
+    assert kg.apply(spec, cfg).to_xml() == once
+
+
+@pytest.mark.parametrize("body", BODIES)
+def test_mirrored_heads_get_the_same_parameters(body: str) -> None:
+    model = _model(body, True)
+    for h in HEADS:
+        r, left = (model.actuator(f"{h}_{s}").id for s in ("r", "l"))
+        for field in ("actuator_gainprm", "actuator_biasprm", "actuator_lengthrange"):
+            arr = getattr(model, field)
+            np.testing.assert_array_equal(arr[r], arr[left], err_msg=(h, field))
+
+
+def _earlier_pass_cases() -> list:
+    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
+
+    return [
+        pytest.param(
+            "elastic_muscles", FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True)
+        ),
+        pytest.param(
+            "leg_architecture",
+            FullbodyV2SpecConfig.rigid(enable_opensim_leg_architecture=True),
+        ),
+        pytest.param(
+            "scapula_glide",
+            FullbodyV2SpecConfig(
+                enable_scapula_glide=True,
+                scapula_glide_mode="spring",
+                scapula_thorax_constraint="contact",
+            ),
+        ),
+    ]
+
+
+@pytest.mark.parametrize(("module", "base"), _earlier_pass_cases())
+def test_earlier_pass_reapplied_keeps_the_condyle_slack(module: str, base) -> None:  # noqa: ANN001
+    """Re-running a pass that writes tendon slack from its sources (or re-creates tendons) on a
+    built spec keeps the gastrocnemius slack shift."""
+    import importlib  # noqa: PLC0415
+
+    from myosuite.core.fullbody_v2 import build_fullbody_v2_spec  # noqa: PLC0415
+    from myosuite.physics import elastic_muscle as em  # noqa: PLC0415
+
+    cfg = dataclasses.replace(base, fix_gastrocnemius_condyles=True)
+    once = em.compile_spec(build_fullbody_v2_spec(cfg))
+    again = importlib.import_module(f"myosuite.core.fullbody_v2.{module}").apply(
+        build_fullbody_v2_spec(cfg), cfg
+    )
+    twice = em.compile_spec(again)
+    ids = [once.actuator(n).id for n in GASTROC]
+    for field in ("actuator_gainprm", "actuator_lengthrange"):
+        np.testing.assert_allclose(
+            getattr(twice, field)[ids],
+            getattr(once, field)[ids],
+            rtol=1e-12,
+            atol=1e-15,
+            err_msg=field,
+        )

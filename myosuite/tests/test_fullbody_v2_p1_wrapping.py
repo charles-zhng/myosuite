@@ -918,6 +918,17 @@ def test_noop_path_rewrite_changes_nothing() -> None:
     assert scaling.model_digest(spec.compile()) == ref
 
 
+def test_path_rewrite_keeps_tendon_info() -> None:
+    """Re-created tendons keep ``info``, where the scapula glide pass stores its coupling slope."""
+    spec = myo_sim.load_spec("myofullbody")
+    first, last = spec.tendons[0].name, spec.tendons[-1].name
+    spec.tendon(last).info = "c=0.5"
+    wrapping.rewrite_tendon_paths(
+        spec, {first: wrapping.tendon_path(spec.tendon(first))}
+    )
+    assert spec.tendon(last).info == "c=0.5"
+
+
 def _wrong_tmaj_side_site(spec: mujoco.MjSpec) -> None:
     name = "TMAJ_tendon_l"
     path = [
