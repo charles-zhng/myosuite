@@ -17,8 +17,9 @@ Probes (CPU MuJoCo, float64):
 * :func:`coupled_trunk_moments`: maximal trunk moments in the calibration's
   convention (coupled lumbar coordinate, divided by ``dphi/dq``).
 * :func:`moment_arms`: ``r = -dL/dq`` about one hinge, the other joints fixed.
-* :func:`kinematic_range` and :func:`pure_moment_rotation`: lumbar range of
-  motion and passive rotation under a pure moment.
+* :func:`kinematic_range` and :func:`pure_moment_rotation`: lumbar (or, with
+  the thoracic spine, thoracic) range of motion and passive rotation under a
+  pure moment.
 * :func:`lumbar_load`: L4-L5 joint contact force from static optimisation.
 * :func:`segment_mass`: trunk and head-neck mass fractions and the trunk centre
   of mass.
@@ -505,6 +506,126 @@ LUMBAR_ROM_DEG: Mapping[str, Reference] = {
 }
 """Active lumbar range of motion (spinal motion analyser, T12-S1)."""
 
+NARIMANI2018 = "Narimani & Arjmand 2018, J Biomech 69:169 (abstract)"
+HAJIBOZORGI2016 = "Hajibozorgi & Arjmand 2016, J Biomech 49:913 (abstract)"
+MADINEI2019 = "Madinei & Arjmand 2019, Scientia Iranica 26:1307 (abstract)"
+MORITA2014 = "Morita, Yukawa, Nakashima et al. 2014, Eur Spine J 23:673 (abstract)"
+FUJIMORI2012 = "Fujimori, Iwasaki, Nagamoto et al. 2012, Spine 37:E1318 (abstract)"
+FUJIMORI2014 = "Fujimori, Iwasaki, Nagamoto et al. 2014, Spine J 14:1991 (abstract)"
+THORACIC_ROM_DEG: Mapping[str, tuple[Reference, ...]] = {
+    "flexion": (
+        Reference(
+            NARIMANI2018,
+            "22 men, standing, skin IMUs at T1/T12/S1",
+            19.9,
+            6.4,
+            "deg",
+            "gating",
+        ),
+        Reference(
+            HAJIBOZORGI2016,
+            "40 adults, standing, skin IMUs T1-T12",
+            20.5,
+            6.5,
+            "deg",
+            "gating",
+        ),
+        Reference(
+            MADINEI2019,
+            "8 men, standing radiographs T1-T12",
+            22.5,
+            4.1,
+            "deg",
+            "gating",
+        ),
+    ),
+    "extension": (
+        Reference(NARIMANI2018, "22 men, standing, skin IMUs", 11.7, 3.4, "deg"),
+    ),
+    "flexion_extension": (
+        Reference(
+            MORITA2014,
+            "50 patients (mean 55 yr), CT in flexion and extension, T1/L1",
+            31.7,
+            11.3,
+            "deg",
+            "gating",
+        ),
+        Reference(
+            NARIMANI2018,
+            "22 men, standing, skin IMUs",
+            31.6,
+            None,
+            "deg",
+            "gating",
+            "flexion 19.9 + extension 11.7; no SD for the sum",
+        ),
+    ),
+    "lateral_bending": (
+        Reference(
+            NARIMANI2018,
+            "22 men, standing, one side",
+            25.5,
+            6.8,
+            "deg",
+            "gating",
+            "left 24.5 +/- 7.4 and right 26.5 +/- 6.1 averaged",
+        ),
+        Reference(
+            FUJIMORI2014,
+            "15 men, supine CT, T1/L1, one side",
+            15.6,
+            6.3,
+            "deg",
+            "gating",
+        ),
+    ),
+    "axial_rotation": (
+        Reference(
+            NARIMANI2018,
+            "22 men, standing, one side",
+            35.3,
+            10.9,
+            "deg",
+            "gating",
+            "left 33.5 +/- 10.0 and right 37.1 +/- 11.7 averaged",
+        ),
+        Reference(
+            FUJIMORI2012,
+            "13 volunteers, supine CT, T1/L1, one side",
+            24.9,
+            4.9,
+            "deg",
+            "gating",
+        ),
+    ),
+}
+"""Active thoracic (T1 to T12/L1) range of motion in vivo. Lateral bending and axial
+rotation differ between standing skin sensors and supine CT; the gate is one SD of
+both, which the pooled value (weights n/SD^2) the model uses satisfies."""
+
+TRUNK_FLEXION_DEG = (
+    Reference(
+        NARIMANI2018,
+        "22 men, standing, thoracic + lumbar",
+        75.3,
+        None,
+        "deg",
+        "gating",
+        "thoracic 19.9 + lumbar 55.4; no SD for the sum",
+    ),
+    Reference(
+        HAJIBOZORGI2016,
+        "40 adults, standing, thoracic + lumbar",
+        70.7,
+        None,
+        "deg",
+        "gating",
+        "T1-T12 20.5 + lumbar 50.2; no SD for the sum",
+    ),
+)
+"""Thorax-to-pelvis (T1 to S1) active flexion from skin inertial sensors."""
+
 L5S1_FLEX_EXT_DEG = (
     Reference(
         "Pearcy, Portek & Shepherd 1984, Spine 9:294",
@@ -943,7 +1064,13 @@ def _coupled_qpos(
 
 
 def kinematic_range(
-    model: mujoco.MjModel, axis: str, direction: int, *, step_deg: float = 0.05
+    model: mujoco.MjModel,
+    axis: str,
+    direction: int,
+    *,
+    step_deg: float = 0.05,
+    master: str | None = None,
+    joints: Sequence[str] | None = None,
 ) -> dict[str, float]:
     """Total lumbar rotation [deg] when the master hinge is driven until a level's limit binds.
 
@@ -952,13 +1079,15 @@ def kinematic_range(
         axis: ``"FE"``, ``"LB"`` or ``"AR"``.
         direction: ``+1`` or ``-1`` along the master hinge.
         step_deg: Sweep step.
+        master: Driving hinge (default: the lumbar master of *axis*).
+        joints: Coupled level hinges summed into the total (default: the lumbar levels).
 
     Returns:
         ``total_deg`` (signed), ``master_deg`` and the binding joint's name.
     """
     couplings = JointCouplings.from_model(model)
-    master = anatomy_spine.MASTER_JOINTS[axis]
-    joints = anatomy_spine.level_joints(axis)
+    master = anatomy_spine.MASTER_JOINTS[axis] if master is None else master
+    joints = anatomy_spine.level_joints(axis) if joints is None else tuple(joints)
     ids = [model.joint(j).id for j in joints]
     lo, hi = np.degrees(model.jnt_range[model.joint(master).id])
     last, binding = 0.0, ""
@@ -981,8 +1110,9 @@ def kinematic_range(
             break
         last = v
     q = _coupled_qpos(model, couplings, {master: np.radians(last)})
+    total = sum(q[model.jnt_qposadr[j]] for j in ids)
     return {
-        "total_deg": float(np.degrees(anatomy_spine.total_angle(model, q, axis))),
+        "total_deg": float(np.degrees(total)),
         "master_deg": float(last),
         "binding": binding,
     }
@@ -1017,10 +1147,10 @@ def level_ranges(model: mujoco.MjModel, axis: str) -> dict[str, float]:
 
 def neutral_stiffness(model: mujoco.MjModel, axis: str, moment: float = 1.0) -> float:
     """Secant passive stiffness [N m/deg] about *axis* from the unloaded posture:
-    ``2 moment`` over the rotation between ``-moment`` and ``+moment``
-    (:func:`pure_moment_rotation`)."""
-    lo = pure_moment_rotation(model, axis, -moment)["total"]
-    hi = pure_moment_rotation(model, axis, moment)["total"]
+    ``2 moment`` over the thorax-to-pelvis rotation between ``-moment`` and
+    ``+moment`` (:func:`pure_moment_rotation`: lumbar plus thoracic)."""
+    lo = pure_moment_rotation(model, axis, -moment)["trunk"]
+    hi = pure_moment_rotation(model, axis, moment)["trunk"]
     return 2.0 * moment / (hi - lo)
 
 
@@ -1048,9 +1178,9 @@ def trunk_spec(spec: mujoco.MjSpec, keep: Callable[[str], bool]) -> mujoco.MjSpe
 
 
 def is_trunk_body(name: str) -> bool:
-    """Bodies whose joints the trunk probes keep: lumbar vertebrae, abdomen,
-    thorax halves and the lumbar wrap body."""
-    return name.startswith("lumbar") or name in (
+    """Bodies whose joints the trunk probes keep: lumbar and thoracic vertebrae,
+    abdomen, thorax halves and the lumbar wrap body."""
+    return name.startswith(("lumbar", "thoracic")) or name in (
         "Abdomen",
         "torso",
         "thorax_lower",
@@ -1080,10 +1210,14 @@ def pure_moment_rotation(
         damping: Added damping of every dof [N m s/rad], to settle.
 
     Returns:
-        Total lumbar rotation and every level's rotation about *axis* [deg], and
-        the final speed ``max |qvel|`` [rad/s]. Muscle passive forces move the
-        unloaded spine off ``qpos0``: compare against ``moment=0``.
+        Total lumbar rotation and every level's rotation about *axis* [deg], the
+        total thoracic rotation (``thoracic``, 0 without a thoracic spine) and
+        their sum (``trunk``), and the final speed ``max |qvel|`` [rad/s]. Muscle
+        passive forces move the unloaded spine off ``qpos0``: compare against
+        ``moment=0``.
     """
+    from myosuite.core.fullbody_v2 import thoracic_spine  # noqa: PLC0415
+
     m = model.__copy__()
     m.opt.gravity[:] = 0.0
     m.opt.disableflags |= int(mujoco.mjtDisableBit.mjDSBL_CONTACT)
@@ -1104,6 +1238,12 @@ def pure_moment_rotation(
         for lv in ("L1_L2", "L2_L3", "L3_L4", "L4_L5", "L5_S1")
     }
     out["total"] = float(np.degrees(anatomy_spine.total_angle(m, d.qpos, axis)))
+    out["thoracic"] = (
+        float(np.degrees(thoracic_spine.total_angle(m, d.qpos, axis)))
+        if thoracic_spine.has_thoracic_spine(m)
+        else 0.0
+    )
+    out["trunk"] = out["total"] + out["thoracic"]
     out["speed"] = float(np.abs(d.qvel).max())
     return out
 

@@ -156,6 +156,10 @@ class FullbodyV2SpecConfig:
             flexible spine's osteoligamentous spring (``spine_params.json``
             ``stiffness``). Same joints, couplings, actuators and observations
             as the default body; the master hinges become L5/S1 segmental angles.
+        enable_thoracic_spine: Articulated thoracic spine on ``fix_lumbar_range``:
+            twelve coupled vertebral levels T1/T2-T12/L1 with one coordinate per
+            axis (the ``T7_T8`` hinges), measured segmental shares, total range
+            and rib-cage stiffness (:mod:`~myosuite.core.fullbody_v2.thoracic_spine`).
         enable_leg_inertia: de Leva 1996 thigh, shank and foot inertia, the
             difference taken from the trunk (:mod:`~myosuite.core.fullbody_v2.leg_inertia`).
         enable_arm_inertia: de Leva 1996 centres of mass and radii of gyration of
@@ -256,6 +260,7 @@ class FullbodyV2SpecConfig:
     spine_ligaments: bool = False
     spine_thoracic: bool = False
     fix_lumbar_range: bool = False
+    enable_thoracic_spine: bool = False
     enable_leg_inertia: bool = False
     enable_arm_inertia: bool = False
     fix_wrist_range: bool = False
@@ -314,6 +319,8 @@ class FullbodyV2SpecConfig:
             )
         if self.spine_thoracic and not self.enable_flexible_spine:
             raise ValueError("spine_thoracic needs enable_flexible_spine=True")
+        if self.enable_thoracic_spine and not self.fix_lumbar_range:
+            raise ValueError("enable_thoracic_spine needs fix_lumbar_range=True")
         if self.fix_lumbar_range and self.enable_flexible_spine:
             raise ValueError(
                 "fix_lumbar_range is the coupled alternative to enable_flexible_spine; "
