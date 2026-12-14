@@ -1156,7 +1156,8 @@ def neutral_stiffness(model: mujoco.MjModel, axis: str, moment: float = 1.0) -> 
 
 def trunk_spec(spec: mujoco.MjSpec, keep: Callable[[str], bool]) -> mujoco.MjSpec:
     """*spec* with the root pinned, every joint whose body fails *keep* welded (with
-    its joint equalities), elastic actuators removed and keyframes dropped."""
+    its joint equalities and the fixed tendons on it, such as the knee and hip
+    capsules), elastic actuators removed and keyframes dropped."""
     out = fp.pinned_root_spec(spec)
     frozen = {j.name for j in out.joints if not keep(j.parent.name)}
     for eq in list(out.equalities):
@@ -1164,6 +1165,12 @@ def trunk_spec(spec: mujoco.MjSpec, keep: Callable[[str], bool]) -> mujoco.MjSpe
             eq.name1 in frozen or eq.name2 in frozen
         ):
             out.delete(eq)
+    for t in list(out.tendons):
+        if any(
+            int(w.type) == int(mujoco.mjtWrap.mjWRAP_JOINT) and w.target.name in frozen
+            for w in t.path
+        ):
+            out.delete(t)
     for j in list(out.joints):
         if j.name in frozen:
             out.delete(j)
