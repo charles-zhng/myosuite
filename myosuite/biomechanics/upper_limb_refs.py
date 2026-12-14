@@ -473,8 +473,10 @@ DELP_POSTURE = {
     "elbow_flexion": 90.0,
     "pro_sup": 0.0,
 }
+"""Arm posture [deg] of Delp et al. 1996's wrist strength trials."""
 _HARBO = {"shoulder_elv": 0.0, "elbow_flexion": 90.0, "pro_sup": 0.0}
 PELEG_POSTURE = {"shoulder_elv": 0.0, "elbow_flexion": 70.0, "pro_sup": 0.0}
+"""Arm posture [deg] of Peleg et al. 2025's wrist dynamometry."""
 
 
 def _iso(folder: str, action: str, sex: str = "M", **extra: str) -> dict[str, str]:

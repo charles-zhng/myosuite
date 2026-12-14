@@ -2,7 +2,7 @@
 #
 # This source code is licensed under the Apache 2 license found in the
 # LICENSE file in the root directory of this source tree.
-"""Long toe flexors (``fhl``, ``fdl``) of the calf body: size against anatomy, strength against dynamometry.
+"""Long toe flexors (``fhl``, ``fdl``) of the default (calf elastic toe) body: size against anatomy, strength against dynamometry.
 
 * Size. Physiological cross-section over the triceps surae's (soleus and both
   gastrocnemii): MRI in 24 young adults fhl 0.086, fdl 0.038 (Handsfield et al. 2014,
@@ -22,7 +22,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import functools
 import importlib.util
 import math
@@ -36,8 +35,7 @@ import pytest
 
 from myosuite.biomechanics import cmaes_calibration as cc
 from myosuite.biomechanics import joint_moment_curves as jc
-from myosuite.core.fullbody_v2 import build_fullbody_v2_spec
-from myosuite.core.fullbody_v2 import strength_variants as sv
+from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
 from myosuite.core.fullbody_v2.toe_flexors import peak_forces
 from myosuite.physics import elastic_muscle as em
 
@@ -45,8 +43,6 @@ pytest.importorskip("myo_sim")
 
 pytestmark = pytest.mark.tier2
 
-CALF = "ref_male_calf_elastic"
-TOE_BODY_FIELDS = {"fix_toe_range": True, "fix_windlass_pulley": True}
 TRICEPS = ("soleus", "gasmed", "gaslat")
 PCSA_RATIO_BOUNDS = {"fhl": (0.080, 0.086), "fdl": (0.038, 0.050)}
 """Measured cross-section over the triceps surae's: (lower, upper) of the cadaver and
@@ -76,13 +72,15 @@ STRENGTH_DEFECT = pytest.mark.xfail(
 )
 
 
-def _cfg(**fields: bool) -> Any:
-    return dataclasses.replace(sv.strength_variant(CALF), **TOE_BODY_FIELDS, **fields)
+def _cfg(body: str = "default", **fields: Any) -> FullbodyV2SpecConfig:
+    """The default body (``ref_male_calf_elastic`` calibration) or :meth:`rigid`."""
+    make = FullbodyV2SpecConfig.rigid if body == "rigid" else FullbodyV2SpecConfig
+    return make(**fields)
 
 
 @functools.cache
-def _model(**fields: bool) -> mujoco.MjModel:
-    return em.compile_spec(build_fullbody_v2_spec(_cfg(**fields)))
+def _model(body: str = "default", **fields: Any) -> mujoco.MjModel:
+    return em.compile_spec(build_fullbody_v2_spec(_cfg(body, **fields)))
 
 
 def toe_flexion_moment(
@@ -104,7 +102,7 @@ def toe_flexion_moment(
 
 
 FIELDS = [
-    pytest.param({}, marks=STRENGTH_DEFECT, id="calf_toe_body"),
+    pytest.param({}, marks=STRENGTH_DEFECT, id="default"),
     pytest.param(
         {"fix_toe_flexor_strength": True},
         marks=STRENGTH_DEFECT,
@@ -116,7 +114,7 @@ FIELDS = [
 @pytest.mark.parametrize(
     "fields",
     [
-        pytest.param({}, marks=SIZE_DEFECT, id="calf_toe_body"),
+        pytest.param({}, marks=SIZE_DEFECT, id="default"),
         pytest.param({"fix_toe_flexor_strength": True}, id="fix_toe_flexor_strength"),
     ],
 )
@@ -140,16 +138,25 @@ def test_toe_flexion_strength_matches_dynamometry(fields: dict) -> None:
     assert min(moments) >= LOWEST_MOMENT_NM
 
 
-def test_fix_changes_only_the_toe_flexor_peak_forces() -> None:
-    base, fixed = _model(), _model(fix_toe_flexor_strength=True)
+@pytest.mark.parametrize("body", ["default", "rigid"])
+def test_fix_changes_only_the_toe_flexor_peak_forces(body: str) -> None:
+    base, fixed = _model(body), _model(body, fix_toe_flexor_strength=True)
     names = [base.actuator(i).name for i in range(base.nu)]
     toe = np.array([n[:-2] in ("fhl", "fdl") for n in names])
     assert toe.sum() == 4
+    # peak force: elastic gainprm[0], native gainprm[2] (and biasprm[2])
+    elastic = em.elastic_actuator_mask(base)[toe]
+    assert elastic.all() == (body == "default") and elastic.all() == elastic.any()
+    other = np.delete(np.arange(base.actuator_gainprm.shape[1]), 0 if elastic[0] else 2)
     for field in ("actuator_gainprm", "actuator_biasprm", "actuator_dynprm"):
         a, b = getattr(base, field), getattr(fixed, field)
         np.testing.assert_array_equal(a[~toe], b[~toe], err_msg=field)
-        np.testing.assert_array_equal(a[toe][:, 1:], b[toe][:, 1:], err_msg=field)
-    assert np.all(peak_forces(fixed)[toe] > peak_forces(base)[toe])
+        cols = slice(None) if field == "actuator_dynprm" else other
+        np.testing.assert_array_equal(a[toe][:, cols], b[toe][:, cols], err_msg=field)
+    if body == "default":
+        # the calf calibration scales them below their measured size (SIZE_DEFECT);
+        # on rigid() fhl is already 0.0845 of the triceps and the fix lowers it to 0.0828
+        assert np.all(peak_forces(fixed)[toe] > peak_forces(base)[toe])
     np.testing.assert_allclose(base.body_mass, fixed.body_mass)
 
 

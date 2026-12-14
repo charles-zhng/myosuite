@@ -2,7 +2,7 @@
 #
 # This source code is licensed under the Apache 2 license found in the
 # LICENSE file in the root directory of this source tree.
-"""Passive knee moment near full extension of the calf elastic toe body against two measured sources.
+"""Passive knee moment near full extension of the default body (the calf elastic toe body) against two measured sources.
 
 * Silder, Whittington, Heiderscheit & Thelen 2007 (J Biomech 40:2628): 20 young adults, relaxed
   limbs moved by a therapist, EMG-checked; mean curves as digitised by Uhlrich et al. 2022 (refs
@@ -21,7 +21,6 @@ the two sources +/- :data:`TOL_NM`.
 
 from __future__ import annotations
 
-import dataclasses
 import math
 from functools import cache
 
@@ -61,33 +60,31 @@ def riener1999_knee(hip: float, knee: float, ankle: float) -> float:
     )
 
 
-def _config(capsule: bool = True):  # noqa: ANN202
-    from myosuite.core.fullbody_v2.strength_variants import strength_variant
+def _config(body: str = "default", capsule: bool = True):  # noqa: ANN202
+    """The default body (the calf elastic toe body) or :meth:`rigid`, with or without the capsule."""
+    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig
 
-    return dataclasses.replace(
-        strength_variant("ref_male_calf_elastic"),
-        fix_toe_range=True,
-        fix_windlass_pulley=True,
-        enable_knee_capsule=capsule,
-    )
+    make = FullbodyV2SpecConfig.rigid if body == "rigid" else FullbodyV2SpecConfig
+    return make(enable_knee_capsule=capsule)
 
 
 @cache
-def _model(capsule: bool = True) -> mujoco.MjModel:
+def _model(body: str = "default", capsule: bool = True) -> mujoco.MjModel:
     from myosuite.core.fullbody_v2 import build_fullbody_v2_spec
     from myosuite.physics import elastic_muscle as em
 
-    return em.compile_spec(build_fullbody_v2_spec(_config(capsule)))
+    return em.compile_spec(build_fullbody_v2_spec(_config(body, capsule)))
 
 
-def test_knee_capsule_reproduces_silder_term_and_is_opt_in() -> None:
+@pytest.mark.parametrize("body", ["default", "rigid"])
+def test_knee_capsule_reproduces_silder_term_and_is_opt_in(body: str) -> None:
     """The capsule adds Silder's KF term (within 0.2 N m) below 30 deg of flexion, nothing above, and is
     off unless enabled."""
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig
     from myosuite.core.fullbody_v2 import ligaments as lg
 
     assert not FullbodyV2SpecConfig().enable_knee_capsule
-    on, off = _model(True), _model(False)
+    on, off = _model(body, True), _model(body, False)
     assert off.ntendon == on.ntendon - 2
     knee = np.radians([0.0, 2.0, 5.0, 10.0, 20.0, 29.0, 31.0, 60.0, 110.0])
     for side in ("r", "l"):

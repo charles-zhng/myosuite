@@ -438,7 +438,12 @@ def make_env(
     elif backend == "mjx":
         return _make_mjx(config, overrides)
     elif backend == "mjlab":
-        return _make_mjlab(config, overrides)
+        from myosuite.physics.elastic_muscle import suspended_callbacks  # noqa: PLC0415
+
+        # mjlab compiles with plain spec.compile(), which fails on user actuators while
+        # an elastic CPU env holds the process-global activation callbacks.
+        with suspended_callbacks():
+            return _make_mjlab(config, overrides)
     else:
         raise ValueError(f"Unknown backend: {backend!r}. Choose from: cpu, mjx, mjlab")
 

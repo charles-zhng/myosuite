@@ -19,13 +19,14 @@ Build order:
 2. remove the fingers unless ``enable_fingers`` (as the mimic task does);
 3. :data:`PASSES` before scaling (defect fixes, then geometry and anatomy);
 4. subject scaling (``scales``, ``total_mass``), the operating-range refit
-   (``length_refit``) and muscle strength (``strength_factors``, then
-   ``strength_scale``), each applied once;
+   (``length_refit``) and muscle strength (``strength_calibration``'s
+   multipliers, ``strength_factors``, then ``strength_scale``), each applied once;
 5. :data:`PASSES` after scaling (muscle models that read scaled parameters);
 6. optimal fiber length factors (``optimal_length_factors``), on the final
    native or elastic muscles;
 7. tendon slack shifts, speed factors and passive strain shifts
-   (``tendon_slack_shifts``, ``max_velocity_factors``, ``passive_strain_shifts``);
+   (``strength_calibration``'s, combined with ``tendon_slack_shifts``,
+   ``max_velocity_factors`` and ``passive_strain_shifts``);
 8. the solver options (:mod:`~myosuite.core.fullbody_v2.solver`).
 """
 
@@ -166,6 +167,7 @@ def unscaled_config(cfg: FullbodyV2SpecConfig) -> FullbodyV2SpecConfig:
         scales=None,
         total_mass=None,
         length_refit=None,
+        strength_calibration=None,
         strength_factors=None,
         strength_scale=None,
         enable_elastic_muscles=False,
@@ -197,6 +199,17 @@ def _scale(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
         spec = scale_spec(spec, cfg.scales, total_mass=cfg.total_mass)
     if cfg.length_refit:
         spec = _refit_lengths(spec, cfg)
+    if cfg.strength_calibration is not None:
+        from myosuite.core.fullbody_v2.strength_variants import (  # noqa: PLC0415
+            calibration_record,
+            variant_strength_factors,
+        )
+        from myosuite.core.muscle_strength import (  # noqa: PLC0415
+            scale_muscle_strength_spec,
+        )
+
+        record = calibration_record(cfg)
+        spec = scale_muscle_strength_spec(spec, variant_strength_factors(record, spec))
     if cfg.strength_factors is not None:
         from myosuite.core.muscle_strength import (  # noqa: PLC0415
             scale_muscle_strength_spec,
@@ -235,20 +248,41 @@ def _optimal_lengths(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.M
 
 
 def _muscle_mechanics(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
-    fields = (
-        cfg.tendon_slack_shifts,
-        cfg.max_velocity_factors,
-        cfg.passive_strain_shifts,
-    )
-    if all(f is None for f in fields):
+    arrays = {
+        f: None if getattr(cfg, f) is None else np.asarray(getattr(cfg, f), float)
+        for f in (
+            "tendon_slack_shifts",
+            "max_velocity_factors",
+            "passive_strain_shifts",
+        )
+    }
+    if cfg.strength_calibration is not None:
+        from myosuite.core.fullbody_v2.strength_variants import (  # noqa: PLC0415
+            calibration_record,
+            variant_mechanics,
+        )
+
+        for f, value in variant_mechanics(calibration_record(cfg), spec).items():
+            own = arrays[f]
+            if own is not None and own.shape != value.shape:
+                raise ValueError(
+                    f"{f} has {own.size} entries; the built model has {value.size} actuators"
+                )
+            if own is None:
+                arrays[f] = value
+            else:
+                arrays[f] = value * own if f == "max_velocity_factors" else value + own
+    if all(a is None for a in arrays.values()):
         return spec
     from myosuite.core.muscle_strength import (  # noqa: PLC0415
         adjust_muscle_mechanics_spec,
     )
 
-    s, k, d = (None if f is None else np.asarray(f, dtype=float) for f in fields)
     return adjust_muscle_mechanics_spec(
-        spec, slack_shifts=s, velocity_factors=k, passive_strain_shifts=d
+        spec,
+        slack_shifts=arrays["tendon_slack_shifts"],
+        velocity_factors=arrays["max_velocity_factors"],
+        passive_strain_shifts=arrays["passive_strain_shifts"],
     )
 
 

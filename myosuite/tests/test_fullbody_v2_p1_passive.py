@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 
 import mujoco
@@ -11,6 +12,7 @@ import pytest
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
 from myosuite.core.fullbody_v2 import passive_params as pp
 from myosuite.core.fullbody_v2.data import ligament_params as lp
+from myosuite.physics import elastic_muscle as em
 
 myo_sim = pytest.importorskip("myo_sim")
 scaling = pytest.importorskip("myo_sim.scaling")
@@ -18,7 +20,7 @@ joint_coupling = pytest.importorskip("myo_sim.physics.joint_coupling")
 
 pytestmark = pytest.mark.tier2
 
-ON = FullbodyV2SpecConfig(segment_passive_params=True)
+ON = FullbodyV2SpecConfig.rigid(segment_passive_params=True)
 OFF = dataclasses.replace(ON, segment_passive_params=False)
 NO_LIGS = dataclasses.replace(ON, enable_ligaments=False)
 
@@ -185,8 +187,19 @@ def _peak_qvel(
     model: mujoco.MjModel, qpos: np.ndarray, seconds: float, hold: int | None
 ) -> float:
     """Peak |qvel| of a rollout from *qpos*; ``ctrl ~ U(0, 1)`` every *hold* steps."""
+    with contextlib.ExitStack() as stack:
+        if em.has_elastic_muscles(model):
+            stack.enter_context(em.install_cpu_callbacks())
+        return _rollout_peak(model, qpos, seconds, hold)
+
+
+def _rollout_peak(
+    model: mujoco.MjModel, qpos: np.ndarray, seconds: float, hold: int | None
+) -> float:
     data = mujoco.MjData(model)
     data.qpos[:] = qpos
+    mujoco.mj_forward(model, data)
+    em.initialize_fiber_lengths(model, data)
     rng = np.random.default_rng(0)
     peak = 0.0
     for step in range(int(round(seconds / model.opt.timestep))):
@@ -213,6 +226,16 @@ def test_contact_poses_are_stable(integrator: str, pose: str) -> None:
     model = build_fullbody_v2_spec(
         dataclasses.replace(ON, integrator=integrator)
     ).compile()
+    assert _peak_qvel(model, _pose(model, pose), 2.0, hold=10) < MAX_QVEL
+
+
+@pytest.mark.parametrize("integrator", ["euler", "implicitfast", "discrete"])
+@pytest.mark.parametrize("pose", ["standing", "supine_arms_folded", "all_fours"])
+def test_default_contact_poses_are_stable(integrator: str, pose: str) -> None:
+    """The default body (elastic leg muscles, stepped with their callbacks) from the
+    same poses."""
+    cfg = dataclasses.replace(FullbodyV2SpecConfig(), integrator=integrator)
+    model = em.compile_spec(build_fullbody_v2_spec(cfg))
     assert _peak_qvel(model, _pose(model, pose), 2.0, hold=10) < MAX_QVEL
 
 

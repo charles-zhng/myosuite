@@ -32,7 +32,7 @@ KNEE_EXT = jc.Condition.make("knee_extension", "knee_angle", {"hip_flexion": 90.
 
 @functools.cache
 def _model(elastic: bool) -> mujoco.MjModel:
-    cfg = FullbodyV2SpecConfig(enable_elastic_muscles=elastic)
+    cfg = FullbodyV2SpecConfig.rigid(enable_elastic_muscles=elastic)
     return em.compile_spec(build_fullbody_v2_spec(cfg))
 
 
@@ -169,7 +169,7 @@ def _muscles(model: mujoco.MjModel, elastic: bool) -> np.ndarray:
 
 @pytest.mark.parametrize("elastic", [False, True])
 def test_neutral_mechanics_change_nothing(elastic: bool) -> None:
-    cfg = FullbodyV2SpecConfig(enable_elastic_muscles=elastic)
+    cfg = FullbodyV2SpecConfig.rigid(enable_elastic_muscles=elastic)
     nu = _model(elastic).nu
     neutral = dataclasses.replace(
         cfg,
@@ -188,7 +188,7 @@ def test_native_mechanics_fields() -> None:
     s = np.where(m, 0.1, 0.0)
     k = np.where(m, 0.5, 1.0)
     spec = adjust_muscle_mechanics_spec(
-        build_fullbody_v2_spec(FullbodyV2SpecConfig()),
+        build_fullbody_v2_spec(FullbodyV2SpecConfig.rigid()),
         slack_shifts=s,
         velocity_factors=k,
     )
@@ -203,17 +203,17 @@ def test_native_mechanics_fields() -> None:
     )
     with pytest.raises(ValueError, match="elastic muscles only"):
         adjust_muscle_mechanics_spec(
-            build_fullbody_v2_spec(FullbodyV2SpecConfig()),
+            build_fullbody_v2_spec(FullbodyV2SpecConfig.rigid()),
             passive_strain_shifts=np.where(m, 0.1, 0.0),
         )
     with pytest.raises(ValueError, match="finite entries"):
         adjust_muscle_mechanics_spec(
-            build_fullbody_v2_spec(FullbodyV2SpecConfig()),
+            build_fullbody_v2_spec(FullbodyV2SpecConfig.rigid()),
             slack_shifts=np.zeros(base.nu - 1),
         )
     with pytest.raises(ValueError, match="positive"):
         adjust_muscle_mechanics_spec(
-            build_fullbody_v2_spec(FullbodyV2SpecConfig()),
+            build_fullbody_v2_spec(FullbodyV2SpecConfig.rigid()),
             velocity_factors=np.where(m, -1.0, 1.0),
         )
 
@@ -225,7 +225,7 @@ def test_elastic_mechanics_fields_and_torch_evaluator() -> None:
     m = _muscles(base, True)
     s, d = np.where(m, 0.15, 0.0), np.where(m, 0.1, 0.0)
     spec = adjust_muscle_mechanics_spec(
-        build_fullbody_v2_spec(FullbodyV2SpecConfig(enable_elastic_muscles=True)),
+        build_fullbody_v2_spec(FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True)),
         slack_shifts=s,
         velocity_factors=np.where(m, 0.6, 1.0),
         passive_strain_shifts=d,

@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 
 import mujoco
@@ -45,14 +46,16 @@ WINDLASS_SWEEP_DEG = np.arange(0.0, -71.0, -5.0)
 """Toe angles of the moment-arm sweep (negative = dorsiflexion), up to the walking
 angles and beyond."""
 
-DEFAULT_DEFECT = pytest.mark.xfail(
+RIGID_DEFECT = pytest.mark.xfail(
     strict=True, reason="myo_sim's -30 deg toe limit and straight fascia"
 )
 
 
 @functools.cache
-def _model(**fields: bool) -> mujoco.MjModel:
-    return compile_spec(build_fullbody_v2_spec(FullbodyV2SpecConfig(**fields)))
+def _model(base: str = "rigid", **fields: bool) -> mujoco.MjModel:
+    """The rigid body (the default before 2026-12-13) with *fields*, or the default."""
+    cfg = FullbodyV2SpecConfig() if base == "default" else FullbodyV2SpecConfig.rigid()
+    return compile_spec(build_fullbody_v2_spec(dataclasses.replace(cfg, **fields)))
 
 
 def fascia_moment_arms(model: mujoco.MjModel, side: str) -> np.ndarray:
@@ -73,15 +76,18 @@ def fascia_moment_arms(model: mujoco.MjModel, side: str) -> np.ndarray:
 
 
 @pytest.mark.parametrize(
-    "fields",
+    ("base", "fields"),
     [
-        pytest.param({}, marks=DEFAULT_DEFECT, id="default"),
-        pytest.param({"fix_toe_range": True}, id="fix_toe_range"),
+        pytest.param("rigid", {}, marks=RIGID_DEFECT, id="rigid"),
+        pytest.param("rigid", {"fix_toe_range": True}, id="fix_toe_range"),
+        pytest.param("default", {}, id="default"),
     ],
 )
 @pytest.mark.parametrize("side", ["r", "l"])
-def test_toe_dorsiflexion_limit_admits_walking(fields: dict, side: str) -> None:
-    lo, hi = np.degrees(_model(**fields).joint(f"mtp_angle_{side}").range)
+def test_toe_dorsiflexion_limit_admits_walking(
+    base: str, fields: dict, side: str
+) -> None:
+    lo, hi = np.degrees(_model(base, **fields).joint(f"mtp_angle_{side}").range)
     print(f"{side}: toe range {lo:.1f} to {hi:.1f} deg")
     assert -lo >= WALKING_DORSIFLEXION_DEG
     assert PASSIVE_DORSIFLEXION_DEG[0] <= -lo <= PASSIVE_DORSIFLEXION_DEG[1]
@@ -89,18 +95,24 @@ def test_toe_dorsiflexion_limit_admits_walking(fields: dict, side: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "fields",
+    ("base", "fields"),
     [
-        pytest.param({}, marks=DEFAULT_DEFECT, id="default"),
-        pytest.param({"fix_windlass_pulley": True}, id="pulley"),
+        pytest.param("rigid", {}, marks=RIGID_DEFECT, id="rigid"),
+        pytest.param("rigid", {"fix_windlass_pulley": True}, id="pulley"),
         pytest.param(
-            {"fix_windlass_pulley": True, "enable_midfoot": True}, id="pulley_midfoot"
+            "rigid",
+            {"fix_windlass_pulley": True, "enable_midfoot": True},
+            id="pulley_midfoot",
         ),
+        pytest.param("default", {}, id="default"),
+        pytest.param("default", {"enable_midfoot": True}, id="default_midfoot"),
     ],
 )
 @pytest.mark.parametrize("side", ["r", "l"])
-def test_windlass_moment_arm_stays_on_metatarsal_head(fields: dict, side: str) -> None:
-    arms = fascia_moment_arms(_model(**fields), side)
+def test_windlass_moment_arm_stays_on_metatarsal_head(
+    base: str, fields: dict, side: str
+) -> None:
+    arms = fascia_moment_arms(_model(base, **fields), side)
     print(f"{side}: fascia moment arm {np.round(arms * 1e3, 1).tolist()} mm")
     assert arms.min() >= MT_HEAD_RADIUS_M[0]
     assert arms.max() <= MT_HEAD_RADIUS_M[1]

@@ -81,7 +81,9 @@ ARM_TORSO = {
 @pytest.fixture(scope="module")
 def models() -> dict[bool, mujoco.MjModel]:
     return {
-        f: build_fullbody_v2_spec(FullbodyV2SpecConfig(enable_fingers=f)).compile()
+        f: build_fullbody_v2_spec(
+            FullbodyV2SpecConfig.rigid(enable_fingers=f)
+        ).compile()
         for f in (False, True)
     }
 
@@ -350,7 +352,7 @@ def test_compare_with_mujoco_covers_all_sourced(
 def test_supsp_gain_bias_mismatch_is_reported() -> None:
     """myo_sim's own parameters (muscle_params pass off): SUPSP's passive force
     comes from a different F, L0 and tendon length than its active force."""
-    m = build_fullbody_v2_spec(FullbodyV2SpecConfig(enable_muscle_params=False))
+    m = build_fullbody_v2_spec(FullbodyV2SpecConfig.rigid(enable_muscle_params=False))
     eq = op.mujoco_equivalent_params(m.compile())
     bad = {eq.names[i] for i in np.flatnonzero(eq.is_muscle & ~eq.gain_bias_consistent)}
     assert bad == {"SUPSP", "SUPSP_l"}
@@ -370,7 +372,7 @@ def test_gain_and_bias_are_consistent_on_the_default_build(
 
 # ---------------------------------------------------------------- ligaments
 
-LIGAMENT_CFG = FullbodyV2SpecConfig(enable_v4_wraps=True, enable_ligaments=True)
+LIGAMENT_CFG = FullbodyV2SpecConfig.rigid(enable_v4_wraps=True, enable_ligaments=True)
 """The ligament geometry is checked on the build with the P1.4 wrapping pass on:
 it moves the knee hinges to Rajagopal's tibia centre, and the knee strands are
 transferred onto that kinematics."""

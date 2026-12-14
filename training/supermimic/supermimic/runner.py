@@ -1200,8 +1200,8 @@ class SuperMimicRunner:
 
     def _check_contract(self, ck: dict) -> None:
         """Refuse a checkpoint trained on another task contract (unless accept_contract_mismatch). Checkpoints from
-        before contracts are checked on their stored observation widths. A body's model name and config hash written
-        under an older naming are translated first (``current_body_id``)."""
+        before contracts are checked on their stored observation widths. A body's model name, body name and config hash
+        written under an older naming are translated first (``current_body_id``)."""
         mine = self.task_contract()
         saved = ck.get("contract")
         if saved is None:
@@ -1218,7 +1218,7 @@ class SuperMimicRunner:
                 **saved,
                 **{
                     k: current_body_id(saved.get(k))
-                    for k in ("model", "body_config_hash")
+                    for k in ("model", "body", "body_config_hash")
                 },
             }
             diff = [

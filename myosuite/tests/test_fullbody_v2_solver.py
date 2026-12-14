@@ -6,6 +6,7 @@ xfail in ``test_fullbody_v2_p0_inertia.py``.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 
 import mujoco
@@ -14,6 +15,7 @@ import pytest
 
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
 from myosuite.core.fullbody_v2 import couplings
+from myosuite.physics import elastic_muscle as em
 
 myo_sim = pytest.importorskip("myo_sim")
 scaling = pytest.importorskip("myo_sim.scaling")
@@ -22,6 +24,7 @@ joint_coupling = pytest.importorskip("myo_sim.physics.joint_coupling")
 pytestmark = pytest.mark.tier2
 
 DEFAULT = FullbodyV2SpecConfig()
+RIGID = FullbodyV2SpecConfig.rigid()
 _EQ = int(mujoco.mjtConstraint.mjCNSTR_EQUALITY)
 _SLIDE = int(mujoco.mjtJoint.mjJNT_SLIDE)
 
@@ -36,12 +39,21 @@ MAX_RESIDUAL_RAD = 7.5e-4
 
 def _rollout(model: mujoco.MjModel, excite: bool, seconds: float = 2.0) -> dict:
     """Peak |qvel| and joint-equality residuals from the default pose raised 5 cm."""
+    with contextlib.ExitStack() as stack:
+        if em.has_elastic_muscles(model):
+            stack.enter_context(em.install_cpu_callbacks())
+        return _run(model, excite, seconds)
+
+
+def _run(model: mujoco.MjModel, excite: bool, seconds: float) -> dict:
     data = mujoco.MjData(model)
     c = joint_coupling.JointCouplings.from_model(model)
     q = model.qpos0.copy()
     q[2] += 0.05
     joint_coupling.project_joint_couplings(c, q)
     data.qpos[:] = q
+    mujoco.mj_forward(model, data)
+    em.initialize_fiber_lengths(model, data)
     mujoco.mj_forward(model, data)
     slide = np.array(
         [int(model.jnt_type[j]) == _SLIDE for j in model.eq_obj1id], dtype=bool
@@ -95,9 +107,10 @@ def test_config_rejects_non_positive_timeconst() -> None:
         FullbodyV2SpecConfig(coupling_timeconst=0.0)
 
 
-@pytest.fixture(scope="module")
-def default_model() -> mujoco.MjModel:
-    return build_fullbody_v2_spec(DEFAULT).compile()
+@pytest.fixture(scope="module", params=["default", "rigid"])
+def default_model(request: pytest.FixtureRequest) -> mujoco.MjModel:
+    cfg = DEFAULT if request.param == "default" else RIGID
+    return em.compile_spec(build_fullbody_v2_spec(cfg))
 
 
 @pytest.mark.parametrize("excite", [False, True], ids=["passive_drop", "excitation"])
@@ -112,9 +125,9 @@ def test_default_is_stable_with_small_coupling_residual(
 
 def test_myo_sim_couplings_exceed_the_bound() -> None:
     """The bound above is one the pass is needed for (a known-bad mutation fails it)."""
-    model = build_fullbody_v2_spec(
-        dataclasses.replace(DEFAULT, fix_couplings=False)
-    ).compile()
+    model = em.compile_spec(
+        build_fullbody_v2_spec(dataclasses.replace(DEFAULT, fix_couplings=False))
+    )
     out = _rollout(model, excite=False)
     assert out["m"] > 5 * MAX_RESIDUAL_M
     assert out["rad"] > 5 * MAX_RESIDUAL_RAD

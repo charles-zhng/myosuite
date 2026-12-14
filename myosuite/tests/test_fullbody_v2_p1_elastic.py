@@ -25,12 +25,12 @@ from myosuite.tests.test_elastic_muscle_cpu import PAIR, build_spec, rajagopal_p
 
 pytestmark = pytest.mark.tier2
 
-ELASTIC = FullbodyV2SpecConfig(enable_elastic_muscles=True)
+ELASTIC = FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True)
 
 
 @functools.cache
 def _models() -> tuple[mujoco.MjModel, mujoco.MjModel]:
-    native = em.compile_spec(build_fullbody_v2_spec(FullbodyV2SpecConfig()))
+    native = em.compile_spec(build_fullbody_v2_spec(FullbodyV2SpecConfig.rigid()))
     elastic = em.compile_spec(build_fullbody_v2_spec(ELASTIC))
     return native, elastic
 

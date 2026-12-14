@@ -79,21 +79,29 @@ kinematic fingerprint), so loading refuses a checkpoint of another body. A non-d
 value renames no body. Checkpoints written before this rule carry hashes of every field; loading translates them
 through `LEGACY_CONFIG_HASHES` (`myosuite/envs/myo/tasks/mimic/tracking/models.py`).
 
+On 2026-12-13 the default v2 became the body trained before as `myofullbody_v2_calf_elastic_toe` (that name still
+builds it), and the earlier default is `myofullbody_v2_rigid`. The other names build the same bodies as before, but
+their hashes changed again; `LEGACY_CONFIG_HASHES` and `LEGACY_NAMES` translate them, so their checkpoints load. A
+checkpoint of the earlier default (`myofullbody_v2`, hash `44136fa355b3`) carries the new default's name and hash: it
+is refused on the default by its kinematic fingerprint and on `myofullbody_v2_rigid` by its name, and loads there
+with `accept_contract_mismatch`.
+
 | `body` | task | |
 |---|---|---|
 | `myofullbody` (default) | `myoMimic-v0` | myo_sim's MyoFullBody; the KIT benchmark |
 | `myofullbody_v2_native` | `myoMimicFullbodyV2-v0` | v2 with every pass off (`FullbodyV2SpecConfig.all_passes_off`) |
-| `myofullbody_v2` | `myoMimicFullbodyV2-v0` | v2 defaults |
-| `myofullbody_v2_calibrated` | `myoMimicFullbodyV2-v0` | v2 with the `ref_male_rigid` strength variant |
-| `myofullbody_v2_elastic` | `myoMimicFullbodyV2-v0` | v2 with elastic-tendon leg muscles (below) |
-| `myofullbody_v2_calibrated_elastic` | `myoMimicFullbodyV2-v0` | v2 with elastic leg muscles and the `ref_male_elastic` strength variant |
+| `myofullbody_v2` | `myoMimicFullbodyV2-v0` | v2 defaults: elastic leg muscles, the `ref_male_calf_elastic` variant, the measured toe range and the windlass pulley |
+| `myofullbody_v2_rigid` | `myoMimicFullbodyV2-v0` | the v2 default before 2026-12-13 (`FullbodyV2SpecConfig.rigid()`): rigid tendons, no strength variant, myo_sim's toe range, no pulley; the base of the bodies below |
+| `myofullbody_v2_calibrated` | `myoMimicFullbodyV2-v0` | rigid v2 with the `ref_male_rigid` strength variant |
+| `myofullbody_v2_elastic` | `myoMimicFullbodyV2-v0` | rigid v2 with elastic-tendon leg muscles (below) |
+| `myofullbody_v2_calibrated_elastic` | `myoMimicFullbodyV2-v0` | rigid v2 with elastic leg muscles and the `ref_male_elastic` strength variant |
 | `myofullbody_v2_native_calibrated` | `myoMimicFullbodyV2-v0` | every pass off, with the `ref_male_native_rigid` strength variant (fitted to the unmodified muscles) |
 | `myofullbody_v2_elastic_compliant` | `myoMimicFullbodyV2-v0` | `myofullbody_v2_elastic` with the `COMPLIANT_TRICEPS_SURAE` tendons (gastrocnemii and soleus tendon strain 0.10 at peak force instead of 0.049) |
-| `myofullbody_v2_wide` | `myoMimicFullbodyV2-v0` | v2 with the `ref_male_wide_rigid` variant: leg strength, tendon slack and shortening speed refitted to joint-moment data |
-| `myofullbody_v2_wide_elastic` | `myoMimicFullbodyV2-v0` | v2 with elastic leg muscles and the `ref_male_wide_elastic` variant (also shifts the passive fiber curve) |
+| `myofullbody_v2_wide` | `myoMimicFullbodyV2-v0` | rigid v2 with the `ref_male_wide_rigid` variant: leg strength, tendon slack and shortening speed refitted to joint-moment data |
+| `myofullbody_v2_wide_elastic` | `myoMimicFullbodyV2-v0` | rigid v2 with elastic leg muscles and the `ref_male_wide_elastic` variant (also shifts the passive fiber curve) |
 | `myofullbody_v2_calf_elastic` | `myoMimicFullbodyV2-v0` | `myofullbody_v2_wide_elastic` with the `ref_male_calf_elastic` variant: soleus and gastrocnemius peak forces refitted so plantarflexion strength matches measurements with the knee extended and flexed |
 | `myofullbody_v2_elastic_toe` | `myoMimicFullbodyV2-v0` | `myofullbody_v2_elastic` with the measured toe dorsiflexion limit (`fix_toe_range`, -72 deg instead of -30 deg) and the plantar-fascia windlass pulley (`fix_windlass_pulley`); needs clips fitted to its toe range |
-| `myofullbody_v2_calf_elastic_toe` | `myoMimicFullbodyV2-v0` | `myofullbody_v2_calf_elastic` with the same two forefoot options |
+| `myofullbody_v2_calf_elastic_toe` | `myoMimicFullbodyV2-v0` | `myofullbody_v2_calf_elastic` with the same two forefoot options: the default `myofullbody_v2` (same model) |
 
 There is no rigid calf body: with a rigid tendon, no choice of soleus and gastrocnemius strength and tendon
 slack meets the measured plantarflexion strength at both knee angles while keeping the fibres above 0.5 optimal
@@ -101,10 +109,11 @@ lengths over the ankle and knee range (`myosuite/tests/test_fullbody_v2_calf_str
 
 The v2 bodies have no default clips: pass `--env.motion-file`, e.g. the list `scripts/body_clips.py` writes of the
 clips fitted to a body (their refit metadata carries the body's kinematic fingerprint). Strength and tendons do not
-change the skeleton, so the calibrated, wide, calf, elastic and compliant bodies use the default body's clips and
-`myofullbody_v2_native_calibrated` uses `myofullbody_v2_native`'s. `evaluate.py` needs `--motion-file` for a v2
-checkpoint. Under `$MYOSUITE_BIOMECH_REFS/clips` each of the six v2 bodies resolves 24 clips (8 Camargo walking, 16
-KIT); the speed-sweep and the earlier, uncorrected clips are kept in `clips_speed_sweep/` and `clips_uncorrected/`,
+change the skeleton, so the calibrated, wide, calf, elastic and compliant bodies use `myofullbody_v2_rigid`'s clips
+and `myofullbody_v2_native_calibrated` uses `myofullbody_v2_native`'s; the toe range does, so the default
+`myofullbody_v2` and `myofullbody_v2_elastic_toe` need clips fitted to it. `evaluate.py` needs `--motion-file` for a
+v2 checkpoint. Under `$MYOSUITE_BIOMECH_REFS/clips` each v2 body with the rigid default's or the native skeleton
+resolves 24 clips (8 Camargo walking, 16 KIT); none fits the default's toe range. The speed-sweep and the earlier, uncorrected clips are kept in `clips_speed_sweep/` and `clips_uncorrected/`,
 outside that root (see `myosuite/core/fullbody_v2/README.md`).
 
 The elastic body's compliant-tendon muscles (46 of its 80 elastic leg muscles) carry a fiber length as a second

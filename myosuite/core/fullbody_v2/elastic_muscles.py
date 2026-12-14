@@ -81,10 +81,16 @@ def scaling_ratios(
 
     Returns:
         ``(length_ratio, force_ratio)``, ones when ``cfg`` has no scales, total
-        mass or strength factors.
+        mass, strength calibration or strength factors.
     """
     ones = np.ones(len(names))
-    subject = (cfg.scales, cfg.total_mass, cfg.strength_factors, cfg.strength_scale)
+    subject = (
+        cfg.scales,
+        cfg.total_mass,
+        cfg.strength_calibration,
+        cfg.strength_factors,
+        cfg.strength_scale,
+    )
     if all(v is None for v in subject):
         return ones, ones.copy()
     from myosuite.core.fullbody_v2.builder import (  # noqa: PLC0415
