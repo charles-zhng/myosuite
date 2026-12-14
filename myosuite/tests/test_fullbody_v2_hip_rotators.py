@@ -15,6 +15,7 @@ body (gating) and the calf-elastic body with the toe corrections (the coming def
 
 from __future__ import annotations
 
+import dataclasses
 from functools import cache
 
 import mujoco
@@ -27,8 +28,8 @@ pytest.importorskip("myo_sim")
 
 pytestmark = pytest.mark.tier2
 
-ROTATORS: dict[str, bool] = {}
-"""Option under test, added to every body below (none yet)."""
+ROTATORS = {"enable_deep_hip_rotators": True}
+"""Option under test, added to every body below."""
 
 BODIES = ("v2_elastic", "calf_elastic_toe")
 
@@ -65,25 +66,7 @@ SD at hip flexion [deg]."""
 
 VAARBAKKEN = {"obtint": "Obturator internus", "piri": "Piriformis"}
 
-_NO_ROTATORS = "g79: the body has piriformis as its only lateral rotator"
-XFAIL: dict[tuple[str, str], str] = {
-    (
-        "share",
-        "obturator internus + gemelli",
-    ): f"{_NO_ROTATORS}: share 0 % against Riem 0.55 +/- 0.08 % and Handsfield 0.62 +/- 0.12 %",
-    (
-        "share",
-        "obturator externus",
-    ): f"{_NO_ROTATORS}: share 0 % against Riem 0.65 +/- 0.10 % and Handsfield 0.77 +/- 0.16 %",
-    (
-        "arm",
-        "obtint@90",
-    ): f"{_NO_ROTATORS}: no obturator internus (Delp 1999: -7 +/- 4 mm at 90 deg flexion)",
-    (
-        "er",
-        "calf_elastic_toe",
-    ): "g79: sitting external rotation 21.4 N m (hip 90 deg) and 21.2 N m (85 deg) against Goncalves 60.3 (2 SD 28.9-91.7) and Uritani 62.5 (2 SD 22.7-102.3) N m",
-}
+XFAIL: dict[tuple[str, str], str] = {}
 """Known gaps (test id -> reason with the measured numbers)."""
 
 
@@ -270,3 +253,156 @@ def test_external_rotation_strength_sitting(body: str) -> None:
         t = _external_rotation_nm(model, ER_SITTING[s][4])
         hits[s] = (round(t, 1), round(lo, 1), round(hi, 1))
     assert any(lo <= t <= hi for t, lo, hi in hits.values()), hits
+
+
+# ---------------------------------------------------------------- build contract
+
+
+def test_option_off_by_default_and_names() -> None:
+    from myosuite.core.fullbody_v2 import deep_hip_rotators as dhr  # noqa: PLC0415
+    from myosuite.core.fullbody_v2 import strength_variants as sv  # noqa: PLC0415
+
+    assert not FullbodyV2SpecConfig().enable_deep_hip_rotators
+    for m in dhr.MUSCLES:
+        assert sv.strength_group(f"{m}_l") == sv.strength_group("piri_r")
+
+
+@pytest.mark.parametrize("elastic", [False, True], ids=["rigid", "elastic"])
+def test_other_muscles_do_not_move(elastic: bool) -> None:
+    """The option adds two muscles per side and changes no other actuator or tendon."""
+    from myosuite.core.fullbody_v2 import deep_hip_rotators as dhr  # noqa: PLC0415
+    from myosuite.physics import elastic_muscle as em  # noqa: PLC0415
+
+    on = _model("v2_elastic" if elastic else "v2_rigid")
+    off_cfg = dataclasses.replace(
+        _config("v2_elastic" if elastic else "v2_rigid"), enable_deep_hip_rotators=False
+    )
+    off = em.compile_spec(build_fullbody_v2_spec(off_cfg))
+    new = {dhr.muscle_name(m, s) for m in dhr.MUSCLES for s in dhr.SIDES}
+    assert on.nu == off.nu + len(new)
+    names = [off.actuator(a).name for a in range(off.nu)]
+    assert {on.actuator(a).name for a in range(on.nu)} - set(names) == new
+    ids = [on.actuator(n).id for n in names]
+    for field in (
+        "actuator_gainprm",
+        "actuator_biasprm",
+        "actuator_dynprm",
+        "actuator_lengthrange",
+    ):
+        np.testing.assert_array_equal(
+            getattr(on, field)[ids], getattr(off, field), err_msg=field
+        )
+    d_on, d_off = mujoco.MjData(on), mujoco.MjData(off)
+    mujoco.mj_fwdPosition(on, d_on)
+    mujoco.mj_fwdPosition(off, d_off)
+    np.testing.assert_allclose(
+        d_on.actuator_length[ids], d_off.actuator_length, atol=1e-12
+    )
+    np.testing.assert_allclose(d_on.qfrc_passive, d_off.qfrc_passive, atol=1e-9)
+
+
+@pytest.mark.parametrize("body", ["v2_rigid", "v2_elastic"])
+def test_both_sides_match(body: str) -> None:
+    """Left and right new muscles: equal parameters, lengths and moment arms."""
+    from myosuite.biomechanics import calibration_audit as ca  # noqa: PLC0415
+    from myosuite.core.fullbody_v2 import deep_hip_rotators as dhr  # noqa: PLC0415
+
+    model = _model(body)
+    data = mujoco.MjData(model)
+    data.qpos[:] = ca.posture_qpos(model, {})
+    mujoco.mj_fwdPosition(model, data)
+    for m in dhr.MUSCLES:
+        r, left = model.actuator(f"{m}_r").id, model.actuator(f"{m}_l").id
+        for field in ("actuator_gainprm", "actuator_biasprm", "actuator_lengthrange"):
+            f = getattr(model, field)
+            np.testing.assert_array_equal(f[r], f[left], err_msg=field)
+        assert abs(data.actuator_length[r] - data.actuator_length[left]) < 1e-6
+        for f in (0.0, 45.0, 90.0):
+            assert (
+                abs(_rotation_arm(model, m, f, "r") - _rotation_arm(model, m, f, "l"))
+                < 1e-3
+            )
+
+
+def test_apply_is_idempotent() -> None:
+    from myosuite.core.fullbody_v2 import deep_hip_rotators as dhr  # noqa: PLC0415
+
+    cfg = _config("v2_rigid")
+    spec = build_fullbody_v2_spec(cfg)
+    n = len(spec.actuators)
+    dhr.apply(spec, cfg)
+    assert len(spec.actuators) == n
+
+
+@pytest.mark.parametrize("variant", ["AB06_elastic", "AB07_rigid"])
+def test_subject_scaling(variant: str) -> None:
+    """Subject variants scale the new muscles' lengths with the body and their peak forces
+    with piriformis (same strength group); the unscaled config rebuilds the reference."""
+    from myosuite.core.fullbody_v2 import deep_hip_rotators as dhr  # noqa: PLC0415
+    from myosuite.core.fullbody_v2 import strength_variants as sv  # noqa: PLC0415
+    from myosuite.core.fullbody_v2.builder import unscaled_config  # noqa: PLC0415
+    from myosuite.physics import elastic_muscle as em  # noqa: PLC0415
+
+    elastic = variant.endswith("_elastic")
+    cfg = sv.strength_variant(
+        variant, FullbodyV2SpecConfig(enable_elastic_muscles=elastic, **ROTATORS)
+    )
+    model = em.compile_spec(build_fullbody_v2_spec(cfg))
+    ref = em.compile_spec(build_fullbody_v2_spec(unscaled_config(cfg)))
+    assert ref.nu == model.nu
+
+    def length(m: mujoco.MjModel, n: str) -> float:
+        return float(m.actuator_lengthrange[m.actuator(n).id].sum())
+
+    k_piri = length(model, "piri_r") / length(ref, "piri_r")
+    for m in dhr.MUSCLES:
+        n = f"{m}_r"
+        assert abs(length(model, n) / length(ref, n) / k_piri - 1) < 0.1
+        factor = cfg.strength_factors[model.actuator(n).id]
+        assert factor == pytest.approx(
+            cfg.strength_factors[model.actuator("piri_r").id]
+        )
+
+
+def test_builds_with_the_other_options() -> None:
+    """Every other body option on at once, elastic muscles: builds and steps."""
+    from myosuite.physics import elastic_muscle as em  # noqa: PLC0415
+
+    cfg = FullbodyV2SpecConfig(
+        enable_elastic_muscles=True,
+        enable_hip_capsule=True,
+        enable_knee_capsule=True,
+        enable_fingers=True,
+        enable_midfoot=True,
+        enable_neck=True,
+        enable_flexible_spine=True,
+        enable_leg_inertia=True,
+        enable_arm_inertia=True,
+        fix_toe_range=True,
+        fix_windlass_pulley=True,
+        fix_forefoot_contacts=True,
+        fix_toe_flexor_strength=True,
+        fix_wrist_range=True,
+        **ROTATORS,
+    )
+    model = em.compile_spec(build_fullbody_v2_spec(cfg))
+    data = mujoco.MjData(model)
+    with em.install_cpu_callbacks():
+        mujoco.mj_forward(model, data)
+        em.initialize_fiber_lengths(model, data)
+        data.ctrl[:] = 0.5
+        for _ in range(20):
+            mujoco.mj_step(model, data)
+    assert np.isfinite(data.qpos).all()
+
+
+def test_paths_continuous_in_combined_motion() -> None:
+    """No length jumps of the new paths along random joint-space segments."""
+    from myosuite.biomechanics import fullbody_parity as fp  # noqa: PLC0415
+    from myosuite.core.fullbody_v2 import deep_hip_rotators as dhr  # noqa: PLC0415
+
+    result = fp.wrap_continuity_combined(_model("v2_rigid"))
+    mine = {f"{m}_{s}_tendon" for m in dhr.MUSCLES for s in dhr.SIDES}
+    by_tendon = result.details["by_tendon"]
+    jumps = {k: v for k, v in by_tendon.items() if k in mine and v["n_jumps"]}
+    assert not jumps, jumps

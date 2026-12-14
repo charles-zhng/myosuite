@@ -76,6 +76,10 @@ class FullbodyV2SpecConfig:
             capsule wound over the femoral head
             (:data:`~myosuite.core.fullbody_v2.ligaments.HIP_CAPSULE_STIFFNESS`, van Arkel
             et al. 2015).
+        enable_deep_hip_rotators: The short external rotators of the hip (obturator
+            internus with the gemelli, obturator externus), sized
+            from measured volume and fibre architecture
+            (:mod:`~myosuite.core.fullbody_v2.deep_hip_rotators`).
         segment_passive_params: P1.5, segment-scaled joint damping/armature
             and joint-limit parameters (``passive_params`` pass).
         enable_elastic_muscles: P1.6, elastic-tendon muscles (OpenSim's damped
@@ -224,6 +228,7 @@ class FullbodyV2SpecConfig:
     enable_ligaments: bool = True
     enable_knee_capsule: bool = False
     enable_hip_capsule: bool = False
+    enable_deep_hip_rotators: bool = False
     segment_passive_params: bool = True
     enable_elastic_muscles: bool = False
     elastic_muscle_substeps: int = 8
