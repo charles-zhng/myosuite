@@ -641,17 +641,30 @@ def test_quantify_rigid_branch_vs_native_mujoco_curves() -> None:
 # ---------------------------------------------------------------- MuJoCo calling conventions
 
 
-def test_python_callbacks_block_compiling_user_actuators() -> None:
-    """Documents a MuJoCo 4.1 binding limitation the installer works around."""
+def test_installed_callbacks_leave_user_actuator_compiles_alone() -> None:
+    """A plain Python ``mjcb_act_*`` blocks compiling user-actuator models (MuJoCo 4.1:
+    the compiler's test step passes a model without a Python wrapper); the installed
+    elastic callbacks do not, also after nested installs and suspensions."""
     spec_xml = build_spec(rajagopal_params(PAIR)).to_xml()
-    handle = em.install_cpu_callbacks()
+    mujoco.set_mjcb_act_gain(lambda m, d, i: 1.0)
     try:
         with pytest.raises(ValueError, match="Python exception"):
             mujoco.MjModel.from_xml_string(spec_xml)
-        model = em.compile_spec(mujoco.MjSpec.from_string(spec_xml))
+    finally:
+        mujoco.set_mjcb_act_gain(None)
+    ref = em.compile_spec(mujoco.MjSpec.from_string(spec_xml))
+    handle = em.install_cpu_callbacks()
+    try:
+        model = mujoco.MjModel.from_xml_string(spec_xml)
         assert em.elastic_actuator_ids(model).size == 3
+        np.testing.assert_array_equal(model.actuator_gainprm, ref.actuator_gainprm)
+        em.compile_spec(mujoco.MjSpec.from_string(spec_xml))
+        with em.install_cpu_callbacks():
+            mujoco.MjSpec.from_string(spec_xml).compile()
+        mujoco.MjSpec.from_string(spec_xml).compile()
     finally:
         handle.restore()
+    assert mujoco.get_mjcb_act_dyn() is None
 
 
 def test_actdim2_callback_convention_and_force_composition(

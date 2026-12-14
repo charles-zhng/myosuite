@@ -347,6 +347,57 @@ def _native_xml() -> str:
       <actuator><muscle tendon="t" name="m"/></actuator></mujoco>"""
 
 
+_USER_XML = """<mujoco><option timestep="0.002"/><worldbody>
+  <site name="o"/><body pos="0 0 -0.3"><joint name="j" type="hinge" axis="0 1 0"/>
+  <geom size="0.05" mass="1"/><site name="i" pos="0.05 0 0"/></body></worldbody>
+  <tendon><spatial name="t"><site site="o"/><site site="i"/></spatial></tendon>
+  <actuator><general tendon="t" dyntype="user" gaintype="user" biastype="user"/>
+  <muscle tendon="t"/></actuator></mujoco>"""
+"""An unrelated model with plain (untagged) user actuators, which MuJoCo compiles with
+a test step that runs the activation callbacks."""
+
+
+def _rollout(model: mujoco.MjModel, steps: int = 20) -> np.ndarray:
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    if em.has_elastic_muscles(model):
+        em.initialize_fiber_lengths(model, data)
+    data.ctrl[:] = 0.4
+    for _ in range(steps):
+        mujoco.mj_step(model, data)
+    return np.concatenate([data.qpos, data.act, data.actuator_force])
+
+
+def test_open_default_env_leaves_other_models_compiling_and_stepping() -> None:
+    """With the default body's CPU env open (callbacks installed), plain MuJoCo compiles
+    an unrelated user-actuator model and a second fullbody_v2 body, and both step as
+    they do without the env; closing the env removes the callbacks."""
+    from myosuite import make_env  # noqa: PLC0415
+    from myosuite.core.config import EnvConfig  # noqa: PLC0415
+    from myosuite.envs.myo.tasks.mimic.directional import (  # noqa: PLC0415
+        DIRECTIONAL_V2_ENV_ID,
+    )
+
+    assert mujoco.get_mjcb_act_dyn() is None
+    other_ref = _rollout(mujoco.MjModel.from_xml_string(_USER_XML))
+    with em.install_cpu_callbacks():
+        second_ref = _rollout(_models()[1])
+    env = make_env(EnvConfig(DIRECTIONAL_V2_ENV_ID))
+    try:
+        env.reset(seed=0)
+        assert em.has_elastic_muscles(env.unwrapped.model)
+        assert mujoco.get_mjcb_act_dyn() is not None
+        other = mujoco.MjModel.from_xml_string(_USER_XML)
+        np.testing.assert_array_equal(_rollout(other), other_ref)
+        second = build_fullbody_v2_spec(ELASTIC).compile()
+        np.testing.assert_array_equal(_rollout(second), second_ref)
+        obs, *_ = env.step(np.zeros(env.action_space.shape, dtype=np.float32))
+        assert np.isfinite(obs).all()
+    finally:
+        env.close()
+    assert mujoco.get_mjcb_act_dyn() is None
+
+
 def test_metabolic_inputs_use_the_muscle_state() -> None:
     model = _toy()
     with em.install_cpu_callbacks():
