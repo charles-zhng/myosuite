@@ -62,35 +62,25 @@ def _muscle_tension(
 ) -> tuple[np.ndarray, mb.MuscleState]:
     """Isometric tendon tension [N] of the index's muscles at activations *act*, and state."""
     from myosuite.physics import elastic_muscle as em  # noqa: PLC0415
-    from myosuite.terms.metabolic_effort import _native  # noqa: PLC0415
+    from myosuite.terms.metabolic_effort import muscle_state  # noqa: PLC0415
 
     ids = np.asarray(index.actuator_ids)
     lmt = d.actuator_length[ids]
     n = len(ids)
-    out = {k: np.zeros(n) for k in ("fl", "lm", "fa", "fp", "t")}
-    nat = np.asarray(index.native)
-    if len(nat):
-        lm, _, fa, fp, fl = _native(
-            np, index.nat, lmt[nat], np.zeros(len(nat)), act[nat]
-        )
-        out["lm"][nat], out["fa"][nat], out["fp"][nat], out["fl"][nat] = lm, fa, fp, fl
-        out["t"][nat] = fa + fp
     el = np.asarray(index.elastic)
+    fib = np.zeros(0)
     if len(el):
         p = em.ElasticMuscleParams.from_model(model, ids[el])
         iso = em.isometric_state(p, lmt[el], act[el])
-        fl = em.active_force_length(iso.fiber_length, p)
-        out["lm"][el] = iso.fiber_length * p.l_opt
-        out["fl"][el] = fl
-        out["fa"][el] = p.f_max * act[el] * fl
-        out["fp"][el] = iso.passive_tension
-        out["t"][el] = iso.tension
-    state = mb.MuscleState(
-        excitation=act.copy(), activation=act.copy(), fiber_length=out["lm"],
-        fiber_velocity=np.zeros(n), active_fiber_force=out["fa"],
-        passive_fiber_force=out["fp"], active_force_length=out["fl"],
-    )  # fmt: skip
-    return out["t"], state
+        fib = iso.fiber_length[~p.rigid]
+    state = muscle_state(np, index, lmt, np.zeros(n), act, act, fib)
+    state = mb.MuscleState(**{**vars(state), "fiber_velocity": np.zeros(n)})
+    tension = np.asarray(state.active_fiber_force) + np.asarray(
+        state.passive_fiber_force
+    )
+    if len(el):
+        tension[el] = iso.tension
+    return tension, state
 
 
 def standing_posture(model: mujoco.MjModel, ankle_deg: float = 0.0) -> np.ndarray:
