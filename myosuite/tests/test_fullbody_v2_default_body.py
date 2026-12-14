@@ -110,7 +110,8 @@ def test_opt_in_parts_compose_with_the_default_and_rigid(
     """Each builds on both bodies and adds only its own part: two capsule tendons, two
     metatarsal-head geoms, long toe flexors at their cross-section share of the
     triceps (after the calibration and any strength scale), the wrist deviation
-    and flexion ranges (and the proximal carpal rows), de Leva's upper-arm centre of mass at unchanged arm masses. The soleus
+    and flexion ranges with the proximal carpal rows and ECU floors, de Leva's
+    upper-arm centre of mass at unchanged arm masses. The soleus
     keeps the body's tendon model and strength, and 0.2 s under the CPU callbacks
     stays finite."""
     from myosuite.biomechanics import upper_limb_refs as ul  # noqa: PLC0415
@@ -135,10 +136,10 @@ def test_opt_in_parts_compose_with_the_default_and_rigid(
         fields.get("enable_hip_capsule", False)
     )
     assert model.ntendon == base.ntendon + 2 * capsules
-    assert model.ngeom == base.ngeom + 2 * int(
+    rows = 2 * int(fields.get("fix_wrist_range", False))
+    assert model.ngeom == base.ngeom + rows + 2 * int(
         fields.get("fix_forefoot_contacts", False)
     )
-    rows = 2 * int(fields.get("fix_wrist_range", False))
     assert (model.nu, model.nq) == (base.nu, base.nq + rows)
     soleus = model.actuator("soleus_r").id
     assert em.elastic_actuator_mask(model)[soleus] == (body == "default")
