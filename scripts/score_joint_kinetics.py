@@ -123,6 +123,35 @@ class NoCycleError(ValueError):
     """A rollout without a right gait cycle to score."""
 
 
+MUSCLE_CONSTANTS = (
+    "max_isometric_force",
+    "optimal_fiber_length",
+    "max_contraction_velocity",
+)
+"""Recorded per-muscle constants a rebuilt body must reproduce."""
+
+
+def _check_muscles(key: str, m: Any, r: dict[str, Any], rtol: float = 1e-4) -> None:
+    """Raise if the rebuilt body's muscle constants differ from the recorded ones (a
+    ``body_json`` missing fields added since, whose defaults change the muscles)."""
+    from myosuite.terms.metabolic_effort import MetabolicIndex  # noqa: PLC0415
+
+    p = MetabolicIndex.from_model(m).params
+    for name in MUSCLE_CONSTANTS:
+        if name not in r:
+            continue
+        rebuilt, recorded = np.asarray(getattr(p, name)), np.asarray(r[name], float)
+        if rebuilt.shape != recorded.shape:
+            raise ValueError(f"{key}: the rebuilt model has other muscles than the rollout")
+        rel = np.abs(rebuilt - recorded) / np.maximum(np.abs(recorded), 1e-12)
+        if rel.max() > rtol:
+            raise ValueError(
+                f"{key}: the rebuilt model's muscle {name} differs from the rollout's in "
+                f"{int((rel > rtol).sum())} muscles (up to {rel.max():.3g} relative); its "
+                "body_json does not reproduce the recorded body"
+            )
+
+
 def model_for(r: dict[str, Any]) -> tuple[Any, Any]:
     """Compiled body and joint couplings of a rollout (rebuilt from ``body_json``)."""
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
@@ -154,6 +183,7 @@ def model_for(r: dict[str, Any]) -> tuple[Any, Any]:
             raise ValueError(
                 f"{key}: the rebuilt model's mass differs from the rollout's"
             )
+        _check_muscles(key, m, r)
         _MODELS[key] = (m, JointCouplings.from_model(m))
     return _MODELS[key]
 
