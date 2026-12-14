@@ -157,7 +157,10 @@ def test_neutral_pose_is_unchanged(body: str) -> None:
             continue
         a, n = off.sensor_adr[i], off.sensor_dim[i]
         np.testing.assert_allclose(
-            db.sensordata[a : a + n], da.sensordata[a : a + n], atol=1e-9, err_msg=off.sensor(i).name
+            db.sensordata[a : a + n],
+            da.sensordata[a : a + n],
+            atol=1e-9,
+            err_msg=off.sensor(i).name,
         )
     assert on.body_subtreemass[1] == pytest.approx(off.body_subtreemass[1], abs=1e-9)
     np.testing.assert_allclose(db.subtree_com[1], da.subtree_com[1], atol=1e-12)
