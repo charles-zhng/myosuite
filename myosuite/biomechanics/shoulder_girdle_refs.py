@@ -196,9 +196,7 @@ def clavicle_length(model: mujoco.MjModel, side: str = "r") -> float:
     cl = mesh_points(model, data, f"clavicle_{side}")
     s = (cl - sc) @ ((ac - sc) / np.linalg.norm(ac - sc))
     prox, dist = cl[s < s.min() + 0.01], cl[s > s.max() - 0.01]
-    return float(
-        np.linalg.norm(prox[:, None, :] - dist[None, :, :], axis=-1).max()
-    )
+    return float(np.linalg.norm(prox[:, None, :] - dist[None, :, :], axis=-1).max())
 
 
 def girdle_geometry(model: mujoco.MjModel, side: str = "r") -> dict[str, float]:
@@ -216,7 +214,9 @@ def girdle_geometry(model: mujoco.MjModel, side: str = "r") -> dict[str, float]:
     out = {
         "clavicle_length_mm": 1e3 * clavicle_length(model, side),
         "clavicle_retraction_deg": math.degrees(math.atan2(-v[0], v[2])),
-        "clavicle_elevation_deg": math.degrees(math.atan2(v[1], math.hypot(v[0], v[2]))),
+        "clavicle_elevation_deg": math.degrees(
+            math.atan2(v[1], math.hypot(v[0], v[2]))
+        ),
     }
     centres = {
         "clavicle": (lm["SC"] + lm["AC"]) / 2,
