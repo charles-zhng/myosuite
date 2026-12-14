@@ -22,6 +22,7 @@ COUPLED = dataclasses.replace(
     SPINE, spine_compliant_axes=(), spine_wrap_body=False, spine_ligaments=True
 )
 THORACIC = dataclasses.replace(SPINE, spine_thoracic=True)
+TRUNK_MUSCLES = dataclasses.replace(SPINE, fix_trunk_muscle_paths=True)
 
 TORSO = ("IL_", "LTpT", "LTpL", "MF_", "QL_", "Ps_", "EO", "IO", "rect_abd", "lig_")
 
@@ -37,8 +38,8 @@ FORCE_RTOL, FORCE_ATOL = 1e-3, 0.05
 
 @pytest.fixture(
     scope="module",
-    params=[SPINE, COUPLED, THORACIC],
-    ids=["compliant", "coupled", "thoracic"],
+    params=[SPINE, COUPLED, THORACIC, TRUNK_MUSCLES],
+    ids=["compliant", "coupled", "thoracic", "trunk_muscles"],
 )
 def model(request) -> mujoco.MjModel:
     if not wp.is_cuda_available():

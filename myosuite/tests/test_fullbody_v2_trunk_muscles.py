@@ -9,6 +9,7 @@ cross the level, at ``qpos0``.
 
 from __future__ import annotations
 
+import dataclasses
 from functools import cache
 
 import numpy as np
@@ -88,7 +89,7 @@ def _fixed(fix: bool, mark):  # noqa: ANN001, ANN202
     return pytest.param(fix, marks=() if fix else mark, id="on" if fix else "off")
 
 
-@pytest.mark.parametrize("fix", [_fixed(False, RA_ARM_DEFECT)])
+@pytest.mark.parametrize("fix", [_fixed(False, RA_ARM_DEFECT), _fixed(True, None)])
 def test_rectus_abdominis_arm_at_l4_l5_within_ct(fix: bool) -> None:
     """Flexion: the rectus is anterior, so its arm is negative in ``-dL/dq``."""
     from myosuite.biomechanics import trunk_muscle_refs as tr  # noqa: PLC0415
@@ -98,7 +99,7 @@ def test_rectus_abdominis_arm_at_l4_l5_within_ct(fix: bool) -> None:
         assert abs(cm - ref.mean) <= ref.sd, (ref.source, round(cm, 2))
 
 
-@pytest.mark.parametrize("fix", [_fixed(False, ES_ARM_DEFECT)])
+@pytest.mark.parametrize("fix", [_fixed(False, ES_ARM_DEFECT), _fixed(True, None)])
 def test_erector_arm_at_l4_l5_within_imaging(fix: bool) -> None:
     from myosuite.biomechanics import trunk_muscle_refs as tr  # noqa: PLC0415
 
@@ -107,7 +108,7 @@ def test_erector_arm_at_l4_l5_within_imaging(fix: bool) -> None:
         assert abs(cm - ref.mean) <= ref.sd, (ref.source, round(cm, 2))
 
 
-@pytest.mark.parametrize("fix", [_fixed(False, RA_SIDE_DEFECT)])
+@pytest.mark.parametrize("fix", [_fixed(False, RA_SIDE_DEFECT), _fixed(True, None)])
 def test_rectus_abdominis_on_its_own_side(fix: bool) -> None:
     """Every path point of ``rect_abd_<s>`` lies on side *s* of the pelvis (+z right)."""
     import mujoco  # noqa: PLC0415
@@ -122,3 +123,129 @@ def test_rectus_abdominis_on_its_own_side(fix: bool) -> None:
         adr, num = d.ten_wrapadr[t], d.ten_wrapnum[t]
         pts = (d.wrap_xpos.reshape(-1, 3)[adr : adr + num] - origin) @ rot
         assert np.all(sign * pts[:, 2] > 0.0), (side, pts[:, 2].round(3).tolist())
+
+
+def test_calibrated_body_has_the_same_arms() -> None:
+    for level in ("L1_L2", "L4_L5", "L5_S1"):
+        for pat in (RA, ERECTOR):
+            assert _group_cm("calibrated", True, pat, level) == pytest.approx(
+                _group_cm("elastic", True, pat, level), abs=1e-6
+            )
+
+
+def test_left_and_right_arms_mirror() -> None:
+    """Flexion arms equal and lateral-bending arms opposite for every changed pair
+    (to 5 um: the source paths already differ by 1.3 um, IL_R10 at L5-S1)."""
+    from myosuite.biomechanics import trunk_muscle_refs as tr  # noqa: PLC0415
+    from myosuite.core.fullbody_v2 import trunk_muscles as tm  # noqa: PLC0415
+
+    m = _model("elastic", True)
+    arms = _arms("elastic", True)
+    act = {m.actuator(a).name: a for a in range(m.nu)}
+    for name in tm.load_table()["muscles"]:
+        if not name.endswith("_r"):
+            continue
+        r, lft = act[name], act[name[:-2] + "_l"]
+        for lv in tr.LEVELS:
+            assert arms[lv]["FE"][r] == pytest.approx(arms[lv]["FE"][lft], abs=5e-6)
+            assert arms[lv]["LB"][r] == pytest.approx(-arms[lv]["LB"][lft], abs=5e-6)
+
+
+def test_fibre_parameters_follow_the_table() -> None:
+    """Obliques take Brown 2011's fibre length unless the path is too short, and
+    every changed muscle sits at its stated normalized fibre length at ``qpos0``."""
+    from myosuite.core.fullbody_v2 import trunk_muscles as tm  # noqa: PLC0415
+
+    m = _model("elastic", True)
+    lnorm = tm.normalized_fibre_length(m)
+    for name, p in tm.load_table()["muscles"].items():
+        a = m.actuator(name).id
+        lo, hi = m.actuator_lengthrange[a]
+        r0, r1 = m.actuator_gainprm[a, 0:2]
+        assert (hi - lo) / (r1 - r0) == pytest.approx(p["l_opt"], rel=1e-9), name
+        assert lnorm[a] == pytest.approx(p["lnorm0"], abs=1e-6), name
+        fam = tm.muscle_family(name)
+        if fam in tm.OBLIQUE_FIBRE_M:
+            assert p["l_opt"] <= tm.OBLIQUE_FIBRE_M[fam] + 1e-12
+            if p["rule"] == "path_fibre":
+                assert p["l_tendon"] == pytest.approx(0.0, abs=1e-9)
+        if p["rule"] in ("measured_lnorm0", "measured_fibre"):
+            assert p["lnorm0"] == pytest.approx(tm.NEUTRAL_LNORM[fam], abs=1e-9)
+        elif p["rule"] in ("path_short", "path_fibre"):
+            assert p["l_tendon"] == 0.0
+            assert p["lnorm0"] <= tm.NEUTRAL_LNORM[fam] + 1e-9
+
+
+def test_peak_forces_unchanged() -> None:
+    from myosuite.biomechanics.fullbody_parity import (  # noqa: PLC0415
+        peak_isometric_force,
+    )
+
+    for body in ("elastic", "calibrated"):
+        off, on = _model(body, False), _model(body, True)
+        for a in range(on.nu):
+            assert peak_isometric_force(on, a) == pytest.approx(
+                peak_isometric_force(off, a), rel=1e-9
+            ), on.actuator(a).name
+
+
+def test_pass_is_idempotent() -> None:
+    from myosuite.core.fullbody_v2 import build_fullbody_v2_spec  # noqa: PLC0415
+    from myosuite.core.fullbody_v2 import trunk_muscles as tm  # noqa: PLC0415
+
+    spec = build_fullbody_v2_spec(_config("elastic", True))
+    once = spec.copy().compile()
+    twice = tm.apply_table(spec, tm.load_table()).copy().compile()
+    np.testing.assert_array_equal(once.site_pos, twice.site_pos)
+    np.testing.assert_array_equal(once.wrap_objid, twice.wrap_objid)
+    np.testing.assert_array_equal(once.actuator_gainprm, twice.actuator_gainprm)
+
+
+OPTION_SETS = {
+    "rigid_native": {"enable_v4_wraps": False, "enable_muscle_params": False},
+    "neck_midfoot": {"enable_neck": True, "enable_midfoot": True},
+    "flexible": {"enable_flexible_spine": True},
+    "thoracic": {"enable_flexible_spine": True, "spine_thoracic": True},
+    "fingers": {"enable_fingers": True, "fix_hands": True},
+    "inertia": {"enable_leg_inertia": True, "enable_arm_inertia": True},
+    "capsules": {
+        "enable_ligaments": True,
+        "enable_knee_capsule": True,
+        "enable_hip_capsule": True,
+    },
+    "foot": {
+        "fix_toe_range": True,
+        "fix_windlass_pulley": True,
+        "fix_forefoot_contacts": True,
+    },
+}
+
+
+@pytest.mark.parametrize("options", list(OPTION_SETS))
+def test_builds_with_other_options(options: str) -> None:
+    import mujoco  # noqa: PLC0415
+
+    from myosuite.core.fullbody_v2 import build_fullbody_v2_spec  # noqa: PLC0415
+
+    cfg = dataclasses.replace(_config("elastic", True), **OPTION_SETS[options])
+    m = build_fullbody_v2_spec(cfg).copy().compile()
+    d = mujoco.MjData(m)
+    mujoco.mj_forward(m, d)
+    assert np.isfinite(d.actuator_length).all()
+    assert m.site("rect_abd_L4_L5_via_r").id >= 0
+
+
+def test_survives_subject_scaling() -> None:
+    """A 0.9x isotropic subject: the arms scale with the body."""
+    from myosuite.biomechanics import trunk_muscle_refs as tr  # noqa: PLC0415
+    from myosuite.core.fullbody_v2 import build_fullbody_v2_spec  # noqa: PLC0415
+    from myosuite.core.fullbody_v2.strength_variants import (  # noqa: PLC0415
+        stature_scales,
+    )
+
+    base = _config("elastic", True)
+    cfg = dataclasses.replace(base, scales=stature_scales(base, 0.9))
+    m = build_fullbody_v2_spec(cfg).copy().compile()
+    cm = -tr.group_arm_cm(m, RA, "L4_L5")
+    ref = -_group_cm("elastic", True, RA, "L4_L5")
+    assert cm == pytest.approx(0.9 * ref, rel=0.03)

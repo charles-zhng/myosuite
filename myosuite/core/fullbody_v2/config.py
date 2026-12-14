@@ -156,6 +156,11 @@ class FullbodyV2SpecConfig:
         fix_wrist_range: Wrist deviation range at measured norms with myo_sim's
             radial-positive sign, 40 deg ulnar to 25 deg radial instead of 10 deg
             ulnar to 25 deg radial (:mod:`~myosuite.core.fullbody_v2.wrist_range`).
+        fix_trunk_muscle_paths: Rectus abdominis, erector spinae and multifidus
+            paths at their imaged distance from the lumbar discs, their operating
+            lengths and the obliques' fibre lengths from cadaver architecture
+            (:mod:`~myosuite.core.fullbody_v2.trunk_muscles`; needs
+            ``enable_muscle_params``).
         enable_jrf_sensors: P2.12, joint-contact-force and plantar sensors
             (:mod:`~myosuite.core.fullbody_v2.sensors`).
         jrf_sensor_groups: Sensor groups of P2.12: ``"joint_loads"`` (force and
@@ -250,6 +255,7 @@ class FullbodyV2SpecConfig:
     enable_leg_inertia: bool = False
     enable_arm_inertia: bool = False
     fix_wrist_range: bool = False
+    fix_trunk_muscle_paths: bool = False
     enable_jrf_sensors: bool = False
     jrf_sensor_groups: tuple[str, ...] = ("joint_loads", "plantar")
 
