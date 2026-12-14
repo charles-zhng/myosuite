@@ -29,24 +29,22 @@ OPTIONS = {
         "enable_arm_inertia": True,
         "fix_wrist_range": True,
     },
+    "default+arm_inertia+wrist_range+wrist_wraps": {
+        "enable_arm_inertia": True,
+        "fix_wrist_range": True,
+        "fix_wrist_wraps": True,
+    },
 }
 WRIST_MUSCLES = ("FCR", "FCU", "ECRL", "ECRB", "ECU", "PL")
 
 
 def _config(name: str):  # noqa: ANN202
-    """The rigid uncalibrated body with the options of *name* (every other field default)."""
+    """The options of *name* on the default body (names starting ``default``) or the rigid one."""
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
 
-    options = {
-        "enable_arm_inertia": False,
-        "fix_wrist_range": False,
-        "fix_wrist_wraps": False,
-        "enable_elastic_muscles": False,
-        "enable_fingers": False,
-        "strength_factors": None,
-        "scales": None,
-    }
-    return FullbodyV2SpecConfig(**{**options, **OPTIONS[name]})
+    if name.startswith("default"):
+        return FullbodyV2SpecConfig(**OPTIONS[name])
+    return FullbodyV2SpecConfig.rigid(**OPTIONS[name])
 
 
 @cache
