@@ -129,16 +129,18 @@ def apply_table(spec: mujoco.MjSpec, table: Mapping[str, Any]) -> mujoco.MjSpec:
         name = after.actuator(a).name
         delta = float(length1[a] - length0[before.actuator(name).id])
         if name in table["paths"] and delta != 0.0:
-            acts[name].lengthrange = before.actuator_lengthrange[
-                before.actuator(name).id
-            ] + delta
+            acts[name].lengthrange = (
+                before.actuator_lengthrange[before.actuator(name).id] + delta
+            )
     return spec
 
 
 # --- generation -------------------------------------------------------------------
 
 
-def _torso_frame(model: mujoco.MjModel, data: mujoco.MjData) -> tuple[np.ndarray, np.ndarray]:
+def _torso_frame(
+    model: mujoco.MjModel, data: mujoco.MjData
+) -> tuple[np.ndarray, np.ndarray]:
     b = model.body("torso").id
     return data.xmat[b].reshape(3, 3), data.xpos[b]
 
@@ -252,20 +254,20 @@ def derive_paths(model: mujoco.MjModel) -> dict[str, Any]:
             dof = model.jnt_dofadr[model.joint(ts.level_joint(lv, "FE")).id]
             if abs(mom[a, dof]) < 1e-6:
                 continue
-            c, t, _ = geometry[lv]
-            x = _crossing(poly, c, t)
+            c, tangent, _ = geometry[lv]
+            x = _crossing(poly, c, tangent)
             if x is None:
                 continue
             if np.min(np.linalg.norm(local - x, axis=1)) < VIA_MIN_GAP_M:
                 continue
-            h = (local - c) @ t
-            pair = next(
-                k for k in range(len(sites) - 1) if h[k] * h[k + 1] < 0.0
-            )
+            h = (local - c) @ tangent
+            pair = next(k for k in range(len(sites) - 1) if h[k] * h[k + 1] < 0.0)
             via = f"{name[:-2]}_{lv}_via_r"
             plan["vias"][via] = {"level": lv, "z": float(x[2]), "muscle": name}
             along = float((x - local[pair]) @ (local[pair + 1] - local[pair]))
-            per_pair.setdefault(pair, []).append((along, via, model.site(sites[pair + 1]).name))
+            per_pair.setdefault(pair, []).append(
+                (along, via, model.site(sites[pair + 1]).name)
+            )
         vias, drop = [], []
         for pair, items in sorted(per_pair.items()):
             for _, via, before in sorted(items):
@@ -275,7 +277,10 @@ def derive_paths(model: mujoco.MjModel) -> dict[str, Any]:
         for s, p in zip(sites[1:-1], local[1:-1], strict=True):
             body = model.body(model.site_bodyid[s]).name
             if body in THORACIC_BODIES and users[s] == 1:
-                if _moved_position(p, geometry, {lv: 0.05 for lv in ROUTED_LEVELS}) is not None:
+                if (
+                    _moved_position(p, geometry, {lv: 0.05 for lv in ROUTED_LEVELS})
+                    is not None
+                ):
                     plan["moved"][model.site(s).name] = {
                         "body": body,
                         "old_pos": model.site_pos[s].tolist(),
@@ -299,8 +304,9 @@ def place(
         p[2] = v["z"]
         out[via] = {"body": _level_body(v["level"]), "pos": p.tolist()}
     for site, v in plan["moved"].items():
-        p = _moved_position(np.asarray(v["torso"]), geometry, distance)
-        out[site] = {"body": v["body"], "pos": p.tolist(), "old_pos": v["old_pos"]}
+        moved = _moved_position(np.asarray(v["torso"]), geometry, distance)
+        assert moved is not None, site
+        out[site] = {"body": v["body"], "pos": moved.tolist(), "old_pos": v["old_pos"]}
     return out
 
 
@@ -320,7 +326,9 @@ def group_arms(model: mujoco.MjModel) -> dict[str, float]:
     }
 
 
-def _table(edits: Mapping[str, Any], sites: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+def _table(
+    edits: Mapping[str, Any], sites: Mapping[str, Mapping[str, Any]]
+) -> dict[str, Any]:
     """Right and mirrored left entries in :func:`load_table`'s layout."""
     from myosuite.core.fullbody_v2.symmetry import MIRROR  # noqa: PLC0415
 
@@ -328,7 +336,11 @@ def _table(edits: Mapping[str, Any], sites: Mapping[str, Mapping[str, Any]]) -> 
     for name, s in sites.items():
         left = {"body": s["body"]}
         if "old_pos" in s:
-            moved[name] = {"body": s["body"], "old_pos": s["old_pos"], "new_pos": s["pos"]}
+            moved[name] = {
+                "body": s["body"],
+                "old_pos": s["old_pos"],
+                "new_pos": s["pos"],
+            }
             moved[_mirror_name(name)] = {
                 **left,
                 "old_pos": (MIRROR @ np.asarray(s["old_pos"])).tolist(),
@@ -336,7 +348,10 @@ def _table(edits: Mapping[str, Any], sites: Mapping[str, Mapping[str, Any]]) -> 
             }
         else:
             new[name] = {"body": s["body"], "pos": s["pos"]}
-            new[_mirror_name(name)] = {**left, "pos": (MIRROR @ np.asarray(s["pos"])).tolist()}
+            new[_mirror_name(name)] = {
+                **left,
+                "pos": (MIRROR @ np.asarray(s["pos"])).tolist(),
+            }
     for muscle, e in edits.items():
         paths[muscle] = e
         paths[_mirror_name(muscle)] = {

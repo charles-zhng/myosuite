@@ -194,7 +194,9 @@ def test_left_sites_mirror_the_right_ones_exactly() -> None:
     from myosuite.core.fullbody_v2 import thoracic_erectors as te  # noqa: PLC0415
 
     table = te.load_table()
-    names = [n for n in (*table["moved_sites"], *table["new_sites"]) if n.endswith("_r")]
+    names = [
+        n for n in (*table["moved_sites"], *table["new_sites"]) if n.endswith("_r")
+    ]
     for body in BODIES:
         m = _model(body, True)
         for name in names:
@@ -340,13 +342,19 @@ def test_survives_subject_scaling() -> None:
     )
 
     base = _config("elastic", True)
-    m = build_fullbody_v2_spec(
-        dataclasses.replace(base, scales=stature_scales(base, 0.9))
-    ).copy().compile()
+    m = (
+        build_fullbody_v2_spec(
+            dataclasses.replace(base, scales=stature_scales(base, 0.9))
+        )
+        .copy()
+        .compile()
+    )
     for level in GATED:
         a = tr.thoracic_level_moment_arms(m)[level]
         cm = 100.0 * tr.group_arm(m, a["FE"], ERECTOR, tr.crossing_mask(a))
-        assert cm == pytest.approx(0.9 * _group_cm("elastic", True, False, level), rel=0.03)
+        assert cm == pytest.approx(
+            0.9 * _group_cm("elastic", True, False, level), rel=0.03
+        )
 
 
 @pytest.mark.parametrize("body", BODIES)
@@ -379,7 +387,9 @@ def test_trunk_strength_unchanged(body: str) -> None:
         assert on[a] == pytest.approx(off[a], rel=0.01), a
 
 
-@pytest.mark.parametrize(("body", "axis"), [(b, a) for b in BODIES for a in ("FE", "LB", "AR")])
+@pytest.mark.parametrize(
+    ("body", "axis"), [(b, a) for b in BODIES for a in ("FE", "LB", "AR")]
+)
 def test_neutral_stiffness_thorax_to_pelvis_within_pooled_in_vivo(
     body: str, axis: str
 ) -> None:

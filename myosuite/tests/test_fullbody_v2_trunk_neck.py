@@ -210,9 +210,9 @@ def test_implied_specific_tension_within_band(group: str) -> None:
 def _trunk_cases() -> list:
     from myosuite.biomechanics import trunk_neck_refs as tn  # noqa: PLC0415
 
-    stale = {
-        (b, "flexion", tn.SHEIKHZADEH2008) for b in TRUNK_BODIES
-    } | {(b, "axial_rotation", tn.SHEIKHZADEH2008) for b in TRUNK_BODIES}
+    stale = {(b, "flexion", tn.SHEIKHZADEH2008) for b in TRUNK_BODIES} | {
+        (b, "axial_rotation", tn.SHEIKHZADEH2008) for b in TRUNK_BODIES
+    }
     stale |= {
         ("trunk", "extension", tn.MCNEILL1980),
         ("flexible_trunk", "extension", tn.MCNEILL1980),

@@ -105,8 +105,12 @@ MCGILL1993 = (
     "McGill, Santaguida & Stevens 1993, Clin Biomech 8:171 (as tabulated by Pai et al. "
     "2021, Table 5)"
 )
-PAI2021 = "Pai S, Zhang, Street, Wilson, Brown & Oxland 2021, JOR Spine 4:e1139, Table 5"
-KUMAR1988_T7 = "Kumar 1988, Clin Biomech 3:137 (as tabulated by Pai et al. 2021, Table 5)"
+PAI2021 = (
+    "Pai S, Zhang, Street, Wilson, Brown & Oxland 2021, JOR Spine 4:e1139, Table 5"
+)
+KUMAR1988_T7 = (
+    "Kumar 1988, Clin Biomech 3:137 (as tabulated by Pai et al. 2021, Table 5)"
+)
 
 
 ANDERSON_ES_MA_Y: Mapping[int, tuple[float, float, float, float, float]] = {
