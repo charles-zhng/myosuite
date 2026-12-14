@@ -3,7 +3,7 @@
 Gating references only (sources, samples and spreads in
 :mod:`myosuite.biomechanics.trunk_neck_refs`). Every body is built from explicit
 options through :func:`_config`: the anatomy checks gate on the elastic body
-(``enable_elastic_muscles``) and are repeated on the calf-elastic-toe body.
+(``enable_elastic_muscles``) and are repeated on the default (calibrated) body.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ pytest.importorskip("myo_sim")
 
 pytestmark = pytest.mark.tier2
 
-BODIES = ("elastic", "calf")
+BODIES = ("elastic", "default")
 AXES = ("FE", "LB", "AR")
 
 TRUNK_FLEXION = pytest.mark.xfail(
@@ -31,7 +31,7 @@ TRUNK_FLEXION = pytest.mark.xfail(
 
 STANDING_LOAD = pytest.mark.xfail(
     strict=True,
-    reason="g76: standing L4-L5 compression 1999 N (elastic) and 1898 N (calf) against "
+    reason="g76: standing L4-L5 compression 1999 N (elastic) and 1898 N (default) against "
     "445-1000 N (582 and 662 N without the thoracic spine): no muscle has an extensor "
     "moment arm worth the name about T1-T6 (peak 0.6-4.6 N m per level against a gravity "
     "moment of 6-11 N m; LTpT_T1-T5 run straight from the chest wrap on T9), so static "
@@ -40,36 +40,29 @@ STANDING_LOAD = pytest.mark.xfail(
 FLEXED_RATIO = pytest.mark.xfail(
     strict=True,
     reason="g76: flexed/standing L4-L5 load 2576/1999 = 1.29 (elastic) and 1884/1898 = 0.99 "
-    "(calf) against >= 2 (Wilke, Rohlmann, Nachemson); the standing load is inflated by the "
+    "(default) against >= 2 (Wilke, Rohlmann, Nachemson); the standing load is inflated by the "
     "saturated thoracic extensors (STANDING_LOAD)",
 )
 CALF_FLEXION = pytest.mark.xfail(
     strict=True,
-    reason="g70/g76: calf body trunk flexion 159.0 N m with and without the thoracic spine "
+    reason="g70/g76: default body trunk flexion 159.0 N m with and without the thoracic spine "
     "against Sheikhzadeh 2008's 120 +/- 37 (+1.05 SD): the lumbar moment arms are unchanged",
 )
 
 
 def _config(body: str, thoracic: bool = True, **extra: object):  # noqa: ANN202
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
-    from myosuite.core.fullbody_v2.strength_variants import (  # noqa: PLC0415
-        strength_variant,
-    )
 
     opts = {
-        "enable_elastic_muscles": True,
         "fix_lumbar_range": True,
         "enable_thoracic_spine": thoracic,
         "enable_jrf_sensors": True,
         **extra,
     }
     if body == "elastic":
+        return FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True, **opts)
+    if body == "default":
         return FullbodyV2SpecConfig(**opts)
-    if body == "calf":
-        return strength_variant(
-            "ref_male_calf_elastic",
-            FullbodyV2SpecConfig(fix_toe_range=True, fix_windlass_pulley=True, **opts),
-        )
     raise ValueError(body)
 
 
@@ -446,7 +439,9 @@ def test_flexed_over_standing_l4_l5_load(body: str) -> None:
     assert ratio >= tn.FLEXED_RATIO_MIN, (body, round(ratio, 2))
 
 
-@pytest.mark.parametrize("body", ["elastic", pytest.param("calf", marks=CALF_FLEXION)])
+@pytest.mark.parametrize(
+    "body", ["elastic", pytest.param("default", marks=CALF_FLEXION)]
+)
 def test_trunk_flexion_moment_within_sheikhzadeh2008(body: str) -> None:
     from myosuite.biomechanics import trunk_neck_refs as tn  # noqa: PLC0415
 
