@@ -130,13 +130,13 @@ def widen_length_ranges(
 def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
     """Set both wrists' deviation and flexion ranges; widen the affected length ranges.
 
-    Idempotent: a second application finds the ranges set and the paths inside the
-    length ranges.
+    Runs the :mod:`~myosuite.core.fullbody_v2.wrist_wraps` pass first (a no-op if it
+    has run), so the flexion moment arms hold over the wider range. Idempotent: a
+    second application finds the ranges set and the paths inside the length ranges.
 
     Args:
-        spec: Uncompiled full-body spec (after the muscle-parameter and wrist
-            pulley passes).
-        cfg: Builder config (unused; the pass has no parameters).
+        spec: Uncompiled full-body spec (after the muscle-parameter pass).
+        cfg: Builder config, passed to the wrist_wraps pass.
 
     Returns:
         *spec*.
@@ -144,7 +144,9 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
     Raises:
         ValueError: If a wrist joint is missing.
     """
-    del cfg
+    from myosuite.core.fullbody_v2 import wrist_wraps  # noqa: PLC0415
+
+    spec = wrist_wraps.apply(spec, cfg)
     before = spec.copy().compile()
     for names, rng in (
         (JOINTS, DEVIATION_RANGE_DEG),
