@@ -36,7 +36,6 @@ CFGS = {
         fix_lumbar_range=True,
         enable_thoracic_spine=True,
     ),
-    "gastrocnemius_condyles": FullbodyV2SpecConfig(fix_gastrocnemius_condyles=True),
     "geometry_all_knee": FullbodyV2SpecConfig(
         fix_wrist_range=True,
         enable_deep_hip_rotators=True,
