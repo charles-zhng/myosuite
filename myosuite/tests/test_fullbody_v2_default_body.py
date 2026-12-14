@@ -110,7 +110,7 @@ def test_opt_in_parts_compose_with_the_default_and_rigid(
     """Each builds on both bodies and adds only its own part: two capsule tendons, two
     metatarsal-head geoms, long toe flexors at their cross-section share of the
     triceps (after the calibration and any strength scale), the wrist deviation
-    range, de Leva's upper-arm centre of mass at unchanged arm masses. The soleus
+    and flexion ranges (and the proximal carpal rows), de Leva's upper-arm centre of mass at unchanged arm masses. The soleus
     keeps the body's tendon model and strength, and 0.2 s under the CPU callbacks
     stays finite."""
     from myosuite.biomechanics import upper_limb_refs as ul  # noqa: PLC0415
@@ -121,6 +121,8 @@ def test_opt_in_parts_compose_with_the_default_and_rigid(
     )
     from myosuite.core.fullbody_v2.wrist_range import (  # noqa: PLC0415
         DEVIATION_RANGE_DEG,
+        FLEXION_JOINTS,
+        FLEXION_RANGE_DEG,
         JOINTS,
     )
 
@@ -136,7 +138,8 @@ def test_opt_in_parts_compose_with_the_default_and_rigid(
     assert model.ngeom == base.ngeom + 2 * int(
         fields.get("fix_forefoot_contacts", False)
     )
-    assert (model.nu, model.nq) == (base.nu, base.nq)
+    rows = 2 * int(fields.get("fix_wrist_range", False))
+    assert (model.nu, model.nq) == (base.nu, base.nq + rows)
     soleus = model.actuator("soleus_r").id
     assert em.elastic_actuator_mask(model)[soleus] == (body == "default")
     force, force0 = peak_forces(model), peak_forces(base)
@@ -148,17 +151,26 @@ def test_opt_in_parts_compose_with_the_default_and_rigid(
             i = model.actuator(f"{muscle}_{side}").id
             want = ratio * triceps if "fix_toe_flexor_strength" in fields else force0[i]
             assert force[i] == pytest.approx(want, rel=1e-9), (muscle, side)
-    wrist = [model.joint(j).id for j in JOINTS]
-    others = np.setdiff1d(np.arange(model.njnt), wrist)
-    np.testing.assert_array_equal(model.jnt_range[others], base.jnt_range[others])
-    want_range = (
-        np.radians(DEVIATION_RANGE_DEG)
-        if fields.get("fix_wrist_range")
-        else base.jnt_range[wrist]
-    )
-    np.testing.assert_allclose(
-        model.jnt_range[wrist], np.broadcast_to(want_range, (2, 2)), atol=1e-12
-    )
+    wrist = (*JOINTS, *FLEXION_JOINTS)
+    for j in range(base.njnt):
+        name = base.joint(j).name
+        if name not in wrist:
+            np.testing.assert_array_equal(
+                model.jnt_range[model.joint(name).id], base.jnt_range[j]
+            )
+    for names, deg in (
+        (JOINTS, DEVIATION_RANGE_DEG),
+        (FLEXION_JOINTS, FLEXION_RANGE_DEG),
+    ):
+        ids = [model.joint(n).id for n in names]
+        want_range = (
+            np.radians(deg)
+            if fields.get("fix_wrist_range")
+            else base.jnt_range[[base.joint(n).id for n in names]]
+        )
+        np.testing.assert_allclose(
+            model.jnt_range[ids], np.broadcast_to(want_range, (2, 2)), atol=1e-12
+        )
     arm = [
         model.body(f"{b}_{s}").id for b in ("humerus", "ulna", "radius") for s in "rl"
     ]

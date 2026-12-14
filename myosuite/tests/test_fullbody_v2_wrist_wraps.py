@@ -23,7 +23,7 @@ ANGLES = np.arange(-73.0, 76.0, 1.0)
 """Flexion angles [deg]: extension 73 to flexion 75, the means of both norms."""
 POSTURE = {"pro_sup": 0.0, "elbow_flexion": 90.0}
 """Garland et al.'s test posture: forearm mid-prone; elbow at 90 deg."""
-BODIES = ("v2e", "calf_elastic_toe")
+BODIES = ("elastic", "default")
 WRAPPED = tuple(f"{b}+wraps" for b in BODIES)
 
 UNWRAPPED_FAILS = {
@@ -37,23 +37,14 @@ UNWRAPPED_FAILS = {
 
 
 def _body(name: str):  # noqa: ANN202
-    """The round's two bodies, ``+wraps`` with ``fix_wrist_wraps``."""
-    import dataclasses  # noqa: PLC0415
-
+    """The round's two bodies, ``+wraps`` with ``fix_wrist_wraps``: the uncalibrated
+    elastic body and the default."""
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
-    from myosuite.core.fullbody_v2.strength_variants import (  # noqa: PLC0415
-        strength_variant,
-    )
 
     base, _, wraps = name.partition("+")
-    cfg = FullbodyV2SpecConfig(enable_elastic_muscles=True)
-    if base == "calf_elastic_toe":
-        cfg = dataclasses.replace(
-            strength_variant("ref_male_calf_elastic", cfg),
-            fix_toe_range=True,
-            fix_windlass_pulley=True,
-        )
-    return dataclasses.replace(cfg, fix_wrist_wraps=True) if wraps else cfg
+    make = FullbodyV2SpecConfig if base == "default" else FullbodyV2SpecConfig.rigid
+    extra = {"enable_elastic_muscles": True} if base == "elastic" else {}
+    return make(fix_wrist_wraps=bool(wraps), **extra)
 
 
 @cache
@@ -151,9 +142,9 @@ def test_wrist_wraps_pass_is_idempotent() -> None:
     from myosuite.core.fullbody_v2 import build_fullbody_v2_spec  # noqa: PLC0415
     from myosuite.core.fullbody_v2 import wrist_wraps as ww  # noqa: PLC0415
 
-    cfg = _body("v2e+wraps")
+    cfg = _body("elastic+wraps")
     twice = ww.apply(build_fullbody_v2_spec(cfg), cfg).compile()
-    once = _model("v2e+wraps")
+    once = _model("elastic+wraps")
     assert (twice.njnt, twice.nsite, twice.ngeom) == (once.njnt, once.nsite, once.ngeom)
     for f in ("body_mass", "jnt_range", "actuator_lengthrange", "actuator_gainprm"):
         np.testing.assert_allclose(getattr(twice, f), getattr(once, f), err_msg=f)

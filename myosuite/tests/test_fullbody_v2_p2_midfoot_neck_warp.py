@@ -19,9 +19,7 @@ pytestmark = pytest.mark.tier2
 CFGS = {
     "midfoot": FullbodyV2SpecConfig(enable_midfoot=True),
     "neck": FullbodyV2SpecConfig(enable_neck=True),
-    "wrist_wraps": FullbodyV2SpecConfig(
-        enable_elastic_muscles=True, fix_wrist_wraps=True
-    ),
+    "wrist_wraps": FullbodyV2SpecConfig(fix_wrist_wraps=True),
 }
 
 LENGTH_ATOL = 1e-5
