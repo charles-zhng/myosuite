@@ -194,7 +194,9 @@ def condyle_path(head: str, side: str) -> list[wrapping.PathElement]:
     return path
 
 
-def _signature(path: list[wrapping.PathElement]) -> list[tuple[bool, str | None, str | None]]:
+def _signature(
+    path: list[wrapping.PathElement],
+) -> list[tuple[bool, str | None, str | None]]:
     # spec wraps report a geom wrap's type as sphere whatever the geom
     return [(w[0] == _SITE, w[1], w[2]) for w in path]
 
