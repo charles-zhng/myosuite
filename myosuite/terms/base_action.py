@@ -74,6 +74,11 @@ if TYPE_CHECKING:
 ActionTransform: TypeAlias = Callable[[Any, Any], Any]
 """``fn(action, xp) -> excitation`` for an array module *xp*."""
 
+ISOMETRIC_SIGNAL_DEPENDENT_STD: float = 0.012
+"""Stationary std of :meth:`MotorNoiseCfg.isometric_force_cv`'s multiplicative noise."""
+ISOMETRIC_CORRELATION_S: float = 0.13
+"""Its correlation time in s (an Ornstein-Uhlenbeck corner of 1.2 Hz)."""
+
 
 def buchanan_excitation(action: Any, xp: Any, shape_A: float = -2.0) -> Any:
     """Apply Buchanan et al. (2004) exponential twitch saturation ``[0, 1] -> [0, 1]``.
@@ -262,16 +267,24 @@ class MotorNoiseCfg:
     (Harris & Wolpert 1998) makes the spread grow with the command, the source of
     the speed-accuracy trade-off; constant noise is independent of it.
 
+    With ``correlation_s > 0`` the signal-dependent factor ``n1`` is an
+    Ornstein-Uhlenbeck process sampled at the control step instead of white noise:
+    ``n1 <- rho n1 + sqrt(1 - rho^2) n``, ``rho = exp(-ctrl_dt / correlation_s)``,
+    drawn from its stationary ``N(0, 1)`` at every reset and advanced before each
+    step (:func:`advance_motor_noise`). The constant term stays white.
+
     Args:
         signal_dependent_std: Std of the multiplicative noise (fraction of ``u``).
         constant_std: Std of the additive noise (excitation units).
+        correlation_s: Correlation time of the multiplicative noise in s (0: white).
     """
 
     signal_dependent_std: float = 0.0
     constant_std: float = 0.0
+    correlation_s: float = 0.0
 
     def __post_init__(self) -> None:
-        for name in ("signal_dependent_std", "constant_std"):
+        for name in ("signal_dependent_std", "constant_std", "correlation_s"):
             value = float(getattr(self, name))
             if not math.isfinite(value) or value < 0.0:
                 raise ValueError(f"MotorNoiseCfg.{name} must be finite and >= 0.")
@@ -291,6 +304,33 @@ class MotorNoiseCfg:
         al., UIST 2022) uses the same defaults.
         """
         return cls(signal_dependent_std=0.103, constant_std=0.185)
+
+    @classmethod
+    def isometric_force_cv(cls) -> MotorNoiseCfg:
+        """Signal-dependent noise sized to the measured variability of isometric force.
+
+        Measured (high-pass 0.5 Hz or detrended): the coefficient of variation of
+        isometric torque or force is constant across force levels (SD linear in the
+        mean force) and between 0.5 % (elbow extension) and 3.3 % (thumb) across arm
+        joints (Hamilton, Jones & Wolpert 2004, Exp Brain Res 157:417-430, Fig. 2B;
+        population fit ``CV = exp(-3.91) MVT^-0.256``, MVT in N m), 2.34 +- 1.47 % for
+        the thumb extensor (Jones, Hamilton & Wolpert 2002, J Neurophysiol
+        88:1533-1544). Most of the fluctuation power lies below 2 Hz (peak near
+        1-1.4 Hz in the index-finger abductor; Taylor, Christou & Enoka 2003,
+        J Neurophysiol 90:1350-1361). A muscle of the
+        model held isometric at a constant excitation shows a force CV of about 1 %
+        with these levels (``myosuite/tests/test_motor_noise_isometric.py``).
+        """
+        return cls(
+            signal_dependent_std=ISOMETRIC_SIGNAL_DEPENDENT_STD,
+            correlation_s=ISOMETRIC_CORRELATION_S,
+        )
+
+    def rho(self, ctrl_dt: float) -> float:
+        """Step-to-step correlation of the multiplicative noise (0: white)."""
+        if self.correlation_s <= 0.0:
+            return 0.0
+        return math.exp(-float(ctrl_dt) / self.correlation_s)
 
     @classmethod
     def from_value(
@@ -345,6 +385,22 @@ def motor_noise(
         + constant_std * normals_c
     )
     return xp.clip(noisy, 0.0, 1.0)
+
+
+def advance_motor_noise(state: Any, normals: Any, rho: float, xp: Any) -> Any:
+    """One control step of the Ornstein-Uhlenbeck noise factor of :class:`MotorNoiseCfg`.
+
+    Args:
+        state: Current factor (stationary ``N(0, 1)``), any shape.
+        normals: Fresh standard normals, same shape.
+        rho: Step-to-step correlation (:meth:`MotorNoiseCfg.rho`).
+        xp: Array module (unused; the update is arithmetic).
+
+    Returns:
+        ``rho * state + sqrt(1 - rho^2) * normals``.
+    """
+    del xp
+    return rho * state + math.sqrt(max(0.0, 1.0 - rho * rho)) * normals
 
 
 def sample_motor_noise(

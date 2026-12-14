@@ -22,7 +22,11 @@ import numpy as np
 import torch
 
 from myosuite.envs.myo.tasks.mimic.tracking.models import ModelInfo
-from myosuite.terms.cocontraction import MomentArmIndex, WastedTorqueCfg, wasted_muscle_torque
+from myosuite.terms.cocontraction import (
+    MomentArmIndex,
+    WastedTorqueCfg,
+    wasted_muscle_torque,
+)
 
 from .muscle_geometry import MuscleGeometry
 
@@ -40,12 +44,20 @@ class WastedTorque:
 
     def __init__(self, m: mujoco.MjModel, joints: tuple[str, ...], body_mass: float, device: str,
                  fiber: Any = None) -> None:  # fmt: skip
-        index = MomentArmIndex.from_model(m, joints, body_mass=body_mass)  # validates the joints
+        index = MomentArmIndex.from_model(
+            m, joints, body_mass=body_mass
+        )  # validates the joints
         cols = set(index.actuator_ids.tolist())
-        if fiber is not None:  # every elastic muscle: their force law takes them together
+        if (
+            fiber is not None
+        ):  # every elastic muscle: their force law takes them together
             cols |= set(np.asarray(fiber.elastic_cols).tolist())
         cols = np.array(sorted(cols), dtype=np.int64)
-        self.joints, self.body_mass, self.fiber = tuple(joints), float(index.body_mass), fiber
+        self.joints, self.body_mass, self.fiber = (
+            tuple(joints),
+            float(index.body_mass),
+            fiber,
+        )
         self.cols = torch.as_tensor(cols, device=device)
         """Actuator indices of the muscles evaluated (those crossing the scored joints, and an elastic body's)."""
         self.geo = MuscleGeometry(m, device, actuators=cols)
@@ -54,19 +66,25 @@ class WastedTorque:
         basis[np.arange(len(joints)), [names.index(j) for j in joints]] = 1.0
         self.basis = torch.as_tensor(basis, device=device)
         if fiber is not None:
-            self._el = torch.as_tensor(np.searchsorted(cols, fiber.elastic_cols), device=device)
+            self._el = torch.as_tensor(
+                np.searchsorted(cols, fiber.elastic_cols), device=device
+            )
 
     def moment_arms_forces(self, S: tuple) -> tuple[torch.Tensor, torch.Tensor]:
         """Moment arms (m), ``(..., n_m, n_d)``, and forces (N, negative = pulling), ``(..., n_m)``, of the muscles
         :attr:`cols` about the scored joints."""
         q, qd, act = S[4], S[5], S[6][..., self.cols]
-        qds = torch.cat((qd.unsqueeze(-2), self.basis.expand(qd.shape[:-1] + self.basis.shape)), -2)
+        qds = torch.cat(
+            (qd.unsqueeze(-2), self.basis.expand(qd.shape[:-1] + self.basis.shape)), -2
+        )
         L, Ld = self.geo.length_velocities(q, qds)
         v = Ld[..., 0, :]
         F = self.geo.force(L, v, act)
         if self.fiber is not None:
             el = self._el
-            F = F.index_copy(-1, el, self.fiber.force(L[..., el], v[..., el], act[..., el], S[8]))
+            F = F.index_copy(
+                -1, el, self.fiber.force(L[..., el], v[..., el], act[..., el], S[8])
+            )
         return Ld[..., 1:, :].transpose(-1, -2), F
 
     def __call__(self, S: tuple) -> torch.Tensor:
@@ -75,7 +93,9 @@ class WastedTorque:
         return wasted_muscle_torque(torch, arms, F) / self.body_mass
 
 
-def wasted_torque_of_env(env: Any, m: mujoco.MjModel, device: str, fiber: Any = None) -> WastedTorque | None:
+def wasted_torque_of_env(
+    env: Any, m: mujoco.MjModel, device: str, fiber: Any = None
+) -> WastedTorque | None:
     """The :class:`WastedTorque` of the env's wasted-torque reward term (``None`` without one), with its joints and
     body mass (the term's, else the env's scene mass, as the term computes it).
 
@@ -91,8 +111,85 @@ def wasted_torque_of_env(env: Any, m: mujoco.MjModel, device: str, fiber: Any = 
     if len(cfgs) > 1:
         raise NotImplementedError("more than one wasted-torque reward term")
     cost: WastedTorqueCfg = cfgs[0].params.get("cfg") or WastedTorqueCfg()
-    mass = cost.body_mass if cost.body_mass is not None else mujoco.mj_getTotalmass(env.sim.mj_model)
+    mass = (
+        cost.body_mass
+        if cost.body_mass is not None
+        else mujoco.mj_getTotalmass(env.sim.mj_model)
+    )
     return WastedTorque(m, cost.joints, mass, device, fiber)
+
+
+class MetabolicCost:
+    """Muscle metabolic power per body mass (W/kg) of states ``S`` (``myosuite.terms.metabolic_effort``, Umberger
+    2010), as the env's ``mdp.metabolic_power`` scores the simulator's arrays.
+
+    The lengths and velocities are the heads' muscle geometry, the activations ``S[6]``, an elastic body's compliant
+    fiber lengths ``S[8]`` and the excitations the ones applied in the step that led to ``S``.
+
+    Args:
+        m: The compiled body (actuators in action order).
+        body_mass: Normaliser in kg.
+        device: Torch device.
+    """
+
+    def __init__(self, m: mujoco.MjModel, body_mass: float, device: str) -> None:
+        from myosuite.terms.metabolic_effort import MetabolicIndex  # noqa: PLC0415
+
+        self.index = MetabolicIndex.from_model(m, body_mass=body_mass).to_torch(device)
+        self.body_mass = float(body_mass)
+
+    def __call__(
+        self, S: tuple, L: torch.Tensor, Ld: torch.Tensor, u: torch.Tensor
+    ) -> torch.Tensor:
+        """W/kg, ``(...)``, of states ``S`` with all muscles' lengths ``L`` and velocities ``Ld`` and excitations
+        ``u`` (action order)."""
+        from myosuite.terms.metabolic_effort import metabolic_power, muscle_state  # noqa: PLC0415
+
+        ids = self.index.actuator_ids
+        fib = S[8] if len(S) > 8 else None
+        # the activation heat's u^0.6 has an infinite slope at 0
+        u = u[..., ids].clamp(min=1e-6)
+        state = muscle_state(
+            torch, self.index, L[..., ids], Ld[..., ids], S[6][..., ids], u, fib
+        )
+        return metabolic_power(torch, self.index, state)
+
+
+def metabolic_of_env(env: Any, m: mujoco.MjModel, device: str) -> MetabolicCost | None:
+    """The :class:`MetabolicCost` of the env's metabolic reward term (``None`` without one), with its body mass.
+
+    Raises:
+        NotImplementedError: If the env has more than one such term.
+    """
+    from myosuite.envs.myo.backends.mjlab.tasks import mdp  # noqa: PLC0415
+
+    terms = [
+        tc.func
+        for tc in env.reward_manager._term_cfgs
+        if isinstance(tc.func, mdp.metabolic_power)
+    ]
+    if not terms:
+        return None
+    if len(terms) > 1:
+        raise NotImplementedError("more than one metabolic reward term")
+    return MetabolicCost(m, terms[0]._index.body_mass, device)
+
+
+EXCITATION = "excitation"
+"""``StepCtx.cache`` key of the excitations applied in the step that led to the state (the action with motor
+noise; absent: the action itself)."""
+
+
+def _metabolic(h: Any, ctx: Any, body_mass: float | None = None) -> torch.Tensor:
+    """Metabolic power per body mass of the state (the heads' :class:`MetabolicCost`)."""
+    del body_mass
+    cost = h.metabolic
+    if cost is None:
+        raise ValueError("the heads were built without the metabolic term")
+    if "metabolic" not in ctx.cache:
+        L, Ld, _ = h.muscles(ctx)
+        ctx.cache["metabolic"] = cost(ctx.S, L, Ld, ctx.cache.get(EXCITATION, ctx.a))
+    return ctx.cache["metabolic"]
 
 
 def _activation(h: Any, ctx: Any) -> torch.Tensor:
@@ -101,7 +198,9 @@ def _activation(h: Any, ctx: Any) -> torch.Tensor:
     return (act * act).mean(-1)
 
 
-def _wasted_torque(h: Any, ctx: Any, entity_name: str, cfg: WastedTorqueCfg | None = None) -> torch.Tensor:
+def _wasted_torque(
+    h: Any, ctx: Any, entity_name: str, cfg: WastedTorqueCfg | None = None
+) -> torch.Tensor:
     """Wasted muscle torque per body mass of the state (the heads' :class:`WastedTorque`)."""
     del entity_name
     w = h.wasted_torque
@@ -122,4 +221,6 @@ def analytic_effort(func: Any) -> Callable[..., torch.Tensor] | None:
         return _activation
     if isinstance(func, mdp.wasted_torque):
         return _wasted_torque
+    if isinstance(func, mdp.metabolic_power):
+        return _metabolic
     return None

@@ -21,11 +21,14 @@
 # which starts after the env build and the first collection and includes the policy-update
 # compilation (about 17 min with cold caches on a network filesystem; default 0.5).
 # PRESET: supermimic (default), fullbody_v2 (effort and co-contraction penalties),
-# fullbody_v2_activation (effort penalty only) or fullbody_v2_contact (fullbody_v2 plus the
-# measured foot contacts). Raise --time to about HOURS + 1 h for the evaluation.
+# fullbody_v2_activation (effort penalty only), fullbody_v2_contact (fullbody_v2 plus the
+# measured foot contacts) or fullbody_v2_metabolic (metabolic power and a small activation
+# cost). Training noise goes through EXTRA_ARGS ("--env.motor-noise 1 --env.target-noise 1"). Raise --time to about HOURS + 1 h for the evaluation.
 # SAVE_INTERVAL: iterations between checkpoints (default: the fast recipe's 250); every
 # checkpoint is evaluated afterwards at 15-50 s each. REFINE: test-time-refinement steps for
 # the last checkpoint's evaluation (default 5; 0 skips it, 16-31 min in the pilots).
+# EXTRA_ARGS: further options of training/supermimic/scripts/train.py, word-split (e.g.
+# "--agent.excitation-prior <file>").
 # ITERATIONS: fixed training length, with the learning rate decaying over it (default: none,
 # HOURS alone stops the run). Set HOURS high enough that the clock does not stop it first:
 # 15000 iterations took 60-75 min including compilation.
@@ -85,7 +88,7 @@ python training/supermimic/scripts/body_clips.py --body "$BODY" "${SUBJ_ARGS[@]}
 python -u training/supermimic/scripts/train.py --env.body "$BODY" ${SUBJECT:+--env.subject "$SUBJECT"} \
     --env.preset "$PRESET" --env.motion-file "$OUT/clips.txt" --agent.seed "$SEED" \
     --agent.max-hours "$HOURS" "${ITER_ARGS[@]}" --agent.run-name "${BODY}${TAG}_s${SEED}" \
-    "${SAVE_ARGS[@]}" --log-root "$OUT" 2>&1 | tee "$OUT/train.log"
+    "${SAVE_ARGS[@]}" ${EXTRA_ARGS:-} --log-root "$OUT" 2>&1 | tee "$OUT/train.log"
 echo "wall $(date +%s) training done"
 RUN=$(ls -d "$OUT"/supermimic_fullbody/*/ 2>/dev/null | tail -1)
 LAST=$(ls "$RUN"model_*.pt 2>/dev/null | sort | tail -1)

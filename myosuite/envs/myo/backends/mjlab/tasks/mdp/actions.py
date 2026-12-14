@@ -50,10 +50,13 @@ from myosuite.envs.muscle_stages import (
     check_custom_order,
     warn_order_clash,
 )
+from myosuite.physics.elastic_muscle import elastic_actuator_mask
 from myosuite.terms.base_action import (
     ActionTransform,
     MotorNoiseCfg,
     action_transform_range,
+    advance_motor_noise,
+    motor_noise,
     resolve_action_transform,
     sample_motor_noise,
 )
@@ -89,6 +92,9 @@ class _NoiseStage(_TermStage):
 
     def __init__(self, term: MyoAction) -> None:
         self._term = term
+        self._state: torch.Tensor | None = (
+            None  # correlated noise factor per env and muscle
+        )
 
     def active(self) -> bool:
         # the level can change at run time (``cfg.motor_noise``); off: no draw at all
@@ -97,11 +103,27 @@ class _NoiseStage(_TermStage):
     def __call__(self, ctrl: torch.Tensor) -> torch.Tensor:
         if not self.active():  # off: no gather/scatter on the step
             return ctrl
-        cols, term = self._term._muscle_cols, self._term
-        ctrl[:, cols] = sample_motor_noise(
-            ctrl[:, cols], term.cfg.motor_noise, term._randn, torch
-        )
+        cols, term = self._term._noise_cols, self._term
+        cfg = term.cfg.motor_noise
+        if cfg.correlation_s > 0:
+            u = ctrl[:, cols]
+            if self._state is None or self._state.shape != u.shape:
+                self._state = term._randn(u.shape)
+            n = term._randn((2, *u.shape))
+            self._state = advance_motor_noise(
+                self._state, n[0], cfg.rho(term._env.step_dt), torch
+            )
+            ctrl[:, cols] = motor_noise(
+                u, self._state, n[1], cfg.signal_dependent_std, cfg.constant_std, torch
+            )
+            return ctrl
+        ctrl[:, cols] = sample_motor_noise(ctrl[:, cols], cfg, term._randn, torch)
         return ctrl
+
+    def reset(self, env_ids: torch.Tensor | slice) -> None:
+        # an episode starts from the stationary distribution
+        if self._state is not None:
+            self._state[env_ids] = self._term._randn(self._state[env_ids].shape)
 
 
 class _FatigueStage(_TermStage):
@@ -257,6 +279,14 @@ class MyoAction(ActionTerm):
         dyn_type = model.actuator_dyntype[ctrl_ids]
         self._muscle_cols = _long(
             [i for i, d in enumerate(dyn_type) if d == mujoco.mjtDyn.mjDYN_MUSCLE]
+        )
+        elastic = elastic_actuator_mask(model)[ctrl_ids]
+        self._noise_cols = _long(
+            [
+                i
+                for i, d in enumerate(dyn_type)
+                if d == mujoco.mjtDyn.mjDYN_MUSCLE or elastic[i]
+            ]
         )
         self._has_activation = int(model.actuator_actnum[ctrl_ids].sum()) > 0
         transform = cfg.effective_action_transform

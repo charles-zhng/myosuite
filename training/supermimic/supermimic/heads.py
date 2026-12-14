@@ -130,15 +130,17 @@ class TrackingHeads:
         stride: Control steps between goal frames.
         fiber: The elastic muscles of a body that has them (their forces read the fiber lengths ``S[8]``).
         wasted_torque: The task's wasted-torque penalty (:class:`~.effort.WastedTorque`; ``None`` without one).
+        metabolic: The task's metabolic cost (:class:`~.effort.MetabolicCost`; ``None`` without one).
     """
 
     def __init__(self, kin: SkeletonKinematics, motion: MotionLib, geometry: MuscleGeometry, lookahead: int = 5,
-                 stride: int = 20, fiber: Any = None, wasted_torque: Any = None):  # fmt: skip
+                 stride: int = 20, fiber: Any = None, wasted_torque: Any = None,
+                 metabolic: Any = None):  # fmt: skip
         assert kin.tracked_on_root[0], (
             "the first tracked body must be rigid with the root"
         )
         self.kin, self.motion, self.geo, self.fiber = kin, motion, geometry, fiber
-        self.wasted_torque = wasted_torque
+        self.wasted_torque, self.metabolic = wasted_torque, metabolic
         if fiber is not None:
             self._el = torch.as_tensor(fiber.elastic_cols, device=fiber.f_max.device)
         self.lookahead, self.stride = lookahead, stride
@@ -182,9 +184,17 @@ class TrackingHeads:
         if "muscles" not in ctx.cache:
             L, Ld = self.geo.length_velocity(ctx.S[4], ctx.S[5])
             F = self.geo.force(L, Ld, ctx.S[6])
-            if self.fiber is not None:  # elastic muscles: their own force law, on the fiber state
+            if (
+                self.fiber is not None
+            ):  # elastic muscles: their own force law, on the fiber state
                 el = self._el
-                F = F.index_copy(-1, el, self.fiber.force(L[..., el], Ld[..., el], ctx.S[6][..., el], ctx.S[8]))
+                F = F.index_copy(
+                    -1,
+                    el,
+                    self.fiber.force(
+                        L[..., el], Ld[..., el], ctx.S[6][..., el], ctx.S[8]
+                    ),
+                )
             ctx.cache["muscles"] = (L, Ld, F)
         return ctx.cache["muscles"]
 
