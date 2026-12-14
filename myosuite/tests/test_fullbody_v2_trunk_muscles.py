@@ -163,6 +163,26 @@ def test_symmetry_guard_passes() -> None:
     symmetry.check_symmetry(build_fullbody_v2_spec(cfg).compile())
 
 
+def test_left_sites_mirror_the_right_ones_exactly() -> None:
+    """Every site the pass places on a midline body (local ``z`` normal to the
+    sagittal plane) is the exact mirror of its right partner, on every body."""
+    from myosuite.core.fullbody_v2 import symmetry  # noqa: PLC0415
+    from myosuite.core.fullbody_v2 import trunk_muscles as tm  # noqa: PLC0415
+
+    table = tm.load_table()
+    names = [*table["moved_sites"], *table["new_sites"]]
+    for body in ("elastic", "default"):
+        m = _model(body, True)
+        for name in names:
+            if not name.endswith("_r"):
+                continue
+            r, left = m.site(name).id, m.site(name[:-2] + "_l").id
+            assert m.site_bodyid[r] == m.site_bodyid[left], name
+            np.testing.assert_array_equal(
+                m.site_pos[left], symmetry.MIRROR @ m.site_pos[r], err_msg=name
+            )
+
+
 def test_left_and_right_arms_mirror() -> None:
     """Flexion arms equal and lateral-bending arms opposite for every changed pair
     (to 5 um: the source paths already differ by 1.3 um, IL_R10 at L5-S1)."""
