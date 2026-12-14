@@ -21,6 +21,8 @@ pytestmark = pytest.mark.tier2
 
 BODIES = ("elastic", "default")
 AXES = ("FE", "LB", "AR")
+# "default" is the calibrated body without the anatomy fixes, plus the lumbar and
+# thoracic options under test.
 
 TRUNK_FLEXION = pytest.mark.xfail(
     strict=True,
@@ -62,7 +64,9 @@ def _config(body: str, thoracic: bool = True, **extra: object):  # noqa: ANN202
     if body == "elastic":
         return FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True, **opts)
     if body == "default":
-        return FullbodyV2SpecConfig(**opts)
+        from myosuite.tests.support.fullbody_v2_fixes import without_fixes  # noqa: PLC0415
+
+        return without_fixes(**opts)
     raise ValueError(body)
 
 
@@ -108,7 +112,7 @@ def test_needs_fix_lumbar_range() -> None:
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
 
     with pytest.raises(ValueError, match="fix_lumbar_range"):
-        FullbodyV2SpecConfig(enable_thoracic_spine=True)
+        FullbodyV2SpecConfig(fix_lumbar_range=False, fix_thoracic_erector_paths=False)
 
 
 def test_off_builds_no_thoracic_levels() -> None:

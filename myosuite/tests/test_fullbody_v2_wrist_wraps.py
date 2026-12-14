@@ -38,13 +38,15 @@ UNWRAPPED_FAILS = {
 
 def _body(name: str):  # noqa: ANN202
     """The round's two bodies, ``+wraps`` with ``fix_wrist_wraps``: the uncalibrated
-    elastic body and the default."""
+    elastic body and the default without ``fix_wrist_range``, which runs the wraps too."""
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
 
     base, _, wraps = name.partition("+")
-    make = FullbodyV2SpecConfig if base == "default" else FullbodyV2SpecConfig.rigid
-    extra = {"enable_elastic_muscles": True} if base == "elastic" else {}
-    return make(fix_wrist_wraps=bool(wraps), **extra)
+    if base == "default":
+        return FullbodyV2SpecConfig(fix_wrist_wraps=bool(wraps), fix_wrist_range=False)
+    return FullbodyV2SpecConfig.rigid(
+        fix_wrist_wraps=bool(wraps), enable_elastic_muscles=True
+    )
 
 
 @cache
@@ -109,11 +111,11 @@ def test_wrist_wraps_mirror_left_and_right(body: str) -> None:
     np.testing.assert_allclose(_arms(body, "l"), _arms(body, "r"), atol=0.1)
 
 
-def test_wrist_wraps_off_by_default() -> None:
+def test_wrist_wraps_on_by_default_and_off_in_rigid() -> None:
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
 
-    field = FullbodyV2SpecConfig.__dataclass_fields__["fix_wrist_wraps"]
-    assert field.default is False
+    assert FullbodyV2SpecConfig().fix_wrist_wraps
+    assert not FullbodyV2SpecConfig.rigid().fix_wrist_wraps
 
 
 @pytest.mark.parametrize("body", BODIES)

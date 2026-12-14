@@ -17,12 +17,21 @@ mjwarp = pytest.importorskip("mujoco_warp")
 
 pytestmark = pytest.mark.tier2
 
-SPINE = FullbodyV2SpecConfig(enable_flexible_spine=True, spine_wrap_body=True)
+SPINE = FullbodyV2SpecConfig(
+    enable_flexible_spine=True,
+    spine_wrap_body=True,
+    fix_lumbar_range=False,
+    enable_thoracic_spine=False,
+    fix_trunk_muscle_paths=False,
+    fix_thoracic_erector_paths=False,
+)
 COUPLED = dataclasses.replace(
     SPINE, spine_compliant_axes=(), spine_wrap_body=False, spine_ligaments=True
 )
 THORACIC = dataclasses.replace(SPINE, spine_thoracic=True)
-SEGMENTAL = FullbodyV2SpecConfig(fix_lumbar_range=True, enable_thoracic_spine=True)
+SEGMENTAL = FullbodyV2SpecConfig(
+    fix_trunk_muscle_paths=False, fix_thoracic_erector_paths=False
+)
 """The coupled lumbar spine with the twelve thoracic levels (``thoracic_spine``)."""
 TRUNK_MUSCLES = dataclasses.replace(SPINE, fix_trunk_muscle_paths=True)
 ERECTORS = dataclasses.replace(

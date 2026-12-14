@@ -177,9 +177,17 @@ def test_plantarflexion_arm_within_measured_achilles_arm(
     assert lo <= r <= hi, (body, muscle, ankle_deg, round(r, 1))
 
 
-@pytest.mark.parametrize("body", ("rigid", "calf_elastic", "default"))
 @pytest.mark.parametrize(
-    "muscle", [pytest.param("gasmed", marks=GASMED_KNEE_ARM), "gaslat"]
+    ("body", "muscle"),
+    [
+        # the default wraps both heads over the condyles (fix_gastrocnemius_condyles)
+        pytest.param(
+            body, muscle, marks=GASMED_KNEE_ARM if fails else (), id=f"{muscle}-{body}"
+        )
+        for body in ("rigid", "calf_elastic", "default")
+        for muscle in ("gasmed", "gaslat")
+        for fails in [muscle == "gasmed" and body != "default"]
+    ],
 )
 def test_gastrocnemius_knee_arm_at_extension_within_published_range(
     body: str, muscle: str

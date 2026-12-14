@@ -40,9 +40,15 @@ from myosuite.physics.quat import quat_yaw
 pytestmark = pytest.mark.tier2
 
 ID = DIRECTIONAL_V2_ENV_ID
-POLICY_DIM = 1079  # myoMimicFullbodyV2-v0's policy group
+POLICY_DIM = {
+    V2_MODEL: 1183,
+    V2_NATIVE_MODEL: 1079,
+}  # myoMimicFullbodyV2-v0's policy group
 COMMAND_DIM = 2
-NU = 354
+NU = {V2_MODEL: 368, V2_NATIVE_MODEL: 354}
+"""The default (anatomy fixes: deep hip rotators, foot intrinsics, thoracic spine,
+carpal rows) and the native body."""
+POLICY_DIM_RIGID, NU_RIGID = 1079, 354
 MODELS = (V2_MODEL, V2_NATIVE_MODEL)
 # one fixed command and pose: the CPU env and the twin start in the same state
 FIXED = {
@@ -135,14 +141,14 @@ def test_standing_pose(model: str) -> None:
 def test_cpu_env_contract(model: str) -> None:
     env = _cpu(model)
     u = env.unwrapped
-    assert u.observation_space.shape == (POLICY_DIM + COMMAND_DIM,)
-    assert u.action_space.shape == (NU,) and u._ctrl_dt == pytest.approx(0.01)
+    assert u.observation_space.shape == (POLICY_DIM[model] + COMMAND_DIM,)
+    assert u.action_space.shape == (NU[model],) and u._ctrl_dt == pytest.approx(0.01)
     obs, _ = env.reset(seed=3)
     assert obs.dtype == np.float32 and np.isfinite(obs).all()
     np.testing.assert_allclose(obs[-COMMAND_DIM:], u.command, rtol=1e-6)
     lo, hi = u.task.command.speed_range
     assert lo <= np.linalg.norm(u.command) <= hi
-    out = env.step(np.full(NU, 0.1))
+    out = env.step(np.full(NU[model], 0.1))
     assert len(out) == 5
     info = out[4]
     w = u.task.reward.step_weights(0.01)
@@ -180,7 +186,7 @@ def test_cpu_reset_reproducibility(model: str) -> None:
     """``reset(seed=...)`` fixes the episode: command, pose and an open-loop rollout."""
     a, b = _cpu(model), _cpu(model)
     rng = np.random.default_rng(0)
-    actions = rng.uniform(0, 1, (5, NU))
+    actions = rng.uniform(0, 1, (5, NU[model]))
     oa, _ = a.reset(seed=7)
     a.step(actions[0])  # leave state behind: the next reset must clear it
     oa, _ = a.reset(seed=11)
@@ -200,7 +206,7 @@ def test_cpu_command_resampling() -> None:
     u.reset(seed=0)
     cmds = [u.command.copy()]
     for _ in range(12):
-        u.step(np.zeros(NU))
+        u.step(np.zeros(NU[V2_MODEL]))
         cmds.append(u.command.copy())
     changed = [i for i in range(1, 13) if not np.array_equal(cmds[i], cmds[i - 1])]
     assert changed == [5, 10]
@@ -211,7 +217,7 @@ def test_cpu_command_resampling() -> None:
     held.reset(seed=0)
     c0 = held.command.copy()
     for _ in range(12):
-        held.step(np.zeros(NU))
+        held.step(np.zeros(NU[V2_MODEL]))
     np.testing.assert_array_equal(held.command, c0)
 
 
@@ -232,14 +238,14 @@ def test_cpu_termination() -> None:
     # a fall height above the standing root ends the first step
     high = _cpu(V2_MODEL, **{"failure.height_ratio": 1.5}).unwrapped
     high.reset(seed=0)
-    _, _, terminated, truncated, _ = high.step(np.zeros(NU))
+    _, _, terminated, truncated, _ = high.step(np.zeros(NU[V2_MODEL]))
     assert terminated and not truncated
 
 
 def test_cpu_time_limit() -> None:
     u = _cpu(V2_MODEL, **{"episode_length_s": 0.05}).unwrapped
     u.reset(seed=0)
-    ends = [u.step(np.full(NU, 0.05))[3] for _ in range(5)]
+    ends = [u.step(np.full(NU[V2_MODEL], 0.05))[3] for _ in range(5)]
     assert ends == [False] * 4 + [True]
 
 
@@ -247,10 +253,10 @@ def test_elastic_variant_cpu() -> None:
     body = FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True)
     env = make_env(EnvConfig(ID, task_kwargs={"body": body}))
     u = env.unwrapped
-    assert u.model.na > NU and len(u.info.act_adr) == NU
+    assert u.model.na > NU_RIGID and len(u.info.act_adr) == NU_RIGID
     obs, _ = env.reset(seed=0)
-    obs, *_ = env.step(np.full(NU, 0.2))
-    assert obs.shape == (POLICY_DIM + COMMAND_DIM,) and np.isfinite(obs).all()
+    obs, *_ = env.step(np.full(NU_RIGID, 0.2))
+    assert obs.shape == (POLICY_DIM_RIGID + COMMAND_DIM,) and np.isfinite(obs).all()
     env.close()  # releases the process-global CPU callbacks (mjlab compiles fail under them)
 
 
@@ -340,8 +346,8 @@ def _parity(
         r0_mj = float(mj.unwrapped.reward_manager.compute(dt=mj.unwrapped.step_dt)[0])
         r0_cpu = cpu.get_reward_dict({})["dense"]
         measured["reward0_rel"] = abs(r0_mj - r0_cpu) / abs(r0_cpu)
-        a = np.full(NU, 0.1, np.float32)
-        a_mj = torch.full((1, NU), mj_action, device=device)
+        a = np.full(cpu.model.nu, 0.1, np.float32)
+        a_mj = torch.full((1, cpu.model.nu), mj_action, device=device)
         for _ in range(5):
             obs_cpu, r_cpu, term_cpu, _, _ = cpu.step(a)
             obs_mj, r_mj, term_mj, _, _ = mj.step(a_mj)
@@ -395,7 +401,7 @@ def test_mjlab_twin_builds_while_an_elastic_cpu_env_is_open() -> None:
     still compiles its user-actuator model."""
     pytest.importorskip("mjlab")
     cpu = _cpu(V2_MODEL)
-    assert cpu.unwrapped.model.na > NU
+    assert cpu.unwrapped.model.na > NU[V2_MODEL]
     cpu.reset(seed=0)  # installs the callbacks
     try:
         _mj_env(V2_MODEL, 1, _device()).close()
@@ -456,7 +462,7 @@ def test_mjlab_command_resampling_and_reset() -> None:
         prev = cmd.command.clone()
         changed = []
         for i in range(1, 13):
-            mj.step(torch.zeros(8, NU, device=device))
+            mj.step(torch.zeros(8, NU[V2_MODEL], device=device))
             now = cmd.command.clone()
             live = u.episode_length_buf == i  # envs not reset by a fall
             if live.any():

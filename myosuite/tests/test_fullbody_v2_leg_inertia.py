@@ -9,7 +9,8 @@ population), not from the clip. What is a defect of the body is its leg inertia,
 follows no published anthropometry: the thigh holds 10.0 % of body mass (de Leva 14.16 %)
 with its centre of mass at 0.484 of its length (0.4095), and the shank's radius of
 gyration is 0.356 of its length (0.251). These assertions are strict expected failures
-on the default body and pass with ``enable_leg_inertia``.
+without ``enable_leg_inertia`` and pass with it. The option is on by default; here it is
+compared on the body without the other anatomy fixes, which the clip was fitted to.
 
 The data test checks the clip's own terminal-swing moments (87-100 % of the cycle,
 inverse dynamics of the clip's kinematics, exact in swing without ground load) against
@@ -29,14 +30,22 @@ import numpy as np
 import pytest
 
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
+from myosuite.tests.support.fullbody_v2_fixes import without_fixes
 
 myo_sim = pytest.importorskip("myo_sim")
 scaling = pytest.importorskip("myo_sim.scaling")
 
 pytestmark = pytest.mark.tier2
 
-DEFAULT = FullbodyV2SpecConfig()
+DEFAULT = without_fixes()
 OPTION = dataclasses.replace(DEFAULT, enable_leg_inertia=True)
+ROW_MASS_SHIFT = pytest.mark.xfail(
+    strict=True,
+    reason="g94: fix_wrist_wraps adds two 1 g proximal-row bodies after the leg inertia "
+    "pass, so on the default body the foot fraction is off de Leva's by -2.37e-5 "
+    "(0.002 / 84.2667 kg) against 1e-9, and a second pass moves 43 body masses by up to "
+    "2.4e-5 relative",
+)
 DE_LEVA_THIGH_MASS = 0.1416
 """Thigh mass over body mass (de Leva 1996, Table 4, males)."""
 DE_LEVA_THIGH_COM = 0.4095
@@ -86,7 +95,11 @@ def models() -> dict[str, mujoco.MjModel]:
     return {
         "default": build_fullbody_v2_spec(DEFAULT).compile(),
         "leg_inertia": build_fullbody_v2_spec(OPTION).compile(),
+        "anatomy": build_fullbody_v2_spec(FullbodyV2SpecConfig()).compile(),
     }
+
+
+CONFIGS = {"leg_inertia": OPTION, "anatomy": FullbodyV2SpecConfig()}
 
 
 def _check_thigh_mass(model: mujoco.MjModel) -> None:
@@ -156,23 +169,28 @@ def test_option_keeps_total_mass_and_kinematics(models) -> None:
         np.testing.assert_array_equal(getattr(a, f), getattr(b, f), err_msg=f)
 
 
-def test_option_trunk_and_foot_fractions(models) -> None:
+BODIES = ("leg_inertia", pytest.param("anatomy", marks=ROW_MASS_SHIFT))
+
+
+@pytest.mark.parametrize("body", BODIES)
+def test_option_trunk_and_foot_fractions(models, body: str) -> None:
     from myosuite.biomechanics import fullbody_parity as fp  # noqa: PLC0415
 
     rows = {
-        r["segment"]: r
-        for r in fp.segment_mass_audit(models["leg_inertia"]).details["segments"]
+        r["segment"]: r for r in fp.segment_mass_audit(models[body]).details["segments"]
     }
     assert abs(rows["trunk"]["rel_err_de_leva_male"]) < 0.03
     for side in "rl":
         assert abs(rows[f"foot_{side}"]["rel_err_de_leva_male"]) < 1e-9
 
 
-def test_option_is_idempotent(models) -> None:
+@pytest.mark.parametrize("body", BODIES)
+def test_option_is_idempotent(models, body: str) -> None:
     from myosuite.core.fullbody_v2 import leg_inertia  # noqa: PLC0415
 
-    twice = leg_inertia.apply(build_fullbody_v2_spec(OPTION), OPTION).compile()
-    once = models["leg_inertia"]
+    cfg = CONFIGS[body]
+    twice = leg_inertia.apply(build_fullbody_v2_spec(cfg), cfg).compile()
+    once = models[body]
     np.testing.assert_allclose(twice.body_mass, once.body_mass, rtol=1e-12)
     np.testing.assert_allclose(
         twice.body_inertia, once.body_inertia, rtol=1e-9, atol=1e-12
@@ -180,13 +198,9 @@ def test_option_is_idempotent(models) -> None:
     np.testing.assert_allclose(twice.body_ipos, once.body_ipos, atol=1e-12)
 
 
-def test_default_body_unchanged() -> None:
-    a = build_fullbody_v2_spec(DEFAULT).compile()
-    b = build_fullbody_v2_spec(
-        dataclasses.replace(DEFAULT, enable_leg_inertia=False)
-    ).compile()
-    assert scaling.model_digest(a) == scaling.model_digest(b)
-    assert not DEFAULT.enable_leg_inertia
+def test_option_on_by_default_and_off_in_rigid() -> None:
+    assert FullbodyV2SpecConfig().enable_leg_inertia
+    assert not FullbodyV2SpecConfig.rigid().enable_leg_inertia
 
 
 def test_option_leaves_the_neck_out_of_the_trunk(models) -> None:

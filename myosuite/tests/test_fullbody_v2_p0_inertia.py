@@ -17,8 +17,10 @@ scaling = pytest.importorskip("myo_sim.scaling")
 pytestmark = pytest.mark.tier2
 
 # The P0.1 finding (explicit Euler unstable at 2 ms with the fix) is about
-# myo_sim's joint damping, so the segment-scaled passive pass stays off here.
-FIXED = FullbodyV2SpecConfig(segment_passive_params=False)
+# myo_sim's joint damping, so the segment-scaled passive pass stays off here. The leg
+# inertia pass scales every trunk body's mass and inertia (phantoms included) by the
+# mass it moves to the legs, so it stays off too.
+FIXED = FullbodyV2SpecConfig(segment_passive_params=False, enable_leg_inertia=False)
 DEFECT = dataclasses.replace(FIXED, fix_phantom_inertia=False)
 _ROTATIONAL = (int(mujoco.mjtJoint.mjJNT_HINGE), int(mujoco.mjtJoint.mjJNT_BALL))
 

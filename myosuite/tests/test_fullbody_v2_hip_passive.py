@@ -65,13 +65,14 @@ def _model(body: str = "default", capsule: bool = True) -> mujoco.MjModel:
 
 
 @pytest.mark.parametrize("body", ["default", "rigid"])
-def test_hip_capsule_reproduces_van_arkel_and_is_opt_in(body: str) -> None:
+def test_hip_capsule_reproduces_van_arkel(body: str) -> None:
     """The capsule adds 5 N m at 12 deg extension, 0.8 N m/deg beyond, nothing above engagement,
-    and is off unless enabled."""
+    and is on by default and off in rigid()."""
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig
     from myosuite.core.fullbody_v2 import ligaments as lg
 
-    assert not FullbodyV2SpecConfig().enable_hip_capsule
+    assert FullbodyV2SpecConfig().enable_hip_capsule
+    assert not FullbodyV2SpecConfig.rigid().enable_hip_capsule
     on, off = _model(body, True), _model(body, False)
     assert off.ntendon == on.ntendon - 2
     hips = np.radians([-20.0, -15.0, -12.0, -6.0, 0.0, 30.0, 90.0])

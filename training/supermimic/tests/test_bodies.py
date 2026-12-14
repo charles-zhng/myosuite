@@ -28,11 +28,11 @@ BASES = {
     "myofullbody_v2_wide_elastic": "myofullbody_v2_elastic",
     "myofullbody_v2_calf_elastic": "myofullbody_v2_elastic",
     "myofullbody_v2_elastic_toe": "myofullbody_v2_elastic",
-    "myofullbody_v2": "myofullbody_v2_calf_elastic",
 }
 """Each comparison body and the body it modifies (same actuators; the toe bodies have their own toe range).
-The default ``myofullbody_v2`` is the calf-elastic body with the toe fixes."""
-TOE = ("myofullbody_v2_elastic_toe", "myofullbody_v2")
+The default ``myofullbody_v2`` adds muscles and joints to the calf-elastic body
+(:func:`test_default_is_the_calf_elastic_body_with_the_toe_and_anatomy_fixes`)."""
+TOE = ("myofullbody_v2_elastic_toe",)
 CALIBRATED = (
     "myofullbody_v2_calibrated_elastic",
     "myofullbody_v2_native_calibrated",
@@ -232,3 +232,24 @@ def test_toe_bodies_change_only_the_toe_limit_and_fascia_path(body: str) -> None
     assert np.degrees(ours.joint("mtp_angle_r").range[0]) == pytest.approx(-72.0)
     np.testing.assert_array_equal(_peak_forces(ours), _peak_forces(base))
     np.testing.assert_array_equal(ours.body_mass, base.body_mass)
+
+
+def test_default_is_the_calf_elastic_body_with_the_toe_and_anatomy_fixes() -> None:
+    """``myofullbody_v2`` is ``myofullbody_v2_calf_elastic`` (calf calibration on the elastic legs) with the toe
+    fixes and the anatomy fixes, which add the deep hip rotators and foot intrinsics (14 muscles) and the thoracic
+    and carpal joints; every muscle of the calf body is kept."""
+    from supermimic.env import body_task
+
+    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig
+    from myosuite.envs.myo.tasks.mimic.tracking.models import compiled_body
+
+    _, _, calf = body_task("myofullbody_v2_calf_elastic")
+    assert calf.strength_calibration is None and calf.strength_factors is not None
+    ours, base = (
+        compiled_body(body_model("myofullbody_v2")),
+        compiled_body(body_model("myofullbody_v2_calf_elastic")),
+    )
+    assert FullbodyV2SpecConfig().strength_calibration == "ref_male_calf_elastic"
+    assert (ours.nu, ours.nq) == (base.nu + 14, base.nq + 38)
+    names = [base.actuator(i).name for i in range(base.nu)]
+    assert {ours.actuator(i).name for i in range(ours.nu)} >= set(names)

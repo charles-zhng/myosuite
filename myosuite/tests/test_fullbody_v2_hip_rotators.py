@@ -251,11 +251,12 @@ def test_external_rotation_strength_sitting(body: str) -> None:
 # ---------------------------------------------------------------- build contract
 
 
-def test_option_off_by_default_and_names() -> None:
+def test_option_on_by_default_and_names() -> None:
     from myosuite.core.fullbody_v2 import deep_hip_rotators as dhr  # noqa: PLC0415
     from myosuite.core.fullbody_v2 import strength_variants as sv  # noqa: PLC0415
 
-    assert not FullbodyV2SpecConfig().enable_deep_hip_rotators
+    assert FullbodyV2SpecConfig().enable_deep_hip_rotators
+    assert not FullbodyV2SpecConfig.rigid().enable_deep_hip_rotators
     for m in dhr.MUSCLES:
         assert sv.strength_group(f"{m}_l") == sv.strength_group("piri_r")
 
@@ -369,6 +370,10 @@ def test_builds_with_the_other_options() -> None:
         enable_midfoot=True,
         enable_neck=True,
         enable_flexible_spine=True,
+        # the flexible spine replaces the default's coupled lumbar and thoracic spine
+        fix_lumbar_range=False,
+        enable_thoracic_spine=False,
+        fix_thoracic_erector_paths=False,
         enable_leg_inertia=True,
         enable_arm_inertia=True,
         fix_toe_range=True,

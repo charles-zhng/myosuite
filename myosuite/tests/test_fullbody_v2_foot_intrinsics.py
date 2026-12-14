@@ -70,10 +70,11 @@ NO_ARCH_MUSCLES = pytest.mark.xfail(
 
 
 def body(kind: str, **fields: Any) -> FullbodyV2SpecConfig:
-    """Builder config of body *kind* (``"elastic"`` or ``"default"``) with *fields*."""
+    """Builder config of body *kind* (``"elastic"``, or ``"default"`` without the
+    intrinsics it has by default) with *fields*."""
     if kind == "elastic":
         return FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True, **fields)
-    return FullbodyV2SpecConfig(**fields)
+    return FullbodyV2SpecConfig(**{"enable_foot_intrinsics": False, **fields})
 
 
 @functools.cache
@@ -174,8 +175,9 @@ ON = {"enable_foot_intrinsics": True}
 NAMES = [fi.muscle_name(s, side) for side in fi.SIDES for s in fi.ARCHITECTURE]
 
 
-def test_option_is_off_by_default_and_its_pass_does_not_run() -> None:
-    cfg = FullbodyV2SpecConfig()
+def test_option_is_on_by_default_and_off_in_rigid() -> None:
+    assert FullbodyV2SpecConfig().enable_foot_intrinsics
+    cfg = FullbodyV2SpecConfig.rigid()
     assert not cfg.enable_foot_intrinsics
     assert "foot_intrinsics" not in {e.module for e, _ in enabled_passes(cfg)}
 
@@ -289,7 +291,7 @@ def test_builds_with_the_other_options(name: str) -> None:
     if fields is None:
         off = FullbodyV2SpecConfig.all_passes_off()
     elif name == "default":
-        off = FullbodyV2SpecConfig()
+        off = FullbodyV2SpecConfig(enable_foot_intrinsics=False)
     else:
         off = FullbodyV2SpecConfig.rigid(**fields)
     on = dataclasses.replace(off, **ON)

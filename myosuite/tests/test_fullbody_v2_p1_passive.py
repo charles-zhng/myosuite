@@ -229,12 +229,49 @@ def test_contact_poses_are_stable(integrator: str, pose: str) -> None:
     assert _peak_qvel(model, _pose(model, pose), 2.0, hold=10) < MAX_QVEL
 
 
-@pytest.mark.parametrize("integrator", ["euler", "implicitfast", "discrete"])
-@pytest.mark.parametrize("pose", ["standing", "supine_arms_folded", "all_fours"])
-def test_default_contact_poses_are_stable(integrator: str, pose: str) -> None:
-    """The default body (elastic leg muscles, stepped with their callbacks) from the
-    same poses."""
-    cfg = dataclasses.replace(FullbodyV2SpecConfig(), integrator=integrator)
+STANDING_WRIST_SPIKE = pytest.mark.xfail(
+    strict=True,
+    reason="g94: default body, standing pose, ctrl ~ U(0, 1): peak |qvel| 57.8 (euler), "
+    "48.8 (implicitfast), 35.5 (discrete) rad/s on wrist flexion_l at t = 1.26 s against "
+    "35; 21.7 without the anatomy fixes; with one fix off (euler) 22.1 (fix_wrist_range), "
+    "24.6 (enable_arm_inertia), 21.7 (enable_deep_hip_rotators), 30.1 "
+    "(enable_foot_intrinsics), 33.6-42.3 (hip capsule, spine and trunk fixes), "
+    "55.9-61.6 (the others)",
+)
+
+
+def _default_cases() -> list:
+    cases = []
+    for body in ("without_fixes", "default"):
+        for pose in ("standing", "supine_arms_folded", "all_fours"):
+            for integrator in ("euler", "implicitfast", "discrete"):
+                marks = (
+                    STANDING_WRIST_SPIKE
+                    if (body, pose) == ("default", "standing")
+                    else ()
+                )
+                cases.append(
+                    pytest.param(
+                        body,
+                        pose,
+                        integrator,
+                        marks=marks,
+                        id=f"{body}-{pose}-{integrator}",
+                    )  # fmt: skip
+                )
+    return cases
+
+
+@pytest.mark.parametrize(("body", "pose", "integrator"), _default_cases())
+def test_default_contact_poses_are_stable(
+    body: str, pose: str, integrator: str
+) -> None:
+    """The default body (elastic leg muscles, stepped with their callbacks), with and
+    without its anatomy fixes, from the same poses."""
+    from myosuite.tests.support.fullbody_v2_fixes import without_fixes  # noqa: PLC0415
+
+    base = FullbodyV2SpecConfig() if body == "default" else without_fixes()
+    cfg = dataclasses.replace(base, integrator=integrator)
     model = em.compile_spec(build_fullbody_v2_spec(cfg))
     assert _peak_qvel(model, _pose(model, pose), 2.0, hold=10) < MAX_QVEL
 

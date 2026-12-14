@@ -35,14 +35,19 @@ CALF_VOLUME_FAILS = {
 
 
 def _config(body: str):  # noqa: ANN202
-    """:meth:`rigid` (the default before 2026-12-13) or the default (calf elastic toe) body."""
+    """:meth:`rigid` or the default body, without the arm fixes unless ``+arm`` (the
+    default's ``fix_wrist_wraps`` goes with them: ``fix_wrist_range`` runs the wraps)."""
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
 
     base, _, fixed = body.partition("+")
-    arm = {"fix_wrist_range": True, "enable_arm_inertia": True} if fixed else {}
     if base == "rigid":
+        arm = {"fix_wrist_range": True, "enable_arm_inertia": True} if fixed else {}
         return FullbodyV2SpecConfig.rigid(**arm)
-    return FullbodyV2SpecConfig(**arm)
+    if fixed:
+        return FullbodyV2SpecConfig()
+    return FullbodyV2SpecConfig(
+        fix_wrist_range=False, enable_arm_inertia=False, fix_wrist_wraps=False
+    )
 
 
 FIXED = tuple(f"{b}+arm" for b in BODIES)
@@ -407,9 +412,12 @@ def _option_model(**changes: bool):  # noqa: ANN202
     ).compile()
 
 
-def test_options_off_by_default() -> None:
-    cfg = _config("default")
-    assert not cfg.fix_wrist_range and not cfg.enable_arm_inertia
+def test_options_on_by_default_and_off_in_rigid() -> None:
+    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
+
+    on, off = FullbodyV2SpecConfig(), FullbodyV2SpecConfig.rigid()
+    assert on.fix_wrist_range and on.enable_arm_inertia
+    assert not off.fix_wrist_range and not off.enable_arm_inertia
 
 
 def test_wrist_range_keeps_muscle_mechanics() -> None:
