@@ -89,6 +89,28 @@ TRUNK_MASS = pytest.mark.xfail(
     "1996) and 49.7 % (Winter 2009); enable_leg_inertia gives 44.1 %",
 )
 
+TRUNK_BODIES = ("trunk", "flexible_trunk", "fixed_trunk")
+"""The three bodies with ``fix_trunk_muscle_paths``."""
+
+STALE_CALIBRATION = pytest.mark.xfail(
+    strict=True,
+    reason="g88: with fix_trunk_muscle_paths the calibrated multipliers, fitted on "
+    "Christophy's short arms (L4-L5 rectus 5.7, erectors 4.5 cm), overshoot: flexion "
+    "185.9 / 181.3 / 191.1 N m (default / flexible / fixed) against Sheikhzadeh 2008's "
+    "120 +/- 37, extension 303.6 / 353.4 against McNeill 1980's 238.4 +/- 25 % (Perez "
+    "2002 223.5 +/- 110.5: 353.4 also fails), flexible lateral bending 197.7 against "
+    "McNeill's 157.6 +/- 25 %, axial rotation 72.9 / 73.7 / 73.7 against Sheikhzadeh's "
+    "53.7 +/- 19; the uncalibrated elastic body has 134.9, 160.4, 141.3 and 61.9 N m",
+)
+TRUNK_FLEXED_RATIO = pytest.mark.xfail(
+    strict=True,
+    reason="g88: with fix_trunk_muscle_paths flexed/standing L4-L5 load 1208/748 = 1.62 "
+    "(flexible) and 1111/747 = 1.49 (fixed) against >= 2 (Wilke, Rohlmann, Nachemson): "
+    "the measured erector arm (5.98 against 4.45 cm at L4-L5) needs 25 % less erector "
+    "force for the flexion moment, and the passive spine carries its share through joint "
+    "springs without compression (FIXED_FLEXED_RATIO)",
+)
+
 TRUNK_ACTIONS = {
     "flexion": "trunk_flexion",
     "extension": "trunk_extension",
@@ -106,6 +128,17 @@ def _config(body: str):  # noqa: ANN202
         "flexible": {"enable_flexible_spine": True, "enable_jrf_sensors": True},
         "fixed": {"fix_lumbar_range": True, "enable_jrf_sensors": True},
         "leg_inertia": {"enable_leg_inertia": True},
+        "trunk": {"fix_trunk_muscle_paths": True, "enable_jrf_sensors": True},
+        "flexible_trunk": {
+            "enable_flexible_spine": True,
+            "fix_trunk_muscle_paths": True,
+            "enable_jrf_sensors": True,
+        },
+        "fixed_trunk": {
+            "fix_lumbar_range": True,
+            "fix_trunk_muscle_paths": True,
+            "enable_jrf_sensors": True,
+        },
     }[body]
     return FullbodyV2SpecConfig(**toggles)
 
@@ -177,8 +210,17 @@ def test_implied_specific_tension_within_band(group: str) -> None:
 def _trunk_cases() -> list:
     from myosuite.biomechanics import trunk_neck_refs as tn  # noqa: PLC0415
 
+    stale = {(b, "flexion", tn.SHEIKHZADEH2008) for b in TRUNK_BODIES} | {
+        (b, "axial_rotation", tn.SHEIKHZADEH2008) for b in TRUNK_BODIES
+    }
+    stale |= {
+        ("trunk", "extension", tn.MCNEILL1980),
+        ("flexible_trunk", "extension", tn.MCNEILL1980),
+        ("flexible_trunk", "extension", tn.PEREZ2002),
+        ("flexible_trunk", "lateral_bending", tn.MCNEILL1980),
+    }
     cases = []
-    for body in BODIES:
+    for body in BODIES + TRUNK_BODIES:
         for action in TRUNK_ACTIONS:
             for i, (ref, _) in enumerate(tn.TRUNK_MOMENT_NM[action]):
                 if ref.grade != "gating":
@@ -187,6 +229,8 @@ def _trunk_cases() -> list:
                     ("flexible", "lateral_bending", tn.MCNEILL1980): FLEXIBLE_BENDING,
                     ("fixed", "flexion", tn.SHEIKHZADEH2008): FIXED_FLEXION,
                 }.get((body, action, ref.source), ())
+                if (body, action, ref.source) in stale:
+                    marks = STALE_CALIBRATION
                 cases.append(
                     pytest.param(
                         body, action, i, marks=marks, id=f"{body}-{action}-{i}"
@@ -336,7 +380,7 @@ def test_neutral_passive_stiffness_within_pooled_in_vivo(body: str, axis: str) -
     assert lo <= k <= hi, (axis, round(k, 3), (lo, hi))
 
 
-@pytest.mark.parametrize("body", BODIES)
+@pytest.mark.parametrize("body", BODIES + TRUNK_BODIES)
 def test_standing_l4_l5_compression_within_measured(body: str) -> None:
     from myosuite.biomechanics import trunk_neck_refs as tn  # noqa: PLC0415
 
@@ -346,7 +390,10 @@ def test_standing_l4_l5_compression_within_measured(body: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "body", [_marked(b, FIXED_FLEXED_RATIO if b == "fixed" else None) for b in BODIES]
+    "body",
+    [_marked(b, FIXED_FLEXED_RATIO if b == "fixed" else None) for b in BODIES]
+    + ["trunk"]
+    + [_marked(b, TRUNK_FLEXED_RATIO) for b in ("flexible_trunk", "fixed_trunk")],
 )
 def test_flexed_over_standing_l4_l5_load(body: str) -> None:
     from myosuite.biomechanics import trunk_neck_refs as tn  # noqa: PLC0415

@@ -96,6 +96,8 @@ PASSES: tuple[PassEntry, ...] = (
     PassEntry("arm_inertia", ("enable_arm_inertia",)),
     PassEntry("muscle_params", ("enable_muscle_params",)),
     PassEntry("wrist_wraps", ("fix_wrist_wraps",)),
+    PassEntry("trunk_muscles", ("fix_trunk_muscle_paths",)),
+    PassEntry("thoracic_erectors", ("fix_thoracic_erector_paths",)),
     PassEntry("wrist_range", ("fix_wrist_range",)),
     PassEntry("leg_architecture", ("enable_opensim_leg_architecture",)),
     PassEntry("sensors", ("enable_jrf_sensors",)),

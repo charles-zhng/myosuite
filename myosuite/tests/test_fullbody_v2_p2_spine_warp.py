@@ -24,6 +24,11 @@ COUPLED = dataclasses.replace(
 THORACIC = dataclasses.replace(SPINE, spine_thoracic=True)
 SEGMENTAL = FullbodyV2SpecConfig(fix_lumbar_range=True, enable_thoracic_spine=True)
 """The coupled lumbar spine with the twelve thoracic levels (``thoracic_spine``)."""
+TRUNK_MUSCLES = dataclasses.replace(SPINE, fix_trunk_muscle_paths=True)
+ERECTORS = dataclasses.replace(
+    SEGMENTAL, fix_trunk_muscle_paths=True, fix_thoracic_erector_paths=True
+)
+"""The segmental spine with the lumbar and thoracic erector paths."""
 
 TORSO = ("IL_", "LTpT", "LTpL", "MF_", "QL_", "Ps_", "EO", "IO", "rect_abd", "lig_")
 
@@ -39,8 +44,8 @@ FORCE_RTOL, FORCE_ATOL = 1e-3, 0.05
 
 @pytest.fixture(
     scope="module",
-    params=[SPINE, COUPLED, THORACIC, SEGMENTAL],
-    ids=["compliant", "coupled", "thoracic", "segmental"],
+    params=[SPINE, COUPLED, THORACIC, SEGMENTAL, TRUNK_MUSCLES, ERECTORS],
+    ids=["compliant", "coupled", "thoracic", "segmental", "trunk_muscles", "erectors"],
 )
 def model(request) -> mujoco.MjModel:
     if not wp.is_cuda_available():
