@@ -235,21 +235,10 @@ def _wrist_rom_cases() -> list:
         "wrist_extension": "extension limit 45 deg against 74.9 +/- 6.4 (Boone & Azen 1979) and "
         "71.1 +/- 4.9 (Kim 2014)",
     }
-    wraps = (
-        "; fix_wrist_range keeps 45 deg: beyond about 55 deg of flexion the FCR, FCU and PL "
-        "paths cross the joint axis (FCR moment arm 4.6 mm at 55 deg, -7.9 mm at 70 deg) and "
-        "ECRL's beyond about 65 deg of extension"
-    )
     cases = []
     for body in (*BODIES, *FIXED):
         for action in (*fails, "wrist_radial_deviation"):
-            why = fails.get(action)
-            if body in FIXED:
-                why = (
-                    why + wraps
-                    if action in ("wrist_flexion", "wrist_extension")
-                    else None
-                )
+            why = None if body in FIXED else fails.get(action)
             marks = pytest.mark.xfail(strict=True, reason=f"g72: {why}") if why else ()
             cases.append(pytest.param(body, action, marks=marks, id=f"{body}-{action}"))
     return cases
@@ -445,8 +434,9 @@ def test_options_off_by_default() -> None:
 
 
 def test_wrist_range_keeps_muscle_mechanics() -> None:
-    """Only the wrist ranges change; optimal fibre and tendon lengths are kept and the
-    widened length ranges bracket a fresh sweep of the paths."""
+    """Only the wrist ranges change (and the proximal-row joints of ``fix_wrist_wraps``
+    are added); optimal fibre and tendon lengths are kept and the widened length ranges
+    bracket a fresh sweep of the paths."""
     from myosuite.core.fullbody_v2 import muscle_params, wrist_range  # noqa: PLC0415
 
     a, b = _model("v2"), _option_model(fix_wrist_range=True)
@@ -455,14 +445,16 @@ def test_wrist_range_keeps_muscle_mechanics() -> None:
         _muscle_l0_lt(b)[muscle], _muscle_l0_lt(a)[muscle], rtol=1e-9, atol=1e-12
     )
     np.testing.assert_array_equal(a.actuator_gainprm[:, 2:], b.actuator_gainprm[:, 2:])
-    wrist = [
-        a.joint(n).id for n in ("deviation_r", "deviation_l", "flexion_r", "flexion_l")
-    ]
-    others = np.setdiff1d(np.arange(a.njnt), wrist)
-    np.testing.assert_array_equal(a.jnt_range[others], b.jnt_range[others])
+    wrist = ("deviation_r", "deviation_l", "flexion_r", "flexion_l")
+    for j in range(a.njnt):
+        if a.joint(j).name not in wrist:
+            np.testing.assert_array_equal(
+                a.jnt_range[j], b.jnt_range[b.joint(a.joint(j).name).id]
+            )
+    ranges = [np.degrees(b.jnt_range[b.joint(n).id]) for n in wrist]
     np.testing.assert_allclose(
-        np.degrees(b.jnt_range[wrist[:2]]),
-        [wrist_range.DEVIATION_RANGE_DEG] * 2,
+        ranges,
+        [wrist_range.DEVIATION_RANGE_DEG] * 2 + [wrist_range.FLEXION_RANGE_DEG] * 2,
         atol=1e-9,
     )
     acts = wrist_range._wrist_muscles(b)

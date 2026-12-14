@@ -25,7 +25,6 @@ POSTURE = {"pro_sup": 0.0, "elbow_flexion": 90.0}
 """Garland et al.'s test posture: forearm mid-prone; elbow at 90 deg."""
 BODIES = ("v2e", "calf_elastic_toe")
 WRAPPED = tuple(f"{b}+wraps" for b in BODIES)
-PENDING = pytest.mark.xfail(strict=True, reason="g82: no fix_wrist_wraps option yet")
 
 UNWRAPPED_FAILS = {
     "FCR": "FCR -11.2 mm at 75 deg flexion against [8.0, 20.7]; outside from 51 deg",
@@ -77,11 +76,7 @@ def _range_cases() -> list:
     cases = []
     for body in (*BODIES, *WRAPPED):
         for m in MUSCLES:
-            why = (
-                "no fix_wrist_wraps option yet"
-                if body in WRAPPED
-                else UNWRAPPED_FAILS[m]
-            )
+            why = None if body in WRAPPED else UNWRAPPED_FAILS[m]
             marks = pytest.mark.xfail(strict=True, reason=f"g82: {why}") if why else ()
             cases.append(pytest.param(body, m, marks=marks, id=f"{body}-{m}"))
     return cases
@@ -118,13 +113,11 @@ def test_wrist_fe_references_agree() -> None:
             assert ref["flex"] - tol <= hi and lo <= ref["flex"] + tol, m
 
 
-@PENDING
 @pytest.mark.parametrize("body", WRAPPED)
 def test_wrist_wraps_mirror_left_and_right(body: str) -> None:
     np.testing.assert_allclose(_arms(body, "l"), _arms(body, "r"), atol=0.1)
 
 
-@PENDING
 def test_wrist_wraps_off_by_default() -> None:
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
 
@@ -132,7 +125,6 @@ def test_wrist_wraps_off_by_default() -> None:
     assert field.default is False
 
 
-@PENDING
 @pytest.mark.parametrize("body", BODIES)
 def test_wrist_wraps_keep_neutral_lengths_and_fibre_lengths(body: str) -> None:
     """Every muscle keeps its length at the default pose, its optimal fibre and tendon
@@ -155,7 +147,6 @@ def test_wrist_wraps_keep_neutral_lengths_and_fibre_lengths(body: str) -> None:
     np.testing.assert_array_equal(a.actuator_gainprm[:, 2], b.actuator_gainprm[:, 2])
 
 
-@PENDING
 def test_wrist_wraps_pass_is_idempotent() -> None:
     from myosuite.core.fullbody_v2 import build_fullbody_v2_spec  # noqa: PLC0415
     from myosuite.core.fullbody_v2 import wrist_wraps as ww  # noqa: PLC0415
@@ -168,11 +159,11 @@ def test_wrist_wraps_pass_is_idempotent() -> None:
         np.testing.assert_allclose(getattr(twice, f), getattr(once, f), err_msg=f)
 
 
-@PENDING
 @pytest.mark.parametrize("body", WRAPPED)
 def test_proximal_row_follows_half_the_flexion(body: str) -> None:
-    """1 s of passive dynamics from 60 deg wrist flexion: finite, and the row stays at
-    :data:`~myosuite.core.fullbody_v2.wrist_wraps.ROW_SHARE` of the flexion."""
+    """1 s of passive dynamics from 60 deg wrist flexion: finite, and the row turns
+    with :data:`~myosuite.core.fullbody_v2.wrist_wraps.ROW_SHARE` of the flexion (its
+    hinge, on the lunate, at ``ROW_SHARE - 1`` times it)."""
     import math  # noqa: PLC0415
 
     import mujoco  # noqa: PLC0415
@@ -181,20 +172,19 @@ def test_proximal_row_follows_half_the_flexion(body: str) -> None:
 
     m = _model(body)
     d = mujoco.MjData(m)
+    rel = ww.ROW_SHARE - 1.0
     adr = {
         s: (
             m.jnt_qposadr[m.joint(f"flexion_{s}").id],
             m.jnt_qposadr[m.joint(ww.row_joint(s)).id],
-        )  # fmt: skip
+        )
         for s in ww.SIDES
     }
     for f, r in adr.values():
-        d.qpos[f], d.qpos[r] = math.radians(60), ww.ROW_SHARE * math.radians(60)
+        d.qpos[f], d.qpos[r] = math.radians(60), rel * math.radians(60)
     err = 0.0
     for _ in range(int(round(1.0 / m.opt.timestep))):
         mujoco.mj_step(m, d)
-        err = max(
-            err, *(abs(d.qpos[r] - ww.ROW_SHARE * d.qpos[f]) for f, r in adr.values())
-        )
+        err = max(err, *(abs(d.qpos[r] - rel * d.qpos[f]) for f, r in adr.values()))
     assert np.isfinite(d.qpos).all() and np.isfinite(d.qvel).all()
     assert math.degrees(err) < 1.0, math.degrees(err)
