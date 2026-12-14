@@ -19,8 +19,8 @@
   et al. 2019, PNAS 116:1645, Fig. 2C, < 1 deg). Gating on the sign only.
 
 Bodies are built from explicit options (:func:`body`): ``elastic`` is the
-uncalibrated elastic-muscle body, ``calf_toe`` the calibrated calf body with the
-toe range and windlass pulley.
+uncalibrated elastic-muscle body, ``default`` the calibrated default body (calf
+calibration, toe range and windlass pulley).
 """
 
 from __future__ import annotations
@@ -36,7 +36,6 @@ import pytest
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
 from myosuite.core.fullbody_v2 import anatomy_midfoot_neck as amn
 from myosuite.core.fullbody_v2 import foot_intrinsics as fi
-from myosuite.core.fullbody_v2 import strength_variants as sv
 from myosuite.core.fullbody_v2.builder import enabled_passes
 from myosuite.core.fullbody_v2.symmetry import check_symmetry, symmetry_violations
 from myosuite.core.fullbody_v2.toe_flexors import PCSA_CM2
@@ -46,7 +45,6 @@ pytest.importorskip("myo_sim")
 
 pytestmark = pytest.mark.tier2
 
-CALF = "ref_male_calf_elastic"
 TOE_BODY_FIELDS = {"fix_toe_range": True, "fix_windlass_pulley": True}
 
 INTRINSIC_PCSA_CM2 = 7.81 + 5.99 + 5.15 + 2.51 + 6.33
@@ -72,11 +70,10 @@ NO_ARCH_MUSCLES = pytest.mark.xfail(
 
 
 def body(kind: str, **fields: Any) -> FullbodyV2SpecConfig:
-    """Builder config of body *kind* (``"elastic"`` or ``"calf_toe"``) with *fields*."""
-    cfg = FullbodyV2SpecConfig(enable_elastic_muscles=True, **fields)
+    """Builder config of body *kind* (``"elastic"`` or ``"default"``) with *fields*."""
     if kind == "elastic":
-        return cfg
-    return sv.strength_variant(CALF, dataclasses.replace(cfg, **TOE_BODY_FIELDS))
+        return FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True, **fields)
+    return FullbodyV2SpecConfig(**fields)
 
 
 @functools.cache
@@ -213,7 +210,7 @@ def test_peak_force_is_cross_section_times_the_long_flexors_specific_tension(
     if kind == "elastic":
         m = _model("elastic", **ON)
     else:
-        m = build_fullbody_v2_spec(FullbodyV2SpecConfig(**ON)).compile()
+        m = build_fullbody_v2_spec(FullbodyV2SpecConfig.rigid(**ON)).compile()
     long = [m.actuator(f"{n}_{s}").id for s in fi.SIDES for n in fi.LONG_TOE_FLEXORS]
     area = sum(PCSA_CM2[m.actuator(a).name[:-2]][0] for a in long)
     sigma = sum(_peak_force(m, a) for a in long) / area
@@ -256,6 +253,7 @@ def test_moment_arms() -> None:
 
 
 OTHER_OPTIONS: dict[str, dict[str, Any] | None] = {
+    "default": {},
     "rigid": {},
     "all_passes_off": None,
     "foot": {
@@ -290,8 +288,10 @@ def test_builds_with_the_other_options(name: str) -> None:
     fields = OTHER_OPTIONS[name]
     if fields is None:
         off = FullbodyV2SpecConfig.all_passes_off()
+    elif name == "default":
+        off = FullbodyV2SpecConfig()
     else:
-        off = FullbodyV2SpecConfig(**fields)
+        off = FullbodyV2SpecConfig.rigid(**fields)
     on = dataclasses.replace(off, **ON)
     m_off = em.compile_spec(build_fullbody_v2_spec(off))
     m_on = em.compile_spec(build_fullbody_v2_spec(on))
@@ -309,7 +309,7 @@ def test_survives_subject_scaling() -> None:
         subject_body,
     )
 
-    base = FullbodyV2SpecConfig(enable_elastic_muscles=True, **ON)
+    base = body("elastic", **ON)
     sb = subject_body(
         SubjectData(subject="X01", height=1.6, mass=65.0), base, check=False
     )
@@ -332,7 +332,7 @@ def test_survives_subject_scaling() -> None:
 # ---------------------------------------------------------------- dynamics
 
 
-@pytest.mark.parametrize("kind", ["elastic", "calf_toe"])
+@pytest.mark.parametrize("kind", ["elastic", "default"])
 def test_passive_drop_is_stable(kind: str) -> None:
     """5 s passive drop with the midfoot joint and the forefoot options: no
     blow-up, no bad-acceleration warning, couplings held."""
