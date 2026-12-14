@@ -27,7 +27,9 @@ it. This pass:
   :data:`VIA_MIN_GAP_M` from its other path points. The posterior offsets are
   fitted per fascicle (:func:`refine_erector`) so that its arm at every lumbar
   level it crosses is its source arm plus that level's offset: the
-  arrangement of the fascicles relative to each other is the source's.
+  arrangement of the fascicles relative to each other is the source's. A wrap
+  among the new vias is dropped (the vias replace it); a wrap beyond all of
+  them, such as the chest wrap of the upper longissimus slips, stays.
 * **Operating lengths.** Each changed muscle's tendon length is solved so that
   its normalized fibre length at ``qpos0`` (upright neutral spine) is the
   cadaver neutral-posture sarcomere length over the optimal one
@@ -78,7 +80,7 @@ _RANK.update({"lumbar1": 5, "torso": 6, "thorax_lower": 6})
 RA_ANTERIOR_M = 0.1028
 """Rectus abdominis centroid in front of the disc centre at L4/L5: McGill, Patt
 & Norman 1988 (J Biomech 21:329; 13 men, CT, supine) 10.28 +/- 2.07 cm. Kumar
-1988 (Clin Biomech 3:137; women, CT) gives 10.4 +/- 2.8 at L3 and 10.6 +/- 2.8
+1988 (Clin Biomech 3:137; CT) gives 10.4 +/- 2.8 at L3 and 10.6 +/- 2.8
 cm at L5 (as tabulated by Jorgensen et al. 2005, Table 2), so one value is used
 at every level."""
 
@@ -218,11 +220,9 @@ def apply_table(spec: mujoco.MjSpec, table: Mapping[str, Any]) -> mujoco.MjSpec:
         drop = set(edit["drop_wraps"])
         path = [w for w in path if not (w[0] in _GEOMS and w[1] in drop)]
         for ins in todo:
-            at = [
-                k for k, w in enumerate(path) if w[0] == _SITE and w[1] == ins["before"]
-            ]
+            at = [k for k, w in enumerate(path) if w[1] == ins["before"]]
             if len(at) != 1:
-                raise ValueError(f"{muscle}: no single site {ins['before']}")
+                raise ValueError(f"{muscle}: no single path element {ins['before']}")
             path.insert(at[0], (_SITE, ins["site"], None, None, None))
         paths[tendon.name] = path
     rewrite_tendon_paths(spec, paths)
@@ -321,7 +321,9 @@ def derive_paths(model: mujoco.MjModel) -> dict[str, Any]:
         poly = _polyline(model, data, tendon)
         base, side = name[:-2], name[-1]
         ins: list[dict[str, str]] = []
+        ins_pair: list[int] = []
         drop: list[str] = []
+        planes: dict[int, list[tuple[np.ndarray, np.ndarray]]] = {}
         levels = LEVELS if fam == "RA" else ERECTOR_LEVELS
         if fam == "RA":
             sign = _side_sign(name)
@@ -365,11 +367,29 @@ def derive_paths(model: mujoco.MjModel) -> dict[str, Any]:
                     "level": lv,
                     "muscle": name,
                 }
-                drop += [
-                    model.geom(elements[k][1]).name
-                    for k in range(site_at[pair] + 1, site_at[pair + 1])
-                ]
+                planes.setdefault(pair, []).append((origin, rot[:, 1]))
             ins.append({"site": site, "before": model.site(sites[pair + 1]).name})
+            ins_pair.append(pair)
+        # A wrap between two bracket sites stays if it lies beyond every new via
+        # (towards the far site), e.g. a chest wrap above L1, and the vias go
+        # before it; a wrap among the vias is dropped (the vias replace it).
+        for pair, pl in planes.items():
+            far = data.site_xpos[sites[pair + 1]]
+            keep = []
+            for k in range(site_at[pair] + 1, site_at[pair + 1]):
+                g = elements[k][1]
+                gx = data.geom_xpos[g]
+                if all(((gx - o) @ n) * ((far - o) @ n) > 0.0 for o, n in pl):
+                    keep.append(model.geom(g).name)
+                else:
+                    drop.append(model.geom(g).name)
+            for i, ip in zip(ins, ins_pair, strict=True):
+                if keep and ip == pair:
+                    i["before"] = keep[0]
+        # A wrap dropped from one site pair is dropped from the whole path.
+        for i, ip in zip(ins, ins_pair, strict=True):
+            if i["before"] in drop:
+                i["before"] = model.site(sites[ip + 1]).name
         if fam != "RA":
             for s in sites:
                 bname = model.body(model.site_bodyid[s]).name

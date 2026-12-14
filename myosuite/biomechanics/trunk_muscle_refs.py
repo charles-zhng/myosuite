@@ -34,7 +34,15 @@ BROWN2011 = "Brown, Ward, Cook & Lieber 2011, Spine 36:355"
 
 RA_FE_L4L5_CM: tuple[Reference, ...] = (
     Reference(MCGILL1988, "13 men, CT supine, L4/L5", 10.28, 2.07, "cm", "gating"),
-    Reference(KUMAR1988, "women, mean age 57, CT, L5", 10.6, 2.8, "cm", "gating"),
+    Reference(
+        KUMAR1988,
+        "CT, L5",
+        10.6,
+        2.8,
+        "cm",
+        "gating",
+        note="women of mean age 57 per Jorgensen 2005, men and women per Anderson 2012",
+    ),
     Reference(
         JORGENSEN2005,
         "women, MRI upright, L4/L5 (mean of sides)",
