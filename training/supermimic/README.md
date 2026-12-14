@@ -76,15 +76,12 @@ observations, return-based resets with the reset-statistics fix and 30 % of the 
 `TaskEnvCfg.body` (`--env.body`) selects the body; the checkpoint's task contract records it (name, body-config hash,
 kinematic fingerprint), so loading refuses a checkpoint of another body. A non-default v2 body's model name is
 `myofullbody_v2@<hash>`, the hash of the config fields that differ from the defaults, so a new option with a default
-value renames no body. Checkpoints written before this rule carry hashes of every field; loading translates them
-through `LEGACY_CONFIG_HASHES` (`myosuite/envs/myo/tasks/mimic/tracking/models.py`).
+value renames no body.
 
-On 2026-12-13 the default v2 became the body trained before as `myofullbody_v2_calf_elastic_toe` (that name still
-builds it), and the earlier default is `myofullbody_v2_rigid`. The other names build the same bodies as before, but
-their hashes changed again; `LEGACY_CONFIG_HASHES` and `LEGACY_NAMES` translate them, so their checkpoints load. A
-checkpoint of the earlier default (`myofullbody_v2`, hash `44136fa355b3`) carries the new default's name and hash: it
-is refused on the default by its kinematic fingerprint and on `myofullbody_v2_rigid` by its name, and loads there
-with `accept_contract_mismatch`.
+On 2026-12-13 the default v2 became the body trained before as `myofullbody_v2_calf_elastic_toe` (that name is
+removed), and the earlier default is `myofullbody_v2_rigid`. The other names build the same bodies as before, but
+their hashes changed. Old names and hashes are not translated, so a checkpoint written before then is refused and
+loads only with `accept_contract_mismatch`.
 
 | `body` | task | |
 |---|---|---|
@@ -101,7 +98,6 @@ with `accept_contract_mismatch`.
 | `myofullbody_v2_wide_elastic` | `myoMimicFullbodyV2-v0` | rigid v2 with elastic leg muscles and the `ref_male_wide_elastic` variant (also shifts the passive fiber curve) |
 | `myofullbody_v2_calf_elastic` | `myoMimicFullbodyV2-v0` | `myofullbody_v2_wide_elastic` with the `ref_male_calf_elastic` variant: soleus and gastrocnemius peak forces refitted so plantarflexion strength matches measurements with the knee extended and flexed |
 | `myofullbody_v2_elastic_toe` | `myoMimicFullbodyV2-v0` | `myofullbody_v2_elastic` with the measured toe dorsiflexion limit (`fix_toe_range`, -72 deg instead of -30 deg) and the plantar-fascia windlass pulley (`fix_windlass_pulley`); needs clips fitted to its toe range |
-| `myofullbody_v2_calf_elastic_toe` | `myoMimicFullbodyV2-v0` | `myofullbody_v2_calf_elastic` with the same two forefoot options: the default `myofullbody_v2` (same model) |
 
 There is no rigid calf body: with a rigid tendon, no choice of soleus and gastrocnemius strength and tendon
 slack meets the measured plantarflexion strength at both knee angles while keeping the fibres above 0.5 optimal

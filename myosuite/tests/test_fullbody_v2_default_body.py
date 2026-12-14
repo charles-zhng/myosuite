@@ -5,8 +5,8 @@
 """The default ``myofullbody_v2`` is the calf-elastic body with the forefoot fixes.
 
 That body has elastic leg muscles, the ``ref_male_calf_elastic`` strength variant,
-the measured toe dorsiflexion limit and the windlass pulley (SuperMimic's
-``myofullbody_v2_calf_elastic_toe``).
+the measured toe dorsiflexion limit and the windlass pulley (the body SuperMimic
+trained as ``myofullbody_v2_calf_elastic_toe`` before 2026-12-13).
 """
 
 from __future__ import annotations
