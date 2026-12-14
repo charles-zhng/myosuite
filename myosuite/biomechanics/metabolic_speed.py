@@ -137,14 +137,18 @@ def muscle_inputs(
     )
     fmax = np.asarray(r["max_isometric_force"], float)
     lopt = np.asarray(r["optimal_fiber_length"], float)
+    if energy is None or energy == mb.EnergyModelCfg():
+        mass = mb.muscle_mass(fmax, lopt)
+    else:
+        mass = mb.muscle_masses([str(n) for n in r["muscle_names"]], fmax, lopt,
+                                float(r["body_mass_kg"]), energy)  # fmt: skip
     params = mb.MuscleParameters(
         max_isometric_force=fmax,
         optimal_fiber_length=lopt,
         max_contraction_velocity=np.asarray(r["max_contraction_velocity"], float),
         slow_twitch_fraction=np.full(fmax.shape, slow_twitch_fraction),
-        mass=mb.muscle_masses([str(n) for n in r["muscle_names"]], fmax, lopt,
-                              float(r["body_mass_kg"]), energy),
-    )  # fmt: skip
+        mass=mass,
+    )
     return state, params
 
 
