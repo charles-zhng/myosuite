@@ -80,6 +80,22 @@ def test_rebuild_refuses_a_body_with_other_muscles() -> None:
         _sjk().model_for(r)
 
 
+def test_rebuild_tells_apart_bodies_with_one_model_name() -> None:
+    """Two recordings carrying the same ``env_model`` but different bodies (the model
+    name of a default config is reused when the default body changes) each get their
+    own body, not the one cached for the first."""
+    a = _rollout(FullbodyV2SpecConfig())
+    b = _rollout(FullbodyV2SpecConfig(strength_calibration="ref_male_calf_elastic"))
+    b["env_model"] = a["env_model"]
+    sjk = _sjk()
+    sjk.model_for(a)
+    m, _ = sjk.model_for(b)
+    np.testing.assert_allclose(
+        MetabolicIndex.from_model(m).params.max_isometric_force,
+        b["max_isometric_force"],
+    )
+
+
 def test_rebuild_accepts_a_complete_body_json() -> None:
     """A recording whose ``body_json`` has every field rebuilds to the same muscles."""
     r = _rollout(FullbodyV2SpecConfig())
