@@ -111,6 +111,20 @@ def test_unmeasured_volumes_are_cross_section_times_fibre_length(
     np.testing.assert_allclose(mass[arm], want[arm], rtol=1e-9)
 
 
+def test_masses_ignore_the_entity_prefix(model: mujoco.MjModel) -> None:
+    """The mjlab scene names actuators ``<entity>/<name>``; the masses are found by the
+    muscle's own name, as on the CPU model."""
+    from myosuite.biomechanics.metabolics import muscle_masses
+
+    index = MetabolicIndex.from_model(model)
+    names = [model.actuator(int(a)).name for a in index.actuator_ids]
+    args = (index.params.max_isometric_force, index.params.optimal_fiber_length,
+            mujoco.mj_getTotalmass(model), MEASURED)  # fmt: skip
+    np.testing.assert_array_equal(
+        muscle_masses([f"robot/{n}" for n in names], *args), muscle_masses(names, *args)
+    )
+
+
 def test_reward_and_scorer_use_the_same_masses(model: mujoco.MjModel) -> None:
     """The reward's index and the rollout scorer give the same masses; the option moves
     leg, arm and trunk muscles."""
