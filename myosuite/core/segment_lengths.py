@@ -347,7 +347,7 @@ def stature_coefficients(
     """
     data = _assembled(model)
     (z_lo, b_lo), (z_hi, b_hi) = _mesh_extremes(model, data)
-    out = dict.fromkeys(set(segments.values()), 0.0)
+    out = dict.fromkeys(sorted(set(segments.values())), 0.0)
 
     def chain(body: int, z_point: float, sign: float) -> None:
         out[segments[model.body(body).name]] += sign * (z_point - data.xpos[body, 2])
@@ -436,7 +436,12 @@ def segment_factors(
         if s not in rejected:
             out.update(dict.fromkeys(MEASURED_SEGMENTS[s], r))
     if height is not None:
-        rest = sum(c * out[s] for s, c in coefficients.items() if s != "trunk")
+        # plain additions in name order: the rounding follows neither the mapping's
+        # order nor sum()'s choice of compensated summation by element type
+        rest = 0.0
+        for s, c in sorted(coefficients.items()):
+            if s != "trunk":
+                rest += c * out[s]
         out["trunk"] = (height - rest) / coefficients["trunk"]
     bad = {
         s: f for s, f in out.items() if not _FACTOR_BOUNDS[0] <= f <= _FACTOR_BOUNDS[1]
