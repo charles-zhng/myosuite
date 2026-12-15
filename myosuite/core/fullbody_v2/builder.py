@@ -36,6 +36,7 @@ import dataclasses
 import importlib
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 import mujoco
 import numpy as np
@@ -111,9 +112,7 @@ PASSES: tuple[PassEntry, ...] = (
     PassEntry("sensors", ("enable_jrf_sensors",)),
     PassEntry("flex_pads", ("enable_flex_pads",)),
     PassEntry("scapula_glide", ("enable_scapula_glide",)),
-    PassEntry(
-        "foot_intrinsics", ("enable_foot_intrinsics",), reads_muscle_model=True
-    ),
+    PassEntry("foot_intrinsics", ("enable_foot_intrinsics",), reads_muscle_model=True),
     PassEntry("passive_params", ("segment_passive_params",), after_scaling=True),
     PassEntry("elastic_muscles", ("enable_elastic_muscles",), after_scaling=True),
     PassEntry("toe_flexors", ("fix_toe_flexor_strength",), after_scaling=True),
@@ -336,7 +335,9 @@ def _muscle_mechanics(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.
 def _with_defaults(
     cfg: FullbodyV2SpecConfig, names: tuple[str, ...]
 ) -> FullbodyV2SpecConfig:
-    defaults = {f.name: f.default for f in dataclasses.fields(cfg) if f.name in names}
+    defaults: dict[str, Any] = {
+        f.name: f.default for f in dataclasses.fields(cfg) if f.name in names
+    }
     return dataclasses.replace(cfg, **defaults)
 
 

@@ -34,9 +34,7 @@ def _subject() -> FullbodyV2SpecConfig:
         subject_body,
     )
 
-    body = subject_body(
-        SubjectData(subject="X01", height=1.6, mass=65.0), check=False
-    )
+    body = subject_body(SubjectData(subject="X01", height=1.6, mass=65.0), check=False)
     return dataclasses.replace(body.config(), length_refit=("soleus_r", "soleus_l"))
 
 
