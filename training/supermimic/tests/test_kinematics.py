@@ -101,22 +101,7 @@ def test_kinematics_match_mj_kinematics(body: str) -> None:
             )
 
 
-PECM1_SPHERE_WRAP = pytest.mark.xfail(
-    strict=True,
-    reason="g94: on the default body (fix_clavicle_length) PECM1_l's length here is 0.17644 m "
-    "against MuJoCo's 0.17345 m (3.0 mm) at 1 of the 64 random states (index 28): its path "
-    "wraps the PEC1hh_ellipsoid sphere (radius 22.15 mm, side site, every site outside it, "
-    "nearest 5.42 mm); every muscle matches without fix_clavicle_length",
-)
-
-
-@pytest.mark.parametrize(
-    "body",
-    [
-        pytest.param(b, marks=PECM1_SPHERE_WRAP) if b == "myofullbody_v2" else b
-        for b in ("myofullbody", *V2_BODIES)
-    ],
-)
+@pytest.mark.parametrize("body", ["myofullbody", *V2_BODIES])
 def test_muscle_lengths_match_mujoco(body: str) -> None:
     """The method's muscle-tendon lengths and velocities equal MuJoCo's ``actuator_length`` / ``actuator_velocity`` at
     random in-range coordinates (side-site wraps follow MuJoCo 4.1's winding rule). The elastic body's actuation runs
@@ -142,3 +127,40 @@ def test_muscle_lengths_match_mujoco(body: str) -> None:
             mujoco.mj_forward(m, d)
             np.testing.assert_allclose(L[b], d.actuator_length, atol=1e-6)
             np.testing.assert_allclose(Ld[b], d.actuator_velocity, atol=1e-5)
+
+
+def test_inside_wrap_matches_mujoco() -> None:
+    """With the side site inside the sphere the path length is MuJoCo's: a tendon from site ``a`` over a sphere
+    whose side site is its centre to site ``b``, both in the equatorial plane, at random end points around the
+    angle at which the straight segment touches the sphere."""
+    from supermimic.muscle_geometry import wrap_inside
+
+    r = 0.02
+    m = mujoco.MjModel.from_xml_string(
+        f"""<mujoco><worldbody><geom name="g" type="sphere" size="{r}" contype="0" conaffinity="0"/>
+        <site name="s"/><body mocap="true"><site name="a"/></body><body mocap="true"><site name="b"/></body>
+        </worldbody>
+        <tendon><spatial><site site="a"/><geom geom="g" sidesite="s"/><site site="b"/></spatial></tendon>
+        </mujoco>"""
+    )
+    d = mujoco.MjData(m)
+    rng = np.random.default_rng(0)
+    n = 2000
+    len0, len1 = rng.uniform(1.02 * r, 6 * r, (2, n))
+    touch = np.arccos(r / len0) + np.arccos(r / len1)
+    th0 = rng.uniform(-np.pi, np.pi, n)
+    th1 = th0 + rng.choice((-1.0, 1.0), n) * touch * rng.uniform(0.9, 1.1, n)
+    e0 = np.stack((len0 * np.cos(th0), len0 * np.sin(th0)), -1)
+    e1 = np.stack((len1 * np.cos(th1), len1 * np.sin(th1)), -1)
+    expected = np.empty(n)
+    for i in range(n):
+        d.mocap_pos[0, :2], d.mocap_pos[1, :2] = e0[i], e1[i]
+        mujoco.mj_forward(m, d)
+        expected[i] = d.ten_length[0]
+    t0, t1 = torch.as_tensor(e0), torch.as_tensor(e1)
+    wl, p = wrap_inside(t0, t1, torch.full((n,), r, dtype=torch.float64))
+    straight = (t1 - t0).norm(dim=-1)
+    length = torch.where(
+        wl < 0, straight, (p - t0).norm(dim=-1) + (t1 - p).norm(dim=-1)
+    )
+    np.testing.assert_allclose(length.numpy(), expected, atol=1e-6)

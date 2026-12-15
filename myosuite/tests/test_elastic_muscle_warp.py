@@ -318,3 +318,50 @@ def test_per_world_curve_parameters() -> None:
     change = np.abs(lm_dot[1, el] - lm_dot[0, el]) / np.abs(lm_dot[0, el])
     print(f"\nrelative change of the elastic fiber rates in world 1: {change}")
     assert change.min() > 0.05
+
+
+TIBPOST_L_CALF = (
+    [0.01, 0.04, 0.0, 8.0, 0.25, 0.77, 1.9, 0.75, 0.0, 20120.0],
+    [757.4777995224588, 0.0378, 0.2851297137196798, 0.22648907, 7.0, 0.1, 1.4706289056333368, 1.0, 0.049,
+     0.6552100807639725],
+    [-0.044789919236027445, 0.0, 0.25, 5.0, 0.0, 0.15, 1.4, 0.6, 0.9, 0.0],
+)  # fmt: skip
+"""``tibpost_l``'s ``dynprm`` / ``gainprm`` / ``biasprm`` on the ``ref_male_calf_elastic`` body."""
+TIBPOST_L_RESET_LENGTH = 0.3195423630376262
+"""Its MTU length [m] at the reference start of the twin-parity clip with the thoracic spine,
+where the CPU and Warp resets put the fiber at 0.93767 and 0.95531."""
+
+
+def test_slack_equilibrium_is_at_tendon_slack_length() -> None:
+    """At zero activation, with the tendon slack and the fiber below its passive slack length,
+    every fiber length in between has zero tendon and fiber force. Both backends must return the
+    limit of the equilibrium as the activation goes to zero: the fiber length that puts the
+    tendon at its slack length (``rigid_fiber_length``)."""
+    p = em.ElasticMuscleParams.from_prm(*(np.array([row]) for row in TIBPOST_L_CALF))
+    model, data = make_model(p)
+    ids = em.elastic_actuator_ids(model)
+    adr = model.actuator_actadr[ids]
+    lmt = np.append(np.linspace(0.3185, 0.3200, 2001), TIBPOST_L_RESET_LENGTH)
+    n = lmt.size
+    target = em.rigid_fiber_length(lmt, p)
+    assert target.max() < 1.0 + float(p.passive_fiber_strain_at_zero[0])
+    rows = p.select([0] * n)
+    np.testing.assert_allclose(
+        em.equilibrium_fiber_length(lmt, 1e-12, rows), target, atol=1e-5
+    )
+    cpu = em.equilibrium_fiber_length(lmt, 0.0, rows)
+    wm = mjwarp.put_model(model)
+    wd = mjwarp.put_data(model, data, nworld=n)
+    length = np.zeros((n, model.nu), dtype=np.float32)
+    length[:, ids[0]] = lmt
+    wd.actuator_length.assign(length)
+    wd.act.assign(np.zeros((n, model.na), dtype=np.float32))
+    emw.initialize_fiber_lengths(wm, wd, ids)
+    got = wd.act.numpy()[:, adr[0]]
+    for name, lm in (("cpu", cpu), ("warp", got)):
+        err = np.abs(lm - target)
+        print(
+            f"\n{name}: max|lm - slack-tendon lm| {err.max():.3e}, {(err > 1e-4).sum()} of {n} off by > 1e-4"
+        )
+    np.testing.assert_allclose(cpu, target, atol=1e-6)
+    np.testing.assert_allclose(got, target, atol=1e-4)
