@@ -25,7 +25,7 @@ from myosuite.tests.support.fullbody_v2_fixes import OLD_CALIBRATION
 
 pytest.importorskip("myo_sim")
 
-pytestmark = [pytest.mark.tier2, pytest.mark.slow]
+pytestmark = pytest.mark.tier2
 
 
 def _subject() -> FullbodyV2SpecConfig:
@@ -90,6 +90,7 @@ def test_default_fingerprint() -> None:
     assert kinematic_fingerprint(V2_MODEL) == DEFAULT_FINGERPRINT
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("body", ["default", "subject"])
 def test_shared_build_matches_unshared(
     body: str, monkeypatch: pytest.MonkeyPatch
