@@ -28,7 +28,33 @@ class TrainArgs:
     agent: SuperMimicRunnerCfg = field(default_factory=fast_runner_cfg)
     log_root: str = "logs/rsl_rl"
     device: str | None = None
-    """Torch device (default: ``cuda:0`` if available)."""
+    """Torch device (default: ``cuda:0``; training on the CPU needs ``cpu``)."""
+
+
+def require_cuda(device: str) -> None:
+    """Check that torch and warp can both use the CUDA device *device*.
+
+    On a node with a broken GPU, warp can find no device and run the simulation on the CPU.
+
+    Args:
+        device: A ``cuda`` or ``cuda:<index>`` torch device.
+
+    Raises:
+        RuntimeError: torch or warp has no CUDA device of that index.
+    """
+    import torch  # noqa: PLC0415
+    import warp as wp  # noqa: PLC0415
+
+    index = torch.device(device).index or 0
+    counts = {
+        "torch": torch.cuda.device_count() if torch.cuda.is_available() else 0,
+        "warp": wp.get_cuda_device_count(),
+    }
+    if missing := [name for name, n in counts.items() if n <= index]:
+        raise RuntimeError(
+            f"no CUDA device {device} for {' and '.join(missing)} (CUDA devices: torch "
+            f"{counts['torch']}, warp {counts['warp']}); pass --device cpu to train on the CPU"
+        )
 
 
 def warm_triton_driver(attempts: int = 3) -> None:
@@ -51,7 +77,10 @@ def warm_triton_driver(attempts: int = 3) -> None:
             _ = driver.active
             return
         except OSError as e:
-            print(f"[WARN] Triton driver build attempt {attempt}/{attempts} failed: {e!r}", flush=True)
+            print(
+                f"[WARN] Triton driver build attempt {attempt}/{attempts} failed: {e!r}",
+                flush=True,
+            )
             err = e
     raise RuntimeError(
         f"Triton's CUDA driver stub failed to build {attempts} times (TMPDIR, TRITON_CACHE_DIR)"
@@ -67,7 +96,6 @@ def train(args: TrainArgs) -> Path:
     Returns:
         The run directory.
     """
-    import torch  # noqa: PLC0415
     from mjlab.utils.os import dump_yaml, get_checkpoint_path  # noqa: PLC0415
     from mjlab.utils.torch import configure_torch_backends  # noqa: PLC0415
 
@@ -78,9 +106,10 @@ def train(args: TrainArgs) -> Path:
         raise ValueError(
             "--env.motion-file is empty: a clip, a directory or a .txt clip list"
         )
-    device = args.device or ("cuda:0" if torch.cuda.is_available() else "cpu")
+    device = args.device or "cuda:0"
     configure_torch_backends()
     if device.startswith("cuda"):
+        require_cuda(device)
         warm_triton_driver()
     root = (Path(args.log_root) / args.agent.experiment_name).resolve()
     name = datetime.now().strftime("%Y-%m-%d_%H-%M-%S") + (
@@ -104,7 +133,10 @@ def train(args: TrainArgs) -> Path:
     if resume is not None:
         print(f"[INFO] resuming from {resume}")
         runner.load(str(resume))
-    print(f"[INFO] env and runner built in {time.time() - t0:.1f} s (body {args.env.body})", flush=True)
+    print(
+        f"[INFO] env and runner built in {time.time() - t0:.1f} s (body {args.env.body})",
+        flush=True,
+    )
     runner.learn(
         num_learning_iterations=args.agent.max_iterations, init_at_random_ep_len=True
     )
