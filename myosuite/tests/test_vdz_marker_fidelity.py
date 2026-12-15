@@ -87,6 +87,16 @@ def _fidelity(subject: int) -> dict[str, Any]:
     return _wf().marker_fidelity(_fit(subject))
 
 
+def test_workflow_fits_the_default_body() -> None:
+    """The clips are fitted on the default ``myofullbody_v2`` body, the one training uses."""
+    from myosuite.envs.myo.tasks.mimic.tracking.models import (  # noqa: PLC0415
+        V2_MODEL,
+        resolve_model,
+    )
+
+    assert resolve_model(V2_MODEL, _wf().base_config()) == resolve_model(V2_MODEL)
+
+
 @pytest.mark.biomech_refs(*DATA)
 @pytest.mark.parametrize("subject", SUBJECTS)
 def test_fitted_hip_centres_match_the_functional_ones(subject: int) -> None:
