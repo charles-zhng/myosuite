@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from myosuite.biomechanics import joint_kinetics as jk
+from myosuite.biomechanics.measured_signals import Trace, body_weights, joint_power
 
 if TYPE_CHECKING:
     from myosuite.biomechanics.contact_timing import ContactTiming
@@ -171,6 +172,70 @@ def read_kinetic_cycles(
                "power": "ID moment x d(IK angle)/dt, both low-passed",
                "lumbar": "IK locks the lumbar coordinates; moments only"},
     )  # fmt: skip
+
+
+EMG_RATE_HZ = 1000.0
+"""EMG and force-plate sampling rate (``emg_data.csv``, ``fp_data.csv``)."""
+
+
+def read_trial_series(
+    trial: Path, mass_kg: float, emg_lowpass_hz: float = 6.0
+) -> dict[str, Trace]:
+    """Measured time series of one trial on its ``Header`` clock [s].
+
+    Keys (model conventions; *measured_signals* names):
+
+    * ``grf_vertical_{r,l}``, ``grf_forward_{r,l}``: belt force on the subject [BW],
+      1000 Hz; vertical is ``Treadmill_<S>_vy``, forward is ``-Treadmill_<S>_vz`` (as
+      in ``scripts/eval_fullbody_v2_biomech.py``). Level-ground trials hold the
+      walkway plates in the same columns.
+    * ``{hip_flexion,knee_angle,ankle_angle}_r``: IK angles [deg], 200 Hz, knee
+      negated (:data:`SIGN`).
+    * ``ankle_power_r``: ID ankle moment per kg times the IK ankle velocity [W/kg],
+      both low-passed at 6 Hz (as :func:`read_kinetic_cycles`).
+    * ``emg_<channel>``: rectified, ``emg_lowpass_hz`` low-passed envelopes of
+      ``emg_data.csv`` [V], 1000 Hz (the scorer's filter, no band-pass).
+
+    Args:
+        trial: Trial folder.
+        mass_kg: Subject mass [kg] (:func:`subject_mass`).
+        emg_lowpass_hz: Envelope low-pass [Hz].
+
+    Returns:
+        Key -> :class:`~myosuite.biomechanics.measured_signals.Trace`.
+    """
+    from myosuite.biomechanics.emg import EMGFilterConfig, process_emg  # noqa: PLC0415
+
+    trial = Path(trial)
+    out: dict[str, Trace] = {}
+    fp = read_table(trial / "fp_data.csv")
+    for s in "rl":
+        pre = f"Treadmill_{s.upper()}"
+        out[f"grf_vertical_{s}"] = Trace(
+            fp["Header"], body_weights(fp[f"{pre}_vy"], mass_kg), "BW"
+        )
+        out[f"grf_forward_{s}"] = Trace(
+            fp["Header"], body_weights(-fp[f"{pre}_vz"], mass_kg), "BW"
+        )
+    ik, idd = read_table(trial / "ik_data.csv"), read_table(trial / "id_data.csv")
+    tk = ik["Header"]
+    for c in ("hip_flexion", "knee_angle", "ankle_angle"):
+        out[f"{c}_r"] = Trace(tk, SIGN.get(c, 1.0) * ik[f"{c}_r"], "deg")
+    out["ankle_power_r"] = Trace(
+        tk,
+        joint_power(idd["ankle_angle_r_moment"] / mass_kg, ik["ankle_angle_r"], tk),
+        "W/kg",
+    )
+    emg = read_table(trial / "emg_data.csv")
+    names = [k for k in emg if k != "Header"]
+    env = process_emg(
+        np.nan_to_num(np.stack([emg[k] for k in names], 1)),
+        EMG_RATE_HZ,
+        EMGFilterConfig(bandpass_hz=None, lowpass_hz=emg_lowpass_hz, normalize="none"),
+    )
+    for i, k in enumerate(names):
+        out[f"emg_{k}"] = Trace(emg["Header"], env[:, i], "V")
+    return out
 
 
 BELT_LOWPASS_HZ = 15.0
