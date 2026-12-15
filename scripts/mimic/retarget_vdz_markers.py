@@ -19,8 +19,9 @@ default ``myofullbody_v2`` body, strength scaled with mass:
 The standing pose (:func:`calibrate`) fits the pelvis to the hip centres and the ASIS
 markers at their soft-tissue depth, the legs to their bony landmarks (model positions
 from the bone meshes), the trunk and arms to the markers' directions, and the feet
-flat on the floor. Every marker is then placed where it was in that pose
-(:func:`~myosuite.biomechanics.marker_ik.calibrate_markers`).
+flat on a common floor whose height the leg chain sets (the calcaneus and
+fifth-metatarsal markers place the feet only horizontally). Every marker is then placed
+where it was in that pose (:func:`~myosuite.biomechanics.marker_ik.calibrate_markers`).
 
 The walking trial's markers (gaps up to :data:`MAX_GAP_S` filled, low-passed at
 ``--lowpass-hz``) are fitted frame by frame on the free root and every independent
@@ -29,7 +30,10 @@ markers weighted :data:`MARKER_WEIGHTS`. The MTP joint carries no marker: it is 
 at zero, then dorsiflexed in stance as in the OpenSim clips (``_flat_toes`` of
 ``retarget_opensim_ik.py`` with the standing target). The belt speed, measured from
 the flat stance feet's markers, times time is added along the walking direction, and
-stance and gait events of both legs come from the belts' vertical force. The root is
+stance and gait events of both legs come from the belts' vertical force. The clip is
+lowered by the belt's height under the midstance feet (:func:`belt_floor`), and in
+swing the MTP is dorsiflexed where the toes would reach below the unloaded belt
+(:func:`clear_swing_toes`). The root is
 not refitted to the contacts unless ``--contact-fit``; its correction is then reported
 against the marker error.
 
@@ -456,6 +460,161 @@ model's scapula turns with the shoulder's elevation through its couplings, so on
 scapula the arm's fit moves the trunk's only markers."""
 UPPER_CHAIN = (("AC", "HJC_MID"), ("EP", "AC"), ("WR", "EP"))
 """Upper-body markers of the standing calibration and the point each hangs from."""
+FOOT_MARKERS = ("CAL", "5TH")
+"""Foot markers fitted only horizontally in the standing calibration: their height
+above the bone is unknown (skin, marker and possibly shoe; the dataset does not say
+whether the subjects were shod)."""
+FLOOR_ITERS = 30
+FLOOR_TOL_M = 1e-4
+"""Iterations and convergence of the standing floor height [m]."""
+
+
+@dataclasses.dataclass(frozen=True)
+class FlatFootPoint:
+    """A foot point of the standing calibration, at its height on a flat foot.
+
+    Attributes:
+        body: Model body.
+        offset: Body-frame position [m].
+        rise: Height above the foot's lowest contact-geom point at ``qpos0`` (foot
+            flat) [m].
+        weight: Fit weight.
+        marker: The marker whose horizontal position the point takes, or ``None``.
+    """
+
+    body: str
+    offset: np.ndarray
+    rise: float
+    weight: float
+    marker: str | None
+
+    def world(self, m: mujoco.MjModel, d: mujoco.MjData) -> np.ndarray:
+        """World position after kinematics."""
+        b = m.body(self.body).id
+        return d.xpos[b] + d.xmat[b].reshape(3, 3) @ self.offset
+
+
+def flat_foot_points(
+    m: mujoco.MjModel, labels: tuple[str, ...]
+) -> dict[str, FlatFootPoint]:
+    """Sole landmarks and foot-marker landmarks of both feet, with their flat-foot heights.
+
+    At ``qpos0`` the foot is flat (the sole capsules' lower edges level,
+    :mod:`myosuite.core.fullbody_v2.contacts`); each point's rise is its height there
+    above the foot's lowest contact point.
+    """
+    from myosuite.biomechanics import marker_ik as mik  # noqa: PLC0415
+    from myosuite.core import trajectory_contacts as tc  # noqa: PLC0415
+    from myosuite.integrations import vanderzee2022 as vdz  # noqa: PLC0415
+
+    low = tc.foot_contacts(m, m.qpos0[None])[0][0]
+    d = mujoco.MjData(m)
+    mujoco.mj_kinematics(m, d)
+    anat = vdz.anatomical_offsets(m, labels)
+    bodies = vdz.marker_bodies(labels)
+    out = {}
+    for k, side in enumerate("lr"):
+        pts = [(n, r.body, mik.mesh_landmark(m, r), SOLE_WEIGHT, None)
+               for n, r in vdz.sole_landmarks(side).items()]  # fmt: skip
+        pts += [(f"{n}_FLAT", bodies[n], anat[n], 1.0, n)
+                for n in (f"{side.upper()}{f}" for f in FOOT_MARKERS) if n in anat]  # fmt: skip
+        for n, body, off, w, mk in pts:
+            p = FlatFootPoint(body, np.asarray(off, float), 0.0, w, mk)
+            rise = float(p.world(m, d)[2] - low[k])
+            out[n] = dataclasses.replace(p, rise=rise)
+    return out
+
+
+def floor_height(m: mujoco.MjModel, qpos: np.ndarray) -> float:
+    """Mean height of the two feet's lowest contact points in a pose [m]."""
+    from myosuite.core import trajectory_contacts as tc  # noqa: PLC0415
+
+    return float(tc.foot_contacts(m, np.asarray(qpos)[None])[0][0].mean())
+
+
+MIDSTANCE = (0.2, 0.8)
+"""Part of each belt stance in which the foot rests on the belt (fractions)."""
+
+
+def belt_floor(m: mujoco.MjModel, qpos: np.ndarray, stance: np.ndarray) -> float:
+    """Height of the belt under a clip's feet [m].
+
+    The median height of each foot's lowest contact point over :data:`MIDSTANCE` of
+    each complete belt stance, both feet pooled: where the feet rest while the belt
+    carries them.
+    """
+    from myosuite.core import trajectory_contacts as tc  # noqa: PLC0415
+
+    h = tc.foot_contacts(m, qpos)[0]
+    mid = tc.stance_part(stance, *MIDSTANCE)
+    return float(np.median(h[mid]))
+
+
+def clear_swing_toes(
+    m: mujoco.MjModel, qpos: np.ndarray, stance: np.ndarray
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """Dorsiflex the MTP in swing just enough that the toes stay above the belt (``z = 0``).
+
+    The MTP carries no marker (held at zero by the fit); in swing the belt carries no
+    load, so the toes do not touch it. Where a swing foot's toe geoms reach below the
+    belt, the smallest dorsiflexion (within the joint range) that lifts their lowest
+    point to the belt is added, or only to the level of the rest of the foot where that
+    lies below the belt too (the MTP cannot lift it); other frames are unchanged.
+    """
+    from myosuite.core import trajectory_contacts as tc  # noqa: PLC0415
+
+    out = np.array(qpos, float)
+    d = mujoco.MjData(m)
+    info: dict[str, Any] = {}
+
+    def low(geoms: list[int]) -> float:
+        return min(
+            float((d.geom_xpos[g] + d.geom_xmat[g].reshape(3, 3) @ tc.lowest_point(m, d, g))[2])
+            for g in geoms
+        )  # fmt: skip
+
+    for s, side in enumerate("lr"):
+        j = m.joint(f"mtp_angle_{side}").id
+        adr, toes, calcn = m.jnt_qposadr[j], m.jnt_bodyid[j], m.body(f"calcn_{side}").id
+        coll = m.geom_contype.astype(bool) | m.geom_conaffinity.astype(bool)
+        toe_geoms = list(np.flatnonzero((m.geom_bodyid == toes) & coll))
+        foot_geoms = list(np.flatnonzero((m.geom_bodyid == calcn) & coll))
+
+        def toe_low(q: np.ndarray, a: float) -> float:
+            d.qpos[:] = q
+            d.qpos[adr] = a
+            mujoco.mj_kinematics(m, d)
+            return low(toe_geoms)
+
+        lo, hi = m.jnt_range[j]
+        added = np.zeros(len(out))
+        foot_below = 0
+        for t in np.flatnonzero(~stance[:, s]):
+            base = out[t, adr]
+            toe = toe_low(out[t], base)
+            target = min(0.0, low(foot_geoms))
+            foot_below += target < 0.0
+            if toe >= target:
+                continue
+            up = (
+                1.0
+                if toe_low(out[t], base + 0.01) > toe_low(out[t], base - 0.01)
+                else -1.0
+            )
+            a, b = base, hi if up > 0 else lo
+            if toe_low(out[t], b) < target:
+                a = b
+            for _ in range(30):
+                mid = 0.5 * (a + b)
+                a, b = (a, mid) if toe_low(out[t], mid) >= target else (mid, b)
+            added[t] = abs(b - base)
+            out[t, adr] = b
+        info[f"mtp_angle_{side}"] = {
+            "frames": int((added > 0).sum()),
+            "max_added_rad": float(added.max()),
+            "swing_frames_foot_below_belt": int(foot_below),
+        }
+    return out, info
 
 
 def _sagittal_frame(
@@ -574,14 +733,17 @@ def calibrate(
     The pelvis is posed from the functional hip centres *hjc*
     (:func:`subject_hip_centres`) and the ASIS markers (:func:`pelvis_targets`); the
     pelvis markers set no pose of their own and are placed where they lie, so the
-    sacral marker's height does not tilt the pelvis. The knee, ankle and foot
-    markers fit their bony landmarks; the trunk and arms follow the markers'
-    directions (:func:`upper_targets`). Each foot stands flat: its plantar heel and
-    fifth-metatarsal-head vertices
-    (:func:`~myosuite.integrations.vanderzee2022.sole_landmarks`) at
-    :data:`~myosuite.integrations.vanderzee2022.PLANTAR_PAD_M` above the floor, below
-    where a first fit put them. ``static_error_m`` holds each target's residual and,
-    under the marker names, the upper-body landmarks' distances from their markers.
+    sacral marker's height does not tilt the pelvis. The knee and ankle markers fit
+    their bony landmarks; the trunk and arms follow the markers' directions
+    (:func:`upper_targets`). Both feet stand flat on one floor
+    (:func:`flat_foot_points`): the plantar heel and fifth-metatarsal-head vertices
+    (:func:`~myosuite.integrations.vanderzee2022.sole_landmarks`) and the
+    :data:`FOOT_MARKERS`' landmarks, these under their markers, at their flat-foot
+    heights above it. The floor height is not assumed: it is moved until the feet's
+    targets pull neither up nor down, so the leg chain alone sets it
+    (:func:`floor_height` of the returned pose). ``static_error_m`` holds each
+    target's residual and, under the marker names, the upper-body landmarks'
+    distances from their markers.
     """
     from myosuite.biomechanics import marker_ik as mik  # noqa: PLC0415
     from myosuite.biomechanics.retarget import Landmark  # noqa: PLC0415
@@ -603,23 +765,34 @@ def calibrate(
         (Landmark(f"{n}_LM", body, pos=tuple(map(float, off))), x)
         for n, (body, off, x, _) in upper.items()
     ]  # fmt: skip
-    first = mik.calibrate_markers(
-        m, static, markers, anat, extra, posture=vdz.STATIC_POSTURE
-    )
+    feet = flat_foot_points(m, tuple(static))
+    for p in feet.values():
+        anat.pop(p.marker, None)
     d = mujoco.MjData(m)
-    d.qpos[:] = first.qpos
-    mujoco.mj_kinematics(m, d)
-    for side in "lr":
-        for n, rule in vdz.sole_landmarks(side).items():
-            off = mik.mesh_landmark(m, rule)
-            b = m.body(rule.body).id
-            x = d.xpos[b] + d.xmat[b].reshape(3, 3) @ off
-            extra.append((Landmark(n, rule.body, pos=tuple(map(float, off)), weight=SOLE_WEIGHT),
-                          np.array([x[0], x[1], vdz.PLANTAR_PAD_M])))  # fmt: skip
     cal = mik.calibrate_markers(
         m, static, markers, anat, extra, posture=vdz.STATIC_POSTURE
     )
-    d.qpos[:] = cal.qpos
+    floor = 0.0
+    for _ in range(FLOOR_ITERS):
+        d.qpos[:] = cal.qpos
+        mujoco.mj_kinematics(m, d)
+        foot = []
+        for n, p in feet.items():
+            xy = static[p.marker][:2] if p.marker else p.world(m, d)[:2]
+            lm = Landmark(n, p.body, pos=tuple(map(float, p.offset)), weight=p.weight)
+            foot.append((lm, np.array([xy[0], xy[1], floor + p.rise])))
+        cal = mik.calibrate_markers(
+            m, static, markers, anat, extra + foot, posture=vdz.STATIC_POSTURE
+        )
+        d.qpos[:] = cal.qpos
+        mujoco.mj_kinematics(m, d)
+        total = sum(p.weight for p in feet.values())
+        lift = sum(
+            p.weight * (p.world(m, d)[2] - floor - p.rise) for p in feet.values()
+        )
+        floor += lift / total
+        if abs(lift / total) < FLOOR_TOL_M:
+            break
     mujoco.mj_kinematics(m, d)
     err = dict(cal.static_error_m)
     for n, (body, off, _, _) in upper.items():
@@ -852,6 +1025,9 @@ def fit_details(
     load = np.stack([np.interp(start + t, tf, fz[:, k]) for k in range(2)], 1)
     stance = tc.clean_runs(load > vdz.CONTACT_N, max(1, round(rt.MIN_PHASE_S * rate)))
     qpos, toes = rt._flat_toes(m, qpos, stance, dt, standing_target=True)
+    floor = belt_floor(m, qpos, stance)
+    qpos[:, r + 2] -= floor
+    qpos, swing_toes = clear_swing_toes(m, qpos, stance)
     contact_before = tc.contact_kinematics(m, qpos, stance, dt)
     correction = None
     if contact_fit:
@@ -879,6 +1055,10 @@ def fit_details(
         "subject": f"p{subject}",
         "belt_speed_mps": speed,
         "belt_speed_nominal_mps": nominal,
+        "floor_height_m": floor,
+        "floor": "lab height of the belt under the fitted feet (median lowest contact "
+        "point over 20-80 % of each belt stance), subtracted from the root",
+        "standing_floor_height_m": floor_height(m, cal.qpos),
         "model": model_cfg(name).clip_family,
         "model_variant": name,
         "model_version": model_version(name),
@@ -901,7 +1081,8 @@ def fit_details(
             "markers": {lm.source: lm.body for lm in cal.lmap.landmarks},
             "marker_lowpass_hz": lowpass_hz,
             "gaps_filled_up_to_s": MAX_GAP_S,
-            "mtp": "no marker: held at 0 in the IK, dorsiflexed in stance (flat_toes)",
+            "mtp": "no marker: held at 0 in the IK, dorsiflexed in stance (flat_toes) "
+            "and in swing where the toes would reach below the belt",
             "lab_to_model": vdz.LAB_TO_MODEL.tolist(),
         },
         "residuals": {
@@ -911,6 +1092,7 @@ def fit_details(
             "pelvis": pelvis_report(m, cal, static, hjc),
             "ik_iterations_max": int(err.iterations.max()),
             "flat_toes": toes,
+            "swing_toes": swing_toes,
             "lab_root_drift_mps": lab_speed,
             "root_speed_mps_fitted": clip_speed(qpos),
             "contact_fit": correction,
@@ -921,7 +1103,7 @@ def fit_details(
         "quality_flags": [],
     }
     clip_tracks = {
-        n: v[a : b + 1] + np.outer(speed * t, [1.0, 0.0, 0.0])
+        n: v[a : b + 1] + np.outer(speed * t, [1.0, 0.0, 0.0]) - [0.0, 0.0, floor]
         for n, v in tracks.items()
     }
     return TrialFit(m, qpos, meta, stance, cal, clip_tracks, hjc)

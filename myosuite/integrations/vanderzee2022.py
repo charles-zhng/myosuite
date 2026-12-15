@@ -538,12 +538,6 @@ STATIC_POSTURE: tuple[tuple[str, float, float], ...] = tuple(
 carry no marker; subtalar and forearm rotation are weakly set by the markers."""
 
 
-PLANTAR_PAD_M = 0.010
-"""Assumed loaded thickness of the plantar soft tissue under the heel and the fifth
-metatarsal head in quiet standing [m]; the sole landmarks of the standing calibration
-sit this high above the floor (not measured in this data set)."""
-
-
 def sole_landmarks(side: str) -> dict[str, Any]:
     """Plantar bone landmarks of one side: the lowest calcaneus and fifth-metatarsal-head vertices."""
     from myosuite.biomechanics.marker_ik import MeshLandmark as L  # noqa: PLC0415
