@@ -71,6 +71,41 @@ def test_zero_baseline_report(ev, clip: Path, tmp_path: Path) -> None:
     assert len(rep["limitations"]) >= 3 and "stronger" in rep["limitations"][0]
 
 
+@pytest.mark.biomech_refs("muscle_architecture/handsfield2014/mmc1.docx", "gait/bacek2024")
+def test_net_metabolic_power_is_against_standing(ev, clip: Path) -> None:
+    """Net metabolic power is the muscle power minus the same body's standing muscle power,
+    both with the run's muscle masses (the task's ``effort.metabolic_model``); the
+    measured reference is Baček 2024's net power at 1.1 m/s, read from the dataset."""
+    from myosuite.terms.metabolic_effort import MetabolicIndex  # noqa: PLC0415
+
+    kw = ev.task_kwargs(str(clip), "myofullbody_v2", None, False)
+    kw["overrides"]["effort.metabolic_model.muscle_mass"] = "measured_volume"
+    env = ev.make_cpu_env(kw)
+    try:
+        energy = ev.energy_model(env)
+        assert energy.muscle_mass == "measured_volume"
+        ro = ev.rollout_cpu(env, ev.zero_policy(env.unwrapped.model.nu), 10)
+        standing = ev.standing_reference(env)
+        met = ev.analyse(env, ro, ev.Report(), None, None, 1.2, standing)["metabolics"]
+        index = MetabolicIndex.from_model(env.unwrapped.model, energy=energy)
+    finally:
+        env.close()
+    assert met["energy_model"]["muscle_mass"] == "measured_volume"
+    assert met["standing"]["muscle_mass_kg"] == pytest.approx(
+        float(np.sum(index.params.mass)), rel=1e-9
+    )
+    for name in ("umberger2010", "bhargava2004"):
+        o = met[name]
+        assert "net_power_w_per_kg" not in o
+        assert o["net_vs_standing_power_w_per_kg"] == pytest.approx(
+            o["muscle_power_w_per_kg"] - standing[name], rel=1e-12
+        )
+    ref = met["literature"]["net_vs_standing_power_w_per_kg"]
+    assert ref["speed_m_per_s"] == 1.1 and ref["test"] == "T3" and ref["n"] > 0
+    assert 0 < ref["sd"] < ref["mean"]
+    assert "net_power_w_per_kg" not in ev.LITERATURE
+
+
 def test_cycle_helpers(ev) -> None:
     t = np.arange(0, 5, 0.01)
     fz = np.where((t % 1.0) < 0.6, 800.0, 0.0)

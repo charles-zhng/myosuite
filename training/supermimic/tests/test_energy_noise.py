@@ -55,10 +55,61 @@ def _make(clip: str, body: str, num_envs: int = 4, preset: str = "fullbody_v2_me
     )
 
 
-@pytest.fixture(scope="module", params=list(_METABOLIC_RTOL))
+_SETUPS = {
+    "myofullbody_v2_calibrated": ("myofullbody_v2_calibrated", None),
+    "myofullbody_v2": ("myofullbody_v2", None),
+    "myofullbody_v2-measured_volume": ("myofullbody_v2", "measured_volume"),
+}
+"""Body and muscle-mass source (``--env.muscle-mass``; ``None``: the preset's) of each metabolic setup."""
+
+
+def _skip_without_volumes(muscle_mass: str | None) -> None:
+    from myosuite.biomechanics.calibration_audit import HANDSFIELD_DOCX
+    from myosuite.core.fullbody_v2.reference_data import missing_biomech_refs
+
+    if muscle_mass == "measured_volume" and missing_biomech_refs(str(HANDSFIELD_DOCX)):
+        pytest.skip("the measured leg volumes need $MYOSUITE_BIOMECH_REFS")
+
+
+@pytest.fixture(scope="module", params=list(_SETUPS))
 def metabolic_setup(request: Any, body_clips: Any) -> tuple:
-    body = request.param
-    return (body, *_make(str(body_clips(body) / "clip0.npz"), body))
+    body, muscle_mass = _SETUPS[request.param]
+    _skip_without_volumes(muscle_mass)
+    extra = {} if muscle_mass is None else {"muscle_mass": muscle_mass}
+    return (body, *_make(str(body_clips(body) / "clip0.npz"), body, **extra))
+
+
+def test_mass_source_is_one_for_every_term(metabolic_setup: Any, tmp_path: Any) -> None:
+    """The trainer's metabolic term (imagination), the mjlab reward term (collection) and the CPU env's index charge
+    the masses of the chosen source; the checkpoint records it and evaluation and the biomechanics loader restore it."""
+    from supermimic.deploy import biomech_policy
+    from supermimic.env import settings_cfg, task_overrides
+
+    from myosuite.biomechanics.metabolics import EnergyModelCfg
+    from myosuite.envs.myo.backends.mjlab.tasks import mdp
+    from myosuite.envs.myo.tasks.mimic.tracking.config import PRESETS, resolve_task
+    from myosuite.envs.myo.tasks.mimic.tracking.env import effort_metabolic_index
+
+    body, env, runner = metabolic_setup
+    u = env.unwrapped
+    term = next(tc.func for tc in u.reward_manager._term_cfgs if isinstance(tc.func, mdp.metabolic_power))
+    want = term._index.energy
+    s = runner.env_settings()
+    assert s["preset"] == "fullbody_v2_metabolic" and s["muscle_mass"] == want.muscle_mass
+    cfg = settings_cfg(s, motion_file="")
+    task = resolve_task(cfg.preset, task_overrides(cfg))
+    assert task.effort.metabolic_model == want
+    cpu = effort_metabolic_index(u.sim.mj_model, task.effort)
+    mass = np.asarray(cpu.params.mass)
+    np.testing.assert_allclose(term._index.params.mass.cpu().numpy(), mass, rtol=1e-6)
+    np.testing.assert_allclose(runner.heads.metabolic.index.params.mass.cpu().numpy(), mass, rtol=1e-6)
+    if want != EnergyModelCfg():
+        plain = effort_metabolic_index(u.sim.mj_model, PRESETS["fullbody_v2_metabolic"].effort)
+        assert not np.allclose(np.asarray(plain.params.mass), mass, rtol=1e-2)
+        runner.save(str(tmp_path / "ck.pt"))
+        loaded = biomech_policy(str(tmp_path / "ck.pt"))
+        assert loaded["preset"] == "fullbody_v2_metabolic"
+        assert loaded["overrides"]["effort.metabolic_model.muscle_mass"] == want.muscle_mass
 
 
 def _env_term(u: Any, name: str) -> Any:
