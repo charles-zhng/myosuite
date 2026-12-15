@@ -431,16 +431,22 @@ def test_strength_variant_on_subject_body(height_body):
         height_body.config(base)
 
 
-def test_subject_body_on_the_calf_elastic_body(height_body):
+def test_subject_body_on_the_calf_elastic_body():
     """The calf body shifts the elastic muscles' passive curves; its rigid reference
     body (``unscaled_config``) must drop them, or neither the subject body's config nor
-    a length refit can build it."""
+    a length refit can build it. The calf variant's base is the ``rigid`` geometry, so
+    the subject is derived on it."""
     from myosuite.core.fullbody_v2.strength_variants import strength_variant
 
     calf = strength_variant("ref_male_calf_elastic")
     assert calf.passive_strain_shifts is not None
     assert unscaled_config(calf).passive_strain_shifts is None
-    assert height_body.config(calf).scales == height_body.config().scales
+    body = subject_body(
+        SubjectData(subject="X01", height=1.6, mass=65.0), base=calf, check=False
+    )
+    cfg = body.config(calf)
+    assert cfg.scales is not None
+    assert cfg.passive_strain_shifts == calf.passive_strain_shifts
 
 
 READERS = [
