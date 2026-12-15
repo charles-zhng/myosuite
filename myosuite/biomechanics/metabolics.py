@@ -246,7 +246,8 @@ def muscle_masses(
     """Muscle masses [kg] of named muscles under ``energy.muscle_mass``.
 
     Args:
-        names: Muscle actuator names, ``(M,)``.
+        names: Muscle actuator names, ``(M,)``; an entity prefix (``robot/``, the
+            mjlab scene's) is ignored.
         max_isometric_force: ``F_max`` in N, ``(M,)``.
         optimal_fiber_length: ``l_opt`` in m, ``(M,)``.
         body_mass_kg: Body mass for the volume regressions.
@@ -269,6 +270,7 @@ def muscle_masses(
             measured_volumes_cm3,
         )
 
+        names = [str(n).split("/")[-1] for n in names]
         vol = measured_volumes_cm3(names, f, lo, body_mass_kg, energy.stature_m)
         vol = np.where(
             np.isnan(vol), cross_section_volumes_cm3(names, f, lo, body_mass_kg), vol
