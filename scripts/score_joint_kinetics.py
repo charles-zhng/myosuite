@@ -119,7 +119,7 @@ def per_stride_feature(curves: np.ndarray, feature: jk.Feature) -> dict[str, flo
 # --------------------------------------------------------------------------- model
 
 
-_MODELS: dict[str, Any] = {}
+_MODELS: dict[tuple[str, str], Any] = {}
 
 
 class NoCycleError(ValueError):
@@ -127,7 +127,12 @@ class NoCycleError(ValueError):
 
 
 def model_for(r: dict[str, Any]) -> tuple[Any, Any]:
-    """Compiled body and joint couplings of a rollout (rebuilt from ``body_json``)."""
+    """Compiled body and joint couplings of a rollout (rebuilt from ``body_json``).
+
+    Cached per ``(env_model, body_json)``: a default config's model name stays the
+    same when the default body changes, so the name alone does not identify a body.
+    Every rollout is checked against the body it gets (:func:`check_rebuilt_body`).
+    """
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
     from myosuite.envs.myo.tasks.mimic.tracking.models import (  # noqa: PLC0415
         V2_MODEL,
@@ -136,19 +141,20 @@ def model_for(r: dict[str, Any]) -> tuple[Any, Any]:
     )
     from myosuite.physics.joint_coupling import JointCouplings  # noqa: PLC0415
 
-    key = str(r["env_model"])
+    label = str(r["env_model"])
+    key = (label, str(r["body_json"]))
     if key not in _MODELS:
-        fields = json.loads(str(r["body_json"]))
+        fields = json.loads(key[1])
         if fields:
             fields = {
                 k: tuple(v) if isinstance(v, list) else v for k, v in fields.items()
             }
             name = resolve_model(V2_MODEL, FullbodyV2SpecConfig(**fields))
         else:
-            name = resolve_model(key)
+            name = resolve_model(label)
         m = compiled_body(name)
-        check_rebuilt_body(m, r, key)
         _MODELS[key] = (m, JointCouplings.from_model(m))
+    check_rebuilt_body(_MODELS[key][0], r, label)
     return _MODELS[key]
 
 
