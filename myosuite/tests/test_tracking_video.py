@@ -329,6 +329,17 @@ def test_split_traces_draw_only_their_own_body_on_shared_axes() -> None:
     assert abs(rows_black[0] - rows_black[1]) <= 1
 
 
+def test_cursor_and_legend_keep_model_curves_identifiable() -> None:
+    """The time cursor is not drawn in a model-curve colour (in the split layout the
+    right half's model curve is red), and the split legend names the coloured curve."""
+    img = np.full((20, 20, 3), 255, dtype=np.uint8)
+    box = tv.AxisBox(0, 19, 0, 19, (0.0, 1.0))
+    out = tv.draw_cursor(img, [box], 0.5)
+    for hex_colour in (*tv.PANEL_COLOURS, "#000000"):
+        assert not _is_colour(out, hex_colour).any()
+    assert "model" in tv.SPLIT_LEGEND and "measured" in tv.SPLIT_LEGEND
+
+
 def test_agreement_label_names_r_and_rmse() -> None:
     row = tv.TraceRow(ms.SignalSpec("knee_angle_r", "Right knee flexion", "deg"))
     assert tv.agreement_label(row, {"r": 0.987, "rmse": 3.04}) == (
