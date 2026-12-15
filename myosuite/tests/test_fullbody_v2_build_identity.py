@@ -93,7 +93,9 @@ def _digest(body: str) -> str:
     import threadpoolctl  # noqa: PLC0415
 
     with threadpoolctl.threadpool_limits(limits=1, user_api="blas"):
-        return model_digest(compile_spec(builder.build_fullbody_v2_spec(BODIES[body]())))
+        return model_digest(
+            compile_spec(builder.build_fullbody_v2_spec(BODIES[body]()))
+        )
 
 
 @pytest.mark.parametrize("body", sorted(BODIES))
