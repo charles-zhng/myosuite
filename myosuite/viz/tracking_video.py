@@ -60,6 +60,14 @@ LEGEND = (
 )
 """Key printed in the top right of every frame."""
 
+SPLIT_LEGEND = LEGEND.replace(
+    "black curves: measured", "plots: black = measured, coloured = that half's model"
+)
+"""Key of the two-half layout."""
+
+CURSOR_RGB = (110, 110, 110)
+"""Time cursor colour, distinct from the measured (black) and model curves."""
+
 MAX_SCENE_GEOMS = 20000
 """Scene capacity: the body, its muscle paths, the reference copy and the arrows."""
 
@@ -164,7 +172,7 @@ def cursor_column(t: float, box: AxisBox) -> int:
 
 
 def draw_cursor(image: np.ndarray, boxes: Sequence[AxisBox], t: float,
-                rgb: tuple[int, int, int] = (220, 30, 30)) -> np.ndarray:  # fmt: skip
+                rgb: tuple[int, int, int] = CURSOR_RGB) -> np.ndarray:  # fmt: skip
     """Copy of *image* with a vertical line at time *t* in every axis box."""
     out = image.copy()
     for b in boxes:
@@ -636,7 +644,7 @@ def render_split_video(
         for t in times:
             frame = np.full((height, width, 3), 255, dtype=np.uint8)
             text = [((10, 6), f"{title}    t = {t - times[0]:5.2f} s", 22),
-                    ((10, 36), LEGEND, 15)]  # fmt: skip
+                    ((10, 36), SPLIT_LEGEND, 15)]  # fmt: skip
             for i, p in enumerate(panels):
                 x, xv = i * half, i * half + stripe
                 img, boxes = cols[i]
