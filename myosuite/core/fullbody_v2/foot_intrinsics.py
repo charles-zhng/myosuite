@@ -354,7 +354,11 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
         for stem in ARCHITECTURE:
             _add_tendon(spec, model, stem, side)
             _add_muscle(spec, stem, side, sigma, template)
-    probe = spec.copy().compile()
+    # the probe reads tendon lengths only; skip the compiler's length-range
+    # simulation of the new muscles
+    probe_spec = spec.copy()
+    probe_spec.compiler.LRopt.mode = mujoco.mjtLRMode.mjLRMODE_NONE
+    probe = probe_spec.compile()
     data = mujoco.MjData(probe)
     mujoco.mj_forward(probe, data)
     for side in SIDES:
