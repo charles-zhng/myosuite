@@ -185,17 +185,140 @@ def test_joint_sites_are_at_the_joint_centres() -> None:
 
 
 def test_regions_tile_each_foot_body() -> None:
-    """Every point of a foot body's sole slab lies in exactly one region of that body."""
+    """Every point of the calcaneus' sole slab behind the metatarsal-head band lies in
+    exactly one calcaneus region, and every point of the toe-joint frame's slab ahead
+    of the heads' rear bound in exactly one toe-axis region."""
     rng = np.random.default_rng(0)
+    m = model(OFF)
     for side in sensors.SIDES:
-        for body in ("calcn", "toes"):
-            regions = [r for r in sensors.PLANTAR_REGIONS if r.body == body]
-            pts = rng.uniform([-0.2, -0.09, -0.2], [0.2, 0.09, 0.2], (20000, 3))
+        frame = sensors.toe_axis_frame(m, side)
+        for axis_frame, lo in (
+            (False, -0.2),
+            (True, frame.bounds[sensors.HEADS_REAR]),
+        ):
+            hi = sensors.MIDFOOT_FOREFOOT_X if not axis_frame else 0.2
+            regions = [r for r in sensors.PLANTAR_REGIONS if r.toe_axis == axis_frame]
+            pts = rng.uniform([lo, -0.09, -0.2], [hi, 0.09, 0.2], (20000, 3))
             inside = np.zeros(len(pts), int)
             for r in regions:
-                c, h = sensors.region_box(r, side)
+                c, h = sensors.region_box(r, side, frame)
                 inside += np.all(np.abs(pts - c) < h, axis=1)
-            assert np.all(inside == 1), (side, body, np.unique(inside))
+            assert np.all(inside == 1), (side, axis_frame, np.unique(inside))
+
+
+FOREFOOT = FullbodyV2SpecConfig.rigid(
+    enable_elliptic_contacts=True,
+    fix_toe_range=True,
+    fix_forefoot_contacts=True,
+    enable_jrf_sensors=True,
+    jrf_sensor_groups=("plantar",),
+)
+"""The rigid body with the levelled toe capsule, the measured toe range, the
+metatarsal-head capsule and the plantar sensors."""
+
+
+def _place_right_foot(
+    m: mujoco.MjModel, toe_deg: float, heel_rise: bool, depth: float = 0.001
+) -> mujoco.MjData:
+    """Data with the right toes dorsiflexed *toe_deg* and the right sole *depth* into
+    the floor: over flat toes (the body turned about the MTP axis, the toes where they
+    are at ``qpos0``) if *heel_rise*, else with the hindfoot flat and the toes lifted."""
+    d = mujoco.MjData(m)
+    mujoco.mj_kinematics(m, d)
+    toes = m.body("toes_r").id
+    p0, r0 = d.xpos[toes].copy(), d.xmat[toes].reshape(3, 3).copy()
+    q = m.qpos0.copy()
+    q[m.joint("mtp_angle_r").qposadr[0]] = -np.radians(toe_deg)
+    d.qpos[:] = q
+    mujoco.mj_kinematics(m, d)
+    if heel_rise:
+        assert m.jnt_type[0] == mujoco.mjtJoint.mjJNT_FREE
+        b = m.jnt_bodyid[0]
+        rel = r0 @ d.xmat[toes].reshape(3, 3).T
+        root = np.zeros(4)
+        mujoco.mju_mat2Quat(root, (rel @ d.xmat[b].reshape(3, 3)).ravel())
+        q[:3] = rel @ (d.xpos[b] - d.xpos[toes]) + p0
+        q[3:7] = root
+        d.qpos[:] = q
+        mujoco.mj_kinematics(m, d)
+    feet = {m.body("calcn_r").id, toes}
+    low = min(
+        _lowest(m, d, g)
+        for g in range(m.ngeom)
+        if m.geom_bodyid[g] in feet and m.geom_contype[g]
+    )
+    d.qpos[2] -= low + depth
+    mujoco.mj_forward(m, d)
+    return d
+
+
+def _lowest(m: mujoco.MjModel, d: mujoco.MjData, g: int) -> float:
+    mat = d.geom_xmat[g].reshape(3, 3)
+    size = m.geom_size[g]
+    if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_CAPSULE:
+        return float(d.geom_xpos[g][2] - abs(mat[2, 2]) * size[1] - size[0])
+    if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_ELLIPSOID:
+        return float(d.geom_xpos[g][2] - np.linalg.norm(mat[2] * size))
+    raise ValueError(f"unsupported foot geom type {m.geom_type[g]}")
+
+
+@pytest.mark.parametrize(
+    ("toe_deg", "heel_rise"),
+    [(0.0, True), (30.0, True), (60.0, True), (30.0, False), (60.0, False)],
+    ids=["flat", "heel_rise_30", "heel_rise_60", "toes_up_30", "toes_up_60"],
+)
+def test_metatarsal_head_load_reads_as_metatarsal(
+    toe_deg: float, heel_rise: bool
+) -> None:
+    """The metatarsal-head capsule's floor load reads in ``met_medial`` /
+    ``met_lateral`` whichever body carries it, the toe capsules' in ``hallux`` /
+    ``lesser_toes``, and the regions sum to the foot's total contact force, with the
+    toes dorsiflexed 0-60 deg over a raised heel or under a flat hindfoot."""
+    from myosuite.core.fullbody_v2.anatomy_midfoot_neck import metatarsal_head_geom
+
+    m = model(FOREFOOT)
+    d = _place_right_foot(m, toe_deg, heel_rise)
+    cap = m.geom(metatarsal_head_geom("r")).id
+    toes = m.body("toes_r").id
+    calcn = m.body("calcn_r").id
+    by: dict[str, float] = {"cap": 0.0, "toes": 0.0, "heads": 0.0, "rear": 0.0}
+    for i in range(d.ncon):
+        c = d.contact[i]
+        b1, b2 = m.geom_bodyid[c.geom1], m.geom_bodyid[c.geom2]
+        if m.body_weldid[b1] == 0 and b2 in (calcn, toes):
+            g = c.geom2
+        elif m.body_weldid[b2] == 0 and b1 in (calcn, toes):
+            g = c.geom1
+        else:
+            continue
+        f6 = np.zeros(6)
+        mujoco.mj_contactForce(m, d, i, f6)
+        fz = abs(float((c.frame.reshape(3, 3).T @ f6[:3])[2]))
+        local = d.xmat[calcn].reshape(3, 3).T @ (c.pos - d.xpos[calcn])
+        key = (
+            "cap"
+            if g == cap
+            else "toes"
+            if m.geom_bodyid[g] == toes
+            else "heads"
+            if local[0] >= sensors.MIDFOOT_FOREFOOT_X
+            else "rear"
+        )
+        by[key] += fz
+    rows = plantar_rows(m, d, "r")
+    reg = {r.name: float(rows[k, 3]) for k, r in enumerate(sensors.PLANTAR_REGIONS)}
+    total = float(foot_row(m, d, "r")[3])
+    print(toe_deg, heel_rise, {k: round(v, 2) for k, v in by.items()}, reg)
+    tol = 1e-9 * body_weight(m)
+    assert sum(by.values()) > 0.01 * body_weight(m)
+    assert sum(reg.values()) == pytest.approx(total, abs=tol)
+    assert total == pytest.approx(sum(by.values()), abs=tol)
+    assert reg["met_medial"] + reg["met_lateral"] == pytest.approx(
+        by["cap"] + by["heads"], abs=tol
+    )
+    assert reg["hallux"] + reg["lesser_toes"] == pytest.approx(by["toes"], abs=tol)
+    if heel_rise:
+        assert by["cap"] > 0.0
 
 
 # --------------------------------------------------------------------------

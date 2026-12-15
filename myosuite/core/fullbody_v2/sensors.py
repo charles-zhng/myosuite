@@ -22,7 +22,12 @@ Plantar pressure. Each foot gets :data:`PLANTAR_REGIONS`: box sites in the
 calcaneus or toes frame that tile the space around that body's collision geoms
 (the split planes run between the contact points the geoms produce), each with a
 ``contact`` sensor ``reduce="netforce"`` matching contacts inside the box on that
-body, plus one whole-foot sensor (calcaneus subtree). Every contact sensor
+body, plus one whole-foot sensor (calcaneus subtree). The metatarsal-head regions
+match contacts of every foot body: the heads bear load through the front ends of
+the calcaneus' sole capsules and, with ``fix_forefoot_contacts``, through a capsule
+the toes carry. Their boxes and the toe regions' lie in the toe-joint frame
+(:func:`toe_axis_frame`), split by a plane parallel to the joint axis, so a load
+under the heads reads as metatarsal at every toe angle. Every contact sensor
 reports ``found, force, torque, pos``: the number of matched contacts, the net
 force on the foot and the net moment about ``pos`` (world frame), and the
 force-weighted contact centroid ``pos``. See :mod:`myosuite.biomechanics.plantar`.
@@ -100,14 +105,21 @@ class PlantarRegion:
     Attributes:
         name: Region name; the site is ``plantar_<name>_<side>``.
         body: Foot body stem (``calcn`` or ``toes``).
-        x: ``(min, max)`` anterior bounds [m].
+        x: ``(min, max)`` anterior bounds [m], or :data:`HEADS_REAR` /
+            :data:`HEADS_TOES` (resolved per foot by :func:`toe_axis_frame`).
         z: ``(min, max)`` right-foot lateral bounds [m].
+        toe_axis: The bounds are in the toe-joint frame of :func:`toe_axis_frame`
+            (origin at the joint anchor, x anterior normal to the axis, z along it).
+        whole_foot: The sensor matches contacts of every foot body (calcaneus
+            subtree) inside the box, not only those of *body*.
     """
 
     name: str
     body: str
-    x: tuple[float | None, float | None]
+    x: tuple[float | str | None, float | str | None]
     z: tuple[float | None, float | None]
+    toe_axis: bool = False
+    whole_foot: bool = False
 
 
 FAR = 0.25
@@ -124,6 +136,16 @@ MIDFOOT_FOREFOOT_X = 0.11
 """Calcaneus-frame x [m] between the arch ellipsoid and the metatarsal-head
 contact points (capsule ends at x = 0.140 and 0.175)."""
 
+HEADS_REAR = "heads_rear"
+"""Rear bound of the metatarsal-head regions in the toe-joint frame: behind the
+sole points under the calcaneus' sole-capsule front ends at any toe angle (their
+distance from the joint axis) by :data:`SPLIT_MARGIN`."""
+
+HEADS_TOES = "heads_toes"
+"""Bound between the metatarsal-head and toe regions in the toe-joint frame: half
+way from the joint axis, under which the metatarsal-head capsule touches the floor
+with the toes flat, to the nearest contact line of the toe capsules."""
+
 TOE_SPLIT_Z = 0.0
 """Toes-frame z [m] between the hallux-side and lesser-toe-side ends of the
 toe capsules (z <= -0.020 and z >= 0.033 on the right foot)."""
@@ -134,17 +156,35 @@ PLANTAR_REGIONS: tuple[PlantarRegion, ...] = (
     PlantarRegion(
         "midfoot", "calcn", (HEEL_MIDFOOT_X, MIDFOOT_FOREFOOT_X), (None, None)
     ),
-    PlantarRegion("met_medial", "calcn", (MIDFOOT_FOREFOOT_X, None), (None, 0.0)),
-    PlantarRegion("met_lateral", "calcn", (MIDFOOT_FOREFOOT_X, None), (0.0, None)),
-    PlantarRegion("hallux", "toes", (None, None), (None, TOE_SPLIT_Z)),
-    PlantarRegion("lesser_toes", "toes", (None, None), (TOE_SPLIT_Z, None)),
+    PlantarRegion(
+        "met_medial",
+        "toes",
+        (HEADS_REAR, HEADS_TOES),
+        (None, 0.0),
+        toe_axis=True,
+        whole_foot=True,
+    ),
+    PlantarRegion(
+        "met_lateral",
+        "toes",
+        (HEADS_REAR, HEADS_TOES),
+        (0.0, None),
+        toe_axis=True,
+        whole_foot=True,
+    ),
+    PlantarRegion("hallux", "toes", (HEADS_TOES, None), (None, 0.0), toe_axis=True),
+    PlantarRegion(
+        "lesser_toes", "toes", (HEADS_TOES, None), (0.0, None), toe_axis=True
+    ),
 )
 """Seven regions per foot. ``myofullbody_v2``'s foot touches the floor at most
 at nine points: the two ends of the medial (``foot_col1``) and lateral
 (``foot_col3``) heel-to-metatarsal capsules, the arch ellipsoid
 (``foot_col4``) and the two ends of each toe capsule (``bofoot_col1/2``), so
 metatarsal heads 1-5 resolve into a medial (MT1) and a lateral (MT5) point and
-the toes into a hallux side and a lesser-toe side."""
+the toes into a hallux side and a lesser-toe side. The metatarsal-head capsule
+of ``fix_forefoot_contacts`` (on the toe-joint axis) reads in the two
+metatarsal-head regions, split at the joint anchor along the axis."""
 
 FOOT_TOTAL = "foot"
 """Region name of the whole-foot sensor (calcaneus subtree, toes included)."""
@@ -219,6 +259,92 @@ SPLIT_REGION_POINTS: dict[str, int] = {
 """Contact points per region on the split foot."""
 
 
+@dataclass(frozen=True)
+class ToeAxisFrame:
+    """The toe-joint frame of one foot, in the toes body's frame.
+
+    Attributes:
+        origin: Joint anchor [m].
+        rot: ``(3, 3)`` columns: anterior normal to the axis in the sole plane,
+            superior, and along the axis (first cross second: right on both feet,
+            so :func:`region_box` mirrors it like a body frame's ``z``).
+        bounds: :data:`HEADS_REAR` and :data:`HEADS_TOES` along the first column [m].
+    """
+
+    origin: np.ndarray
+    rot: np.ndarray
+    bounds: dict[str, float]
+
+
+def _model_points(m: mujoco.MjModel, side: str, body: str) -> list[np.ndarray]:
+    """Contact points of *body*'s foot geoms (capsule ends, ellipsoid centre) in its
+    frame, from the compiled model (myo_sim places the toe capsules in a rotated
+    ``<frame>``, so their spec ``fromto`` is not in the body frame)."""
+    out = []
+    for stem in _FOOT_GEOMS[body]:
+        g = m.geom(f"{stem}_{side}").id
+        pos = m.geom_pos[g]
+        if int(m.geom_type[g]) == int(mujoco.mjtGeom.mjGEOM_CAPSULE):
+            axis = np.zeros(3)
+            mujoco.mju_rotVecQuat(axis, np.array([0.0, 0.0, 1.0]), m.geom_quat[g])
+            out += [pos - m.geom_size[g, 1] * axis, pos + m.geom_size[g, 1] * axis]
+        else:
+            out.append(pos.copy())
+    return out
+
+
+def _toes_offset(m: mujoco.MjModel, side: str) -> np.ndarray:
+    toes = m.body(f"toes_{side}")
+    if m.body(int(toes.parentid[0])).name != f"calcn_{side}":
+        raise ValueError(f"toes_{side} is not a child of calcn_{side}")
+    if not np.allclose(toes.quat, [1.0, 0.0, 0.0, 0.0]):
+        raise ValueError(f"toes_{side} is rotated against calcn_{side}")
+    return toes.pos.copy()
+
+
+def toe_axis_frame(m: mujoco.MjModel, side: str) -> ToeAxisFrame:
+    """The toe-joint frame of *side*'s (unsplit) foot and its region bounds.
+
+    Args:
+        m: The compiled body.
+        side: ``"r"`` or ``"l"``.
+
+    Raises:
+        ValueError: If the toe joint or the toes body is not where myo_sim puts them.
+    """
+    offset = _toes_offset(m, side)
+    joint = m.joint(f"mtp_angle_{side}")
+    if int(joint.bodyid[0]) != m.body(f"toes_{side}").id:
+        raise ValueError(f"mtp_angle_{side} is not on toes_{side}")
+    origin = joint.pos.copy()
+    axis = joint.axis / np.linalg.norm(joint.axis)
+    up = np.array([0.0, 1.0, 0.0])
+    if abs(axis @ up) > 1e-3:
+        raise ValueError(f"mtp_angle_{side} is not parallel to the sole")
+    normal = np.cross(axis, up)
+    normal *= np.sign(normal[0]) / np.linalg.norm(normal)
+    across = np.cross(normal, up)
+    across *= np.sign(across[2])
+    rot = np.stack([normal, np.cross(across, normal), across], axis=1)
+    rear = 0.0
+    for stem in ("foot_col1", "foot_col3"):
+        g = m.geom(f"{stem}_{side}").id
+        axis_g = np.zeros(3)
+        mujoco.mju_rotVecQuat(axis_g, np.array([0.0, 0.0, 1.0]), m.geom_quat[g])
+        tips = m.geom_pos[g] + np.outer([-1.0, 1.0], axis_g) * m.geom_size[g, 1]
+        front = tips[np.argmax(tips[:, 0])]
+        sole = front - m.geom_size[g, 0] * up - offset - origin
+        rear = max(rear, float(np.linalg.norm(sole - (sole @ axis) * axis)))
+    toes = [p - origin for p in _model_points(m, side, "toes")]
+    bounds = {
+        HEADS_REAR: -rear - SPLIT_MARGIN,
+        HEADS_TOES: 0.5 * min(float(p @ normal) for p in toes),
+    }
+    if bounds[HEADS_TOES] <= 0.0:
+        raise ValueError(f"a toe capsule of side {side!r} reaches behind the MTP axis")
+    return ToeAxisFrame(origin, rot, bounds)
+
+
 def plantar_regions(spec: mujoco.MjSpec) -> tuple[PlantarRegion, ...]:
     """The plantar regions of *spec*'s foot (split when it has the midfoot joint)."""
     split = spec.body("forefoot_r") is not None
@@ -250,10 +376,23 @@ def plantar_name(region: str, side: str) -> str:
     return f"{PLANTAR_PREFIX}{region}_{side}"
 
 
-def region_box(region: PlantarRegion, side: str) -> tuple[np.ndarray, np.ndarray]:
-    """Centre and half-size of *region*'s box in its body frame on *side*."""
-    xlo = -FAR if region.x[0] is None else region.x[0]
-    xhi = FAR if region.x[1] is None else region.x[1]
+def region_box(
+    region: PlantarRegion, side: str, frame: ToeAxisFrame | None = None
+) -> tuple[np.ndarray, np.ndarray]:
+    """Centre and half-size of *region*'s box on *side*, in its body frame or, for a
+    ``toe_axis`` region, in *frame* (whose bounds resolve :data:`HEADS_REAR` and
+    :data:`HEADS_TOES`)."""
+
+    def bound(v: float | str | None, default: float) -> float:
+        if v is None:
+            return default
+        if isinstance(v, str):
+            if frame is None:
+                raise ValueError(f"region {region.name!r} needs its toe-axis frame")
+            return frame.bounds[v]
+        return v
+
+    xlo, xhi = bound(region.x[0], -FAR), bound(region.x[1], FAR)
     zlo = -FAR if region.z[0] is None else region.z[0]
     zhi = FAR if region.z[1] is None else region.z[1]
     if side == "l":
@@ -283,7 +422,19 @@ def sensor_names(cfg: FullbodyV2SpecConfig) -> list[str]:
     return names
 
 
-def _check_preconditions(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> None:
+Frames = dict[str, tuple[ToeAxisFrame, mujoco.MjModel]]
+"""Toe-axis frame and compiled model per side (empty without toe-axis regions)."""
+
+
+def _toe_frames(spec: mujoco.MjSpec) -> Frames:
+    if not any(r.toe_axis for r in plantar_regions(spec)):
+        return {}
+    m = spec.compile()
+    return {side: (toe_axis_frame(m, side), m) for side in SIDES}
+
+
+def _check_preconditions(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> Frames:
+    """Raise unless *spec* is the body the sensors assume; the toe-axis frames."""
     unknown = set(cfg.jrf_sensor_groups) - {"joint_loads", "plantar"}
     if unknown:
         raise ValueError(f"Unknown jrf_sensor_groups {sorted(unknown)}")
@@ -298,27 +449,32 @@ def _check_preconditions(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> None
                 raise ValueError(
                     f"Joint {cut.anchor!r} is on {joint.parent.name!r}, not {cut.child!r}"
                 )
-    if "plantar" in cfg.jrf_sensor_groups:
-        for side in SIDES:
-            bodies = {r.body for r in plantar_regions(spec)}
-            for body, geoms in _FOOT_GEOMS.items():
-                if body not in bodies:
-                    continue
-                for stem in geoms:
-                    geom = spec.geom(f"{stem}_{side}")
-                    if geom is None or geom.parent.name != f"{body}_{side}":
-                        raise ValueError(
-                            f"Foot geom {stem}_{side} is not on {body}_{side}; the "
-                            "plantar regions assume myo_sim's foot (revisit after P2.10)"
-                        )
-            expected = _region_points(spec)
-            for region in plantar_regions(spec):
-                inside = _points_inside(spec, region, side)
-                if inside != expected[region.name]:
+    if "plantar" not in cfg.jrf_sensor_groups:
+        return {}
+    regions = plantar_regions(spec)
+    bodies = {r.body for r in regions}
+    for side in SIDES:
+        for body, geoms in _FOOT_GEOMS.items():
+            if body not in bodies:
+                continue
+            for stem in geoms:
+                geom = spec.geom(f"{stem}_{side}")
+                if geom is None or geom.parent.name != f"{body}_{side}":
                     raise ValueError(
-                        f"Region {region.name}_{side} holds {inside} foot contact "
-                        f"points, expected {expected[region.name]}"
+                        f"Foot geom {stem}_{side} is not on {body}_{side}; the "
+                        "plantar regions assume myo_sim's foot (revisit after P2.10)"
                     )
+    frames = _toe_frames(spec)
+    expected = _region_points(spec)
+    for side in SIDES:
+        for region in regions:
+            inside = _points_inside(spec, region, side, frames)
+            if inside != expected[region.name]:
+                raise ValueError(
+                    f"Region {region.name}_{side} holds {inside} foot contact "
+                    f"points, expected {expected[region.name]}"
+                )
+    return frames
 
 
 def _capsule_ends(geom: mujoco.MjsGeom) -> np.ndarray:
@@ -339,15 +495,30 @@ def _contact_points(geom: mujoco.MjsGeom) -> np.ndarray:
     return np.asarray(geom.pos, dtype=float)[None]
 
 
-def _points_inside(spec: mujoco.MjSpec, region: PlantarRegion, side: str) -> int:
-    """Foot contact points strictly inside *region*'s box by :data:`SPLIT_MARGIN`."""
-    centre, half = region_box(region, side)
-    count = 0
-    for stem in _FOOT_GEOMS[region.body]:
-        for point in _contact_points(spec.geom(f"{stem}_{side}")):
-            if np.all(np.abs(point - centre) <= half - SPLIT_MARGIN):
-                count += 1
-    return count
+def _points_inside(
+    spec: mujoco.MjSpec, region: PlantarRegion, side: str, frames: Frames
+) -> int:
+    """Foot contact points strictly inside *region*'s box by :data:`SPLIT_MARGIN`
+    (across :data:`HEADS_TOES` by half the gap between the joint axis and the toe
+    contact lines, if that is smaller)."""
+    margin = np.full(3, SPLIT_MARGIN)
+    if not region.toe_axis:
+        centre, half = region_box(region, side)
+        points = [
+            p
+            for stem in _FOOT_GEOMS[region.body]
+            for p in _contact_points(spec.geom(f"{stem}_{side}"))
+        ]
+    else:
+        frame, m = frames[side]
+        centre, half = region_box(region, side, frame)
+        margin[0] = min(SPLIT_MARGIN, 0.999 * frame.bounds[HEADS_TOES])
+        points = _model_points(m, side, region.body)
+        if region.whole_foot:
+            offset = _toes_offset(m, side)
+            points += [p - offset for p in _model_points(m, side, "calcn")]
+        points = [frame.rot.T @ (p - frame.origin) for p in points]
+    return sum(bool(np.all(np.abs(p - centre) <= half - margin)) for p in points)
 
 
 def _present(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> bool:
@@ -400,26 +571,34 @@ def _add_contact_sensor(
     )
 
 
-def _add_plantar(spec: mujoco.MjSpec) -> None:
+def _add_plantar(spec: mujoco.MjSpec, frames: Frames) -> None:
     for side in SIDES:
         for region in plantar_regions(spec):
             body = f"{region.body}_{side}"
-            centre, half = region_box(region, side)
+            quat = np.array([1.0, 0.0, 0.0, 0.0])
+            if region.toe_axis:
+                frame = frames[side][0]
+                centre, half = region_box(region, side, frame)
+                centre = frame.origin + frame.rot @ centre
+                mujoco.mju_mat2Quat(quat, frame.rot.ravel())
+            else:
+                centre, half = region_box(region, side)
             site = spec.body(body).add_site(
                 name=plantar_name(region.name, side),
                 type=mujoco.mjtGeom.mjGEOM_BOX,
                 pos=centre.tolist(),
+                quat=quat.tolist(),
                 size=half.tolist(),
                 group=5,
             )
             site.rgba = [0.0, 0.0, 0.0, 0.0]
+            reftype, refname = (
+                (mujoco.mjtObj.mjOBJ_XBODY, f"calcn_{side}")
+                if region.whole_foot
+                else (mujoco.mjtObj.mjOBJ_BODY, body)
+            )
             _add_contact_sensor(
-                spec,
-                site.name,
-                mujoco.mjtObj.mjOBJ_SITE,
-                site.name,
-                mujoco.mjtObj.mjOBJ_BODY,
-                body,
+                spec, site.name, mujoco.mjtObj.mjOBJ_SITE, site.name, reftype, refname
             )
         _add_contact_sensor(
             spec,
@@ -458,11 +637,11 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
         ValueError: If a joint, body or foot geom the sensors assume is missing
             or moved, a group is unknown, or only part of the sensors exist.
     """
-    _check_preconditions(spec, cfg)
+    frames = _check_preconditions(spec, cfg)
     if _present(spec, cfg):
         return spec
     if "joint_loads" in cfg.jrf_sensor_groups:
         _add_joint_loads(spec)
     if "plantar" in cfg.jrf_sensor_groups:
-        _add_plantar(spec)
+        _add_plantar(spec, frames)
     return spec

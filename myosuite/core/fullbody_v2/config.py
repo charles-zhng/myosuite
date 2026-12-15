@@ -133,9 +133,10 @@ class FullbodyV2SpecConfig:
             (:data:`~myosuite.core.fullbody_v2.anatomy_midfoot_neck.METATARSAL_HEAD_RADIUS`);
             on by default.
         fix_forefoot_contacts: A contact capsule under the metatarsal heads,
-            concentric with the toe (MTP) axis, on the segment that carries them,
-            so the sole supports load up to the metatarsal heads, also while the
-            heel rises over flat toes
+            concentric with the toe (MTP) axis and carried by the toes (the
+            plantar plate under the heads moves with them), so the sole supports
+            load up to the metatarsal heads, also while the heel rises over flat
+            toes, without sliding
             (:func:`~myosuite.core.fullbody_v2.anatomy_midfoot_neck.metatarsal_head_geom`).
         fix_toe_flexor_strength: Peak forces of the long toe flexors (``fhl``,
             ``fdl``) set from their measured cross-section relative to the
