@@ -1079,7 +1079,13 @@ def metabolics_summary(
                               for k in fields})  # fmt: skip
     params = rep.metabolic_state[0][1]
     dist = float(np.linalg.norm(rep.root[-1, :2] - rep.root[0, :2]))
-    keep = ("ankle_deg", "floor_w_per_kg", "muscle_mass_kg", "residual_n", "max_activation")
+    keep = (
+        "ankle_deg",
+        "floor_w_per_kg",
+        "muscle_mass_kg",
+        "residual_n",
+        "max_activation",
+    )
     out: dict[str, Any] = {
         "distance_m": dist, "duration_s": len(rep.t) * dt, "basal_w_per_kg": basal,
         "energy_model": dataclasses.asdict(energy),
@@ -1125,7 +1131,9 @@ def analyse(env: Any, ro: Rollout, report: Report, cam: CamargoRef | None,
     }  # fmt: skip
     if ro.overflow is not None:
         out["warp_buffers"] = ro.overflow
-    out["metabolics"] = metabolics_summary(rep, ro.dt, basal, standing, energy_model(env))
+    out["metabolics"] = metabolics_summary(
+        rep, ro.dt, basal, standing, energy_model(env)
+    )
     if out["metabolics"]["distance_m"] <= 0.5:
         report.missing("cot", b, "the root travelled <= 0.5 m: CoT undefined")
     cyc, src = gait_cycles(rep, cam, t0)
@@ -1490,8 +1498,15 @@ def markdown(rep: dict[str, Any]) -> str:
                   f"- effort: mean a^2 {_fmt(r['effort']['mean_sq_activation'], '.4f')}, wasted "
                   f"torque {_fmt(r['effort']['wasted_torque_n_m_per_kg'], '.3f')} N m/kg"]  # fmt: skip
         met = r["metabolics"]
-        mb, ref = met["umberger2010"], met["literature"]["net_vs_standing_power_w_per_kg"]
-        lit = "n/a" if ref is None else f"{ref['mean']:.2f} +/- {ref['sd']:.2f} at {ref['speed_m_per_s']} m/s"
+        mb, ref = (
+            met["umberger2010"],
+            met["literature"]["net_vs_standing_power_w_per_kg"],
+        )
+        lit = (
+            "n/a"
+            if ref is None
+            else f"{ref['mean']:.2f} +/- {ref['sd']:.2f} at {ref['speed_m_per_s']} m/s"
+        )
         lines.append(f"- Umberger 2010 ({met['energy_model']['muscle_mass']} masses): gross "
                      f"{_fmt(mb['gross_power_w_per_kg'], '.2f')} W/kg (lit. {LITERATURE['gross_power_w_per_kg']}), "
                      f"net vs standing {_fmt(mb['net_vs_standing_power_w_per_kg'], '.2f')} W/kg "

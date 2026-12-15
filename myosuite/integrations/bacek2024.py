@@ -279,7 +279,9 @@ def net_power_summary(root: Path, test: str = "T3") -> dict[str, float | int | s
     root = Path(root)
     x = []
     for sub in subjects(root):
-        en, _ = read_energetics(root / "segmented" / f"{sub}_segEnergetics.mat", (test,))
+        en, _ = read_energetics(
+            root / "segmented" / f"{sub}_segEnergetics.mat", (test,)
+        )
         p = en.get(test, {}).get("net_power_w_per_kg", float("nan"))
         if np.isfinite(p):
             x.append(p)

@@ -92,24 +92,37 @@ def test_mass_source_is_one_for_every_term(metabolic_setup: Any, tmp_path: Any) 
 
     body, env, runner = metabolic_setup
     u = env.unwrapped
-    term = next(tc.func for tc in u.reward_manager._term_cfgs if isinstance(tc.func, mdp.metabolic_power))
+    term = next(
+        tc.func
+        for tc in u.reward_manager._term_cfgs
+        if isinstance(tc.func, mdp.metabolic_power)
+    )
     want = term._index.energy
     s = runner.env_settings()
-    assert s["preset"] == "fullbody_v2_metabolic" and s["muscle_mass"] == want.muscle_mass
+    assert (
+        s["preset"] == "fullbody_v2_metabolic" and s["muscle_mass"] == want.muscle_mass
+    )
     cfg = settings_cfg(s, motion_file="")
     task = resolve_task(cfg.preset, task_overrides(cfg))
     assert task.effort.metabolic_model == want
     cpu = effort_metabolic_index(u.sim.mj_model, task.effort)
     mass = np.asarray(cpu.params.mass)
     np.testing.assert_allclose(term._index.params.mass.cpu().numpy(), mass, rtol=1e-6)
-    np.testing.assert_allclose(runner.heads.metabolic.index.params.mass.cpu().numpy(), mass, rtol=1e-6)
+    np.testing.assert_allclose(
+        runner.heads.metabolic.index.params.mass.cpu().numpy(), mass, rtol=1e-6
+    )
     if want != EnergyModelCfg():
-        plain = effort_metabolic_index(u.sim.mj_model, PRESETS["fullbody_v2_metabolic"].effort)
+        plain = effort_metabolic_index(
+            u.sim.mj_model, PRESETS["fullbody_v2_metabolic"].effort
+        )
         assert not np.allclose(np.asarray(plain.params.mass), mass, rtol=1e-2)
         runner.save(str(tmp_path / "ck.pt"))
         loaded = biomech_policy(str(tmp_path / "ck.pt"))
         assert loaded["preset"] == "fullbody_v2_metabolic"
-        assert loaded["overrides"]["effort.metabolic_model.muscle_mass"] == want.muscle_mass
+        assert (
+            loaded["overrides"]["effort.metabolic_model.muscle_mass"]
+            == want.muscle_mass
+        )
 
 
 def _env_term(u: Any, name: str) -> Any:

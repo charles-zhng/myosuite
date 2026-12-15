@@ -149,6 +149,8 @@ def test_reward_and_scorer_use_the_same_masses(model: mujoco.MjModel) -> None:
     leg = {f"{m}_{s}" for ms_ in ca.LEG_MUSCLES.values() for m in ms_ for s in "rl"}
     for i, name in enumerate(names):
         arm = name.removesuffix("_l") in {"DELT1", "TRIlong", "BIClong"}
-        trunk = name.startswith(("EO", "IO", "IL_", "LTp", "MF_", "Ps_", "QL_", "rect_abd"))
+        trunk = name.startswith(
+            ("EO", "IO", "IL_", "LTp", "MF_", "Ps_", "QL_", "rect_abd")
+        )
         if name in leg or arm or trunk:
             assert moved[i], name

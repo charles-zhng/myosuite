@@ -360,7 +360,15 @@ def settings_cfg(settings: dict, **overrides: Any) -> TaskEnvCfg:
     cfg = TaskEnvCfg(**overrides)
     if "decimation" in settings:
         cfg.ctrl_dt = settings["decimation"] * TIMESTEP
-    for key in ("lookahead", "muscle_obs", "body", "preset", "subject", "metabolic", "muscle_mass"):
+    for key in (
+        "lookahead",
+        "muscle_obs",
+        "body",
+        "preset",
+        "subject",
+        "metabolic",
+        "muscle_mass",
+    ):
         if settings.get(key) not in (None, ""):
             setattr(cfg, key, settings[key])
     if "stride" in settings:

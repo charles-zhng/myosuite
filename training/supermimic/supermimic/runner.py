@@ -1282,8 +1282,12 @@ class SuperMimicRunner:
         """The env settings a policy depends on, stored in each checkpoint so evaluation can match them."""
         task = self.cmd.task
 
-        def own(effort: EffortCfg, ref: EffortCfg) -> EffortCfg:  # the recipe sets these apart from the preset
-            return replace(effort, metabolic=ref.metabolic, metabolic_model=ref.metabolic_model)
+        def own(
+            effort: EffortCfg, ref: EffortCfg
+        ) -> EffortCfg:  # the recipe sets these apart from the preset
+            return replace(
+                effort, metabolic=ref.metabolic, metabolic_model=ref.metabolic_model
+            )
 
         preset = next(
             (

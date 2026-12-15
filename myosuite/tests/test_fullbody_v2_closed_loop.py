@@ -71,7 +71,9 @@ def test_zero_baseline_report(ev, clip: Path, tmp_path: Path) -> None:
     assert len(rep["limitations"]) >= 3 and "stronger" in rep["limitations"][0]
 
 
-@pytest.mark.biomech_refs("muscle_architecture/handsfield2014/mmc1.docx", "gait/bacek2024")
+@pytest.mark.biomech_refs(
+    "muscle_architecture/handsfield2014/mmc1.docx", "gait/bacek2024"
+)
 def test_net_metabolic_power_is_against_standing(ev, clip: Path) -> None:
     """Net metabolic power is the muscle power minus the same body's standing muscle power,
     both with the run's muscle masses (the task's ``effort.metabolic_model``); the
