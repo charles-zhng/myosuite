@@ -274,6 +274,148 @@ def test_video_needs_two_to_four_panels(tmp_path: Path) -> None:
         tv.render_tracking_video(tmp_path / "x.mp4", [p], [], "t")
 
 
+# --------------------------------------------------------------------------- split layout
+
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "render_tracking_video.py"
+
+
+def _split_panels(m: mujoco.MjModel) -> list[tv.Panel]:
+    """Two toy panels whose simulated vertical force differs by a factor of 3."""
+    out = []
+    for i, scale in enumerate((0.5, 1.5)):
+        r = _recording(m, steps=101)
+        p = tv.Panel(f"body {i}", m, r, ms.trial_clock(10.0, r["ref_time"]))
+        p.simulated["grf_vertical_r"] = scale * np.sin(np.pi * (p.trial_time - 10.0))
+        out.append(p)
+    return out
+
+
+def _is_colour(img: np.ndarray, hex_colour: str) -> np.ndarray:
+    rgb = np.array([int(hex_colour[i : i + 2], 16) for i in (1, 3, 5)])
+    return np.abs(img.astype(int) - rgb).sum(2) < 60
+
+
+def test_shared_limits_cover_every_panel_and_the_measured_signal() -> None:
+    """Each metric gets one y range covering both panels' and the measured values."""
+    m = mujoco.MjModel.from_xml_string(TOY)
+    panels = _split_panels(m)
+    t = np.linspace(9.0, 13.0, 401)
+    rows = [tv.TraceRow(ms.SignalSpec("grf_vertical_r", "v", "BW"),
+                        ms.Trace(t, np.full_like(t, 0.2), "BW"))]  # fmt: skip
+    ((lo, hi),) = tv.shared_limits(rows, panels, (10.02, 12.0))
+    assert lo <= -1.5 * 0.99 and hi >= 1.5 * 0.99
+    assert lo > -1.8 and hi < 1.8
+
+
+def test_split_traces_draw_only_their_own_body_on_shared_axes() -> None:
+    """Left column: blue simulated curve and no red; right column the reverse. The
+    measured constant sits on the same pixel row in both columns (shared limits)."""
+    m = mujoco.MjModel.from_xml_string(TOY)
+    panels = _split_panels(m)
+    t = np.linspace(9.0, 13.0, 401)
+    rows = [tv.TraceRow(ms.SignalSpec("grf_vertical_r", "v", "BW"),
+                        ms.Trace(t, np.full_like(t, 0.2), "BW"))]  # fmt: skip
+    cols = tv.split_traces(rows, panels, (10.02, 12.0), (400, 300))
+    assert len(cols) == 2
+    (left, lbox), (right, rbox) = cols
+    assert left.shape == right.shape == (300, 400, 3)
+    own, other = tv.PANEL_COLOURS[0], tv.PANEL_COLOURS[1]
+    assert _is_colour(left, own).sum() > 50 and _is_colour(left, other).sum() == 0
+    assert _is_colour(right, other).sum() > 50 and _is_colour(right, own).sum() == 0
+    rows_black = []
+    for img, (b,) in ((left, lbox), (right, rbox)):
+        band = img[b.y0 + 2 : b.y1 - 2, b.x0 + 2 : b.x1 - 2].astype(int)
+        rows_black.append(int(np.argmax((band.sum(2) < 150).sum(1))) + b.y0 + 2)
+    assert abs(rows_black[0] - rows_black[1]) <= 1
+
+
+def test_agreement_label_names_r_and_rmse() -> None:
+    row = tv.TraceRow(ms.SignalSpec("knee_angle_r", "Right knee flexion", "deg"))
+    assert tv.agreement_label(row, {"r": 0.987, "rmse": 3.04}) == (
+        "Right knee flexion (deg)\nvs measured: r 0.99, RMSE 3.04"
+    )
+    assert tv.agreement_label(row, None) == "Right knee flexion (deg)\nnot measured"
+
+
+def test_split_video_needs_two_panels(tmp_path: Path) -> None:
+    m = mujoco.MjModel.from_xml_string(TOY)
+    p = _split_panels(m)
+    with pytest.raises(ValueError, match="2 panels"):
+        tv.render_split_video(tmp_path / "x.mp4", p[:1], [], "t", [{}])
+
+
+def _gl_available() -> bool:
+    try:
+        mujoco.Renderer(mujoco.MjModel.from_xml_string(TOY), 32, 32).close()
+    except Exception:  # noqa: BLE001
+        return False
+    return True
+
+
+@pytest.mark.skipif(not _gl_available(), reason="no OpenGL context")
+def test_split_video_frame_has_one_half_per_body(tmp_path: Path) -> None:
+    """The frame is two equal halves; each carries its body's colour stripe only."""
+    import imageio.v2 as imageio
+
+    m = mujoco.MjModel.from_xml_string(TOY)
+    panels = _split_panels(m)
+    t = np.linspace(9.0, 13.0, 401)
+    rows = [tv.TraceRow(ms.SignalSpec("grf_vertical_r", "v", "BW"),
+                        ms.Trace(t, np.full_like(t, 0.2), "BW"))]  # fmt: skip
+    info = tv.render_split_video(tmp_path / "x.mp4", panels, rows, "toy", [{}, {}],
+                                 view_size=(240, 180), plot_width=200, max_frames=3)  # fmt: skip
+    assert info["frames"] == 3 and info["layout"] == "split"
+    frame = imageio.get_reader(str(tmp_path / "x.mp4")).get_data(0)
+    w = frame.shape[1] // 2
+    assert w == info["half_width"]
+    for i, colour in enumerate(tv.PANEL_COLOURS[:2]):
+        half = frame[:, i * w : (i + 1) * w]
+        other = frame[:, (1 - i) * w : (2 - i) * w]
+        assert _is_colour(half[:, :6], colour).sum() > 100
+        assert _is_colour(other, colour).sum() < 20
+
+
+def _script():
+    import importlib.util  # noqa: PLC0415
+    import sys  # noqa: PLC0415
+
+    spec = importlib.util.spec_from_file_location("render_tracking_video", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_script_metric_flag_selects_the_rows() -> None:
+    """``--metrics`` picks the plotted signals; the split default is the four of the
+    comparison videos; unknown names are refused."""
+    s = _script()
+    base = ["--out", "x.mp4", "--panel", "a", "a.npz", "--panel", "b", "b.npz"]
+    args = s.build_parser().parse_args(base)
+    assert s.chosen_metrics(args) == list(s.SPLIT_METRICS)
+    assert s.SPLIT_METRICS == ("grf_vertical_r", "grf_forward_r", "knee_angle_r",
+                               "ankle_power_r")  # fmt: skip
+    args = s.build_parser().parse_args(
+        [*base, "--metrics", "hip_flexion_r", "emg_soleus"]
+    )
+    rows = s.metric_rows({}, s.chosen_metrics(args))
+    assert [r.spec.key for r in rows] == ["hip_flexion_r", "emg_soleus"]
+    assert rows[1].shape_only and not rows[0].shape_only
+    with pytest.raises(SystemExit):
+        s.build_parser().parse_args([*base, "--metrics", "nonsense"])
+
+
+def test_script_layout_defaults_to_split_for_two_bodies() -> None:
+    s = _script()
+    two = ["--out", "x.mp4", "--panel", "a", "a.npz", "--panel", "b", "b.npz"]
+    assert s.chosen_layout(s.build_parser().parse_args(two)) == "split"
+    three = [*two, "--panel", "c", "c.npz"]
+    assert s.chosen_layout(s.build_parser().parse_args(three)) == "overlay"
+    over = s.build_parser().parse_args([*two, "--layout", "overlay"])
+    assert s.chosen_layout(over) == "overlay"
+    assert len(s.chosen_metrics(over)) == len(s.METRICS)
+
+
 # --------------------------------------------------------------------------- Camargo reader
 
 
