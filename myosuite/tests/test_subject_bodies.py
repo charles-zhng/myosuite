@@ -404,6 +404,15 @@ def test_reset_height_scaled_and_unscaled(height_body):
     assert scaled.qpos0[2] == pytest.approx(INIT_POS[2] + lift)
 
 
+def test_checked_subject_body_on_the_default_body():
+    """The operating-range check builds the subject on the rigid reference body
+    (``unscaled_config``), which drops ``fix_gastrocnemius_condyles``; the subject
+    body is still the one derived on the default geometry."""
+    body = subject_body(SubjectData(subject="X01", height=1.6, mass=65.0))
+    assert body.base == {}
+    assert body.report["stature_error_m"] == pytest.approx(0.0, abs=0.02)
+
+
 def test_strength_variant_on_subject_body(height_body):
     from myosuite.core.fullbody_v2.strength_variants import strength_variant
 
