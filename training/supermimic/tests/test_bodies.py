@@ -253,3 +253,27 @@ def test_default_is_the_calf_elastic_geometry_with_the_toe_and_anatomy_fixes() -
     assert (ours.nu, ours.nq) == (base.nu + 14, base.nq + 38)
     names = [base.actuator(i).name for i in range(base.nu)]
     assert {ours.actuator(i).name for i in range(ours.nu)} >= set(names)
+
+
+def test_calf_calibrated_body_is_the_default_anatomy_with_the_calf_calibration() -> None:
+    """``myofullbody_v2_calf_calibrated`` has the default body's kinematics (its clips) and the peak forces of
+    the ``ref_male_calf_elastic`` variant applied to the default anatomy."""
+    import dataclasses
+
+    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig
+    from myosuite.core.fullbody_v2.strength_variants import strength_variant
+    from myosuite.envs.myo.tasks.mimic.tracking.models import (
+        compiled_body,
+        fullbody_v2_model,
+        kinematic_fingerprint,
+    )
+
+    name = body_model("myofullbody_v2_calf_calibrated")
+    assert kinematic_fingerprint(name) == kinematic_fingerprint(body_model("myofullbody_v2"))
+    ours = compiled_body(name)
+    uncalibrated = dataclasses.replace(FullbodyV2SpecConfig(), strength_calibration=None)
+    variant = compiled_body(fullbody_v2_model(strength_variant("ref_male_calf_elastic", uncalibrated)))
+    default = compiled_body(body_model("myofullbody_v2"))
+    assert ours.nu == variant.nu == default.nu
+    np.testing.assert_allclose(_peak_forces(ours), _peak_forces(variant), rtol=1e-12)
+    assert np.any(_peak_forces(ours) != _peak_forces(default))
