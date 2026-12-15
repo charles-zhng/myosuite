@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import json
 import math
 
@@ -171,6 +172,30 @@ def test_segment_factors_height_only():
     f, rejected = sl.segment_factors({}, MODEL, COEF, height=1.87)
     assert f == pytest.approx(dict.fromkeys(sl.SEGMENTS, 1.1))
     assert rejected == {}
+
+
+def test_segment_factors_do_not_follow_the_coefficient_order():
+    """The default body's stature coefficients (NumPy scalars, ``arm`` a float) and a
+    1.6 m subject: summed in some orders, the leftover trunk factor rounded one bit
+    apart, and the order of a set of segment names changes between processes. The
+    factor is the pinned subject body's."""
+    model = {"stature": np.float64(float.fromhex("0x1.b04ca7d179517p+0"))}
+    coef: dict[str, float] = {
+        s: np.float64(float.fromhex(h))
+        for s, h in (
+            ("pelvis", "0x1.323f523c8f0d4p-3"),
+            ("thigh", "0x1.9e21875a38b4ap-2"),
+            ("shank", "0x1.999ba77e76624p-2"),
+            ("foot", "0x1.b9da7e95ec6c8p-5"),
+            ("trunk", "0x1.5c8d3bbe188d6p-1"),
+        )
+    }
+    coef["arm"] = 0.0
+    trunk = {
+        sl.segment_factors({}, model, dict(order), height=1.6)[0]["trunk"]
+        for order in itertools.permutations(coef.items())
+    }
+    assert trunk == {float.fromhex("0x1.e51d97f116c95p-1")}
 
 
 def test_thigh_and_shank_share_the_leg_factor():

@@ -2,7 +2,8 @@
 
 The build shares the spec before subject scaling with its reference bodies (the
 uncalibrated body of a strength calibration, the unscaled body of the elastic pass).
-These tests pin the compiled bodies, check that the passes before scaling read no
+These tests pin the compiled bodies, built first in a fresh interpreter and after
+other bodies, check that the passes before scaling read no
 field the sharing resets, and bound the compiles of a cold build.
 """
 
@@ -10,9 +11,12 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import os
 import platform
+import subprocess
 import sys
 from collections.abc import Callable
+from pathlib import Path
 
 import mujoco
 import numpy as np
@@ -49,16 +53,22 @@ PINNED_PLATFORM = ("4.1.0", "Linux", "x86_64")
 """``(mujoco version, system, machine)`` the digests were recorded on."""
 
 DIGESTS: dict[str, str] = {
-    "default": "02b923a5a7d16fe360125cf15a7feedd91569c30142a155d4e94ebb820d4529e",
+    "default": "061d9b85e032c9d89ffc20e4e63aa764fff87761b4bbdde0bcdfb656c64e42b7",
     "rigid": "efb96ad64eb6ca5a21fd543a26f3d66e2b9cc5a2a653b1c0e489b1739fa167e4",
-    "calf": "586db2352741ae0085cb661830645ec2a0b04db200d9063f6a347132d55edef6",
-    "subject": "58d6ad84ba18637b378f1eae0f2db2d51ffd892c0a5922b9ba14e106bb3f0ff5",
+    "calf": "1d5f50cca5985d55dafe3d053951098c767f5a3e66d46bb3c6cbff40e1e8a744",
+    "subject": "a73acbd18717c4207b630d812c5df94b1f3dfc3a2fe9131d34f94da0c28b2110",
 }
 """SHA-256 of each body's compiled model (``mj_saveModel``), built with empty spec
 caches and one BLAS thread (the last bits of the build follow the BLAS thread
-count). A change that alters a body on purpose updates these."""
+count), whatever was built before it in the process. A change that alters a body
+on purpose updates these."""
 
-DEFAULT_FINGERPRINT = "cc8a1affec8310d4"
+DEFAULT_FINGERPRINT = "1866f12d83c2e630"
+
+HASH_SEED = "12"
+"""``PYTHONHASHSEED`` of the fresh-interpreter builds: on CPython 3.12 it orders a
+set of segment names so that a sum over them once rounded the subject's trunk
+factor one bit off."""
 
 MAX_COMPILES = 43
 """Compiles of one cold build of the default body (84 before the build shared its
@@ -72,16 +82,51 @@ def model_digest(model: mujoco.MjModel) -> str:
     return hashlib.sha256(buf.tobytes()).hexdigest()
 
 
-@pytest.mark.parametrize("body", sorted(BODIES))
-def test_body_is_pinned(body: str) -> None:
+def _require_pinned_platform() -> None:
     here = (mujoco.__version__, platform.system(), platform.machine())
     if here != PINNED_PLATFORM:
         pytest.skip(f"digests recorded on {PINNED_PLATFORM}, running on {here}")
-    threadpoolctl = pytest.importorskip("threadpoolctl")
-    clear_spec_caches()
+    pytest.importorskip("threadpoolctl")
+
+
+def _digest(body: str) -> str:
+    import threadpoolctl  # noqa: PLC0415
+
     with threadpoolctl.threadpool_limits(limits=1, user_api="blas"):
-        model = compile_spec(builder.build_fullbody_v2_spec(BODIES[body]()))
-    assert model_digest(model) == DIGESTS[body]
+        return model_digest(
+            compile_spec(builder.build_fullbody_v2_spec(BODIES[body]()))
+        )
+
+
+@pytest.mark.parametrize("body", sorted(BODIES))
+def test_body_is_pinned(body: str) -> None:
+    """Each body after the ones before it in this process."""
+    _require_pinned_platform()
+    clear_spec_caches()
+    assert _digest(body) == DIGESTS[body]
+
+
+@pytest.mark.parametrize("body", sorted(BODIES))
+def test_cold_body_is_pinned(body: str) -> None:
+    """Each body built first in a fresh interpreter, with string hashing seeded by
+    :data:`HASH_SEED`."""
+    _require_pinned_platform()
+    root = Path(__file__).resolve().parents[2]
+    env = {
+        **os.environ,
+        "PYTHONPATH": os.pathsep.join([str(root), *sys.path]),
+        "PYTHONHASHSEED": HASH_SEED,
+    }
+    code = f"from {__name__} import _digest; print(_digest({body!r}))"
+    run = subprocess.run(
+        [sys.executable, "-c", code],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert run.returncode == 0, run.stderr[-2000:]
+    assert run.stdout.split()[-1] == DIGESTS[body]
 
 
 def test_default_fingerprint() -> None:
