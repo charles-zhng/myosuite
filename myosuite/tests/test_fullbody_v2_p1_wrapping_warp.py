@@ -122,11 +122,25 @@ def warp_lengths(
 
 
 INSIDE_SIDESITE_ONSET = frozenset(
-    {"EDC2_tendon", "EDC2_tendon_l", "EDC4_tendon", "EDC4_tendon_l"}
+    {
+        "EDC2_tendon",
+        "EDC2_tendon_l",
+        "EDC4_tendon",
+        "EDC4_tendon_l",
+        "EDC5_tendon",
+        "EDC5_tendon_l",
+    }
 )
 """Finger extensors whose side site is inside the MCP-head cylinder (not edited by
 P1.4): float32 differs by 1.3-1.7e-4 m at one wrap-onset pose each (the same
-tendons differ by 0.13-0.16 mm between MuJoCo 3.11 and 4.1 there)."""
+tendons differ by 0.13-0.16 mm between MuJoCo 3.11 and 4.1 there).
+
+EDC5's side site is inside its wrist sphere ``EDCL_torus_wrap`` (3.0 mm from the
+centre, radius 4.0 mm; not edited by P1.4 or the anatomy fixes). At the inside-wrap
+onsets along wrist flexion (-1.1565 and -0.2384 rad, the same on both backends) the
+float64 length is continuous, while float32 is off by up to 0.43 mm within about
+4e-6 rad of the onset; no random pose is affected. It shows on the body without the
+anatomy fixes too."""
 
 
 def _diff(fingers: bool) -> tuple[mujoco.MjModel, np.ndarray, np.ndarray]:
@@ -164,7 +178,7 @@ def test_wrapped_lengths_match_cpu(fingers: bool) -> None:
 
 
 @pytest.mark.xfail(
-    strict=True, reason="EDC2/EDC4 float32 wrap onset, see INSIDE_SIDESITE_ONSET"
+    strict=True, reason="EDC2/EDC4/EDC5 float32 wrap onset, see INSIDE_SIDESITE_ONSET"
 )
 def test_finger_extensor_onset_matches_cpu() -> None:
     _, diff, _ = _diff(True)
