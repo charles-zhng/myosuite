@@ -62,7 +62,10 @@ def _model(body: str = "default", **fields: bool) -> mujoco.MjModel:
 
 
 def foot_geoms(model: mujoco.MjModel, side: str) -> dict[str, list[int]]:
-    """Colliding geoms of the metatarsal-bearing segment (``"mt"``) and the toes."""
+    """Colliding geoms under the metatarsals (``"mt"``: the segment carrying them and
+    the metatarsal-head capsule, whichever body carries it) and under the toes."""
+    from myosuite.core.fullbody_v2.anatomy_midfoot_neck import metatarsal_head_geom
+
     toes = model.body(f"toes_{side}").id
     parent = int(model.body_parentid[toes])
     out: dict[str, list[int]] = {"mt": [], "toes": []}
@@ -70,7 +73,9 @@ def foot_geoms(model: mujoco.MjModel, side: str) -> dict[str, list[int]]:
         if model.geom_contype[g] == 0 and model.geom_conaffinity[g] == 0:
             continue
         b = int(model.geom_bodyid[g])
-        if b == toes:
+        if model.geom(g).name == metatarsal_head_geom(side):
+            out["mt"].append(g)
+        elif b == toes:
             out["toes"].append(g)
         elif b == parent:
             out["mt"].append(g)

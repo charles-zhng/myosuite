@@ -41,7 +41,9 @@ Forefoot corrections (``fix_toe_range``, ``fix_windlass_pulley``,
   (lateral) to 2.6 cm (medial) behind that axis, so once the heel rises the
   metatarsals lose the floor and the toes carry the whole forefoot load through
   the toe joint; in walking the centre of pressure rests under the metatarsal
-  heads at heel rise and passes onto the toes only later.
+  heads at heel rise and passes onto the toes only later. The toes carry it: the
+  heads roll on the plantar plate and sesamoids, which stay with the proximal
+  phalanges, so the skin under them does not slide while the heel rises.
 
 With every toggle off the pass does not run and the model is unchanged.
 """
@@ -1235,20 +1237,22 @@ def _capsule_world_ends(
 
 
 def _apply_forefoot_contacts(spec: mujoco.MjSpec) -> None:
-    """Add a capsule on the MTP axis to the segment that carries the metatarsal heads.
+    """Add a capsule under the metatarsal heads on the MTP axis, carried by the toes.
 
     Its radius is the axis' height above the sole plane, so its lower edge lies on
     that plane with the toes straight and, being concentric with the toe joint,
     stays there while the heel rises over flat toes. It spans the axis between
     the medial and lateral positions of the sole capsules' front ends and takes
-    their contact parameters; it has no mass.
+    their contact parameters; it has no mass. The toes body carries it, as the
+    plantar plate and sesamoids under the heads move with the proximal phalanges:
+    its floor contact does not slide as the heel rises, and its normal force
+    passes through the joint axis to the segment of the metatarsals.
     """
     model, data = _compiled(spec)
     for side in SIDES:
         toes = spec.body(f"toes_{side}")
         if toes is None:
             raise ValueError(f"toes_{side} not found")
-        parent = model.body(toes.parent.name).id
         calcn = model.body(f"calcn_{side}").id
         rot = data.xmat[calcn].reshape(3, 3)
         forward, up, lateral = rot[:, 0], rot[:, 1], rot[:, 2]
@@ -1274,10 +1278,11 @@ def _apply_forefoot_contacts(spec: mujoco.MjSpec) -> None:
             centre + axis * ((front - centre) @ lateral) / (axis @ lateral)
             for front in fronts
         ]
-        prot = data.xmat[parent].reshape(3, 3)
-        local = [prot.T @ (p - data.xpos[parent]) for p in span]
+        tid = model.body(toes.name).id
+        trot = data.xmat[tid].reshape(3, 3)
+        local = [trot.T @ (p - data.xpos[tid]) for p in span]
         src = spec.geom(names[0])
-        geom = toes.parent.add_geom(
+        geom = toes.add_geom(
             name=metatarsal_head_geom(side),
             type=mujoco.mjtGeom.mjGEOM_CAPSULE,
             size=[radius, 0.0, 0.0],

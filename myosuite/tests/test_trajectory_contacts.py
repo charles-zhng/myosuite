@@ -141,7 +141,8 @@ MTP = np.array([0.15, 0.0, 0.02])
 
 def _heel_rise_feet() -> mujoco.MjModel:
     """Feet hinged at the MTP axis, with the metatarsal-head capsule of
-    ``fix_forefoot_contacts`` (concentric with the axis, on the floor) and toes
+    ``fix_forefoot_contacts`` (concentric with the axis, carried by the toes, on the
+    floor) and toes
     whose sole is 1 mm above it."""
     from myosuite.core.fullbody_v2.anatomy_midfoot_neck import metatarsal_head_geom
 
@@ -149,9 +150,9 @@ def _heel_rise_feet() -> mujoco.MjModel:
     leg = f"""<body name="calcn_{{s}}" pos="{x} {{y}} {r}">
       <joint name="rise_{{s}}" axis="0 1 0"/>
       <geom type="sphere" size="0.03" pos="-{x} 0 0.011"/>
-      <geom name="{metatarsal_head_geom("{s}")}" type="capsule" size="{r}"
-        fromto="0 -0.03 0 0 0.03 0"/>
       <body name="toes_{{s}}"><joint name="mtp_{{s}}" axis="0 1 0"/>
+        <geom name="{metatarsal_head_geom("{s}")}" type="capsule" size="{r}"
+          fromto="0 -0.03 0 0 0.03 0"/>
         <geom type="capsule" size="0.01" fromto="0.01 0 -0.009 0.06 0 -0.009"/></body>
     </body>"""
     return mujoco.MjModel.from_xml_string(
