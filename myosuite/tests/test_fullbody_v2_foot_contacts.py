@@ -246,3 +246,96 @@ def test_forefoot_contacts_change_only_the_contact_geometry(body: str) -> None:
         np.testing.assert_allclose(
             (sb["mt"] @ sb["up"]).min(), (sf["mt"] @ sf["up"]).min(), atol=1e-6
         )
+
+
+MTP_HEIGHT = 0.02
+"""Height [m] of the MTP axis above the sole in :func:`_rising_feet`."""
+
+
+def _rising_feet() -> mujoco.MjModel:
+    """Two feet on a floor, each hindfoot hinged at its MTP axis to a carrier on three
+    slides, with the foot contact parameters of the ``contacts`` pass and the
+    ``fix_forefoot_contacts`` capsule added by its builder pass. Position servos turn
+    the hindfoot by ``pitch`` and the toes by ``mtp``."""
+    from myosuite.core.fullbody_v2 import anatomy_midfoot_neck, contacts
+
+    h = MTP_HEIGHT
+    sole = (
+        f'condim="{contacts.FOOT_CONDIM}" priority="{contacts.CONTACT_PRIORITY}" '
+        f'friction="{" ".join(map(str, contacts.FOOT_FRICTION))}" '
+        f'solref="{" ".join(map(str, contacts.CONTACT_SOLREF))}" '
+        f'solimp="{" ".join(map(str, contacts.CONTACT_SOLIMP))}"'
+    )
+    servo = 'kp="5000" kv="50"'
+    foot = f"""<body name="carrier_{{s}}" pos="0 {{y}} {h}">
+      <joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/>
+      <joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="1" diaginertia="1e-3 1e-3 1e-3"/>
+      <body name="calcn_{{s}}" pos="-0.15 0 0" quat="0.7071068 0.7071068 0 0">
+        <joint name="pitch_{{s}}" pos="0.15 0 0" axis="0 0 1" armature="0.05"/>
+        <geom name="foot_col1_{{s}}" type="capsule" size="0.01" {sole}
+          fromto="0 {-h + 0.01} 0.02 0.12 {-h + 0.01} 0.02"/>
+        <geom name="foot_col3_{{s}}" type="capsule" size="0.01" {sole}
+          fromto="0 {-h + 0.01} -0.02 0.1 {-h + 0.01} -0.02"/>
+        <body name="toes_{{s}}" pos="0.15 0 0">
+          <joint name="mtp_angle_{{s}}" axis="0 0 1" armature="0.05"/>
+          <geom name="bofoot_col1_{{s}}" type="capsule" size="0.009" {sole}
+            fromto="0.02 {-h + 0.009} 0 0.06 {-h + 0.009} 0"/>
+        </body>
+      </body>
+    </body>"""
+    spec = mujoco.MjSpec.from_string(
+        f"""<mujoco><option integrator="implicitfast" cone="elliptic"
+        impratio="{contacts.IMPRATIO}"/>
+        <worldbody><geom name="floor" type="plane" size="0 0 0.01"/>
+        {foot.format(s="l", y=0.2)}{foot.format(s="r", y=-0.2)}</worldbody>
+        <actuator><position joint="pitch_l" {servo}/><position joint="mtp_angle_l" {servo}/>
+        <position joint="pitch_r" {servo}/><position joint="mtp_angle_r" {servo}/>
+        </actuator></mujoco>"""
+    )
+    cfg = FullbodyV2SpecConfig(
+        fix_toe_range=False, fix_windlass_pulley=False, fix_forefoot_contacts=True
+    )
+    anatomy_midfoot_neck.apply(spec, cfg)
+    return spec.compile()
+
+
+def test_heel_rise_does_not_slide_the_metatarsal_heads() -> None:
+    """Heel rising at 3 rad/s over flat toes loaded with 800 N: the floor contact under
+    the metatarsal heads does not slide and puts no friction moment on the MTP axis.
+
+    The metatarsal heads roll on the plantar plate and sesamoids, which stay with the
+    proximal phalanges (``fix_forefoot_contacts``: the capsule "stays there while the
+    heel rises over flat toes"), so the skin under them does not slide on the floor. A
+    capsule on the hindfoot turns in place instead: its contact slides at ``r omega``
+    and friction (up to ``mu N r``) resists the heel rise about the MTP axis."""
+    from myosuite.core.fullbody_v2.anatomy_midfoot_neck import metatarsal_head_geom
+
+    m = _rising_feet()
+    d = mujoco.MjData(m)
+    floor, cap = m.geom("floor").id, m.geom(metatarsal_head_geom("r")).id
+    carrier, jid = m.body("carrier_r").id, m.joint("mtp_angle_r").id
+    load, omega, dt = 800.0, 3.0, m.opt.timestep
+    f6, jac = np.zeros(6), np.zeros((3, m.nv))
+    slip, ratio = [], []
+    for k in range(int(0.35 / dt)):
+        theta = omega * max(k * dt - 0.15, 0.0)
+        d.ctrl[:] = [-theta, theta, -theta, theta]
+        d.xfrc_applied[[carrier, m.body("carrier_l").id], 2] = -load
+        mujoco.mj_step(m, d)
+        if theta < 0.15:
+            continue
+        for i in range(d.ncon):
+            c = d.contact[i]
+            if {int(c.geom[0]), int(c.geom[1])} != {floor, cap}:
+                continue
+            mujoco.mj_contactForce(m, d, i, f6)
+            sign = 1.0 if c.geom[0] == floor else -1.0
+            f = sign * np.asarray(c.frame).reshape(3, 3).T @ f6[:3]
+            moment = np.cross(c.pos - d.xanchor[jid], f) @ d.xaxis[jid]
+            mujoco.mj_jac(m, d, jac, None, c.pos, int(m.geom_bodyid[cap]))
+            slip.append(np.linalg.norm((jac @ d.qvel)[:2]))
+            ratio.append(abs(moment) / (m.geom_friction[cap, 0] * f[2] * MTP_HEIGHT))
+    assert slip, "the metatarsal-head capsule never touched the floor"
+    print(f"slip {max(slip):.4f} m/s, friction moment {max(ratio):.3f} mu N r")
+    assert max(slip) < 1e-3
+    assert max(ratio) < 0.02
