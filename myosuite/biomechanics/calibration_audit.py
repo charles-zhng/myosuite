@@ -667,10 +667,74 @@ class Body:
 CONTROLS = ("v2_rigid", "v2_elastic", "native_rigid")
 """Uncalibrated bodies the variants are fitted on."""
 
+NEW_GEOMETRY_TOGGLES = (
+    "fix_toe_range",
+    "fix_windlass_pulley",
+    "enable_knee_capsule",
+    "enable_hip_capsule",
+    "enable_deep_hip_rotators",
+    "fix_forefoot_contacts",
+    "enable_foot_intrinsics",
+    "fix_gastrocnemius_condyles",
+    "fix_lumbar_range",
+    "enable_thoracic_spine",
+    "enable_leg_inertia",
+    "enable_arm_inertia",
+    "fix_wrist_range",
+    "fix_wrist_wraps",
+    "fix_trunk_muscle_paths",
+    "fix_thoracic_erector_paths",
+)
+"""Pass toggles added by the new geometry (on the elastic ``v2`` body) the
+measured-PCSA strength variant is fitted on."""
+
+V2_TOGGLES = (
+    "fix_hands",
+    "fix_phantom_inertia",
+    "fix_symmetry",
+    "fix_couplings",
+    "enable_v4_wraps",
+    "enable_ligaments",
+    "segment_passive_params",
+    "enable_muscle_params",
+    "enable_elliptic_contacts",
+)
+"""Pass toggles on in the ``v2`` body before the new geometry."""
+
+
+def new_geometry_toggles() -> dict[str, bool]:
+    """Every pass toggle of the new geometry, set explicitly (elastic muscles apart)."""
+    from myosuite.core.fullbody_v2.config import pass_toggles  # noqa: PLC0415
+
+    on = {*V2_TOGGLES, *NEW_GEOMETRY_TOGGLES}
+    return {t: t in on for t in pass_toggles() if t != "enable_elastic_muscles"}
+
+
+NEW_GEOMETRY_BODIES = {
+    "new_none": None,
+    "new_calf": "ref_male_calf_elastic",
+    "new_pcsa": "ref_male_pcsa",
+}
+"""Bodies on the new geometry: no strength calibration, the calibrated default's and
+the measured-PCSA variant (``strength_calibration``)."""
+
+
+def new_geometry_config(strength_calibration: str | None) -> Any:
+    """The new geometry (elastic leg muscles, :data:`NEW_GEOMETRY_TOGGLES` on), every
+    other pass toggle at the ``v2`` body's, with *strength_calibration*."""
+    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
+
+    return FullbodyV2SpecConfig.rigid(
+        enable_elastic_muscles=True,
+        enable_fingers=False,
+        strength_calibration=strength_calibration,
+        **new_geometry_toggles(),
+    )
+
 
 def audited_bodies(variants: Sequence[str]) -> list[Body]:
-    """The controls, every variant and ``default`` (the default body, calibrated with
-    ``ref_male_calf_elastic``)."""
+    """The controls, every variant, ``default`` (the default body, calibrated with
+    ``ref_male_pcsa``) and the new-geometry bodies."""
     from myosuite.core.fullbody_v2.strength_variants import (  # noqa: PLC0415
         load_strength_variants,
     )
@@ -681,7 +745,8 @@ def audited_bodies(variants: Sequence[str]) -> list[Body]:
         b = records[v]["base_config"]
         tendon = "elastic" if b["enable_elastic_muscles"] else "rigid"
         out.append(Body(v, v, f"{b['passes']}_{tendon}"))
-    out.append(Body("default", "ref_male_calf_elastic", "v2_elastic"))
+    out.append(Body("default", "ref_male_pcsa", "new_none"))
+    out += [Body(n, v, "new_none") for n, v in NEW_GEOMETRY_BODIES.items()]
     return out
 
 
@@ -692,6 +757,8 @@ def body_config(body: Body) -> Any:
         strength_variant,
     )
 
+    if body.name in NEW_GEOMETRY_BODIES:
+        return new_geometry_config(body.variant)
     if body.variant is None:
         elastic = body.name.endswith("elastic")
         if body.name.startswith("native"):
@@ -715,6 +782,9 @@ __all__ = [
     "HANDSFIELD2014_LEG_PCT",
     "HANDSFIELD_DOCX",
     "LEG_MUSCLES",
+    "NEW_GEOMETRY_BODIES",
+    "NEW_GEOMETRY_TOGGLES",
+    "V2_TOGGLES",
     "OPTIMAL_SARCOMERE_UM",
     "PERSAD2024_BEST",
     "RIEM2026_LEG_PCT",
@@ -737,6 +807,8 @@ __all__ = [
     "leg_volume_refs",
     "muscle_ids",
     "muscle_parameters",
+    "new_geometry_config",
+    "new_geometry_toggles",
     "posture_qpos",
     "specific_tension",
     "summarise",

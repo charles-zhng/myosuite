@@ -22,18 +22,22 @@ from myosuite.core.fullbody_v2.data.spine_params import (
 )
 from myosuite.core.fullbody_v2.reference_data import biomech_refs_root
 from myosuite.core.fullbody_v2.symmetry import check_symmetry
+from myosuite.tests.support.fullbody_v2_fixes import without_fixes
 
 pytest.importorskip("myo_sim")
 
 pytestmark = pytest.mark.tier2
 
-SPINE = FullbodyV2SpecConfig(enable_flexible_spine=True)
+LUMPED = without_fixes()
+"""The default without its anatomy fixes, with myo_sim's lumbar spine and muscle paths:
+the base the flexible spine replaces and Christophy's arms are compared on."""
+SPINE = dataclasses.replace(LUMPED, enable_flexible_spine=True)
 COUPLED = dataclasses.replace(SPINE, spine_compliant_axes=())
 COUPLED_LIG = dataclasses.replace(COUPLED, spine_ligaments=True)
 FLEX_FE = dataclasses.replace(SPINE, spine_compliant_axes=("FE",))
 WRAP = dataclasses.replace(SPINE, spine_wrap_body=True)
 COUPLED_WRAP = dataclasses.replace(COUPLED, spine_wrap_body=True)
-FIXED = FullbodyV2SpecConfig(fix_lumbar_range=True)
+FIXED = dataclasses.replace(LUMPED, fix_lumbar_range=True)
 
 YAMAMOTO_10NM = {
     "L1_L2": (5.8, 4.3, 2.3, 4.9),
@@ -72,9 +76,9 @@ def _qadr(m: mujoco.MjModel, joint: str) -> int:
 # --------------------------------------------------------------------- config
 
 
-def test_default_build_does_not_run_the_pass() -> None:
-    cfg = FullbodyV2SpecConfig()
-    assert not cfg.enable_flexible_spine
+def test_lumped_build_does_not_run_the_pass() -> None:
+    cfg = LUMPED
+    assert not FullbodyV2SpecConfig().enable_flexible_spine
     assert "anatomy_spine" not in {e.module for e, _ in enabled_passes(cfg)}
     other = dataclasses.replace(cfg, spine_compliant_axes=(), spine_wrap_body=True)
     a, b = _model(cfg), _model(other)
@@ -100,13 +104,13 @@ def test_default_build_does_not_run_the_pass() -> None:
 )
 def test_invalid_spine_configs_raise(kwargs: dict) -> None:
     with pytest.raises(ValueError):
-        FullbodyV2SpecConfig(enable_flexible_spine=True, **kwargs)
+        dataclasses.replace(SPINE, **kwargs)
 
 
 def test_thoracic_needs_flexible_spine() -> None:
     with pytest.raises(ValueError, match="enable_flexible_spine"):
-        FullbodyV2SpecConfig(spine_thoracic=True)
-    assert FullbodyV2SpecConfig(enable_flexible_spine=True, spine_thoracic=True)
+        dataclasses.replace(LUMPED, spine_thoracic=True)
+    assert dataclasses.replace(SPINE, spine_thoracic=True)
 
 
 # ----------------------------------------------------------------------- data
@@ -220,8 +224,8 @@ def fixed() -> mujoco.MjModel:
     return _model(FIXED)
 
 
-def test_fix_lumbar_range_keeps_the_default_structure(fixed: mujoco.MjModel) -> None:
-    base = _model(FullbodyV2SpecConfig())
+def test_fix_lumbar_range_keeps_the_lumped_structure(fixed: mujoco.MjModel) -> None:
+    base = _model(LUMPED)
     for field in ("nq", "nv", "nu", "na", "njnt", "neq", "ntendon", "nsensor"):
         assert getattr(fixed, field) == getattr(base, field), field
     for kind in ("joint", "actuator", "sensor"):

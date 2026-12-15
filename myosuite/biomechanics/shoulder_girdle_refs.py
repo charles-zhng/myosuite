@@ -119,7 +119,8 @@ def _has_geom(model: mujoco.MjModel, name: str) -> bool:
 def girdle_landmarks(model: mujoco.MjModel, side: str = "r") -> dict[str, np.ndarray]:
     """Thorax, clavicle and scapula landmarks [m] at the reference posture.
 
-    Returned in the ``torso`` body frame (x anterior, y up, z right), the left side
+    Returned in the ``torso`` body frame (T1 with ``enable_thoracic_spine``, whose
+    vertebrae share that frame at ``qpos0``; x anterior, y up, z right), the left side
     mirrored onto the right (z negated). C7 is the most posterior point of the lowest
     3 cm of the cervical mesh; without that mesh, T1's spinous process stands in.
 
@@ -142,7 +143,14 @@ def girdle_landmarks(model: mujoco.MjModel, side: str = "r") -> dict[str, np.nda
     def local(p: np.ndarray) -> np.ndarray:
         return (np.atleast_2d(p) - origin) @ rot * mirror
 
-    rib = local(mesh_points(model, data, _RIB_CAGE))
+    # enable_thoracic_spine splits the rib cage mesh by vertebra ("<name>_<body>")
+    ribs = [
+        model.geom(g).name
+        for g in range(model.ngeom)
+        if model.geom(g).name == _RIB_CAGE
+        or model.geom(g).name.startswith(f"{_RIB_CAGE}_")
+    ]
+    rib = local(np.concatenate([mesh_points(model, data, g) for g in ribs]))
     mid = rib[(np.abs(rib[:, 2]) < 0.008) & (rib[:, 0] > 0.0)]
     t8 = local(mesh_points(model, data, _T8))
     if _has_geom(model, _CERVICAL):

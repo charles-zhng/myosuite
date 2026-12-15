@@ -218,7 +218,9 @@ def _scale(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
         )
 
         record = calibration_record(cfg)
-        spec = scale_muscle_strength_spec(spec, variant_strength_factors(record, spec))
+        spec = scale_muscle_strength_spec(
+            spec, variant_strength_factors(record, spec, cfg)
+        )
     if cfg.strength_factors is not None:
         from myosuite.core.muscle_strength import (  # noqa: PLC0415
             scale_muscle_strength_spec,

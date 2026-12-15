@@ -164,7 +164,8 @@ def test_strength_factors_scale_peak_force() -> None:
 
 
 def test_scales_delegate_to_myo_sim() -> None:
-    cfg = FullbodyV2SpecConfig()
+    # leg inertia rescales the trunk bodies, phantoms included, after the phantom fix
+    cfg = FullbodyV2SpecConfig(enable_leg_inertia=False)
     assert _digest(build_fullbody_v2_spec(dataclasses.replace(cfg, scales={}))) == (
         _digest(build_fullbody_v2_spec(cfg))
     )

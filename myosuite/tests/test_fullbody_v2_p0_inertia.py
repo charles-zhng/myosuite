@@ -17,8 +17,16 @@ scaling = pytest.importorskip("myo_sim.scaling")
 pytestmark = pytest.mark.tier2
 
 # The P0.1 finding (explicit Euler unstable at 2 ms with the fix) is about
-# myo_sim's joint damping, so the segment-scaled passive pass stays off here.
-FIXED = FullbodyV2SpecConfig(segment_passive_params=False)
+# myo_sim's joint damping, so the segment-scaled passive pass stays off here. The leg
+# inertia pass scales every trunk body's mass and inertia (phantoms included) by the
+# mass it moves to the legs, so it stays off too. The 50 rad/s bound was set with the
+# ref_male_calf_elastic forces; ref_male_pcsa's stronger muscles reach 54.8 rad/s on the
+# legacy solver under random excitation without diverging.
+FIXED = FullbodyV2SpecConfig(
+    segment_passive_params=False,
+    enable_leg_inertia=False,
+    strength_calibration="ref_male_calf_elastic",
+)
 DEFECT = dataclasses.replace(FIXED, fix_phantom_inertia=False)
 _ROTATIONAL = (int(mujoco.mjtJoint.mjJNT_HINGE), int(mujoco.mjtJoint.mjJNT_BALL))
 

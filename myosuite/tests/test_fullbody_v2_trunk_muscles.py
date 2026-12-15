@@ -42,14 +42,18 @@ RA = r"^rect_abd_r$"
 
 
 def _config(body: str, fix: bool):  # noqa: ANN202
-    """The uncalibrated elastic body and the default (calibrated) body."""
+    """The uncalibrated elastic body and the default body with a group calibration
+    (``ref_male_calf_elastic``: one multiplier per group keeps the peak-force weights
+    of a group's arm; ``ref_male_pcsa`` sets each fascicle's own)."""
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
 
-    option = {"fix_trunk_muscle_paths": True} if fix else {}
+    option = {"fix_trunk_muscle_paths": fix}
     if body == "elastic":
         return FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True, **option)
     if body == "default":
-        return FullbodyV2SpecConfig(**option)
+        return FullbodyV2SpecConfig(
+            strength_calibration="ref_male_calf_elastic", **option
+        )
     raise ValueError(body)
 
 

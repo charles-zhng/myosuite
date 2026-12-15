@@ -2,7 +2,8 @@
 
 The default body and the neck (`enable_neck`) build from the repository alone. The default
 (since 2026-12-13) has elastic-tendon leg muscles (`enable_elastic_muscles`), the
-`ref_male_calf_elastic` strength calibration (`strength_calibration`), the measured toe
+`ref_male_pcsa` strength calibration (`strength_calibration`; `ref_male_calf_elastic` before
+2026-12-14), the measured toe
 dorsiflexion limit (`fix_toe_range`) and the plantar-fascia windlass pulley
 (`fix_windlass_pulley`); `FullbodyV2SpecConfig.rigid()` (model `myofullbody_v2_rigid`) is the
 default before that: rigid tendons, no calibration, myo_sim's toe range, no pulley. The tests, the OpenSim comparison suite
@@ -36,7 +37,7 @@ with its source, licence and sha256, and `python3 -I validate_manifest.py` check
 | `opensim_models/myo_sim_muscle_names.json` | myo_sim muscle names per component |
 | `myosuite_fullbody_v2/` | Tables extracted for the tests (see "Data files") |
 | `joint_strength/`, `joint_loads/`, `passive/`, `gait/`, `tendon/`, `pads/` | Literature tables and datasets used by calibration and evaluation |
-| `clips/` | Reference clips fitted to the `myofullbody_v2` bodies, the set training uses: per body family (`myofullbody_v2-5c12d6cdd05920de`, the rigid default's kinematics, and `myofullbody_v2_native`) 8 Camargo 2021 walking clips and 16 KIT locomotion clips, with the root fitted to the stance-foot contacts. Every clip under this folder whose fit matches a body is trained on. The default body's toe range gives it another kinematic fingerprint (`7decc5d0d5247ee5`), which none of these clips carries: it needs clips refitted for the toe range |
+| `clips/` | Reference clips fitted to the `myofullbody_v2` bodies, the set training uses: per body family (`myofullbody_v2-5c12d6cdd05920de`, the rigid default's kinematics, and `myofullbody_v2_native`) 8 Camargo 2021 walking clips and 16 KIT locomotion clips, with the root fitted to the stance-foot contacts. Every clip under this folder whose fit matches a body is trained on. The default body's toe range, thoracic spine, carpal rows, forefoot contacts and clavicle length give it another kinematic fingerprint (`cc8a1affec8310d4`), which none of these clips carries: it needs refitted clips |
 | `clips_speed_sweep/` | 11 more Camargo treadmill speeds per family (0.5-1.85 m/s), same fit; not trained on unless selected |
 | `clips_uncorrected/` | The clips installed before the stance-contact refit, kept to reproduce earlier results; select a set by passing it as the clip root or by pointing `MYOSUITE_BIOMECH_REFS` at an overlay whose `clips` links to it (each set's `README.md`) |
 

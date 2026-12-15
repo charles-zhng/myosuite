@@ -35,14 +35,21 @@ CALF_VOLUME_FAILS = {
 
 
 def _config(body: str):  # noqa: ANN202
-    """:meth:`rigid` (the default before 2026-12-13) or the default (calf elastic toe) body."""
+    """:meth:`rigid`, the default body or the default with ``ref_male_calf_elastic``
+    (``calf``), without the arm fixes unless ``+arm`` (the default's
+    ``fix_wrist_wraps`` goes with them: ``fix_wrist_range`` runs the wraps)."""
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
 
     base, _, fixed = body.partition("+")
-    arm = {"fix_wrist_range": True, "enable_arm_inertia": True} if fixed else {}
     if base == "rigid":
+        arm = {"fix_wrist_range": True, "enable_arm_inertia": True} if fixed else {}
         return FullbodyV2SpecConfig.rigid(**arm)
-    return FullbodyV2SpecConfig(**arm)
+    cal = {"strength_calibration": "ref_male_calf_elastic"} if base == "calf" else {}
+    if fixed:
+        return FullbodyV2SpecConfig(**cal)
+    return FullbodyV2SpecConfig(
+        fix_wrist_range=False, enable_arm_inertia=False, fix_wrist_wraps=False, **cal
+    )
 
 
 FIXED = tuple(f"{b}+arm" for b in BODIES)
@@ -69,9 +76,9 @@ def _volume_cases() -> list:
     from myosuite.biomechanics import upper_limb_refs as ul  # noqa: PLC0415
 
     cases = []
-    for body in BODIES:
+    for body in (*BODIES, "calf"):
         for g in ul.VOLUME_GROUPS:
-            why = CALF_VOLUME_FAILS.get(g) if body == "default" else None
+            why = CALF_VOLUME_FAILS.get(g) if body == "calf" else None
             marks = pytest.mark.xfail(strict=True, reason=f"g68: {why}") if why else ()
             cases.append(pytest.param(body, g, marks=marks, id=f"{body}-{g}"))
     return cases
@@ -150,11 +157,14 @@ def test_wrist_arm_at_neutral_within_cadaver(body: str, muscle: str, axis: str) 
     "action",
     ("shoulder_abduction", "elbow_flexion", "wrist_flexion", "wrist_extension"),
 )
-@pytest.mark.parametrize("body", ("default", "default+arm"))
+@pytest.mark.parametrize("body", ("calf", "calf+arm"))
 def test_calibrated_isometric_strength_within_two_studies(
     action: str, body: str
 ) -> None:
-    """Pairs of independent isometric studies that agree; the model is within 2 SD of one."""
+    """Pairs of independent isometric studies that agree; the model is within 2 SD of one.
+
+    ``ref_male_pcsa`` (the default) is checked against its norms in
+    ``test_fullbody_v2_pcsa_strength.py``."""
     from myosuite.biomechanics import upper_limb_refs as ul  # noqa: PLC0415
 
     checks = {c.key: c for c in ul.STRENGTH_CHECKS}
@@ -407,9 +417,12 @@ def _option_model(**changes: bool):  # noqa: ANN202
     ).compile()
 
 
-def test_options_off_by_default() -> None:
-    cfg = _config("default")
-    assert not cfg.fix_wrist_range and not cfg.enable_arm_inertia
+def test_options_on_by_default_and_off_in_rigid() -> None:
+    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
+
+    on, off = FullbodyV2SpecConfig(), FullbodyV2SpecConfig.rigid()
+    assert on.fix_wrist_range and on.enable_arm_inertia
+    assert not off.fix_wrist_range and not off.enable_arm_inertia
 
 
 def test_wrist_range_keeps_muscle_mechanics() -> None:

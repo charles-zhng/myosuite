@@ -48,9 +48,15 @@ class FullbodyV2SpecConfig:
     reproduces the options the MuscleMimic full-body envs run with, for A/B
     comparisons.
 
-    The default body (since 2026-12-13) has elastic-tendon leg muscles, the
-    ``ref_male_calf_elastic`` strength calibration, the measured toe dorsiflexion
-    limit and the windlass pulley. :meth:`rigid` is the default before that.
+    The default body has elastic-tendon leg muscles, the ``ref_male_pcsa``
+    strength calibration (since 2026-12-14; ``ref_male_calf_elastic`` before),
+    the measured toe dorsiflexion limit and the windlass
+    pulley, and (since 2026-12-14) every verified anatomy fix: knee and hip
+    capsules, deep hip rotators, forefoot contacts, intrinsic foot muscles, the
+    gastrocnemius condyle wrap, the lumbar range with the thoracic spine, the
+    trunk and thoracic erector paths, de Leva leg and arm inertia, the wrist
+    range and wraps, and the measured clavicle length. :meth:`rigid` is the body
+    before all of these.
 
     Attributes:
         variant: ``"v2"``, or ``"v2_flex"`` with deformable pads.
@@ -172,7 +178,7 @@ class FullbodyV2SpecConfig:
             (as ``spine_reconcile_kinematics``), and every level hinge gets the
             flexible spine's osteoligamentous spring (``spine_params.json``
             ``stiffness``). Same joints, couplings, actuators and observations
-            as the default body; the master hinges become L5/S1 segmental angles.
+            as without it; the master hinges become L5/S1 segmental angles.
         enable_thoracic_spine: Articulated thoracic spine on ``fix_lumbar_range``:
             twelve coupled vertebral levels T1/T2-T12/L1 with one coordinate per
             axis (the ``T7_T8`` hinges), measured segmental shares, total range
@@ -242,10 +248,11 @@ class FullbodyV2SpecConfig:
             (:mod:`~myosuite.core.fullbody_v2.strength_variants`) whose peak-force
             multipliers, and tendon slack, speed and passive-curve shifts if it has
             them, the builder applies to the muscles it builds, before
-            ``strength_factors``; ``None`` for none. Default
-            ``ref_male_calf_elastic`` (fitted on elastic leg muscles and the
-            ``enable_muscle_params`` arm and torso, so a body without either needs
-            ``None``).
+            ``strength_factors``; ``None`` for none. Default ``ref_male_pcsa``
+            (each muscle's measured cross-section times one specific tension per
+            region, on the default geometry); ``ref_male_calf_elastic`` (fitted on
+            elastic leg muscles and the ``enable_muscle_params`` arm and torso of
+            the body without the anatomy fixes) stays selectable.
         strength_scale: Factor on every muscle's peak force, on top of
             ``strength_factors`` (subject bodies: subject over reference mass,
             :mod:`~myosuite.core.fullbody_v2.subject_bodies`).
@@ -281,9 +288,9 @@ class FullbodyV2SpecConfig:
 
     enable_v4_wraps: bool = True
     enable_ligaments: bool = True
-    enable_knee_capsule: bool = False
-    enable_hip_capsule: bool = False
-    enable_deep_hip_rotators: bool = False
+    enable_knee_capsule: bool = True
+    enable_hip_capsule: bool = True
+    enable_deep_hip_rotators: bool = True
     segment_passive_params: bool = True
     enable_elastic_muscles: bool = True
     elastic_muscle_substeps: int = 8
@@ -298,10 +305,10 @@ class FullbodyV2SpecConfig:
     enable_midfoot: bool = False
     fix_toe_range: bool = True
     fix_windlass_pulley: bool = True
-    fix_forefoot_contacts: bool = False
+    fix_forefoot_contacts: bool = True
     fix_toe_flexor_strength: bool = False
-    enable_foot_intrinsics: bool = False
-    fix_gastrocnemius_condyles: bool = False
+    enable_foot_intrinsics: bool = True
+    fix_gastrocnemius_condyles: bool = True
     enable_neck: bool = False
     enable_flexible_spine: bool = False
     spine_reconcile_kinematics: bool = True
@@ -309,15 +316,15 @@ class FullbodyV2SpecConfig:
     spine_compliant_axes: tuple[str, ...] = ("FE", "LB", "AR")
     spine_ligaments: bool = False
     spine_thoracic: bool = False
-    fix_lumbar_range: bool = False
-    enable_thoracic_spine: bool = False
-    enable_leg_inertia: bool = False
-    enable_arm_inertia: bool = False
-    fix_wrist_range: bool = False
-    fix_wrist_wraps: bool = False
-    fix_trunk_muscle_paths: bool = False
-    fix_thoracic_erector_paths: bool = False
-    fix_clavicle_length: bool = False
+    fix_lumbar_range: bool = True
+    enable_thoracic_spine: bool = True
+    enable_leg_inertia: bool = True
+    enable_arm_inertia: bool = True
+    fix_wrist_range: bool = True
+    fix_wrist_wraps: bool = True
+    fix_trunk_muscle_paths: bool = True
+    fix_thoracic_erector_paths: bool = True
+    fix_clavicle_length: bool = True
     enable_jrf_sensors: bool = False
     jrf_sensor_groups: tuple[str, ...] = ("joint_loads", "plantar")
 
@@ -330,7 +337,7 @@ class FullbodyV2SpecConfig:
     scapula_thorax_constraint: Literal["contact", "tendon", "none"] = "contact"
 
     scales: Scales | None = None
-    strength_calibration: str | None = "ref_male_calf_elastic"
+    strength_calibration: str | None = "ref_male_pcsa"
     strength_factors: tuple[float, ...] | None = None
     optimal_length_factors: tuple[float, ...] | None = None
     tendon_slack_shifts: tuple[float, ...] | None = None
@@ -426,8 +433,10 @@ class FullbodyV2SpecConfig:
     def rigid(cls, **changes: Any) -> FullbodyV2SpecConfig:
         """The default body before 2026-12-13 (``myofullbody_v2_rigid``).
 
-        Rigid-tendon muscles, no strength calibration, myo_sim's toe range and no
-        windlass pulley; the ``"v2"`` strength variants were fitted on it.
+        Rigid-tendon muscles, no strength calibration, myo_sim's toe range, no
+        windlass pulley and none of the anatomy fixes the default turns on; the
+        ``"v2"`` strength variants were fitted on it and the measurement tests
+        compare the fixes against it.
 
         Args:
             **changes: Other fields to set (e.g. ``enable_elastic_muscles``).
@@ -437,6 +446,21 @@ class FullbodyV2SpecConfig:
             "strength_calibration": None,
             "fix_toe_range": False,
             "fix_windlass_pulley": False,
+            "enable_knee_capsule": False,
+            "enable_hip_capsule": False,
+            "enable_deep_hip_rotators": False,
+            "fix_forefoot_contacts": False,
+            "enable_foot_intrinsics": False,
+            "fix_gastrocnemius_condyles": False,
+            "fix_lumbar_range": False,
+            "enable_thoracic_spine": False,
+            "enable_leg_inertia": False,
+            "enable_arm_inertia": False,
+            "fix_wrist_range": False,
+            "fix_wrist_wraps": False,
+            "fix_trunk_muscle_paths": False,
+            "fix_thoracic_erector_paths": False,
+            "fix_clavicle_length": False,
         }
         fields.update(changes)
         return dataclasses.replace(cls(), **fields)

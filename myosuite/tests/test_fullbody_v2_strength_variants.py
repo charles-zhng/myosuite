@@ -15,6 +15,7 @@ import pytest
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
 from myosuite.core.fullbody_v2 import strength_variants as sv
 from myosuite.physics import elastic_muscle as em
+from myosuite.tests.support.fullbody_v2_fixes import ANATOMY_FIXES, without_fixes
 
 pytest.importorskip("myo_sim")
 
@@ -43,6 +44,10 @@ def test_variants_file_is_complete() -> None:
             assert f"{person}_{tendon}" in names
     assert NATIVE in names
     for name, rec in data["variants"].items():
+        if sv.is_pcsa_record(rec):
+            sigma = rec["pcsa_specific_tension"]
+            assert all(math.isfinite(v) and v > 0 for v in sigma.values()), name
+            continue
         assert rec["base_config"]["enable_elastic_muscles"] == name.endswith("elastic")
         assert rec["base_config"]["passes"] == (
             "native" if "_native_" in name else "v2"
@@ -171,9 +176,14 @@ def test_variant_rejects_mismatched_configs() -> None:
 
 def test_body_json_round_trips() -> None:
     fields = json.loads(sv.body_json(RIGID))
-    # relative to the default, which since 2026-12-13 is the calibrated elastic body
+    # relative to the default: the calibrated elastic body with the anatomy fixes
     rigid = {"enable_elastic_muscles", "strength_calibration", "fix_toe_range"}
-    assert set(fields) == {"strength_factors", "fix_windlass_pulley", *rigid}
+    assert set(fields) == {
+        "strength_factors",
+        "fix_windlass_pulley",
+        *rigid,
+        *ANATOMY_FIXES,
+    }
     assert len(fields["strength_factors"]) == 354
 
 
@@ -302,15 +312,27 @@ def test_fit_targets_scale_with_mass_times_height() -> None:
         assert b[k] == pytest.approx(v * ratio, rel=1e-9), k
 
 
-def test_trunk_transmission_is_coupled_rotation() -> None:
+@pytest.mark.parametrize(
+    ("anatomy", "expected"),
+    [
+        # myo_sim's spine: L5/S1 plus the coupled lumbar levels
+        (False, 1.0 + 0.185 + 0.204 + 0.231 + 0.255),
+        # fix_lumbar_range drives the spine from the L5/S1 segmental angle, and the
+        # thoracic levels follow it (measured)
+        (True, 8.0),
+    ],
+    ids=["without_anatomy_fixes", "default"],
+)
+def test_trunk_transmission_is_coupled_rotation(anatomy: bool, expected: float) -> None:
     """Trunk targets are converted with the coupled pelvis-torso rotation per unit of
-    ``flex_extension`` (L5/S1 plus the coupled lumbar levels)."""
+    ``flex_extension``."""
     from myosuite.biomechanics import cmaes_calibration_refs as refs  # noqa: PLC0415
 
-    model = em.compile_spec(build_fullbody_v2_spec(FullbodyV2SpecConfig()))
+    cfg = FullbodyV2SpecConfig() if anatomy else without_fixes()
+    model = em.compile_spec(build_fullbody_v2_spec(cfg))
     s = refs.target_sample(refs.StrengthTarget("trunk_flexion", 0.0, 100.0))
     ratio = refs.segment_transmission(model, s, "pelvis", "torso")
-    assert ratio == pytest.approx(1.0 + 0.185 + 0.204 + 0.231 + 0.255, rel=0.02)
+    assert ratio == pytest.approx(expected, rel=0.02)
     assert s.direction == 1 * -1 and s.torque == pytest.approx(-100.0)
     assert math.isclose(s.angle, 0.0)
 

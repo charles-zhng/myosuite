@@ -25,7 +25,15 @@ scaling = pytest.importorskip("myo_sim.scaling")
 
 pytestmark = pytest.mark.tier2
 
-FINGERS = FullbodyV2SpecConfig(enable_fingers=True)
+FINGERS = FullbodyV2SpecConfig(
+    enable_fingers=True,
+    fix_wrist_range=False,
+    fix_wrist_wraps=False,
+    enable_arm_inertia=False,
+)
+"""Fingers on the default body without its wrist and arm fixes (they add the proximal
+carpal row's joints below the lunate); :data:`DEFAULT_FINGERS` has them."""
+DEFAULT_FINGERS = FullbodyV2SpecConfig(enable_fingers=True)
 UNFIXED = dataclasses.replace(FINGERS, fix_hands=False)
 HAND_COORDINATE_MAP = "opensim_models/derived/second_hand/coordinate_map_myo_sim.json"
 PENETRATION_LIMIT = 0.002
@@ -75,7 +83,9 @@ def _hand_contacts(m: mujoco.MjModel, d: mujoco.MjData) -> list[tuple[str, str, 
 
 
 def test_counts(model: mujoco.MjModel) -> None:
-    base = build_fullbody_v2_spec().compile()
+    base = build_fullbody_v2_spec(
+        dataclasses.replace(FINGERS, enable_fingers=False)
+    ).compile()
     assert model.nv == base.nv + 40 and model.nu == base.nu + 62
 
 
@@ -293,6 +303,11 @@ def test_scenarios_make_hand_contacts(scenarios: dict[str, hs.ScenarioResult]) -
     assert scenarios["fist"].max_hand_contacts > 0
     assert scenarios["pinch"].force > 0.0
     assert scenarios["floor"].force == pytest.approx(hs.FLOOR_PUSH, rel=0.1)
+
+
+def test_default_body_pinches() -> None:
+    """With ``ref_male_calf_elastic`` on the same geometry the pinch makes 0 N."""
+    assert hs.run_scenario(DEFAULT_FINGERS, "pinch").force > 0.0
 
 
 def test_pinch_needs_hand_self_collision() -> None:

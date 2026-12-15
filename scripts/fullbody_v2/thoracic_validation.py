@@ -43,10 +43,16 @@ from myosuite.core.fullbody_v2.data.spine_params import AXES, LEVELS, load_spine
 from myosuite.core.fullbody_v2.reference_data import biomech_refs_path
 
 BRUNO = Path("opensim_models/derived/bruno2015_thoracolumbar/moment_arms.csv")
-SPINE = FullbodyV2SpecConfig(enable_flexible_spine=True)
+# the flexible spine replaces the default's coupled lumbar and thoracic spine
+LUMPED = FullbodyV2SpecConfig(
+    fix_lumbar_range=False,
+    enable_thoracic_spine=False,
+    fix_thoracic_erector_paths=False,
+)
+SPINE = dataclasses.replace(LUMPED, enable_flexible_spine=True)
 THORACIC = dataclasses.replace(SPINE, spine_thoracic=True)
 CONFIGS = {
-    "default": FullbodyV2SpecConfig(),
+    "default": LUMPED,
     "spine": SPINE,
     "spine_coupled": dataclasses.replace(SPINE, spine_compliant_axes=()),
 }

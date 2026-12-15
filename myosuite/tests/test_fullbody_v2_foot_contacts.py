@@ -167,7 +167,7 @@ FIELDS = [
     pytest.param(body, fields, marks=marks, id=f"{body}-{name}")
     for body in BODIES
     for name, fields, marks in (
-        ("plain", {}, DEFECT),
+        ("plain", {"fix_forefoot_contacts": False}, DEFECT),
         ("fix_forefoot_contacts", {"fix_forefoot_contacts": True}, ()),
         (
             "fix_forefoot_contacts_midfoot",
@@ -213,7 +213,9 @@ def test_metatarsal_heads_bear_load_while_the_heel_rises(
 
 
 @pytest.mark.parametrize("body", BODIES)
-@pytest.mark.parametrize("fields", [{}, {"fix_forefoot_contacts": True}])
+@pytest.mark.parametrize(
+    "fields", [{"fix_forefoot_contacts": False}, {"fix_forefoot_contacts": True}]
+)
 @pytest.mark.parametrize("theta", (0.0, *HEEL_RISE_DEG))
 def test_toes_bear_load_beyond_the_metatarsal_heads(
     body: str, fields: dict, theta: float
@@ -228,7 +230,7 @@ def test_toes_bear_load_beyond_the_metatarsal_heads(
 
 @pytest.mark.parametrize("body", BODIES)
 def test_forefoot_contacts_change_only_the_contact_geometry(body: str) -> None:
-    base = _model(body)
+    base = _model(body, fix_forefoot_contacts=False)
     fixed = _model(body, fix_forefoot_contacts=True)
     for attr in ("nq", "nv", "nu", "ntendon", "njnt", "nbody"):
         assert getattr(base, attr) == getattr(fixed, attr), attr
@@ -238,7 +240,7 @@ def test_forefoot_contacts_change_only_the_contact_geometry(body: str) -> None:
     np.testing.assert_allclose(base.body_inertia, fixed.body_inertia)
     np.testing.assert_allclose(base.qpos0, fixed.qpos0)
     for side in "rl":
-        sb = tilt_support(body, (), side, 0.0)
+        sb = tilt_support(body, _key({"fix_forefoot_contacts": False}), side, 0.0)
         sf = tilt_support(body, _key({"fix_forefoot_contacts": True}), side, 0.0)
         # Same sole plane, so the standing pose on a floor is unchanged.
         np.testing.assert_allclose(

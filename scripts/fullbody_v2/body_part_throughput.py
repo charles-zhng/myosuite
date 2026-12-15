@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Raw MuJoCo Warp throughput of ``myofullbody_v2`` per optional body part.
 
-For each variant (default, + midfoot, + neck, + flexible spine, + joint-load
+For each variant (default, default without the anatomy fixes, + midfoot, + neck, + flexible spine, + joint-load
 sensors, + fingers without / with the P2.9 hand pass, + elastic leg muscles,
 everything) and world count, one CUDA graph of ``mujoco_warp.step`` is launched
 ``--steps`` times after ``--warmup`` untimed launches (the body falls from its
@@ -37,10 +37,31 @@ import numpy as np
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
 
 FINGERS = {"enable_fingers": True}
+FLEXIBLE_SPINE = {
+    "enable_flexible_spine": True,
+    "fix_lumbar_range": False,
+    "enable_thoracic_spine": False,
+    "fix_thoracic_erector_paths": False,
+}
+"""The flexible lumbar spine replaces the default's coupled lumbar and thoracic spine."""
+ANATOMY_FIXES_OFF = {
+    **{
+        f: False
+        for f in (
+            "enable_knee_capsule", "enable_hip_capsule", "enable_deep_hip_rotators",
+            "fix_forefoot_contacts", "enable_foot_intrinsics", "fix_gastrocnemius_condyles",
+            "fix_lumbar_range", "enable_thoracic_spine", "enable_leg_inertia",
+            "enable_arm_inertia", "fix_wrist_range", "fix_wrist_wraps",
+            "fix_trunk_muscle_paths", "fix_thoracic_erector_paths", "fix_clavicle_length",
+        )
+    },
+    "strength_calibration": "ref_male_calf_elastic",
+}  # fmt: skip
+"""The default before 2026-12-14: none of the anatomy fixes, the calf calibration."""
 ALL_PARTS = {
     "enable_midfoot": True,
     "enable_neck": True,
-    "enable_flexible_spine": True,
+    **FLEXIBLE_SPINE,
     "enable_jrf_sensors": True,
     "jrf_sensor_groups": ("joint_loads",),
     "enable_fingers": True,
@@ -48,9 +69,10 @@ ALL_PARTS = {
 }
 VARIANTS: dict[str, dict[str, Any]] = {
     "default": {},
+    "no_anatomy_fixes": ANATOMY_FIXES_OFF,
     "midfoot": {"enable_midfoot": True},
     "neck": {"enable_neck": True},
-    "flexible_spine": {"enable_flexible_spine": True},
+    "flexible_spine": FLEXIBLE_SPINE,
     "joint_load_sensors": {
         "enable_jrf_sensors": True,
         "jrf_sensor_groups": ("joint_loads",),

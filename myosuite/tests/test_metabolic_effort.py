@@ -39,7 +39,6 @@ from myosuite.terms.metabolic_effort import (
 
 pytestmark = pytest.mark.tier2
 
-NU = 354
 BODIES = {"rigid": FullbodyV2SpecConfig.rigid(), "default": None}
 
 
@@ -76,7 +75,7 @@ def recorded(
         rng = np.random.default_rng(0)
         out = []
         for _ in range(4):
-            _, _, _, _, info = env.step(rng.uniform(0.0, 0.8, NU))
+            _, _, _, _, info = env.step(rng.uniform(0.0, 0.8, u.model.nu))
             d = mujoco.MjData(u.model)
             mujoco.mj_copyData(d, u.model, u.data)
             out.append((info, d, _scored(u.model, u.data)))

@@ -16,8 +16,9 @@ pytest.importorskip("myo_sim")
 
 pytestmark = pytest.mark.tier2
 
-BODIES = ("elastic", "default", "elastic+clavicle", "default+clavicle")
-"""The two reference bodies without and with ``fix_clavicle_length``."""
+BODIES = ("rigid", "elastic", "elastic+clavicle", "default")
+""":meth:`rigid` and the uncalibrated elastic body without and with
+``fix_clavicle_length``, and the default (which has it)."""
 
 SHORT_CLAVICLE = {
     "clavicle_length_mm": (
@@ -30,19 +31,24 @@ SHORT_CLAVICLE = {
         "shoulder girdle medial"
     ),
 }
-"""Failures of the bodies without ``fix_clavicle_length`` (both sides)."""
+"""Failures of the :meth:`rigid` bodies without ``fix_clavicle_length`` (both sides)."""
 
 
 def _config(body: str):  # noqa: ANN202
-    """The uncalibrated elastic body or the default, from explicit options."""
+    """:meth:`rigid`, the uncalibrated elastic body or the default."""
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
 
+    if body == "default":
+        return FullbodyV2SpecConfig()
     on = body.endswith("+clavicle")
-    if body.startswith("elastic"):
-        return FullbodyV2SpecConfig.rigid(
-            enable_elastic_muscles=True, fix_clavicle_length=on
-        )
-    return FullbodyV2SpecConfig(fix_clavicle_length=on)
+    elastic = body.startswith("elastic")
+    return FullbodyV2SpecConfig.rigid(
+        enable_elastic_muscles=elastic, fix_clavicle_length=on
+    )
+
+
+def _has_clavicle_fix(body: str) -> bool:
+    return _config(body).fix_clavicle_length
 
 
 @cache
@@ -65,7 +71,7 @@ def _cases(keys: tuple[str, ...]) -> list:
     for body in BODIES:
         for side in ("r", "l"):
             for key in keys:
-                why = None if body.endswith("+clavicle") else SHORT_CLAVICLE.get(key)
+                why = None if _has_clavicle_fix(body) else SHORT_CLAVICLE.get(key)
                 marks = pytest.mark.xfail(strict=True, reason=why) if why else ()
                 cases.append(
                     pytest.param(
@@ -148,34 +154,41 @@ def test_left_mirrors_right(body: str) -> None:
         assert le[k] == pytest.approx(v, abs=0.5), k
 
 
-def _native_neutral_lengths(on: bool):  # noqa: ANN202
-    """Normalised fibre lengths at the neutral pose of the rigid-tendon body."""
-    import mujoco  # noqa: PLC0415
+def _neutral_fibre_lengths(on: bool, base: str = "rigid"):  # noqa: ANN202
+    """Normalised fibre lengths and MTU lengths of every muscle at the neutral pose
+    of *base* with ``fix_clavicle_length`` *on*: rigid tendons from ``gainprm``,
+    elastic ones at their passive static equilibrium."""
+    import dataclasses  # noqa: PLC0415
 
     from myosuite.biomechanics.fullbody_parity import KinematicProbe  # noqa: PLC0415
-    from myosuite.core.fullbody_v2 import (  # noqa: PLC0415
-        FullbodyV2SpecConfig,
-        build_fullbody_v2_spec,
-    )
+    from myosuite.core.fullbody_v2 import build_fullbody_v2_spec  # noqa: PLC0415
+    from myosuite.physics import elastic_muscle as em  # noqa: PLC0415
 
-    m = build_fullbody_v2_spec(
-        FullbodyV2SpecConfig.rigid(fix_clavicle_length=on)
-    ).compile()
+    cfg = dataclasses.replace(_config(base), fix_clavicle_length=on)
+    m = em.compile_spec(build_fullbody_v2_spec(cfg))
     probe = KinematicProbe(m)
     probe.set(probe.default_qpos())
     lr, rng = m.actuator_lengthrange, m.actuator_gainprm[:, :2]
     norm = rng[:, 0] + (probe.data.actuator_length - lr[:, 0]) * (
         (rng[:, 1] - rng[:, 0]) / (lr[:, 1] - lr[:, 0])
     )
-    muscles = m.actuator_gaintype == mujoco.mjtGain.mjGAIN_MUSCLE
+    elastic = em.elastic_actuator_ids(m)
+    if elastic.size:
+        em.initialize_fiber_lengths(m, probe.data)
+        st = em.fiber_state(m, probe.data, elastic)
+        norm[elastic] = st.fiber_length / st.params.l_opt
+    muscles = em.muscle_actuator_mask(m)
     return norm[muscles], probe.data.actuator_length[muscles]
 
 
-def test_neutral_fibre_lengths_kept() -> None:
+@pytest.mark.parametrize("base", ["rigid", "default"])
+def test_neutral_fibre_lengths_kept(base: str) -> None:
+    """On :meth:`rigid` and on the default (every other anatomy fix on, trunk and
+    thoracic erector paths included, elastic legs, ``ref_male_pcsa``)."""
     import numpy as np  # noqa: PLC0415
 
-    off, len_off = _native_neutral_lengths(False)
-    on, len_on = _native_neutral_lengths(True)
+    off, len_off = _neutral_fibre_lengths(False, base)
+    on, len_on = _neutral_fibre_lengths(True, base)
     assert np.abs(len_on - len_off).max() > 1e-3  # some paths do change
     np.testing.assert_allclose(on, off, atol=1e-6)
 
@@ -190,3 +203,25 @@ def test_pass_is_idempotent() -> None:
     cfg = FullbodyV2SpecConfig.rigid(fix_clavicle_length=True)
     spec = build_fullbody_v2_spec(cfg)
     assert clavicle_length.apply(spec, cfg) is spec
+
+
+def test_landmarks_unmoved_by_the_thoracic_split() -> None:
+    """``enable_thoracic_spine`` cuts the torso and its rib-cage mesh by vertebra; at
+    ``qpos0`` every landmark keeps its place in the T1 (``torso``) frame."""
+    import numpy as np  # noqa: PLC0415
+
+    from myosuite.biomechanics import shoulder_girdle_refs as sg  # noqa: PLC0415
+    from myosuite.core.fullbody_v2 import (  # noqa: PLC0415
+        FullbodyV2SpecConfig,
+        build_fullbody_v2_spec,
+    )
+
+    lm = {}
+    for split in (False, True):
+        cfg = FullbodyV2SpecConfig.rigid(
+            fix_lumbar_range=True, enable_thoracic_spine=split
+        )
+        lm[split] = sg.girdle_landmarks(build_fullbody_v2_spec(cfg).compile())
+    assert lm[False].keys() == lm[True].keys()
+    for k, v in lm[False].items():
+        np.testing.assert_allclose(lm[True][k], v, atol=1e-9, err_msg=k)

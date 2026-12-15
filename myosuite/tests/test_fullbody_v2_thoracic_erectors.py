@@ -5,7 +5,8 @@ Gating references are in :mod:`myosuite.biomechanics.trunk_muscle_refs`
 vertebral bodies of Anderson et al. 2012 (QCT, 100 adults). The model arm of the
 group is the peak-force-weighted extension arm of its fascicles (``IL_*``,
 ``LTp*``) that cross the level, at ``qpos0``. Every body is built from explicit
-options: the uncalibrated elastic body and the default (calibrated) body.
+options: the uncalibrated elastic body and the default (calibrated) body without its
+other anatomy fixes.
 """
 
 from __future__ import annotations
@@ -66,7 +67,9 @@ def _config(body: str, erector: bool, trunk: bool = False, **extra: object):  # 
     if body == "elastic":
         return FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True, **opts)
     if body == "default":
-        return FullbodyV2SpecConfig(**opts)
+        from myosuite.tests.support.fullbody_v2_fixes import without_fixes  # noqa: PLC0415
+
+        return without_fixes(**opts)
     if body == "rigid":
         return FullbodyV2SpecConfig.rigid(**opts)
     raise ValueError(body)
@@ -168,7 +171,7 @@ def test_needs_enable_thoracic_spine() -> None:
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
 
     with pytest.raises(ValueError, match="enable_thoracic_spine"):
-        FullbodyV2SpecConfig(fix_lumbar_range=True, fix_thoracic_erector_paths=True)
+        FullbodyV2SpecConfig(enable_thoracic_spine=False)
 
 
 @pytest.mark.parametrize("trunk", [False, True])

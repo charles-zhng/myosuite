@@ -12,6 +12,7 @@ from myosuite.core.fullbody_v2 import anatomy_midfoot_neck as amn
 from myosuite.core.fullbody_v2 import clavicle_length as cl
 from myosuite.core.fullbody_v2 import thoracic_spine as ts
 from myosuite.core.fullbody_v2 import wrist_wraps as ww
+from myosuite.tests.support.fullbody_v2_fixes import without_fixes
 
 pytest.importorskip("myo_sim")
 wp = pytest.importorskip("warp")
@@ -20,18 +21,15 @@ mjwarp = pytest.importorskip("mujoco_warp")
 pytestmark = pytest.mark.tier2
 
 CFGS = {
-    "midfoot": FullbodyV2SpecConfig(enable_midfoot=True),
-    "neck": FullbodyV2SpecConfig(enable_neck=True),
-    "wrist_wraps": FullbodyV2SpecConfig(fix_wrist_wraps=True),
-    "foot_intrinsics": FullbodyV2SpecConfig(
-        enable_midfoot=True, enable_foot_intrinsics=True
-    ),
-    "deep_hip_rotators": FullbodyV2SpecConfig(enable_deep_hip_rotators=True),
-    "thoracic_spine": FullbodyV2SpecConfig(
-        fix_lumbar_range=True, enable_thoracic_spine=True
-    ),
-    "clavicle_length": FullbodyV2SpecConfig(fix_clavicle_length=True),
-    "geometry_all+clavicle_length": FullbodyV2SpecConfig(
+    "default": FullbodyV2SpecConfig(),
+    "midfoot": without_fixes(enable_midfoot=True),
+    "neck": without_fixes(enable_neck=True),
+    "wrist_wraps": without_fixes(fix_wrist_wraps=True),
+    "foot_intrinsics": without_fixes(enable_midfoot=True, enable_foot_intrinsics=True),
+    "deep_hip_rotators": without_fixes(enable_deep_hip_rotators=True),
+    "thoracic_spine": without_fixes(fix_lumbar_range=True, enable_thoracic_spine=True),
+    "clavicle_length": without_fixes(fix_clavicle_length=True),
+    "geometry_all+clavicle_length": without_fixes(
         fix_clavicle_length=True,
         fix_wrist_range=True,
         enable_deep_hip_rotators=True,
@@ -39,14 +37,14 @@ CFGS = {
         fix_lumbar_range=True,
         enable_thoracic_spine=True,
     ),
-    "geometry_all": FullbodyV2SpecConfig(
+    "geometry_all": without_fixes(
         fix_wrist_range=True,
         enable_deep_hip_rotators=True,
         enable_foot_intrinsics=True,
         fix_lumbar_range=True,
         enable_thoracic_spine=True,
     ),
-    "geometry_all_knee": FullbodyV2SpecConfig(
+    "geometry_all_knee": without_fixes(
         fix_wrist_range=True,
         enable_deep_hip_rotators=True,
         enable_foot_intrinsics=True,

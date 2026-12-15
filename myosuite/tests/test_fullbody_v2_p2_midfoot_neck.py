@@ -27,6 +27,9 @@ pytestmark = pytest.mark.tier2
 BASE = FullbodyV2SpecConfig()
 MIDFOOT = FullbodyV2SpecConfig(enable_midfoot=True)
 NECK = FullbodyV2SpecConfig(enable_neck=True)
+NECK_SOURCE_CLAVICLE = FullbodyV2SpecConfig(enable_neck=True, fix_clavicle_length=False)
+"""The source neck model's clavicle: with ``fix_clavicle_length`` the clavicular and
+scapular origins move with the lengthened bone (moment arms up to 6.6 mm off)."""
 
 KER_INTACT = 481.0
 """Intact-foot arch stiffness [N/mm] (Ker et al. 1987, via Venkadesan 2017)."""
@@ -45,6 +48,11 @@ def midfoot() -> mujoco.MjModel:
 @pytest.fixture(scope="module")
 def neck() -> mujoco.MjModel:
     return build_fullbody_v2_spec(NECK).compile()
+
+
+@pytest.fixture(scope="module")
+def neck_source_clavicle() -> mujoco.MjModel:
+    return build_fullbody_v2_spec(NECK_SOURCE_CLAVICLE).compile()
 
 
 def _bodies(m: mujoco.MjModel) -> set[str]:
@@ -241,9 +249,10 @@ def _act(src: str) -> str:
 
 
 @pytest.mark.biomech_refs(npar.DERIVED)
-def test_neck_moment_arms_match_opensim(neck: mujoco.MjModel) -> None:
+def test_neck_moment_arms_match_opensim(neck_source_clavicle: mujoco.MjModel) -> None:
     """Every muscle about every coordinate, at five angles: the left side is the
     exact mirror of the right, which the source is only to 1.2 mm."""
+    neck = neck_source_clavicle
     rows = _moment_arm_rows()
     d = mujoco.MjData(neck)
     errs = []

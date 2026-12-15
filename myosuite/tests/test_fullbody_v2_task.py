@@ -43,10 +43,14 @@ from myosuite.envs.myo.tasks.mimic.tracking.motion import write_synthetic_clip
 
 pytestmark = pytest.mark.tier2
 
-POLICY_DIM = 1079
-GOAL_DIM = 277
-NU = 354
 MODELS = (V2_MODEL, V2_NATIVE_MODEL)
+POLICY_DIM = {V2_MODEL: 1183, V2_NATIVE_MODEL: 1079}
+GOAL_DIM = 277
+NU = {V2_MODEL: 368, V2_NATIVE_MODEL: 354}
+NV = {V2_MODEL: 126, V2_NATIVE_MODEL: 88}
+"""The default (anatomy fixes: deep hip rotators, foot intrinsics, thoracic spine,
+carpal rows) and the native body."""
+POLICY_DIM_RIGID, NU_RIGID = 1079, 354
 
 
 @pytest.fixture(scope="module")
@@ -116,7 +120,13 @@ def _names(cls: type) -> dict[str, str]:
         "elastic": cls.rigid(enable_elastic_muscles=True),
         "strength": cls(strength_factors=(0.5, 2.0)),
         "native_strength": cls.all_passes_off(strength_factors=(0.5,)),
-        "spine": cls(enable_flexible_spine=True, spine_thoracic=True),
+        "spine": cls(
+            enable_flexible_spine=True,
+            spine_thoracic=True,
+            fix_lumbar_range=False,
+            enable_thoracic_spine=False,
+            fix_thoracic_erector_paths=False,
+        ),
     }
     return {k: resolve_model(V2_MODEL, b) for k, b in bodies.items()}
 
@@ -128,7 +138,7 @@ def test_body_names_hash_changed_fields_only() -> None:
     assert names["default"] == V2_MODEL and names["native"] == V2_NATIVE_MODEL
     assert names["rigid"] == V2_RIGID_MODEL
     # pinned: these hashes must not move when a default-valued field is added
-    assert names["elastic"] == f"{V2_MODEL}@20635ca6dc16"
+    assert names["elastic"] == f"{V2_MODEL}@134dc34448d4"
     extended = dataclasses.make_dataclass(
         "Extended",
         [("new_option", bool, dataclasses.field(default=False))],
@@ -192,7 +202,7 @@ def test_activation_preset_cpu_and_twin_match_fullbody_v2(
         u = env.unwrapped
         assert u.task.effort == PRESETS[p].effort
         obs, _ = env.reset(seed=3)
-        steps = [env.step(np.full(NU, a)) for a in (0.1, 0.6, 0.3)]
+        steps = [env.step(np.full(NU[V2_MODEL], a)) for a in (0.1, 0.6, 0.3)]
         out[p] = (u, obs, steps)
     (u2, obs2, steps2), (ua, obsa, stepsa) = out[presets[0]], out[presets[1]]
     assert u2.observation_space == ua.observation_space
@@ -273,7 +283,7 @@ def test_contact_preset_cpu_and_twin_match_fullbody_v2(
         out[p] = (
             env.unwrapped,
             obs,
-            [env.step(np.full(NU, a)) for a in (0.1, 0.6, 0.3)],
+            [env.step(np.full(NU[V2_MODEL], a)) for a in (0.1, 0.6, 0.3)],
         )
     (u2, obs2, steps2), (uc, obsc, stepsc) = out[presets[0]], out[presets[1]]
     assert u2.observation_space == uc.observation_space
@@ -310,7 +320,7 @@ def test_cpu_physics_options(model: str) -> None:
     assert int(m.opt.integrator) == 4 and m.opt.timestep == pytest.approx(0.002)
     assert (m.opt.iterations, m.opt.ls_iterations) == (8, 12)
     assert int(m.opt.cone) == (1 if model == V2_MODEL else 0)
-    assert m.nu == NU and m.nv == 88
+    assert (m.nu, m.nv) == (NU[model], NV[model])
 
 
 # --------------------------------------------------------------------------- CPU
@@ -322,13 +332,13 @@ def test_cpu_env_contract(clips: dict[str, str], model: str) -> None:
     env = _cpu(cfg, model=model)
     u = env.unwrapped
     assert u.model_name == resolve_model(model)
-    assert u.observation_space.shape == (POLICY_DIM + GOAL_DIM,)
-    assert u.action_space.shape == (NU,) and u._ctrl_dt == pytest.approx(0.01)
+    assert u.observation_space.shape == (POLICY_DIM[model] + GOAL_DIM,)
+    assert u.action_space.shape == (NU[model],) and u._ctrl_dt == pytest.approx(0.01)
     obs, _ = env.reset(seed=3)
     assert obs.dtype == np.float32 and np.isfinite(obs).all()
     obs2, _ = _cpu(cfg, model=model).reset(seed=3)
     np.testing.assert_array_equal(obs, obs2)
-    out = env.step(np.full(NU, 0.1))
+    out = env.step(np.full(NU[model], 0.1))
     assert len(out) == 5
     info = out[4]
     assert {"effort_activation", "effort_wasted_torque"} <= set(info)
@@ -348,13 +358,13 @@ def test_elastic_variant_observes_activation_only(clips: dict[str, str]) -> None
     tk = {**_task_kwargs(clips[V2_RIGID_MODEL]), "body": body}
     env = make_env(EnvConfig(MIMIC_V2_ENV_ID, task_kwargs=tk))
     u = env.unwrapped
-    assert u.model.na > NU and len(u.info.act_adr) == NU
+    assert u.model.na > NU_RIGID and len(u.info.act_adr) == NU_RIGID
     assert kinematic_fingerprint(u.model_name) == kinematic_fingerprint(V2_RIGID_MODEL)
     obs, _ = env.reset(seed=0)
-    obs, *_ = env.step(np.full(NU, 0.2))
-    assert obs.shape == (POLICY_DIM + GOAL_DIM,) and np.isfinite(obs).all()
+    obs, *_ = env.step(np.full(NU_RIGID, 0.2))
+    assert obs.shape == (POLICY_DIM_RIGID + GOAL_DIM,) and np.isfinite(obs).all()
     act = u.track_state().act
-    assert act.shape == (NU,) and (act >= 0).all() and (act <= 1).all()
+    assert act.shape == (NU_RIGID,) and (act >= 0).all() and (act <= 1).all()
     env.close()  # releases the process-global CPU callbacks (mjlab compiles fail under them)
 
 
@@ -456,7 +466,7 @@ def _parity(clip: str, model: str, device: str, body=None) -> dict[str, float]:
     r0_cpu = cpu.get_reward_dict({})["task_reward"]
     measured["reward0_rel"] = abs(r0_mj - r0_cpu) / abs(r0_cpu)
     keys = np.concatenate([[k] * n for k, n in cpu.obs_dims.items()])
-    a = np.full(NU, 0.1, np.float32)
+    a = np.full(cpu.model.nu, 0.1, np.float32)
     for _ in range(5):
         obs_cpu, r_cpu, term_cpu, _, _ = cpu.step(a)
         obs_mj, r_mj, term_mj, _, _ = mj.step(torch.tensor(a, device=device)[None])

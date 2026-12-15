@@ -61,7 +61,7 @@ def riener1999_knee(hip: float, knee: float, ankle: float) -> float:
 
 
 def _config(body: str = "default", capsule: bool = True):  # noqa: ANN202
-    """The default body (the calf elastic toe body) or :meth:`rigid`, with or without the capsule."""
+    """The default body or :meth:`rigid`, with or without the capsule."""
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig
 
     make = FullbodyV2SpecConfig.rigid if body == "rigid" else FullbodyV2SpecConfig
@@ -77,13 +77,14 @@ def _model(body: str = "default", capsule: bool = True) -> mujoco.MjModel:
 
 
 @pytest.mark.parametrize("body", ["default", "rigid"])
-def test_knee_capsule_reproduces_silder_term_and_is_opt_in(body: str) -> None:
+def test_knee_capsule_reproduces_silder_term(body: str) -> None:
     """The capsule adds Silder's KF term (within 0.2 N m) below 30 deg of flexion, nothing above, and is
-    off unless enabled."""
+    on by default and off in rigid()."""
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig
     from myosuite.core.fullbody_v2 import ligaments as lg
 
-    assert not FullbodyV2SpecConfig().enable_knee_capsule
+    assert FullbodyV2SpecConfig().enable_knee_capsule
+    assert not FullbodyV2SpecConfig.rigid().enable_knee_capsule
     on, off = _model(body, True), _model(body, False)
     assert off.ntendon == on.ntendon - 2
     knee = np.radians([0.0, 2.0, 5.0, 10.0, 20.0, 29.0, 31.0, 60.0, 110.0])

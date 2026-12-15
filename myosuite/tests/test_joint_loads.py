@@ -431,12 +431,13 @@ def _opensim_tables() -> tuple[dict, dict, dict, dict]:
 
 
 def comparison_model(opensim_inertia: bool) -> mujoco.MjModel:
-    """v2 with joint-load sensors, no contacts and no ligament springs (Rajagopal has none)."""
-    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
+    """v2 with joint-load sensors, no contacts and no ligament springs (Rajagopal has none),
+    without the default's anatomy fixes, which change the paths and masses Rajagopal's
+    loads were computed on."""
+    from myosuite.core.fullbody_v2 import build_fullbody_v2_spec
+    from myosuite.tests.support.fullbody_v2_fixes import without_fixes
 
-    cfg = FullbodyV2SpecConfig(
-        enable_jrf_sensors=True, jrf_sensor_groups=("joint_loads",)
-    )
+    cfg = without_fixes(enable_jrf_sensors=True, jrf_sensor_groups=("joint_loads",))
     model = build_fullbody_v2_spec(cfg).compile()
     model.opt.disableflags |= int(mujoco.mjtDisableBit.mjDSBL_CONTACT)
     actuated = set(model.actuator_trnid[:, 0].tolist())

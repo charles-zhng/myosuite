@@ -28,6 +28,7 @@ from myosuite.core.fullbody_v2.subject_bodies import (
 )
 from myosuite.integrations.dimitrov2023 import parse_quantity
 from myosuite.physics.elastic_muscle import compile_spec
+from myosuite.tests.support.fullbody_v2_fixes import ANATOMY_FIXES
 
 pytestmark = pytest.mark.tier2
 
@@ -259,23 +260,33 @@ def test_config_defaults_and_validation():
         FullbodyV2SpecConfig(length_refit=("soleus_r",))
 
 
+GEOMETRY_FIXES = tuple(f for f in ANATOMY_FIXES if f != "enable_leg_inertia")
+"""The default's anatomy fixes that ``geometry_fields`` counts (all but leg inertia)."""
+TOE = {"fix_toe_range": True, "fix_windlass_pulley": True}
+RIGID_GEOMETRY = {
+    "fix_toe_range": False,
+    "fix_windlass_pulley": False,
+    **dict.fromkeys(GEOMETRY_FIXES, False),
+}
+"""``geometry_fields`` of ``rigid()``: the toe fixes and the anatomy fixes off."""
+
+
 def test_unscaled_config():
+    """The native reference: no scaling, strength, elastic muscles or condyle shift."""
     cfg = FullbodyV2SpecConfig(
         scales={"femur_r": 1.1}, total_mass=70.0, strength_scale=0.8
     )
+    fixes = {f: True for f in GEOMETRY_FIXES if f != "fix_gastrocnemius_condyles"}
     assert unscaled_config(cfg) == FullbodyV2SpecConfig.rigid(
-        fix_toe_range=True, fix_windlass_pulley=True
+        **TOE, **fixes, enable_leg_inertia=True
     )
 
 
 def test_geometry_fields():
     assert geometry_fields(FullbodyV2SpecConfig()) == {}
-    toe = {"fix_toe_range": True, "fix_windlass_pulley": True}
-    assert geometry_fields(FullbodyV2SpecConfig.rigid(**toe)) == {}
-    assert geometry_fields(FullbodyV2SpecConfig.rigid()) == {
-        "fix_toe_range": False,
-        "fix_windlass_pulley": False,
-    }
+    fixes = dict.fromkeys(GEOMETRY_FIXES, True)
+    assert geometry_fields(FullbodyV2SpecConfig.rigid(**TOE, **fixes)) == {}
+    assert geometry_fields(FullbodyV2SpecConfig.rigid()) == RIGID_GEOMETRY
     assert geometry_fields(FullbodyV2SpecConfig.all_passes_off()) != {}
 
 
@@ -400,7 +411,7 @@ def test_strength_variant_on_subject_body(height_body):
     body = subject_body(
         SubjectData(subject="X01", height=1.6, mass=65.0), base=base, check=False
     )
-    assert body.base == {"fix_toe_range": False, "fix_windlass_pulley": False}
+    assert body.base == RIGID_GEOMETRY
     assert height_body.base == {}
     plain = strength_variant("ref_male_elastic", base)
     subject = strength_variant("ref_male_elastic", body.config(base))
