@@ -10,8 +10,11 @@ body, the recorded ``ref_qpos`` a translucent copy of the same body (the referen
 motion), the recorded ground forces arrows at their centres of pressure, and the
 recorded activations colour the muscle paths. Nothing is simulated.
 
-Below the bodies, time traces of the simulated signals against the measured ones
-(:mod:`myosuite.biomechanics.measured_signals`) carry a cursor at the current time.
+Time traces of the simulated signals against the measured ones
+(:mod:`myosuite.biomechanics.measured_signals`) carry a cursor at the current time:
+all panels' signals under the bodies (:func:`render_tracking_video`), or, for two
+bodies, each body's own signals beside it on axes shared by both halves
+(:func:`render_split_video`).
 All panels and traces share the trial clock; video frame ``i`` shows trial time
 ``t0 + i / fps * speed`` and each panel the recorded step nearest to it.
 """
@@ -178,17 +181,25 @@ def trace_figure(
     size_px: tuple[int, int],
     columns: int = 4,
     dpi: int = 100,
+    colours: Sequence[str] = PANEL_COLOURS,
+    ylims: Sequence[tuple[float, float]] | None = None,
+    titles: Sequence[str] | None = None,
+    font_size: float = 8.0,
 ) -> tuple[np.ndarray, list[AxisBox]]:
     """Static image of all traces and the pixel box of each axis.
 
     Args:
         rows: Axes, filled row by row.
-        panels: Panels whose ``simulated[row.spec.key]`` are drawn in
-            :data:`PANEL_COLOURS`.
+        panels: Panels whose ``simulated[row.spec.key]`` are drawn in *colours*.
         window: Trial-clock span shown [s].
         size_px: ``(width, height)`` of the image.
         columns: Axes per figure row.
         dpi: Figure resolution.
+        colours: Line colour per panel.
+        ylims: Per row, fixed y limits (``None``: automatic).
+        titles: Per row, axis title with the unit (``None``: the spec's title, unit on
+            the y axis).
+        font_size: Title size [pt]; labels and ticks are drawn 1 and 2 pt smaller.
 
     Returns:
         ``(H, W, 3)`` uint8 image and one :class:`AxisBox` per row (time 0 at
@@ -204,7 +215,7 @@ def trace_figure(
     fig, axes = plt.subplots(n_rows, columns, figsize=(w / dpi, h / dpi), dpi=dpi,
                              squeeze=False, sharex=True)  # fmt: skip
     t0, t1 = window
-    for ax, row in zip(axes.flat, rows, strict=False):
+    for i, (ax, row) in enumerate(zip(axes.flat, rows, strict=False)):
         sel = None
         if row.measured is not None:
             tm = np.asarray(row.measured.time)
@@ -214,7 +225,7 @@ def trace_figure(
                 y = peak_normalised(y)
             ax.plot(tm[sel] - t0, y, color="black", lw=1.4, label="measured")
         peaks = []
-        for p, colour in zip(panels, PANEL_COLOURS, strict=False):
+        for p, colour in zip(panels, colours, strict=False):
             y = p.simulated.get(row.spec.key)
             if y is None:
                 continue
@@ -226,15 +237,20 @@ def trace_figure(
         title = row.spec.title + ("" if row.measured is not None else " (not measured)")
         if row.shape_only and peaks:
             title += "  peak a " + " / ".join(f"{v:.2f}" for v in peaks)
-        ax.set_title(title, fontsize=8, pad=2)
-        ax.set_ylabel(unit, fontsize=7, labelpad=1)
-        ax.tick_params(labelsize=6, pad=1)
+        if titles is None:
+            ax.set_title(title, fontsize=font_size, pad=2)
+            ax.set_ylabel(unit, fontsize=font_size - 1, labelpad=1)
+        else:
+            ax.set_title(titles[i], fontsize=font_size, pad=3)
+        ax.tick_params(labelsize=font_size - 2, pad=1)
         ax.set_xlim(0.0, t1 - t0)
+        if ylims is not None:
+            ax.set_ylim(*ylims[i])
         ax.grid(alpha=0.25, lw=0.5)
     for ax in list(axes.flat)[len(rows) :]:
         ax.axis("off")
     for ax in axes[-1]:
-        ax.set_xlabel("time in window [s]", fontsize=7, labelpad=1)
+        ax.set_xlabel("time in window [s]", fontsize=font_size - 1, labelpad=1)
     fig.tight_layout(pad=0.4, h_pad=0.3, w_pad=0.4)
     fig.canvas.draw()
     image = np.asarray(fig.canvas.buffer_rgba())[..., :3].copy()
@@ -245,6 +261,95 @@ def trace_figure(
                              int(round(h - y0)), (t0, t1)))  # fmt: skip
     plt.close(fig)
     return image, boxes
+
+
+def _window_values(
+    row: TraceRow, panels: Sequence[Panel], window: tuple[float, float]
+) -> np.ndarray:
+    """Every finite measured and simulated value of *row* inside *window*."""
+    t0, t1 = window
+    vals = []
+    if row.measured is not None:
+        tm = np.asarray(row.measured.time)
+        vals.append(np.asarray(row.measured.value)[(tm >= t0) & (tm <= t1)])
+    for p in panels:
+        y = p.simulated.get(row.spec.key)
+        if y is not None:
+            vals.append(np.asarray(y)[(p.trial_time >= t0) & (p.trial_time <= t1)])
+    vals = [v[np.isfinite(v)] for v in vals]
+    return np.concatenate(vals) if vals else np.zeros(0)
+
+
+def shared_limits(
+    rows: Sequence[TraceRow],
+    panels: Sequence[Panel],
+    window: tuple[float, float],
+    pad: float = 0.08,
+) -> list[tuple[float, float]]:
+    """One y range per row covering the measured and every panel's values in *window*.
+
+    Args:
+        rows: Plotted signals.
+        panels: Panels sharing the axes.
+        window: Trial-clock span shown [s].
+        pad: Margin added on both sides, as a fraction of the range.
+
+    Returns:
+        ``(low, high)`` per row; ``(-0.05, 1.05)`` for shape-only rows.
+    """
+    out = []
+    for row in rows:
+        if row.shape_only:
+            out.append((-0.05, 1.05))
+            continue
+        v = _window_values(row, panels, window)
+        lo, hi = (float(v.min()), float(v.max())) if len(v) else (0.0, 1.0)
+        span = hi - lo if hi > lo else 1.0
+        out.append((lo - pad * span, hi + pad * span))
+    return out
+
+
+def agreement_label(row: TraceRow, agree: Mapping[str, float] | None) -> str:
+    """Two-line axis title: signal and unit, then r and RMSE against the measured signal."""
+    unit = "shape, / peak" if row.shape_only else row.spec.unit
+    if agree is None:
+        return f"{row.spec.title} ({unit})\nnot measured"
+    return (
+        f"{row.spec.title} ({unit})\n"
+        f"vs measured: r {agree['r']:.2f}, RMSE {agree['rmse']:.3g}"
+    )
+
+
+def split_traces(
+    rows: Sequence[TraceRow],
+    panels: Sequence[Panel],
+    window: tuple[float, float],
+    size_px: tuple[int, int],
+    agreements: Sequence[Mapping[str, Mapping[str, float]]] | None = None,
+    font_size: float = 11.0,
+) -> list[tuple[np.ndarray, list[AxisBox]]]:
+    """One column of traces per panel, each with only that panel's curve, on shared axes.
+
+    Args:
+        rows: Plotted signals, top to bottom.
+        panels: Panels, one column each, drawn in :data:`PANEL_COLOURS` order.
+        window: Trial-clock span shown [s].
+        size_px: ``(width, height)`` of each column.
+        agreements: Per panel, signal key -> ``{"r", "rmse"}`` for the titles.
+        font_size: Title size [pt].
+
+    Returns:
+        Per panel, the column image and its axis boxes.
+    """
+    ylims = shared_limits(rows, panels, window)
+    out = []
+    for i, p in enumerate(panels):
+        agree = agreements[i] if agreements is not None else {}
+        titles = [agreement_label(r, agree.get(r.spec.key)) for r in rows]
+        out.append(trace_figure(rows, [p], window, size_px, columns=1,
+                                colours=[PANEL_COLOURS[i]], ylims=ylims,
+                                titles=titles, font_size=font_size))  # fmt: skip
+    return out
 
 
 # --------------------------------------------------------------------------- bodies
@@ -469,15 +574,100 @@ def render_tracking_video(
     }
 
 
-def panel_rows(
-    measured: Mapping[str, Trace] | None,
-    specs: Sequence[SignalSpec],
-    emg_channels: Sequence[tuple[str, str]] = (),
-) -> list[TraceRow]:
-    """Trace axes for *specs* and EMG channels ``(channel, title)``, measured where present."""
-    measured = measured or {}
-    rows = [TraceRow(s, measured.get(s.key)) for s in specs]
-    rows += [TraceRow(SignalSpec(f"emg_{ch}", title, "activation"),
-                      measured.get(f"emg_{ch}"), shape_only=True)
-             for ch, title in emg_channels]  # fmt: skip
-    return rows
+def render_split_video(
+    out: str | Path,
+    panels: Sequence[Panel],
+    rows: Sequence[TraceRow],
+    title: str,
+    agreements: Sequence[Mapping[str, Mapping[str, float]]],
+    fps: float = 50.0,
+    speed: float = 1.0,
+    view_size: tuple[int, int] = (540, 420),
+    frontal: bool = True,
+    plot_width: int = 420,
+    max_frames: int | None = None,
+) -> dict[str, Any]:
+    """Write a two-half mp4: each half one body beside a column of its own metric plots.
+
+    Args:
+        out: ``.mp4`` path.
+        panels: Exactly 2 panels, left and right; their labels title the halves.
+        rows: Metric plots, top to bottom, with the same axis limits in both halves.
+        title: Top line (clip, source, speed).
+        agreements: Per panel, signal key -> ``{"r", "rmse"}`` shown in the plot titles.
+        fps: Video frame rate.
+        speed: Trial seconds per video second.
+        view_size: ``(width, height)`` of each sagittal body image.
+        frontal: Add a frontal view (two thirds of the height) under the sagittal one.
+        plot_width: Width of each half's plot column [px].
+        max_frames: Stop after this many frames (``None``: the whole common span).
+
+    Returns:
+        ``frames``, ``window_s``, ``fps``, ``speed``, ``panels``, ``layout``,
+        ``half_width``.
+
+    Raises:
+        ValueError: If there are not 2 panels.
+    """
+    import imageio.v2 as imageio  # noqa: PLC0415
+
+    if len(panels) != 2:
+        raise ValueError("a split video needs 2 panels")
+    times = video_times([p.trial_time for p in panels], fps, speed)
+    if max_frames is not None:
+        times = times[:max_frames]
+    vw, vh = view_size
+    fh = (2 * vh) // 3 if frontal else 0
+    head, label_h, stripe = 64, 62, 6
+    body_h = vh + fh
+    body_h += (-(head + label_h + body_h)) % 16  # codec macro blocks
+    half = vw + plot_width
+    width, height, y = 2 * half, head + label_h + body_h, head + label_h
+    cols = split_traces(rows, panels, (float(times[0]), float(times[-1])),
+                        (plot_width, body_h), agreements)  # fmt: skip
+    tol = 0.6 * max(float(np.median(np.diff(p.trial_time))) for p in panels)
+    sag = [PanelRenderer(p, vw - stripe, vh) for p in panels]
+    fro = [PanelRenderer(p, vw - stripe, fh) for p in panels] if frontal else []
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    writer = imageio.get_writer(str(out), fps=fps, codec="libx264", format="FFMPEG",
+                                ffmpeg_params=["-pix_fmt", "yuv420p", "-crf", "20"])  # fmt: skip
+    try:
+        for t in times:
+            frame = np.full((height, width, 3), 255, dtype=np.uint8)
+            text = [((10, 6), f"{title}    t = {t - times[0]:5.2f} s", 22),
+                    ((10, 36), LEGEND, 15)]  # fmt: skip
+            for i, p in enumerate(panels):
+                x, xv = i * half, i * half + stripe
+                img, boxes = cols[i]
+                frame[y:, x + vw : x + half] = draw_cursor(img, boxes, float(t))
+                frame[head:, x : x + stripe] = PANEL_COLOURS_RGB[i]
+                text.append(((xv + 10, head), p.label, 26))
+                k = nearest_step(p.trial_time, float(t), tol)
+                if k < 0:
+                    continue
+                q, rq = p.recording["qpos"][k], p.recording["ref_qpos"][k]
+                drift = float(np.linalg.norm(np.asarray(q[:2]) - np.asarray(rq[:2])))
+                text.append(
+                    ((xv + 10, head + 34), f"root {drift:.2f} m from reference", 16)
+                )
+                frame[y : y + vh, xv : x + vw] = sag[i].render(k, "sagittal")
+                if frontal:
+                    frame[y + vh : y + vh + fh, xv : x + vw] = fro[i].render(
+                        k, "frontal"
+                    )
+            frame[head:, half - 1 : half + 1] = 150
+            writer.append_data(_text(frame, text))
+    finally:
+        writer.close()
+        for r in (*sag, *fro):
+            r.close()
+    return {
+        "frames": len(times),
+        "window_s": [float(times[0]), float(times[-1])],
+        "fps": fps,
+        "speed": speed,
+        "panels": [p.label for p in panels],
+        "layout": "split",
+        "half_width": half,
+    }

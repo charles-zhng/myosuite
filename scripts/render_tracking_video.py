@@ -9,8 +9,12 @@ Each ``--panel LABEL RECORDING [CLIP]`` is a rollout saved by
 overrides the clip path stored in the recording (clips that moved since). Example::
 
     MUJOCO_GL=egl python -I scripts/render_tracking_video.py --out ab07_120.mp4 \
-        --panel "original body | fullbody_v2 | s1" native_s1_cpu.npz old_clip.npz \
-        --panel "default body | fullbody_v2 | s2" default_s2_cpu.npz
+        --panel "Original body" native_s1_cpu.npz old_clip.npz \
+        --panel "New default body" default_s2_cpu.npz
+
+With two panels the video has one half per body, each with its own ``--metrics``
+plots (shared axis limits per metric, r / RMSE against the measured trial in the
+titles); ``--layout overlay`` draws all panels' curves together under the bodies.
 
 Run it with ``python -I`` from a directory outside the reference data. Every body is
 rebuilt from the configuration stored in its recording
@@ -54,6 +58,26 @@ EMG_CHANNELS = (
     ("gluteusmedius", "gluteus medius"),
 )
 """EMG channels drawn (Camargo names), right leg."""
+
+METRICS: dict[str, ms.SignalSpec] = {
+    s.key: s
+    for s in (
+        ms.SignalSpec("grf_vertical_r", "Right foot vertical force", "body weights"),
+        ms.SignalSpec("grf_vertical_l", "Left foot vertical force", "body weights"),
+        ms.SignalSpec("grf_forward_r", "Right foot fore-aft force", "body weights"),
+        ms.SignalSpec("grf_forward_l", "Left foot fore-aft force", "body weights"),
+        ms.SignalSpec("hip_flexion_r", "Right hip flexion", "deg"),
+        ms.SignalSpec("knee_angle_r", "Right knee flexion", "deg"),
+        ms.SignalSpec("ankle_angle_r", "Right ankle dorsiflexion", "deg"),
+        ms.SignalSpec("ankle_power_r", "Right ankle power", "W/kg"),
+        *(ms.SignalSpec(f"emg_{ch}", f"Right {title} activity", "activation")
+          for ch, title in EMG_CHANNELS),
+    )
+}  # fmt: skip
+"""Selectable signals (``--metrics``) with their plot titles and units."""
+
+SPLIT_METRICS = ("grf_vertical_r", "grf_forward_r", "knee_angle_r", "ankle_power_r")
+"""Default signals of the two-half layout."""
 
 PLOT_RATE_HZ = 200.0
 """Rate the measured curves are drawn at."""
@@ -178,8 +202,8 @@ def alignment_check(panel: tv.Panel, measured: dict[str, ms.Trace]) -> dict[str,
     }
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Render the video; return 0."""
+def build_parser() -> argparse.ArgumentParser:
+    """Command line of the script."""
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -192,9 +216,43 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--no-frontal", action="store_true", help="sagittal view only")
     ap.add_argument("--max-frames", type=int, default=None)
+    ap.add_argument("--layout", choices=("auto", "split", "overlay"), default="auto",
+                    help="split: one half per body with its own plots (2 panels); overlay: "
+                         "all panels' curves under the bodies; auto: split for 2 panels")  # fmt: skip
+    ap.add_argument("--metrics", nargs="+", choices=list(METRICS), default=None,
+                    help=f"plotted signals (default: split {' '.join(SPLIT_METRICS)}; overlay all)")  # fmt: skip
+    return ap
+
+
+def chosen_layout(args: argparse.Namespace) -> str:
+    """``"split"`` or ``"overlay"``; ``auto`` is split for exactly 2 panels."""
+    if args.layout != "auto":
+        return args.layout
+    return "split" if len(args.panel) == 2 else "overlay"
+
+
+def chosen_metrics(args: argparse.Namespace) -> list[str]:
+    """Signal keys to plot: ``--metrics``, else the layout's default."""
+    if args.metrics:
+        return list(args.metrics)
+    return list(SPLIT_METRICS if chosen_layout(args) == "split" else METRICS)
+
+
+def metric_rows(measured: dict[str, ms.Trace], keys: list[str]) -> list[tv.TraceRow]:
+    """Plot rows of *keys*, measured where present; EMG rows compare shapes only."""
+    return [tv.TraceRow(METRICS[k], measured.get(k), shape_only=k.startswith("emg_"))
+            for k in keys]  # fmt: skip
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Render the video; return 0."""
+    ap = build_parser()
     args = ap.parse_args(argv)
     if any(len(p) not in (2, 3) for p in args.panel):
         ap.error("--panel takes LABEL RECORDING [CLIP]")
+    layout = chosen_layout(args)
+    if layout == "split" and len(args.panel) != 2:
+        ap.error("--layout split takes exactly 2 panels")
     loaded = [load_panel(p[0], p[1], p[2] if len(p) == 3 else None) for p in args.panel]
     panels, metas = [p for p, _ in loaded], [m for _, m in loaded]
     trial = {(m.get("dataset"), m.get("subject"), m.get("trial")) for m in metas}
@@ -205,14 +263,11 @@ def main(argv: list[str] | None = None) -> int:
     times = tv.video_times([p.trial_time for p in panels], args.fps, args.speed)
     window = (float(times[0]), float(times[-1]))
     measured, note = measured_signals(metas[0], window)
-    specs = (*ms.GRF_SIGNALS, *ms.ANGLE_SIGNALS, ms.ANKLE_POWER)
-    rows = tv.panel_rows(measured, specs, EMG_CHANNELS)
+    rows = metric_rows(measured, chosen_metrics(args))
     m0 = metas[0]
     title = (f"{m0.get('subject')} {m0.get('trial')} ({m0.get('dataset')}), belt "
              f"{float(m0.get('belt_speed_mps', float('nan'))):.2f} m/s")  # fmt: skip
-    info = tv.render_tracking_video(args.out, panels, rows, title, fps=args.fps, speed=args.speed,
-                                    frontal=not args.no_frontal, max_frames=args.max_frames)  # fmt: skip
-    agree = {}
+    agree: dict[str, dict[str, Any]] = {}
     for row in rows:
         if row.measured is None:
             continue
@@ -224,8 +279,19 @@ def main(argv: list[str] | None = None) -> int:
                 agree[row.spec.key][p.label] = ms.agreement(
                     p.trial_time[win], y[win], row.measured, row.shape_only
                 )
+    if layout == "split":
+        per_panel = [
+            {k: v[p.label] for k, v in agree.items() if p.label in v} for p in panels
+        ]
+        info = tv.render_split_video(args.out, panels, rows, title, per_panel, fps=args.fps,
+                                     speed=args.speed, frontal=not args.no_frontal,
+                                     max_frames=args.max_frames)  # fmt: skip
+    else:
+        info = tv.render_tracking_video(args.out, panels, rows, title, fps=args.fps, speed=args.speed,
+                                        frontal=not args.no_frontal, max_frames=args.max_frames)  # fmt: skip
     side = {
-        **info, "title": title, "measured": note,
+        **info, "title": title, "measured": note, "layout": layout,
+        "metrics": [r.spec.key for r in rows],
         "alignment_hip_flexion": {p.label: alignment_check(p, measured) for p in panels} if measured else {},
         "agreement": agree,
         "panels_meta": [{k: m.get(k) for k in ("recording", "clip_path", "env_model", "policy",
