@@ -1,0 +1,1590 @@
+# Copyright (c) MyoSuite Authors. All rights reserved.
+#
+# This source code is licensed under the Apache 2 license found in the
+# LICENSE file in the root directory of this source tree.
+"""Fit tracking clips to the van der Zee et al. 2022 marker trials (trunk and arms measured).
+
+    python scripts/mimic/retarget_vdz_markers.py --subject 3 --trial 21 --out-dir <dir> [--report]
+
+Per subject, hip centres come from the thigh clusters' motion about the pelvis over
+the preferred-walking trials (:func:`subject_hip_centres`, SCoRE). The body is scaled
+to the standing trial with
+:func:`~myosuite.core.fullbody_v2.subject_bodies.subject_body` on the
+``myofullbody_v2_calf_elastic_toe`` body, strength scaled with mass:
+- the leg from those hip centres to the epicondyle and malleolus marker midpoints,
+  compared with the model's leg between the same landmarks;
+- the pelvis by the ASIS markers' width;
+- mass and height from the dataset.
+
+The standing pose (:func:`calibrate`) fits the pelvis to the hip centres and the ASIS
+markers at their soft-tissue depth, the legs to their bony landmarks (model positions
+from the bone meshes), the trunk and arms to the markers' directions, and the feet
+flat on the floor. Every marker is then placed where it was in that pose
+(:func:`~myosuite.biomechanics.marker_ik.calibrate_markers`).
+
+The walking trial's markers (gaps up to :data:`MAX_GAP_S` filled, low-passed at
+``--lowpass-hz``) are fitted frame by frame on the free root and every independent
+joint (trunk on all three axes, shoulders and elbows), the pelvis and acromion
+markers weighted :data:`MARKER_WEIGHTS`. The MTP joint carries no marker: it is held
+at zero, then dorsiflexed in stance as in the OpenSim clips (``_flat_toes`` of
+``retarget_opensim_ik.py`` with the standing target). The belt speed, measured from
+the flat stance feet's markers, times time is added along the walking direction, and
+stance and gait events of both legs come from the belts' vertical force. The root is
+not refitted to the contacts unless ``--contact-fit``; its correction is then reported
+against the marker error.
+
+The clip covers whole right-leg gait cycles of ``--duration`` seconds starting at the
+first right heel strike after ``--skip`` seconds, at the marker rate (120 Hz). It is
+written with :func:`~myosuite.biomechanics.retarget.save_refit`, with its subject-body
+and hip-centre records next to it, and with ``--report`` a JSON of the checks
+(:func:`trial_report`: belt kinetics and inverse dynamics with the measured forces,
+used only to judge the clip, and marker fidelity). Nothing here is committed: clips
+and records hold data derived from the dataset.
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import mujoco
+import numpy as np
+
+BODY = "myofullbody_v2_calf_elastic_toe"
+"""Default body (the current best of supermimic's ``BODIES``)."""
+MAX_GAP_S = 0.1
+"""Longest marker gap filled by interpolation [s]."""
+STANCE_LOWPASS_HZ = 15.0
+"""Low-pass of the belts' vertical force before the stance threshold."""
+PAD_S = 1.0
+"""Marker data fitted (and filtered) beyond each end of the clip [s]."""
+MARKER_WEIGHTS = {"SACR": 5.0, "LASI": 5.0, "RASI": 5.0, "LAC": 5.0, "RAC": 5.0}
+"""Fit weights of the pelvis and acromion markers (others 1), the only markers of the
+root and the trunk. Chosen by marker fidelity, the same for every subject: at weight 1
+the fitted pelvis's early-stance fore-aft acceleration missed its markers' by up to
+0.056 g and p4's fitted acromion missed its markers' by 0.05 g (the arm markers moved
+the trunk); at 5 both stay within 0.004 g on p3, p4, p7 and p8."""
+
+_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _module(name: str, path: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def base_config(body: str = BODY) -> Any:
+    """``FullbodyV2SpecConfig`` of a supermimic body name."""
+    sys.path.insert(0, str(_ROOT / "training" / "supermimic"))
+    from supermimic.env import body_task  # noqa: PLC0415
+
+    return body_task(body)[2]
+
+
+def static_markers(raw: Any) -> dict[str, np.ndarray]:
+    """Mean position of each marker over the standing trial [m] (markers seen in half the frames)."""
+    out = {}
+    for i, n in enumerate(raw.marker_names):
+        x = raw.markers[:, i]
+        if np.isfinite(x[:, 0]).mean() >= 0.5:
+            out[n] = np.nanmean(x, axis=0)
+    return out
+
+
+def joint_centres(markers: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+    """Hip (Harrington), knee and ankle centres of both sides from marker positions."""
+    from myosuite.biomechanics.marker_ik import harrington_hip_centres  # noqa: PLC0415
+
+    hl, hr = harrington_hip_centres(markers["LASI"], markers["RASI"], markers["SACR"])
+    out = {"HJC_L": hl, "HJC_R": hr}
+    for s in "LR":
+        out[f"KJC_{s}"] = 0.5 * (markers[f"{s}LEP"] + markers[f"{s}MEP"])
+        out[f"AJC_{s}"] = 0.5 * (markers[f"{s}LML"] + markers[f"{s}MML"])
+    return out
+
+
+PELVIS_CLUSTER = ("LASI", "RASI", "SACR")
+"""Pelvis markers, a rigid cluster on bone."""
+THIGH_CLUSTER = ("TH1", "TH2", "TH3", "LEP", "MEP")
+"""Thigh markers of the functional hip centre (side prefix ``L``/``R``)."""
+HJC_MIN_FRAMES = 1200
+"""Fewest complete frames of a trial used for the functional hip centres."""
+
+
+def model_landmarks(
+    m: mujoco.MjModel, qpos: np.ndarray | None = None
+) -> dict[str, np.ndarray]:
+    """World positions of the model's ASIS, mid-PSIS (``SACR``) landmarks and hip centres (``HJC_L``/``HJC_R``)."""
+    from myosuite.integrations import vanderzee2022 as vdz  # noqa: PLC0415
+
+    d = mujoco.MjData(m)
+    d.qpos[:] = m.qpos0 if qpos is None else qpos
+    mujoco.mj_kinematics(m, d)
+    pb = m.body("pelvis").id
+    out = {
+        k: d.xpos[pb] + d.xmat[pb].reshape(3, 3) @ v
+        for k, v in vdz.anatomical_offsets(m, PELVIS_CLUSTER).items()
+    }
+    for s in "LR":
+        out[f"HJC_{s}"] = d.xpos[m.body(f"femur_{s.lower()}").id].copy()
+    return out
+
+
+def asis_hip_ratio(m: mujoco.MjModel) -> float:
+    """The model's ASIS width over its hip-centre width (scale-free)."""
+    w = model_landmarks(m)
+    return float(
+        np.linalg.norm(w["LASI"] - w["RASI"]) / np.linalg.norm(w["HJC_L"] - w["HJC_R"])
+    )
+
+
+def hip_prior(
+    static: dict[str, np.ndarray], asis_hip_ratio: float
+) -> dict[str, np.ndarray]:
+    """Prior hip centres: Harrington's in the sagittal plane, the model's hip width about the ASIS midpoint.
+
+    The mediolateral component is the one walking leaves undetermined; there each
+    centre lies half of ``ASIS width / asis_hip_ratio`` from the ASIS midpoint along
+    the ASIS line, consistent with the pelvis scaled by the ASIS width.
+    """
+    jc = joint_centres(static)
+    mid = 0.5 * (static["LASI"] + static["RASI"])
+    y = static["LASI"] - static["RASI"]
+    half = 0.5 * np.linalg.norm(y) / asis_hip_ratio
+    y = y / np.linalg.norm(y)
+    out = {}
+    for s, sg in (("L", 1.0), ("R", -1.0)):
+        h = jc[f"HJC_{s}"]
+        out[f"HJC_{s}"] = h - ((h - mid) @ y) * y + sg * half * y
+    return out
+
+
+def functional_hip_centres(
+    root: Path,
+    subject: int,
+    static: dict[str, np.ndarray],
+    trials: list[int],
+    asis_hip_ratio: float,
+) -> dict[str, Any]:
+    """Functional hip centres from the thigh clusters' motion about the pelvis (SCoRE).
+
+    For each usable walking trial (:func:`~myosuite.integrations.vanderzee2022.check_trial`,
+    label repairs applied), the pelvis markers and each thigh cluster (three cluster
+    markers and the two epicondyles) are posed rigidly against the standing trial
+    (:func:`~myosuite.biomechanics.marker_ik.cluster_poses`, markers low-passed at
+    6 Hz), and the point fixed in both is found
+    (:func:`~myosuite.biomechanics.marker_ik.functional_joint_centre`) with Harrington's
+    :func:`hip_prior` kept along directions walking leaves undetermined (the
+    mediolateral one). Centres are in the standing trial's world frame.
+
+    Returns:
+        ``trials`` (per trial: centres, SCoRE residual, normalised singular values,
+        weak axis), ``HJC_L``/``HJC_R`` (mean over trials), ``sd_mm`` (per side and
+        axis, across trials), ``regression`` (Harrington's centres).
+    """
+    from myosuite.biomechanics import joint_kinetics as jk  # noqa: PLC0415
+    from myosuite.biomechanics import marker_ik as mik  # noqa: PLC0415
+    from myosuite.integrations import vanderzee2022 as vdz  # noqa: PLC0415
+
+    prior = hip_prior(static, asis_hip_ratio)
+    regression = joint_centres(static)
+    ref_p = np.stack([static[n] for n in PELVIS_CLUSTER])
+    per: dict[str, Any] = {}
+    for tr in trials:
+        check = vdz.check_trial(root, subject, tr, MAX_GAP_S)
+        if not check.usable:
+            continue
+        raw = vdz.relabel(vdz.raw_trial(root, subject, tr), check.relabel)
+        rec: dict[str, Any] = {}
+        for s in "LR":
+            names = [*PELVIS_CLUSTER, *(f"{s}{n}" for n in THIGH_CLUSTER)]
+            names = [n for n in names if n in raw.marker_names and n in static]
+            pos, missing = mik.fill_gaps(
+                raw.markers[:, [raw.marker_names.index(n) for n in names]],
+                round(MAX_GAP_S * raw.marker_rate),
+            )
+            ok = ~missing.any(axis=(1, 2))
+            if ok.sum() < HJC_MIN_FRAMES:
+                continue
+            pos = jk.lowpass(
+                np.where(ok[:, None, None], pos, 0.0), raw.marker_rate, 6.0
+            )
+            pos = pos[ok][round(raw.marker_rate) : -round(raw.marker_rate)]
+            rp, tp, _ = mik.cluster_poses(ref_p, pos[:, :3])
+            rd, td, _ = mik.cluster_poses(
+                np.stack([static[n] for n in names[3:]]), pos[:, 3:]
+            )
+            fit = mik.functional_joint_centre((rp, tp), (rd, td), prior[f"HJC_{s}"])
+            rec[f"HJC_{s}"] = fit.proximal.tolist()
+            rec[f"rms_mm_{s}"] = 1e3 * fit.rms_m
+            rec[f"singular_values_{s}"] = fit.singular_values.tolist()
+            rec[f"weak_axis_{s}"] = fit.weak_axis.tolist()
+        if len(rec) == 8:
+            per[str(tr)] = rec
+    if not per:
+        raise ValueError(f"p{subject}: no trial gives functional hip centres")
+    out: dict[str, Any] = {
+        "trials": per,
+        "regression": {k: regression[k].tolist() for k in ("HJC_L", "HJC_R")},
+    }
+    for s in "LR":
+        x = np.array([r[f"HJC_{s}"] for r in per.values()])
+        out[f"HJC_{s}"] = x.mean(0).tolist()
+        out[f"sd_mm_{s}"] = (1e3 * x.std(0, ddof=1)).tolist() if len(x) > 1 else None
+    return out
+
+
+def subject_hip_centres(
+    subject: int, out_dir: Path, body: str = BODY
+) -> dict[str, Any]:
+    """:func:`functional_hip_centres` over the subject's preferred-walking trials (cached in *out_dir*)."""
+    from myosuite.core.fullbody_v2.reference_data import biomech_refs_root  # noqa: PLC0415
+    from myosuite.integrations import vanderzee2022 as vdz  # noqa: PLC0415
+
+    path = Path(out_dir) / f"p{subject}_hip_centres.json"
+    if path.is_file():
+        return json.loads(path.read_text())
+    root = vdz.dataset_root(biomech_refs_root())
+    static = static_markers(vdz.raw_trial(root, subject, "standing"))
+    from myosuite.envs.myo.tasks.mimic.tracking.models import (  # noqa: PLC0415
+        compiled_body,
+        resolve_model,
+    )
+
+    ratio = asis_hip_ratio(
+        compiled_body(resolve_model("myofullbody_v2", base_config(body)))
+    )
+    out = functional_hip_centres(
+        root, subject, static, vdz.preferred_walking_trials(root), ratio
+    )
+    Path(out_dir).mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(out, indent=1))
+    return out
+
+
+ASIS_TISSUE_M = 0.0075
+"""Soft tissue over the ASIS [m]: ultrasound means of 7.1 mm (SD 2.0, n=30; Lembeck et
+al. 2005, Acta Orthop 76:517) and 7.9 mm (SD 2.4-3.5, n=72, compressed; Richolt et al.
+2005, Comput Aided Surg 10(4))."""
+MARKER_RADIUS_M = 0.0064
+"""Marker radius [m]; assumed (12.7 mm markers), the dataset does not state it."""
+ASIS_DEPTH_SD_M = 0.004
+"""Uncertainty of the ASIS marker's depth above the bone [m]: the tissue SD (2.5 mm)
+and an unknown marker size (3 mm)."""
+
+
+def pelvic_tilt(
+    m: mujoco.MjModel,
+    static: dict[str, np.ndarray],
+    hjc: dict[str, Any],
+    depth: float = ASIS_TISSUE_M + MARKER_RADIUS_M,
+) -> dict[str, float]:
+    """Pitch of the model's pelvis against the markers, from the hip centres.
+
+    Criterion: in the plane normal to the ASIS line, the direction from the ASIS
+    midpoint to the hip centres' midpoint is the same for the subject (ASIS markers,
+    functional centres) and the model (mesh ASIS landmarks moved *depth* along the
+    pelvis's anterior axis to where the markers sit, femur origins, at ``qpos0``). The
+    sacral marker only orients the marker frame in which both are expressed, so its
+    placement drops out of the model's pose.
+
+    Returns:
+        ``tilt_deg`` (angle of the marker vector minus the model's, each in its own
+        frame: the markers' of ASIS and sacral markers, the model's of ASIS and mid-PSIS
+        landmarks, x anterior, z up; positive turns the model's frame anterior-up
+        against the markers'), ``depth_deg_per_mm`` (its change per millimetre of
+        *depth*), ``marker_vector_mm`` / ``model_vector_mm`` (``(anterior,
+        superior)``, the model's from the moved landmarks) and ``length_mismatch_mm``
+        (marker vector length minus the model's).
+    """
+    from myosuite.integrations import vanderzee2022 as vdz  # noqa: PLC0415
+
+    w = model_landmarks(m)
+    ob, rb = vdz.pelvis_frame(w["LASI"], w["RASI"], w["SACR"])
+    om, rm = vdz.pelvis_frame(static["LASI"], static["RASI"], static["SACR"])
+    vb = (rb.T @ (0.5 * (w["HJC_L"] + w["HJC_R"]) - ob))[[0, 2]]
+    vm = (rm.T @ (0.5 * (np.asarray(hjc["HJC_L"]) + np.asarray(hjc["HJC_R"])) - om))[
+        [0, 2]
+    ]
+
+    def tilt(s: float) -> float:
+        vs = vb - np.array([s, 0.0])
+        a = np.degrees(np.arctan2(vm[1], vm[0]) - np.arctan2(vs[1], vs[0]))
+        return float((a + 180.0) % 360.0 - 180.0)
+
+    vs = vb - np.array([depth, 0.0])
+    return {
+        "tilt_deg": tilt(depth),
+        "depth_deg_per_mm": tilt(depth + 1e-3) - tilt(depth),
+        "marker_vector_mm": (1e3 * vm).tolist(),
+        "model_vector_mm": (1e3 * vs).tolist(),
+        "length_mismatch_mm": float(1e3 * (np.linalg.norm(vm) - np.linalg.norm(vs))),
+    }
+
+
+def leg_landmark_ratio(m: mujoco.MjModel) -> float:
+    """The model's joint-centre leg over its landmark leg (scale-free).
+
+    Joint centres: femur, tibia and talus origins (the lengths
+    :func:`~myosuite.core.segment_lengths.model_segment_lengths` scales by). Landmark
+    leg: hip centre to the midpoint of the epicondyle landmarks to the midpoint of
+    the malleolus landmarks (:func:`~myosuite.integrations.vanderzee2022.anatomical_offsets`
+    at ``qpos0``), the points the markers give. Mean of sides.
+    """
+    from myosuite.integrations import vanderzee2022 as vdz  # noqa: PLC0415
+
+    d = mujoco.MjData(m)
+    mujoco.mj_kinematics(m, d)
+    names = tuple(f"{s}{n}" for s in "LR" for n in ("LEP", "MEP", "LML", "MML"))
+    off = vdz.anatomical_offsets(m, names)
+    bodies = vdz.marker_bodies(names)
+
+    def world(n: str) -> np.ndarray:
+        b = m.body(bodies[n]).id
+        return d.xpos[b] + d.xmat[b].reshape(3, 3) @ off[n]
+
+    ratios = []
+    for s in "LR":
+        hip, knee, ankle = (
+            d.xpos[m.body(f"{b}_{s.lower()}").id] for b in ("femur", "tibia", "talus")
+        )
+        kl = 0.5 * (world(f"{s}LEP") + world(f"{s}MEP"))
+        al = 0.5 * (world(f"{s}LML") + world(f"{s}MML"))
+        joint = np.linalg.norm(hip - knee) + np.linalg.norm(knee - ankle)
+        landmark = np.linalg.norm(hip - kl) + np.linalg.norm(kl - al)
+        ratios.append(joint / landmark)
+    return float(np.mean(ratios))
+
+
+def segment_lengths(
+    markers: dict[str, np.ndarray],
+    hjc: dict[str, Any] | None = None,
+    asis_hip_ratio: float | None = None,
+    leg_ratio: float = 1.0,
+) -> dict[str, float]:
+    """``leg`` (hip to knee plus knee to ankle, mean of sides) and ``pelvis_width`` [m].
+
+    With *hjc* (functional hip centres) the leg starts there, else at Harrington's;
+    it runs to the epicondyle and malleolus marker midpoints and is multiplied by
+    *leg_ratio* (:func:`leg_landmark_ratio`), so it compares with the model's leg
+    between joint centres. With *asis_hip_ratio* (the model's ASIS width over its hip
+    width) the pelvis scales by the ASIS markers' width: ``pelvis_width`` is the hip
+    width that ratio gives, not a regression's.
+    """
+    jc = joint_centres(markers)
+    if hjc is not None:
+        jc |= {k: np.asarray(hjc[k]) for k in ("HJC_L", "HJC_R")}
+    leg = [
+        np.linalg.norm(jc[f"HJC_{s}"] - jc[f"KJC_{s}"])
+        + np.linalg.norm(jc[f"KJC_{s}"] - jc[f"AJC_{s}"])
+        for s in "LR"
+    ]
+    width = (
+        np.linalg.norm(markers["LASI"] - markers["RASI"]) / asis_hip_ratio
+        if asis_hip_ratio
+        else np.linalg.norm(jc["HJC_L"] - jc["HJC_R"])
+    )
+    return {"leg": float(np.mean(leg)) * leg_ratio, "pelvis_width": float(width)}
+
+
+def subject_model(
+    subject: int, out_dir: Path, body: str = BODY
+) -> tuple[str, Any, dict[str, Any]]:
+    """Registered model name of the subject body (record cached in *out_dir*), the body and its inputs.
+
+    Leg length from the functional hip centres (:func:`subject_hip_centres`); pelvis
+    scaled by the ASIS markers' width against the base body's.
+    """
+    from myosuite.core.fullbody_v2 import subject_bodies as sb  # noqa: PLC0415
+    from myosuite.core.fullbody_v2.reference_data import biomech_refs_root  # noqa: PLC0415
+    from myosuite.envs.myo.tasks.mimic.tracking.models import (  # noqa: PLC0415
+        compiled_body,
+        resolve_model,
+    )
+    from myosuite.integrations import vanderzee2022 as vdz  # noqa: PLC0415
+
+    root = vdz.dataset_root(biomech_refs_root())
+    record = Path(out_dir) / f"p{subject}_{body}.json"
+    cfg = base_config(body)
+    mass, height = vdz.subject_mass_height(root, subject)
+    raw = vdz.raw_trial(root, subject, "standing")
+    base = compiled_body(resolve_model("myofullbody_v2", cfg))
+    ratio, leg_ratio = asis_hip_ratio(base), leg_landmark_ratio(base)
+    hjc = subject_hip_centres(subject, out_dir, body)
+    lengths = segment_lengths(static_markers(raw), hjc, ratio, leg_ratio)
+    if record.is_file():
+        sbody = sb.load_record(record)
+    else:
+        data = sb.SubjectData(
+            subject=f"p{subject}", dataset="vanderzee2022", height=height, mass=mass,
+            segment_lengths=lengths,
+            sources=(str(vdz.c3d_path(root, subject, "standing")),),
+        )  # fmt: skip
+        sbody = sb.subject_body(data, cfg)
+        sb.write_record(sbody, record)
+    name = resolve_model("myofullbody_v2", sbody.config(cfg))
+    return (
+        name,
+        sbody,
+        {
+            "mass_kg": mass,
+            "height_m": height,
+            "static_lengths_m": lengths,
+            "model_asis_hip_ratio": ratio,
+            "model_leg_landmark_ratio": leg_ratio,
+            "record": str(record),
+        },
+    )
+
+
+PELVIS_WEIGHT = 20.0
+"""Weight of the pelvis-frame targets of the standing calibration."""
+SOLE_WEIGHT = 5.0
+"""Weight of the sole-on-the-floor targets of the standing calibration."""
+ACROMION_BODY: str | None = "torso"
+"""Body the acromion markers are fitted on in walking (``None``: the scapula). The
+model's scapula turns with the shoulder's elevation through its couplings, so on the
+scapula the arm's fit moves the trunk's only markers."""
+UPPER_CHAIN = (("AC", "HJC_MID"), ("EP", "AC"), ("WR", "EP"))
+"""Upper-body markers of the standing calibration and the point each hangs from."""
+
+
+def _sagittal_frame(
+    origin: np.ndarray, left: np.ndarray, right: np.ndarray, front: np.ndarray
+) -> np.ndarray:
+    """Columns x (toward *front*, normal to the left-right line), y (left), z."""
+    y = left - right
+    y = y / np.linalg.norm(y)
+    x = front - origin
+    x = x - (x @ y) * y
+    x = x / np.linalg.norm(x)
+    return np.stack([x, y, np.cross(x, y)], axis=1)
+
+
+def pelvis_targets(
+    m: mujoco.MjModel,
+    static: dict[str, np.ndarray],
+    hjc: dict[str, Any],
+    depth: float = ASIS_TISSUE_M + MARKER_RADIUS_M,
+) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """``name -> (pelvis-frame offset, world target)`` of the pelvis in the standing trial.
+
+    The model's frame of its hip centres (origin at their midpoint), ASIS line and the
+    direction to the ASIS landmarks moved *depth* anteriorly (where the markers sit)
+    is laid on the subject's frame of the functional hip centres, ASIS markers and
+    ASIS line (:func:`pelvic_tilt`'s criterion). Targets: both hip centres, both moved
+    ASIS landmarks and the mid-PSIS.
+    """
+    from myosuite.integrations import vanderzee2022 as vdz  # noqa: PLC0415
+
+    w = model_landmarks(m)
+    d0 = mujoco.MjData(m)
+    mujoco.mj_kinematics(m, d0)
+    pb = m.body("pelvis").id
+    rp, op = d0.xmat[pb].reshape(3, 3), d0.xpos[pb]
+    _, rf = vdz.pelvis_frame(w["LASI"], w["RASI"], w["SACR"])
+    for n in ("LASI", "RASI"):
+        w[n] = w[n] + depth * rf[:, 0]
+    hb = 0.5 * (w["HJC_L"] + w["HJC_R"])
+    rb = _sagittal_frame(hb, w["LASI"], w["RASI"], 0.5 * (w["LASI"] + w["RASI"]))
+    hm = 0.5 * (np.asarray(hjc["HJC_L"]) + np.asarray(hjc["HJC_R"]))
+    asis = 0.5 * (static["LASI"] + static["RASI"])
+    rm = _sagittal_frame(hm, static["LASI"], static["RASI"], asis)
+    return {n: (rp.T @ (x - op), hm + rm @ (rb.T @ (x - hb))) for n, x in w.items()}
+
+
+def upper_targets(
+    m: mujoco.MjModel, static: dict[str, np.ndarray], hjc: dict[str, Any]
+) -> dict[str, tuple[str, np.ndarray, np.ndarray, float]]:
+    """``marker -> (body, landmark offset, world target, model/marker length)`` of the upper body.
+
+    Trunk and arms keep the subject's directions at the model's sizes. The acromion
+    landmarks' midpoint lies along the line from the hip centres' midpoint to the
+    acromion markers' midpoint at the model's distance, and the two landmarks lie on
+    the markers' acromion line at the model's span; each lateral epicondyle lies
+    along the acromion-elbow marker line from its acromion target, each wrist along
+    the elbow-wrist line from its elbow target, at the model's landmark distances at
+    ``qpos0``. The stature-scaled model's acromion sits 40-70 mm higher above the
+    pelvis than the markers', so the markers' own positions would bend the trunk to
+    reach them. The length ratio of ``LAC``/``RAC`` is that of the trunk line.
+    """
+    from myosuite.biomechanics import marker_ik as mik  # noqa: PLC0415
+    from myosuite.integrations import vanderzee2022 as vdz  # noqa: PLC0415
+
+    rules = vdz._mesh_landmarks("l") | vdz._mesh_landmarks("r")
+    d0 = mujoco.MjData(m)
+    mujoco.mj_kinematics(m, d0)
+    model, off, body = {}, {}, {}
+    for s in "LR":
+        for n, _ in UPPER_CHAIN:
+            rule = rules[f"{s}{n}"]
+            off[f"{s}{n}"] = mik.mesh_landmark(m, rule)
+            body[f"{s}{n}"] = rule.body
+            b = m.body(rule.body).id
+            model[f"{s}{n}"] = d0.xpos[b] + d0.xmat[b].reshape(3, 3) @ off[f"{s}{n}"]
+    hb = 0.5 * (d0.xpos[m.body("femur_l").id] + d0.xpos[m.body("femur_r").id])
+    hm = 0.5 * (np.asarray(hjc["HJC_L"]) + np.asarray(hjc["HJC_R"]))
+    out = {}
+    if not all(f"{s}AC" in static for s in "LR"):
+        return out
+    mid_b = 0.5 * (model["LAC"] + model["RAC"])
+    mid_m = 0.5 * (static["LAC"] + static["RAC"])
+    up = mid_m - hm
+    length = float(np.linalg.norm(mid_b - hb))
+    mid_t = hm + length * up / np.linalg.norm(up)
+    line = static["LAC"] - static["RAC"]
+    line = line - (line @ up) / (up @ up) * up
+    line = line / np.linalg.norm(line)
+    half = 0.5 * float(np.linalg.norm(model["LAC"] - model["RAC"]))
+    ratio = length / float(np.linalg.norm(up))
+    target = {}
+    for s, sg in (("L", 1.0), ("R", -1.0)):
+        target[f"{s}AC"] = mid_t + sg * half * line
+        out[f"{s}AC"] = (body[f"{s}AC"], off[f"{s}AC"], target[f"{s}AC"], ratio)
+        for n, parent in UPPER_CHAIN[1:]:
+            name, pk = f"{s}{n}", f"{s}{parent}"
+            if name not in static or pk not in static:
+                break
+            v = static[name] - static[pk]
+            seg = float(np.linalg.norm(model[name] - model[pk]))
+            target[name] = target[pk] + seg * v / np.linalg.norm(v)
+            out[name] = (
+                body[name],
+                off[name],
+                target[name],
+                seg / float(np.linalg.norm(v)),
+            )
+    return out
+
+
+def calibrate(
+    m: mujoco.MjModel, static: dict[str, np.ndarray], hjc: dict[str, Any]
+) -> Any:
+    """Static calibration of the van der Zee markers on model *m*.
+
+    The pelvis is posed from the functional hip centres *hjc*
+    (:func:`subject_hip_centres`) and the ASIS markers (:func:`pelvis_targets`); the
+    pelvis markers set no pose of their own and are placed where they lie, so the
+    sacral marker's height does not tilt the pelvis. The knee, ankle and foot
+    markers fit their bony landmarks; the trunk and arms follow the markers'
+    directions (:func:`upper_targets`). Each foot stands flat: its plantar heel and
+    fifth-metatarsal-head vertices
+    (:func:`~myosuite.integrations.vanderzee2022.sole_landmarks`) at
+    :data:`~myosuite.integrations.vanderzee2022.PLANTAR_PAD_M` above the floor, below
+    where a first fit put them. ``static_error_m`` holds each target's residual and,
+    under the marker names, the upper-body landmarks' distances from their markers.
+    """
+    from myosuite.biomechanics import marker_ik as mik  # noqa: PLC0415
+    from myosuite.biomechanics.retarget import Landmark  # noqa: PLC0415
+    from myosuite.integrations import vanderzee2022 as vdz  # noqa: PLC0415
+
+    markers = [
+        Landmark(n, ACROMION_BODY if n[1:] == "AC" and ACROMION_BODY else b)
+        for n, b in vdz.marker_bodies(tuple(static)).items()
+    ]
+    anat = vdz.anatomical_offsets(m, tuple(static))
+    for n in (*PELVIS_CLUSTER, *(f"{s}{k}" for s in "LR" for k in ("AC", "EP", "WR"))):
+        anat.pop(n, None)
+    extra = [
+        (Landmark(f"PELVIS_{n}", "pelvis", pos=tuple(map(float, off)), weight=PELVIS_WEIGHT), x)
+        for n, (off, x) in pelvis_targets(m, static, hjc).items()
+    ]  # fmt: skip
+    upper = upper_targets(m, static, hjc)
+    extra += [
+        (Landmark(f"{n}_LM", body, pos=tuple(map(float, off))), x)
+        for n, (body, off, x, _) in upper.items()
+    ]  # fmt: skip
+    first = mik.calibrate_markers(
+        m, static, markers, anat, extra, posture=vdz.STATIC_POSTURE
+    )
+    d = mujoco.MjData(m)
+    d.qpos[:] = first.qpos
+    mujoco.mj_kinematics(m, d)
+    for side in "lr":
+        for n, rule in vdz.sole_landmarks(side).items():
+            off = mik.mesh_landmark(m, rule)
+            b = m.body(rule.body).id
+            x = d.xpos[b] + d.xmat[b].reshape(3, 3) @ off
+            extra.append((Landmark(n, rule.body, pos=tuple(map(float, off)), weight=SOLE_WEIGHT),
+                          np.array([x[0], x[1], vdz.PLANTAR_PAD_M])))  # fmt: skip
+    cal = mik.calibrate_markers(
+        m, static, markers, anat, extra, posture=vdz.STATIC_POSTURE
+    )
+    d.qpos[:] = cal.qpos
+    mujoco.mj_kinematics(m, d)
+    err = dict(cal.static_error_m)
+    for n, (body, off, _, _) in upper.items():
+        b = m.body(body).id
+        err[n] = float(
+            np.linalg.norm(d.xpos[b] + d.xmat[b].reshape(3, 3) @ off - static[n])
+        )
+    walking = tuple(
+        dataclasses.replace(lm, weight=MARKER_WEIGHTS.get(lm.source, 1.0))
+        for lm in cal.lmap.landmarks
+    )
+    return dataclasses.replace(
+        cal, lmap=dataclasses.replace(cal.lmap, landmarks=walking), static_error_m=err
+    )
+
+
+def pelvis_report(
+    m: mujoco.MjModel, cal: Any, static: dict[str, np.ndarray], hjc: dict[str, Any]
+) -> dict[str, Any]:
+    """Pelvis and upper-body calibration measures.
+
+    ``tilt_deg`` (:func:`pelvic_tilt` on the mean hip centres) with ``tilt_sd_deg``
+    over the per-trial centres, ``tilt_depth_sd_deg`` from :data:`ASIS_DEPTH_SD_M`
+    and their root sum of squares ``tilt_uncertainty_deg``; ``calibrated_tilt_deg``
+    (pitch of the model's ASIS/mid-PSIS frame against the markers' frame in the
+    calibrated pose); ``sacrum_line_deg`` (the sacral-to-ASIS marker line above
+    horizontal); ``hjc_error_mm`` (femur origins from the functional centres) and
+    ``hjc_sagittal_error_mm`` (its part normal to the ASIS line);
+    ``regression_minus_functional_mm`` (Harrington's centres against the functional
+    ones, marker frame: anterior, left, up); ``upper_length_ratio`` (model over
+    marker length of each upper-body segment, :func:`upper_targets`).
+    """
+    from myosuite.integrations import vanderzee2022 as vdz  # noqa: PLC0415
+
+    base = pelvic_tilt(m, static, hjc)
+    per = [pelvic_tilt(m, static, r)["tilt_deg"] for r in hjc["trials"].values()]
+    sd = float(np.std(per, ddof=1)) if len(per) > 1 else 0.0
+    dep = abs(base["depth_deg_per_mm"]) * ASIS_DEPTH_SD_M * 1e3
+    w = model_landmarks(m, cal.qpos)
+    _, rm = vdz.pelvis_frame(static["LASI"], static["RASI"], static["SACR"])
+    _, rb = vdz.pelvis_frame(w["LASI"], w["RASI"], w["SACR"])
+    rel = rm.T @ rb
+    y = rm[:, 1]
+    line = 0.5 * (static["LASI"] + static["RASI"]) - static["SACR"]
+    out = {
+        **base,
+        "tilt_trials_deg": per,
+        "tilt_sd_deg": sd,
+        "tilt_depth_sd_deg": dep,
+        "tilt_uncertainty_deg": float(np.hypot(sd, dep)),
+        "n_trials": len(per),
+        "calibrated_tilt_deg": float(np.degrees(np.arctan2(rel[2, 0], rel[0, 0]))),
+        "sacrum_line_deg": float(np.degrees(np.arctan2(line[2], line[0]))),
+        "upper_length_ratio": {
+            n: v[3] for n, v in upper_targets(m, static, hjc).items()
+        },
+    }
+    for s in "LR":
+        e = w[f"HJC_{s}"] - np.asarray(hjc[f"HJC_{s}"])
+        out[f"hjc_error_mm_{s}"] = float(1e3 * np.linalg.norm(e))
+        out[f"hjc_sagittal_error_mm_{s}"] = float(1e3 * np.linalg.norm(e - (e @ y) * y))
+        reg = np.asarray(hjc["regression"][f"HJC_{s}"]) - np.asarray(hjc[f"HJC_{s}"])
+        out[f"regression_minus_functional_mm_{s}"] = (1e3 * rm.T @ reg).tolist()
+        out[f"functional_sd_mm_{s}"] = hjc[f"sd_mm_{s}"]
+    return out
+
+
+def static_pose(m: mujoco.MjModel, cal: Any) -> dict[str, float]:
+    """Standing-pose joint angles [deg] of a calibration (hips, knees, ankles, elbows, lumbar)."""
+    out = {}
+    for j in ("flex_extension", "hip_flexion_l", "hip_flexion_r", "knee_angle_l", "knee_angle_r",
+              "ankle_angle_l", "ankle_angle_r", "elbow_flexion_l", "elbow_flexion_r"):  # fmt: skip
+        out[j] = float(np.degrees(cal.qpos[m.jnt_qposadr[m.joint(j).id]]))
+    return out
+
+
+def _seed(
+    m: mujoco.MjModel, static_q: np.ndarray, first: dict[str, np.ndarray]
+) -> np.ndarray:
+    """The static pose facing +x, with the root moved to the first frame's pelvis markers."""
+    free = np.flatnonzero(m.jnt_type == mujoco.mjtJoint.mjJNT_FREE)[0]
+    adr = m.jnt_qposadr[free]
+    q = static_q.copy()
+    q[adr + 3 : adr + 7] = m.qpos0[adr + 3 : adr + 7]
+    d = mujoco.MjData(m)
+    d.qpos[:] = q
+    mujoco.mj_kinematics(m, d)
+    pel = np.mean([first[k] for k in ("LASI", "RASI", "SACR")], axis=0)
+    q[adr : adr + 3] += pel - d.xpos[m.body("pelvis").id]
+    return q
+
+
+def _right_cycles(
+    events: dict[str, np.ndarray], t0: float, t1: float, duration: float
+) -> tuple[float, float]:
+    hs = events["right_heel_strike"]
+    hs = hs[(hs >= t0) & (hs <= t1)]
+    if len(hs) < 2:
+        raise ValueError("fewer than two right heel strikes in the trial window")
+    ends = hs[hs <= hs[0] + duration]
+    return float(hs[0]), float(ends[-1] if len(ends) > 1 else hs[1])
+
+
+@dataclasses.dataclass(frozen=True)
+class TrialFit:
+    """A fitted trial (:func:`fit_details`).
+
+    Attributes:
+        model: Subject model.
+        qpos: ``(T, nq)`` clip.
+        meta: Clip metadata.
+        stance: ``(T, 2)`` belt stance (left, right).
+        calibration: The standing calibration.
+        markers: ``marker -> (T, 3)`` fitted (filtered) marker tracks in the clip's
+            frame (belt speed added like the root) [m].
+        hip_centres: The functional hip centres (:func:`subject_hip_centres`).
+    """
+
+    model: mujoco.MjModel
+    qpos: np.ndarray
+    meta: dict[str, Any]
+    stance: np.ndarray
+    calibration: Any
+    markers: dict[str, np.ndarray]
+    hip_centres: dict[str, Any]
+
+
+def fit_trial(
+    subject: int, trial: int, out_dir: Path, **kwargs: Any
+) -> tuple[mujoco.MjModel, np.ndarray, dict[str, Any], np.ndarray]:
+    """``(model, qpos, meta, stance)`` of :func:`fit_details`."""
+    f = fit_details(subject, trial, out_dir, **kwargs)
+    return f.model, f.qpos, f.meta, f.stance
+
+
+def fit_details(
+    subject: int,
+    trial: int,
+    out_dir: Path,
+    *,
+    body: str = BODY,
+    skip: float = 5.0,
+    duration: float = 10.0,
+    lowpass_hz: float | None = 6.0,
+    belt_speed: float | None = None,
+    contact_fit: bool = False,
+) -> TrialFit:
+    """Fit one trial; writes nothing but the cached subject records.
+
+    Args:
+        subject: Subject number (1-9).
+        trial: Trial number (1-33).
+        out_dir: Folder of the cached subject-body record.
+        body: Base body (supermimic ``BODIES`` name).
+        skip: Seconds of the trial before the clip may start.
+        duration: Longest clip [s], cut to whole right gait cycles.
+        lowpass_hz: Marker low-pass before the fit (``None``: unfiltered).
+        belt_speed: Belt speed [m/s]; ``None``: measured from the stance feet
+            (:func:`~myosuite.integrations.vanderzee2022.belt_speed`).
+        contact_fit: Refit the root translation to the stance feet afterwards.
+    """
+    from myosuite.biomechanics import joint_kinetics as jk  # noqa: PLC0415
+    from myosuite.biomechanics import marker_ik as mik  # noqa: PLC0415
+    from myosuite.biomechanics.retarget import RefitConfig, file_sha256  # noqa: PLC0415
+    from myosuite.core import trajectory_contacts as tc  # noqa: PLC0415
+    from myosuite.core.fullbody_v2.reference_data import biomech_refs_root  # noqa: PLC0415
+    from myosuite.envs.myo.tasks.mimic.tracking.models import (  # noqa: PLC0415
+        ModelInfo,
+        compiled_body,
+        kinematic_fingerprint,
+        model_cfg,
+        model_version,
+    )
+    from myosuite.integrations import vanderzee2022 as vdz  # noqa: PLC0415
+
+    rt = _module(
+        "retarget_opensim_ik", _ROOT / "scripts" / "mimic" / "retarget_opensim_ik.py"
+    )
+    refs = biomech_refs_root()
+    root = vdz.dataset_root(refs)
+    name, sbody, inputs = subject_model(subject, out_dir, body)
+    m = compiled_body(name)
+    static = static_markers(vdz.raw_trial(root, subject, "standing"))
+    hjc = subject_hip_centres(subject, out_dir, body)
+    cal = calibrate(m, static, hjc)
+
+    check = vdz.check_trial(root, subject, trial, MAX_GAP_S)
+    if not check.usable:
+        raise ValueError(
+            f"p{subject} T{trial} is not usable: {'; '.join(check.reasons)}"
+        )
+    raw = vdz.relabel(vdz.raw_trial(root, subject, trial), check.relabel)
+    rate = raw.marker_rate
+    nominal = float(vdz.trial_table(root)[trial][0])
+    speed = vdz.belt_speed(raw) if belt_speed is None else belt_speed
+    events = vdz.belt_events(raw, STANCE_LOWPASS_HZ)
+    t_end = (len(raw.markers) - 1) / rate
+    start, end = _right_cycles(events, skip + PAD_S, t_end - PAD_S, duration)
+    names = [lm.source for lm in cal.lmap.landmarks]
+    idx = [raw.marker_names.index(n) for n in names]
+    pos, missing = mik.fill_gaps(raw.markers[:, idx], round(MAX_GAP_S * rate))
+    f0, f1 = round((start - PAD_S) * rate), round((end + PAD_S) * rate)
+    if missing[f0 : f1 + 1].any():
+        bad = sorted(
+            {names[i] for i in np.flatnonzero(missing[f0 : f1 + 1].any(axis=(0, 2)))}
+        )
+        raise ValueError(f"p{subject} T{trial}: unfillable marker gaps in {bad}")
+    pos = pos[f0 : f1 + 1]
+    if lowpass_hz:
+        pos = jk.lowpass(pos, rate, lowpass_hz)
+    tracks = {n: pos[:, i] for i, n in enumerate(names)}
+    seed = _seed(m, cal.qpos, {n: v[0] for n, v in tracks.items()})
+    ik_first = mik.fit_markers(m, cal.lmap, {n: v[:1] for n, v in tracks.items()}, seed,
+                               RefitConfig(max_iters=300, step_tol=1e-9))  # fmt: skip
+    fit = mik.fit_markers(m, cal.lmap, tracks, ik_first.qpos[0])
+    a, b = round(start * rate) - f0, round(end * rate) - f0
+    start, end = (f0 + a) / rate, (f0 + b) / rate
+    qpos = fit.qpos[a : b + 1].copy()
+    err = dataclasses.replace(fit, qpos=qpos, error_m=fit.error_m[a : b + 1],
+                              iterations=fit.iterations[a : b + 1])  # fmt: skip
+    dt = 1.0 / rate
+    t = np.arange(len(qpos)) * dt
+    info = ModelInfo(m)
+    r = info.root_qadr
+    lab_speed = float((qpos[-1, r] - qpos[0, r]) / (t[-1] - t[0]))
+    qpos[:, r] += speed * t
+
+    tf = np.arange(len(raw.force)) / raw.force_rate
+    fz = jk.lowpass(raw.force[:, :, 2], raw.force_rate, STANCE_LOWPASS_HZ)
+    load = np.stack([np.interp(start + t, tf, fz[:, k]) for k in range(2)], 1)
+    stance = tc.clean_runs(load > vdz.CONTACT_N, max(1, round(rt.MIN_PHASE_S * rate)))
+    qpos, toes = rt._flat_toes(m, qpos, stance, dt, standing_target=True)
+    contact_before = tc.contact_kinematics(m, qpos, stance, dt)
+    correction = None
+    if contact_fit:
+        fitted = tc.fit_root_to_contacts(m, qpos, tc.support_share(stance, load), r, dt)
+        shift = np.linalg.norm(fitted[:, r : r + 3] - qpos[:, r : r + 3], axis=1)
+        correction = {"root_shift_mm_median": float(np.median(shift) * 1e3),
+                      "root_shift_mm_max": float(shift.max() * 1e3)}  # fmt: skip
+        qpos = fitted
+
+    def clip_speed(q: np.ndarray) -> float:
+        return float(
+            np.linalg.norm(q[-1, r : r + 2] - q[0, r : r + 2]) / (t[-1] - t[0])
+        )
+
+    src = vdz.c3d_path(root, subject, trial)
+    ev = {k: [round(float(v - start), 4) for v in e if start - 1e-9 <= v <= end + 1e-9]
+          for k, e in events.items()}  # fmt: skip
+    meta: dict[str, Any] = {
+        "source": "c3d_markers",
+        "dataset": "vanderzee2022",
+        "licence": "CC0 (van der Zee et al. 2022, doi:10.6084/m9.figshare.c.5897423.v1)",
+        "source_file": str(src.relative_to(refs)),
+        "source_sha256": file_sha256(src),
+        "trial": f"T{trial}",
+        "subject": f"p{subject}",
+        "belt_speed_mps": speed,
+        "belt_speed_nominal_mps": nominal,
+        "model": model_cfg(name).clip_family,
+        "model_variant": name,
+        "model_version": model_version(name),
+        "model_fingerprint": kinematic_fingerprint(name),
+        "frequency": rate,
+        "frames": len(qpos),
+        "duration_s": float(t[-1]),
+        "header_time_frame0_s": float(start),
+        "header_time_end_s": float(end),
+        "gait_events_s": ev,
+        "gait_event_source": f"belt vertical force > {vdz.CONTACT_N} N after a "
+        f"{STANCE_LOWPASS_HZ} Hz low-pass, runs under {rt.MIN_PHASE_S} s merged",
+        "subject_body": {
+            "base": body,
+            **inputs,
+            "segment_factors": sbody.segment_factors,
+            "strength_scale": sbody.strength_scale,
+        },  # fmt: skip
+        "mapping": {
+            "markers": {lm.source: lm.body for lm in cal.lmap.landmarks},
+            "marker_lowpass_hz": lowpass_hz,
+            "gaps_filled_up_to_s": MAX_GAP_S,
+            "mtp": "no marker: held at 0 in the IK, dorsiflexed in stance (flat_toes)",
+            "lab_to_model": vdz.LAB_TO_MODEL.tolist(),
+        },
+        "residuals": {
+            "marker_error": err.summary(),
+            "static_error_mm": {k: v * 1e3 for k, v in cal.static_error_m.items()},
+            "static_pose_deg": static_pose(m, cal),
+            "pelvis": pelvis_report(m, cal, static, hjc),
+            "ik_iterations_max": int(err.iterations.max()),
+            "flat_toes": toes,
+            "lab_root_drift_mps": lab_speed,
+            "root_speed_mps_fitted": clip_speed(qpos),
+            "contact_fit": correction,
+            "before_contact_fit": contact_before if contact_fit else None,
+            **tc.contact_kinematics(m, qpos, stance, dt),
+        },
+        "trial_check": {"relabel": check.relabel, **check.measures},
+        "quality_flags": [],
+    }
+    clip_tracks = {
+        n: v[a : b + 1] + np.outer(speed * t, [1.0, 0.0, 0.0])
+        for n, v in tracks.items()
+    }
+    return TrialFit(m, qpos, meta, stance, cal, clip_tracks, hjc)
+
+
+SEGMENT_POINTS: dict[str, tuple[str, ...]] = {
+    "pelvis": ("SACR", "LASI", "RASI"),
+    "thigh_{s}": ("{S}TH1", "{S}TH2", "{S}TH3", "{S}LEP", "{S}MEP"),
+    "shank_{s}": ("{S}SH1", "{S}SH2", "{S}SH3", "{S}LML", "{S}MML"),
+    "foot_{s}": ("{S}CAL", "{S}5TH", "{S}AJC"),
+    "trunk": ("HJC_MID", "LAC", "RAC"),
+    "upper_arm_{s}": ("{S}AC", "{S}EP"),
+    "forearm_{s}": ("{S}EP", "{S}WR"),
+}
+"""Points that pose each segment of the marker centre of mass (``AJC``: mid-malleoli;
+``HJC_MID``: the hip centres' midpoint carried by the pelvis markers). Segments of two
+points turn by the least rotation of their line. The greater trochanter marker is left
+out of the thigh: its skin moves most over the bone."""
+SEGMENT_ROOTS: dict[str, str] = {
+    "sacrum": "pelvis", "myolegs_root": "pelvis", "pelvis": "pelvis",
+    "femur_{s}": "thigh_{s}", "tibia_{s}": "shank_{s}", "talus_{s}": "foot_{s}",
+    "lumbar5": "trunk", "humerus_{s}": "upper_arm_{s}", "ulna_{s}": "forearm_{s}",
+}  # fmt: skip
+"""First body of each segment; every body belongs to its nearest listed ancestor."""
+REGIONS: dict[str, tuple[str, ...]] = {
+    "pelvis": ("SACR", "LASI", "RASI"),
+    "thigh": ("GTR", "TH1", "TH2", "TH3", "LEP", "MEP"),
+    "shank": ("SH1", "SH2", "SH3", "LML", "MML"),
+    "foot": ("CAL", "5TH"),
+    "shoulder": ("AC",),
+    "arm": ("EP", "WR"),
+}
+"""Marker regions of the residual table (side prefixes dropped)."""
+
+
+def _sided(table: dict[str, Any]) -> dict[str, Any]:
+    out = {}
+    for k, v in table.items():
+        for s in ("l", "r") if "{s}" in k or "{S}" in k else ("",):
+            sub = {"s": s, "S": s.upper()}
+            out[k.format(**sub)] = (
+                tuple(x.format(**sub) for x in v)
+                if isinstance(v, tuple)
+                else v.format(**sub)
+            )
+    return out
+
+
+def _segment_of_bodies(m: mujoco.MjModel) -> np.ndarray:
+    roots = _sided(SEGMENT_ROOTS)
+    seg = []
+    for b in range(m.nbody):
+        c = b
+        while c and m.body(c).name not in roots:
+            c = m.body_parentid[c]
+        seg.append(roots.get(m.body(c).name, "pelvis"))
+    return np.array(seg)
+
+
+def _least_rotation(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """``(T, 3, 3)`` least rotations taking direction *a* ``(3,)`` to each row of *b*."""
+    a = a / np.linalg.norm(a)
+    b = b / np.linalg.norm(b, axis=1, keepdims=True)
+    v = np.cross(a, b)
+    c = b @ a
+    vx = np.zeros((len(b), 3, 3))
+    vx[:, 0, 1], vx[:, 0, 2], vx[:, 1, 2] = -v[:, 2], v[:, 1], -v[:, 0]
+    vx -= vx.transpose(0, 2, 1)
+    return np.eye(3) + vx + vx @ vx / (1.0 + c)[:, None, None]
+
+
+def _fitted_points(
+    m: mujoco.MjModel, qpos: np.ndarray, lmap: Any
+) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray], np.ndarray]:
+    """Fitted marker points, segment centres of mass and the pelvis origin per frame."""
+    seg = _segment_of_bodies(m)
+    names = sorted(set(seg))
+    d = mujoco.MjData(m)
+    pts = {lm.source: np.zeros((len(qpos), 3)) for lm in lmap.landmarks}
+    com = {g: np.zeros((len(qpos), 3)) for g in names}
+    pel = np.zeros((len(qpos), 3))
+    bid = {lm.source: m.body(lm.body).id for lm in lmap.landmarks}
+    mass = m.body_mass
+    for k, q in enumerate(qpos):
+        d.qpos[:] = q
+        mujoco.mj_kinematics(m, d)
+        for lm in lmap.landmarks:
+            b = bid[lm.source]
+            pts[lm.source][k] = d.xpos[b] + d.xmat[b].reshape(3, 3) @ np.asarray(lm.pos)
+        for g in names:
+            sel = seg == g
+            com[g][k] = mass[sel] @ d.xipos[sel] / mass[sel].sum()
+        pel[k] = d.xpos[m.body("pelvis").id]
+    return pts, com, pel
+
+
+def marker_segments(
+    m: mujoco.MjModel, cal: Any, markers: dict[str, np.ndarray]
+) -> tuple[dict[str, np.ndarray], np.ndarray]:
+    """Segment centres of mass and pelvis origin posed by the markers alone (no joints, no IK).
+
+    Each segment of :data:`SEGMENT_POINTS` is moved rigidly from the calibrated
+    standing pose to the best fit of its points in each frame
+    (:func:`~myosuite.biomechanics.marker_ik.cluster_poses`), carrying the model's
+    segment centre of mass; the masses are the model's.
+    """
+    from myosuite.biomechanics import marker_ik as mik  # noqa: PLC0415
+
+    pts0, com0, pel0 = _fitted_points(m, cal.qpos[None], cal.lmap)
+    ref = {k: v[0] for k, v in pts0.items()}
+    track = dict(markers)
+    for s in "LR":
+        ref[f"{s}AJC"] = 0.5 * (ref[f"{s}LML"] + ref[f"{s}MML"])
+        track[f"{s}AJC"] = 0.5 * (markers[f"{s}LML"] + markers[f"{s}MML"])
+    d = mujoco.MjData(m)
+    d.qpos[:] = cal.qpos
+    mujoco.mj_kinematics(m, d)
+    ref["HJC_MID"] = 0.5 * (d.xpos[m.body("femur_l").id] + d.xpos[m.body("femur_r").id])
+    pp = SEGMENT_POINTS["pelvis"]
+    rot, tr, _ = mik.cluster_poses(
+        np.stack([ref[n] for n in pp]), np.stack([markers[n] for n in pp], 1)
+    )
+    track["HJC_MID"] = ref["HJC_MID"] @ rot.transpose(0, 2, 1) + tr
+    pelvis = pel0[0] @ rot.transpose(0, 2, 1) + tr
+    out = {}
+    for g, names in _sided(SEGMENT_POINTS).items():
+        names = [n for n in names if n in ref and n in track]
+        c0 = com0[g][0]
+        if len(names) >= 3:
+            r, t, _ = mik.cluster_poses(
+                np.stack([ref[n] for n in names]),
+                np.stack([track[n] for n in names], 1),
+            )
+            out[g] = c0 @ r.transpose(0, 2, 1) + t
+        else:
+            a, b = names
+            r = _least_rotation(ref[b] - ref[a], track[b] - track[a])
+            out[g] = track[a] + np.einsum("tij,j->ti", r, c0 - ref[a])
+    return out, pelvis
+
+
+def _accel(x: np.ndarray, dt: float) -> np.ndarray:
+    return np.gradient(np.gradient(x, dt, axis=0), dt, axis=0)
+
+
+def marker_fidelity(fit: TrialFit) -> dict[str, Any]:
+    """The fit's motion against the markers', over the clip's cycles.
+
+    Fore-aft accelerations [g] over 15-25 % of each leg's cycle
+    (:data:`EARLY_SS`), fitted and from the markers alone (:func:`marker_segments`):
+    pelvis origin, whole-body centre of mass, and each segment group's share of the
+    whole-body value (``trunk``, ``arms``, ``pelvis``, ``thigh``, ``shank``,
+    ``foot`` and their sum ``legs``); the acromion
+    markers' mean; arm swing (wrist and elbow fore-aft position relative to the
+    ASIS midpoint over the right cycle: peak-to-peak [m] and the cycle percentage
+    of the most forward point, mean curve); torso pitch from the markers (hip-centre
+    midpoint to acromion midpoint, against vertical) and its fitted twin, range per
+    right cycle [deg]; marker residual RMS by region [mm].
+    """
+    from myosuite.biomechanics import clip_consistency as cc  # noqa: PLC0415
+    from myosuite.biomechanics import marker_ik as mik  # noqa: PLC0415
+
+    m, q, meta, cal = fit.model, fit.qpos, fit.meta, fit.calibration
+    dt = 1.0 / float(meta["frequency"])
+    t = np.arange(len(q)) * dt
+    g = cc.GRAVITY
+    pts, com_fit, pel_fit = _fitted_points(m, q, cal.lmap)
+    com_mk, pel_mk = marker_segments(m, cal, fit.markers)
+    seg = _segment_of_bodies(m)
+    mass = {k: float(m.body_mass[seg == k].sum()) for k in com_fit}
+    total = sum(mass.values())
+    group = {k: "arms" if "arm" in k else k.split("_")[0] for k in com_fit}
+
+    def whole(com: dict[str, np.ndarray], keys: Any = None) -> np.ndarray:
+        keys = list(com) if keys is None else keys
+        return sum(mass[k] * com[k] for k in keys) / total
+
+    series = {
+        "pelvis": (pel_fit, pel_mk),
+        "com": (whole(com_fit), whole(com_mk)),
+        "acromion": (
+            0.5 * (pts["LAC"] + pts["RAC"]),
+            0.5 * (fit.markers["LAC"] + fit.markers["RAC"]),
+        ),
+    }
+    for grp in sorted(set(group.values())):
+        keys = [k for k, v in group.items() if v == grp]
+        series[f"share_{grp}"] = (whole(com_fit, keys), whole(com_mk, keys))
+    legs = [k for k, v in group.items() if v in ("thigh", "shank", "foot")]
+    series["share_legs"] = (whole(com_fit, legs), whole(com_mk, legs))
+    out: dict[str, Any] = {}
+    for leg in ("right", "left"):
+        cyc = cc.gait_cycles(meta["gait_events_s"][f"{leg}_heel_strike"])
+        rec = {}
+        for k, (a, b) in series.items():
+            fa = [
+                _mean(
+                    cc.window_mean(
+                        cc.phase_curves(_accel(x[:, 0], dt) / g, t, cyc), *EARLY_SS
+                    )
+                )
+                for x in (a, b)
+            ]
+            rec[k] = {"fit_g": fa[0], "markers_g": fa[1]}
+        out[f"accel_15_25_{leg}"] = rec
+    cyc = cc.gait_cycles(meta["gait_events_s"]["right_heel_strike"])
+    asis_f = 0.5 * (pts["LASI"] + pts["RASI"])
+    asis_m = 0.5 * (fit.markers["LASI"] + fit.markers["RASI"])
+    swing = {}
+    for n in ("LWR", "RWR", "LEP", "REP"):
+        rec = {}
+        for tag, x, o in (("fit", pts[n], asis_f), ("markers", fit.markers[n], asis_m)):
+            c = np.nanmean(cc.phase_curves(x[:, 0] - o[:, 0], t, cyc), 0)
+            rec[f"{tag}_ptp_m"] = float(np.nanmax(c) - np.nanmin(c))
+            rec[f"{tag}_peak_pct"] = int(np.nanargmax(c))
+        lag = (rec["fit_peak_pct"] - rec["markers_peak_pct"] + 50) % 100 - 50
+        swing[n] = rec | {"phase_lag_pct": int(lag)}
+    out["arm_swing"] = swing
+    d = mujoco.MjData(m)
+    hj_f = {s: np.zeros((len(q), 3)) for s in "LR"}
+    for k in range(len(q)):
+        d.qpos[:] = q[k]
+        mujoco.mj_kinematics(m, d)
+        for s in "LR":
+            hj_f[s][k] = d.xpos[m.body(f"femur_{s.lower()}").id]
+    pp = SEGMENT_POINTS["pelvis"]
+    ref = _fitted_points(m, cal.qpos[None], cal.lmap)[0]
+    rot, tr, _ = mik.cluster_poses(
+        np.stack([ref[n][0] for n in pp]), np.stack([fit.markers[n] for n in pp], 1)
+    )
+    hj_m = {
+        s: np.asarray(fit.hip_centres[f"HJC_{s}"]) @ rot.transpose(0, 2, 1) + tr
+        for s in "LR"
+    }
+
+    def pitch(h: np.ndarray, a: np.ndarray) -> np.ndarray:
+        v = a - h
+        return np.degrees(np.arctan2(v[:, 0], v[:, 2]))
+
+    mid_f, mid_m = 0.5 * (hj_f["L"] + hj_f["R"]), 0.5 * (hj_m["L"] + hj_m["R"])
+    pr = {tag: cc.phase_curves(pitch(h, a), t, cyc) for tag, h, a in
+          (("fit", mid_f, series["acromion"][0]), ("markers", mid_m, series["acromion"][1]))}  # fmt: skip
+    out["torso_pitch"] = {
+        f"{k}_range_deg": _mean(np.ptp(v, axis=1)) for k, v in pr.items()
+    } | {f"{k}_mean_deg": float(np.nanmean(v)) for k, v in pr.items()}
+    out["hip_centre_rms_mm"] = {
+        s: float(1e3 * np.sqrt(np.mean(np.sum((hj_f[s] - hj_m[s]) ** 2, 1))))
+        for s in "LR"
+    }
+    per = meta["residuals"]["marker_error"]["per_marker_rms_mm"]
+    out["residual_rms_mm"] = {
+        reg: float(
+            np.sqrt(
+                np.mean(
+                    [
+                        per[k] ** 2
+                        for k in per
+                        if (k if reg == "pelvis" else k[1:]) in names
+                    ]
+                )
+            )
+        )
+        for reg, names in REGIONS.items()
+    }
+    return out
+
+
+PHASES = (10, 15, 20, 25, 30, 35, 40, 45, 50)
+"""Gait-cycle percentages of the tabulated ankle moment."""
+EARLY_SS = (15.0, 25.0)
+LATE_SS = (35.0, 50.0)
+
+
+def foot_extent(
+    m: mujoco.MjModel, d: mujoco.MjData, side: str, fwd: np.ndarray
+) -> tuple[float, float]:
+    """Rear and front edge along *fwd* of a posed foot's contact geoms (calcaneus and toes) [m]."""
+    lo, hi = np.inf, -np.inf
+    for b in (f"calcn_{side}", f"toes_{side}"):
+        bid = m.body(b).id
+        for g in np.flatnonzero(m.geom_bodyid == bid):
+            if not (m.geom_contype[g] or m.geom_conaffinity[g]):
+                continue
+            r = d.geom_xmat[g].reshape(3, 3)
+            s = m.geom_size[g]
+            proj = r.T @ fwd
+            t = int(m.geom_type[g])
+            if t == mujoco.mjtGeom.mjGEOM_CAPSULE:
+                half = abs(proj[2]) * s[1] + s[0]
+            elif t == mujoco.mjtGeom.mjGEOM_SPHERE:
+                half = s[0]
+            elif t == mujoco.mjtGeom.mjGEOM_BOX:
+                half = float(np.abs(proj) @ s)
+            else:
+                half = float(np.sqrt(((proj * s) ** 2).sum()))
+            c = float(d.geom_xpos[g] @ fwd)
+            lo, hi = min(lo, c - half), max(hi, c + half)
+    return lo, hi
+
+
+def clip_kinetics(
+    m: mujoco.MjModel,
+    qpos: np.ndarray,
+    meta: dict[str, Any],
+    stance: np.ndarray,
+    side: str,
+) -> dict[str, Any]:
+    """Implied single-support kinetics and kinematics of one leg of a clip.
+
+    In single support the whole implied ground wrench acts on the stance foot
+    (:mod:`myosuite.biomechanics.clip_consistency`). Cycles run between the leg's heel
+    strikes (first and last dropped). Moments N m/kg (ankle + dorsiflexion, knee +
+    flexion), forces in body weights, positions along the walking direction [m].
+
+    Returns:
+        ``ffwd_bw_15_25``, ``fz_bw_15_25``, ``ankle_nm_kg`` (mean curve at
+        :data:`PHASES`, NaN outside single support), ``ankle_peak_pf_nm_kg`` (most
+        negative of the mean curve in single support), ``knee_nm_kg_35_50``,
+        ``ankle_nm_kg_35_50``, ``cop_ahead_ankle_m_15_25`` and
+        ``cop_ahead_ankle_m_35_50`` (from the talus origin),
+        ``cop_travel_ss_m`` (in the foot, over single support), ``cop_in_foot_frac``
+        (single-support frames with the centre of pressure between the foot's rear and
+        front contact edges), ``cop_behind_heel_m`` / ``cop_past_toe_m`` (worst
+        excursions), ``torso_pitch_range_deg`` (per stride, mean), ``n_cycles``.
+    """
+    from myosuite.biomechanics import clip_consistency as cc  # noqa: PLC0415
+    from myosuite.core import trajectory_contacts as tc  # noqa: PLC0415
+    from myosuite.physics.joint_coupling import JointCouplings  # noqa: PLC0415
+
+    q = np.asarray(qpos, float)
+    dt = 1.0 / float(meta["frequency"])
+    t = np.arange(len(q)) * dt
+    leg = "right" if side == "r" else "left"
+    cycles = cc.gait_cycles(meta["gait_events_s"][f"{leg}_heel_strike"])
+    si = "lr".index(side)
+    ss = stance[:, si] & ~stance[:, 1 - si]
+    v = cc.finite_difference_velocity(m, q, dt)
+    mass = float(m.body_mass.sum())
+    bw = mass * cc.GRAVITY
+    wr = cc.implied_ground_wrench(m, q, v, dt)
+    fwd = np.r_[tc.walk_direction(m, q), 0.0]
+    cop = cc.centre_of_pressure(wr.force, wr.moment)
+    tau, _ = cc.single_support_moments(m, q, v, dt, f"calcn_{side}")
+    couplings = JointCouplings.from_model(m)
+    d = mujoco.MjData(m)
+    ankle_x = np.zeros(len(q))
+    heel_x = np.zeros(len(q))
+    edges = np.zeros((len(q), 2))
+    pitch = np.zeros(len(q))
+    torso = m.body("torso").id
+    d.qpos[:] = m.qpos0
+    mujoco.mj_kinematics(m, d)
+    r0 = d.xmat[torso].reshape(3, 3).copy()
+    up = np.array([0.0, 0.0, 1.0])
+    for k in range(len(q)):
+        d.qpos[:] = q[k]
+        mujoco.mj_kinematics(m, d)
+        ankle_x[k] = d.xpos[m.body(f"talus_{side}").id] @ fwd
+        heel_x[k] = d.xpos[m.body(f"calcn_{side}").id] @ fwd
+        edges[k] = foot_extent(m, d, side, fwd)
+        a = d.xmat[torso].reshape(3, 3) @ r0.T @ up
+        pitch[k] = np.degrees(np.arctan2(a @ fwd, a @ up))
+    c = cop @ fwd
+
+    def curves(x: np.ndarray) -> np.ndarray:
+        return cc.phase_curves(np.where(ss, x, np.nan), t, cycles)
+
+    def win(x: np.ndarray, lo: float, hi: float) -> float:
+        return _mean(cc.window_mean(curves(x), lo, hi))
+
+    ank = cc.coordinate_moment(m, couplings, q, tau, f"ankle_angle_{side}") / mass
+    kne = cc.coordinate_moment(m, couplings, q, tau, f"knee_angle_{side}") / mass
+    with np.errstate(all="ignore"):
+        mean_ank = np.nanmean(curves(ank), axis=0)
+    inside = (c >= edges[:, 0]) & (c <= edges[:, 1])
+    travel = cc.window_travel(curves(c - heel_x), 0.0, 100.0)
+    pr = cc.phase_curves(pitch, t, cycles)
+    return {
+        "n_cycles": len(cycles),
+        "ffwd_bw_15_25": win(wr.force @ fwd / bw, *EARLY_SS),
+        "fz_bw_15_25": win(wr.force[:, 2] / bw, *EARLY_SS),
+        "ankle_nm_kg": {p: float(mean_ank[p]) for p in PHASES},
+        "ankle_peak_pf_nm_kg": float(np.nanmin(mean_ank)),
+        "knee_nm_kg_35_50": win(kne, *LATE_SS),
+        "ankle_nm_kg_35_50": win(ank, *LATE_SS),
+        "cop_ahead_ankle_m_15_25": win(c - ankle_x, *EARLY_SS),
+        "cop_ahead_ankle_m_35_50": win(c - ankle_x, *LATE_SS),
+        "cop_travel_ss_m": _mean(travel),
+        "cop_in_foot_frac": float(inside[ss].mean()),
+        "cop_behind_heel_m": float(np.max(np.where(ss, edges[:, 0] - c, -np.inf))),
+        "cop_past_toe_m": float(np.max(np.where(ss, c - edges[:, 1], -np.inf))),
+        "foot_length_m": float(np.median((edges[:, 1] - edges[:, 0])[ss])),
+        "torso_pitch_range_deg": _mean(np.ptp(pr, axis=1)),
+        "torso_pitch_mean_deg": float(np.mean(pitch)),
+    }
+
+
+def _mean(x: np.ndarray) -> float:
+    x = np.asarray(x, float)
+    x = x[np.isfinite(x)]
+    return float(x.mean()) if len(x) else float("nan")
+
+
+def belt_kinetics(
+    subject: int, trial: int, meta: dict[str, Any], side: str
+) -> dict[str, Any]:
+    """The belts' and the authors' values over the clip's own cycles of one leg.
+
+    Returns:
+        ``ffwd_bw_15_25`` per stride (belt fore-aft force of the leg, body weights,
+        15 Hz low-pass), ``cop_ahead_ankle_m_15_25`` / ``_35_50`` / ``cop_travel_ss_m`` per stride
+        (belt centre of pressure against the mid-malleolus point; travel in the foot,
+        against the calcaneus marker, over the leg's single support), and the authors'
+        Visual3D inverse dynamics of the same strides from the Level 3 export:
+        ``v3d_ankle_nm_kg`` at :data:`PHASES` (mean curve), ``v3d_ankle_peak_pf_nm_kg``,
+        ``v3d_knee_nm_kg_35_50`` and ``v3d_ankle_nm_kg_35_50`` (knee negated to flexion
+        positive, as :data:`COLUMNS`).
+    """
+    import io  # noqa: PLC0415
+    import zipfile  # noqa: PLC0415
+
+    from scipy.io import loadmat  # noqa: PLC0415
+
+    from myosuite.biomechanics import clip_consistency as cc  # noqa: PLC0415
+    from myosuite.biomechanics import joint_kinetics as jk  # noqa: PLC0415
+    from myosuite.core.fullbody_v2.reference_data import biomech_refs_root  # noqa: PLC0415
+    from myosuite.integrations import vanderzee2022 as vdz  # noqa: PLC0415
+
+    root = vdz.dataset_root(biomech_refs_root())
+    raw = vdz.raw_trial(root, subject, trial)
+    mass, _ = vdz.subject_mass_height(root, subject)
+    bw = mass * cc.GRAVITY
+    leg = "right" if side == "r" else "left"
+    k = vdz.BELT_SIDES.index(leg)
+    t0 = float(meta["header_time_frame0_s"])
+    cycles = cc.gait_cycles(meta["gait_events_s"][f"{leg}_heel_strike"]) + t0
+    tf = np.arange(len(raw.force)) / raw.force_rate
+    fx = jk.lowpass(raw.force[:, k, 0], raw.force_rate, STANCE_LOWPASS_HZ)
+    fz_all = jk.lowpass(raw.force[:, :, 2], raw.force_rate, STANCE_LOWPASS_HZ)
+    ss = (fz_all[:, k] > vdz.CONTACT_N) & (fz_all[:, 1 - k] <= vdz.CONTACT_N)
+    tm = np.arange(len(raw.markers)) / raw.marker_rate
+    s = side.upper()
+    ank = 0.5 * (raw.marker(f"{s}LML") + raw.marker(f"{s}MML"))
+    cal = raw.marker(f"{s}CAL")
+    ankx = np.interp(tf, tm, ank[:, 0])
+    calx = np.interp(tf, tm, cal[:, 0])
+    copx = raw.cop[:, k, 0]
+    out: dict[str, Any] = {
+        "ffwd_bw_15_25": cc.window_mean(
+            cc.phase_curves(fx / bw, tf, cycles), *EARLY_SS
+        ),
+        "cop_ahead_ankle_m_15_25": cc.window_mean(
+            cc.phase_curves(np.where(ss, copx - ankx, np.nan), tf, cycles), *EARLY_SS
+        ),
+        "cop_ahead_ankle_m_35_50": cc.window_mean(
+            cc.phase_curves(np.where(ss, copx - ankx, np.nan), tf, cycles), *LATE_SS
+        ),
+        "cop_travel_ss_m": cc.window_travel(
+            cc.phase_curves(np.where(ss, copx - calx, np.nan), tf, cycles), 0.0, 100.0
+        ),
+    }
+    with zipfile.ZipFile(root / vdz.LEVEL3_ZIP) as z:
+        name = next(
+            n for n in z.namelist() if n.endswith(f"p{subject}export_T{trial:02d}.mat")
+        )
+        with z.open(name) as fh:
+            lv = loadmat(io.BytesIO(fh.read()), squeeze_me=True,
+                         variable_names=[f"{side}_ank_moment", f"{side}_kne_moment"])  # fmt: skip
+    t3 = np.arange(len(lv[f"{side}_ank_moment"])) / raw.marker_rate
+    a3 = cc.phase_curves(np.asarray(lv[f"{side}_ank_moment"])[:, 0], t3, cycles)
+    k3 = cc.phase_curves(-np.asarray(lv[f"{side}_kne_moment"])[:, 0], t3, cycles)
+    mean = np.nanmean(a3, axis=0)
+    out |= {
+        "v3d_ankle_nm_kg": {p: float(mean[p]) for p in PHASES},
+        "v3d_ankle_peak_pf_nm_kg": float(np.nanmin(mean[:60])),
+        "v3d_knee_nm_kg_35_50": float(np.nanmean(cc.window_mean(k3, *LATE_SS))),
+        "v3d_ankle_nm_kg_35_50": float(np.nanmean(cc.window_mean(a3, *LATE_SS))),
+    }
+    return out
+
+
+ID_LOWPASS_HZ = 6.0
+"""Low-pass of the applied belt wrench in :func:`belt_inverse_dynamics` (the markers')."""
+ID_JOINTS = (
+    ("ankle_angle", "ank", 1.0),
+    ("knee_angle", "kne", -1.0),
+    ("hip_flexion", "hip", 1.0),
+)
+"""Model coordinate, Visual3D stem, sign to the model convention."""
+
+
+def belt_inverse_dynamics(
+    m: mujoco.MjModel, qpos: np.ndarray, meta: dict[str, Any], subject: int, trial: int
+) -> dict[str, Any]:
+    """Inverse dynamics of a clip with each belt's measured force at its measured centre of pressure.
+
+    The belt wrench (samples under :data:`~myosuite.integrations.vanderzee2022.CONTACT_N`
+    zeroed, the centre of pressure carried forward at the belt speed like the root,
+    low-passed at :data:`ID_LOWPASS_HZ`) acts on the calcaneus of its leg
+    (:func:`~myosuite.biomechanics.joint_kinetics.kinematic_inverse_dynamics`). Per leg
+    and joint (ankle, knee, hip; N m/kg, + dorsiflexion / flexion) the mean cycle is
+    compared with the authors' Visual3D moments and powers of the same strides.
+
+    Returns:
+        ``residual_force_bw_rms`` (free joint, fore-aft / lateral / vertical) and per
+        side ``r``/``l`` and joint ``ank``/``kne``/``hip``: ``moment_r``,
+        ``moment_rmsd``, ``power_r``, ``power_rmsd``, ``peak_moment`` /
+        ``v3d_peak_moment`` (ankle: most negative before 65 %; others: largest
+        magnitude), ``peak_power`` / ``v3d_peak_power``, ``moment_35_50`` /
+        ``v3d_moment_35_50``.
+    """
+    import io  # noqa: PLC0415
+    import zipfile  # noqa: PLC0415
+
+    from scipy.io import loadmat  # noqa: PLC0415
+
+    from myosuite.biomechanics import clip_consistency as cc  # noqa: PLC0415
+    from myosuite.biomechanics import joint_kinetics as jk  # noqa: PLC0415
+    from myosuite.core.fullbody_v2.reference_data import biomech_refs_root  # noqa: PLC0415
+    from myosuite.integrations import vanderzee2022 as vdz  # noqa: PLC0415
+    from myosuite.physics.joint_coupling import JointCouplings  # noqa: PLC0415
+
+    root = vdz.dataset_root(biomech_refs_root())
+    rate = float(meta["frequency"])
+    dt = 1.0 / rate
+    t = np.arange(len(qpos)) * dt
+    t0 = float(meta["header_time_frame0_s"])
+    speed = float(meta["belt_speed_mps"])
+    mass = float(m.body_mass.sum())
+    raw = vdz.raw_trial(root, subject, trial)
+    tf = np.arange(len(raw.force)) / raw.force_rate - t0
+    wr = {}
+    for k, side in enumerate("lr"):
+        f = np.stack([np.interp(t, tf, raw.force[:, k, i]) for i in range(3)], 1)
+        c = np.stack(
+            [np.interp(t, tf, np.nan_to_num(raw.cop[:, k, i])) for i in range(3)], 1
+        )
+        tz = np.interp(t, tf, raw.free_moment[:, k])
+        c[:, 0] += speed * t
+        load = f[:, 2] > vdz.CONTACT_N
+        f[~load] = 0.0
+        mom = np.cross(c, f)
+        mom[:, 2] += np.where(load, tz, 0.0)
+        wr[f"calcn_{side}"] = jk.lowpass(
+            np.concatenate([f, mom], 1), rate, ID_LOWPASS_HZ
+        )
+    v = cc.finite_difference_velocity(m, qpos, dt)
+    tau = jk.kinematic_inverse_dynamics(m, qpos, v, dt, wr)
+    out: dict[str, Any] = {
+        "residual_force_bw_rms": np.sqrt(
+            (tau[:, :3] ** 2).mean(0) / (mass * cc.GRAVITY) ** 2
+        ).tolist()
+    }
+    cpl = JointCouplings.from_model(m)
+    with zipfile.ZipFile(root / vdz.LEVEL3_ZIP) as z:
+        member = next(
+            n for n in z.namelist() if n.endswith(f"p{subject}export_T{trial:02d}.mat")
+        )
+        lv = loadmat(io.BytesIO(z.read(member)), squeeze_me=True)
+    t3 = np.arange(len(lv["l_ank_moment"])) / raw.marker_rate - t0
+    for side in "rl":
+        leg = "right" if side == "r" else "left"
+        cyc = cc.gait_cycles(meta["gait_events_s"][f"{leg}_heel_strike"])
+        rec = {}
+        for coord, key, sgn in ID_JOINTS:
+            j = f"{coord}_{side}"
+            mo = cc.coordinate_moment(m, cpl, qpos, tau, j) / mass
+            pw = mo * np.gradient(qpos[:, m.jnt_qposadr[m.joint(j).id]], dt)
+            vm = np.asarray(lv[f"{side}_{key}_moment"], float)[:, 0] * sgn
+            vp = np.asarray(lv[f"{side}_{key}_power"], float)
+            vp = vp if vp.ndim == 1 else vp.sum(1)
+            curves = {
+                n: np.nanmean(cc.phase_curves(x, t, cyc), 0)
+                for n, x in (
+                    ("m", mo),
+                    ("p", pw),
+                    ("vm", np.interp(t, t3, vm)),
+                    ("vp", np.interp(t, t3, vp)),
+                )
+            }
+            mc, pc, vmc, vpc = curves["m"], curves["p"], curves["vm"], curves["vp"]
+
+            def peak(x: np.ndarray, ankle: bool = key == "ank") -> float:
+                return (
+                    float(np.nanmin(x[:65]))
+                    if ankle
+                    else float(x[np.nanargmax(np.abs(x))])
+                )
+
+            rec[key] = {
+                "moment_r": float(np.corrcoef(mc, vmc)[0, 1]),
+                "moment_rmsd": float(np.sqrt(np.nanmean((mc - vmc) ** 2))),
+                "power_r": float(np.corrcoef(pc, vpc)[0, 1]),
+                "power_rmsd": float(np.sqrt(np.nanmean((pc - vpc) ** 2))),
+                "peak_moment": peak(mc), "v3d_peak_moment": peak(vmc),
+                "peak_power": float(np.nanmax(pc)), "v3d_peak_power": float(np.nanmax(vpc)),
+                "moment_35_50": float(np.nanmean(mc[35:51])), "v3d_moment_35_50": float(np.nanmean(vmc[35:51])),
+            }  # fmt: skip
+        out[side] = rec
+    return out
+
+
+def trial_report(fit: TrialFit, subject: int, trial: int) -> dict[str, Any]:
+    """Everything the clip tables need: clip-implied and belt kinetics, inverse dynamics, marker fidelity."""
+    m, q, meta, st = fit.model, fit.qpos, fit.meta, fit.stance
+    rep: dict[str, Any] = {"subject": f"p{subject}", "trial": trial,
+                           "nominal_speed_mps": meta["belt_speed_nominal_mps"],
+                           "belt_speed_mps": meta["belt_speed_mps"],
+                           "clip_speed_mps": meta["residuals"]["root_speed_mps_fitted"],
+                           "pelvis": meta["residuals"]["pelvis"],
+                           "static_pose_deg": meta["residuals"]["static_pose_deg"],
+                           "static_error_mm": meta["residuals"]["static_error_mm"],
+                           "marker_error": {k: v for k, v in meta["residuals"]["marker_error"].items()},
+                           "segment_factors": meta["subject_body"]["segment_factors"]}  # fmt: skip
+    for s in "rl":
+        clip = clip_kinetics(m, q, meta, st, s)
+        belt = belt_kinetics(subject, trial, meta, s)
+        rep[f"clip_{s}"] = clip
+        rep[f"belt_{s}"] = {
+            k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in belt.items()
+        }
+    rep["inverse_dynamics"] = belt_inverse_dynamics(m, q, meta, subject, trial)
+    rep["fidelity"] = marker_fidelity(fit)
+    return rep
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Command line entry point."""
+    from myosuite.biomechanics.retarget import save_refit  # noqa: PLC0415
+
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("--subject", type=int, required=True)
+    p.add_argument("--trial", type=int, default=21)
+    p.add_argument("--body", default=BODY)
+    p.add_argument("--skip", type=float, default=5.0)
+    p.add_argument("--duration", type=float, default=10.0)
+    p.add_argument("--lowpass-hz", type=float, default=6.0)
+    p.add_argument("--contact-fit", action="store_true")
+    p.add_argument("--pelvis-marker-weight", type=float, default=MARKER_WEIGHTS["SACR"])
+    p.add_argument("--out-dir", type=Path, required=True)
+    p.add_argument(
+        "--report", action="store_true",
+        help="also write <clip>.report.json (belt kinetics, inverse dynamics, marker fidelity)",
+    )  # fmt: skip
+    args = p.parse_args(argv)
+    MARKER_WEIGHTS.update(dict.fromkeys(PELVIS_CLUSTER, args.pelvis_marker_weight))
+    fit = fit_details(
+        args.subject, args.trial, args.out_dir, body=args.body, skip=args.skip,
+        duration=args.duration, lowpass_hz=args.lowpass_hz, contact_fit=args.contact_fit,
+    )  # fmt: skip
+    m, qpos, meta, stance = fit.model, fit.qpos, fit.meta, fit.stance
+    tag = "_contact" if args.contact_fit else ""
+    out = args.out_dir / f"p{args.subject}_T{args.trial}{tag}.npz"
+    save_refit(out, m, qpos, meta["frequency"], meta)
+    np.save(out.with_suffix(".stance.npy"), stance)
+    if args.report:
+        rep = trial_report(fit, args.subject, args.trial)
+        out.with_suffix(".report.json").write_text(
+            json.dumps(rep, indent=1, default=float)
+        )
+    print(json.dumps({"out": str(out), **meta["residuals"]}, default=str))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
