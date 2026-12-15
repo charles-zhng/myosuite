@@ -19,6 +19,7 @@ ANATOMY_FIXES: tuple[str, ...] = (
     "fix_wrist_wraps",
     "fix_trunk_muscle_paths",
     "fix_thoracic_erector_paths",
+    "fix_clavicle_length",
 )
 """Config fields on in the default and off in :meth:`FullbodyV2SpecConfig.rigid`."""
 

@@ -54,8 +54,9 @@ class FullbodyV2SpecConfig:
     pulley, and (since 2026-12-14) every verified anatomy fix: knee and hip
     capsules, deep hip rotators, forefoot contacts, intrinsic foot muscles, the
     gastrocnemius condyle wrap, the lumbar range with the thoracic spine, the
-    trunk and thoracic erector paths, de Leva leg and arm inertia, and the wrist
-    range and wraps. :meth:`rigid` is the body before all of these.
+    trunk and thoracic erector paths, de Leva leg and arm inertia, the wrist
+    range and wraps, and the measured clavicle length. :meth:`rigid` is the body
+    before all of these.
 
     Attributes:
         variant: ``"v2"``, or ``"v2_flex"`` with deformable pads.
@@ -208,6 +209,10 @@ class FullbodyV2SpecConfig:
             T4/T5-T11/T12, each fascicle's fibre length at neutral kept
             (:mod:`~myosuite.core.fullbody_v2.thoracic_erectors`; needs
             ``enable_thoracic_spine``).
+        fix_clavicle_length: Both clavicles at the measured adult male length for
+            the body's stature (CT morphometry), which moves the scapula and arm
+            laterally to the measured shoulder breadth; neutral fibre lengths kept
+            (:mod:`~myosuite.core.fullbody_v2.clavicle_length`).
         enable_jrf_sensors: P2.12, joint-contact-force and plantar sensors
             (:mod:`~myosuite.core.fullbody_v2.sensors`).
         jrf_sensor_groups: Sensor groups of P2.12: ``"joint_loads"`` (force and
@@ -319,6 +324,7 @@ class FullbodyV2SpecConfig:
     fix_wrist_wraps: bool = True
     fix_trunk_muscle_paths: bool = True
     fix_thoracic_erector_paths: bool = True
+    fix_clavicle_length: bool = True
     enable_jrf_sensors: bool = False
     jrf_sensor_groups: tuple[str, ...] = ("joint_loads", "plantar")
 
@@ -454,6 +460,7 @@ class FullbodyV2SpecConfig:
             "fix_wrist_wraps": False,
             "fix_trunk_muscle_paths": False,
             "fix_thoracic_erector_paths": False,
+            "fix_clavicle_length": False,
         }
         fields.update(changes)
         return dataclasses.replace(cls(), **fields)

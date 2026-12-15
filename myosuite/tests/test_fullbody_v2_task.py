@@ -138,7 +138,7 @@ def test_body_names_hash_changed_fields_only() -> None:
     assert names["default"] == V2_MODEL and names["native"] == V2_NATIVE_MODEL
     assert names["rigid"] == V2_RIGID_MODEL
     # pinned: these hashes must not move when a default-valued field is added
-    assert names["elastic"] == f"{V2_MODEL}@efef6cb880ea"
+    assert names["elastic"] == f"{V2_MODEL}@134dc34448d4"
     extended = dataclasses.make_dataclass(
         "Extended",
         [("new_option", bool, dataclasses.field(default=False))],

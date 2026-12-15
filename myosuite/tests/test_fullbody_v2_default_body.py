@@ -56,8 +56,10 @@ def test_default_config_is_rigid_with_the_calibrated_elastic_legs_and_all_fixes(
         **dict.fromkeys(ANATOMY_FIXES, True),
     )
     assert not any(getattr(FullbodyV2SpecConfig.rigid(), f) for f in ANATOMY_FIXES)
-    # the geometry ref_male_pcsa was fitted on
-    assert FullbodyV2SpecConfig() == ca.new_geometry_config("ref_male_pcsa")
+    # the geometry ref_male_pcsa was fitted on, plus the later fix_clavicle_length
+    assert FullbodyV2SpecConfig() == dataclasses.replace(
+        ca.new_geometry_config("ref_male_pcsa"), fix_clavicle_length=True
+    )
 
 
 def test_default_without_the_fixes_builds_the_calf_elastic_toe_body() -> None:

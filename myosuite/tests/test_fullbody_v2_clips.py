@@ -47,9 +47,9 @@ def _path(entry: dict[str, Any]) -> Path:
 DEFAULT_NOT_REFIT = pytest.mark.xfail(
     strict=True,
     reason="the staged myofullbody_v2 clips carry the rigid body's fingerprint "
-    "5c12d6cdd05920de, not the default's 9fc411614009d2fa (toe range and windlass "
-    "pulley since 2026-12-13; thoracic spine, carpal rows and forefoot contacts since "
-    "2026-12-14); not refit yet",
+    "5c12d6cdd05920de, not the default's cc8a1affec8310d4 (toe range and windlass "
+    "pulley since 2026-12-13; thoracic spine, carpal rows, forefoot contacts and "
+    "clavicle length since 2026-12-14); not refit yet",
 )
 
 
