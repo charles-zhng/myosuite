@@ -58,7 +58,9 @@ CALIBRATIONS = {
 }
 """Strength variant (``myosuite.core.fullbody_v2.strength_variants``) of each calibrated body, built on the
 variant's own base body (``rigid`` or native, rigid or elastic tendons)."""
-DEFAULT_ANATOMY_CALIBRATIONS = {"myofullbody_v2_calf_calibrated": "ref_male_calf_elastic"}
+DEFAULT_ANATOMY_CALIBRATIONS = {
+    "myofullbody_v2_calf_calibrated": "ref_male_calf_elastic"
+}
 """Strength calibration (``FullbodyV2SpecConfig.strength_calibration``) of each body with the default anatomy."""
 
 
@@ -113,7 +115,9 @@ def _base_task(body: str) -> tuple[str, str, Any]:
         return (
             MIMIC_V2_ENV_ID,
             "myofullbody_v2",
-            FullbodyV2SpecConfig(strength_calibration=DEFAULT_ANATOMY_CALIBRATIONS[body]),
+            FullbodyV2SpecConfig(
+                strength_calibration=DEFAULT_ANATOMY_CALIBRATIONS[body]
+            ),
         )
     if body in CALIBRATIONS:
         from myosuite.core.fullbody_v2.strength_variants import (  # noqa: PLC0415
