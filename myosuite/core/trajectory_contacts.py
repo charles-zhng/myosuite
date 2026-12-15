@@ -187,14 +187,26 @@ def foot_contacts(m: mujoco.MjModel, qpos: np.ndarray) -> tuple[np.ndarray, np.n
         ``(height, disp)``: the height of the lowest point of the foot's collision
         geoms ``(T, 2)``, and the displacement of that material point to the next
         frame ``(T - 1, 2, 3)``. The point moves with its body, so a foot that rolls
-        over the floor without sliding has zero displacement.
+        over the floor without sliding has zero displacement. The metatarsal-head
+        capsule (``fix_forefoot_contacts``) is concentric with the toe joint and its
+        point moves with the toes, as the plantar plate under the heads does, so a
+        heel rising over still toes does not slide.
     """
+    from myosuite.core.fullbody_v2.anatomy_midfoot_neck import (  # noqa: PLC0415
+        metatarsal_head_geom,
+    )
+
     d = mujoco.MjData(m)
     sides = [[m.body(b).id for b in side] for side in FOOT_BODIES]
     geoms = [
         [g for g in range(m.ngeom) if m.geom_bodyid[g] in side
          and (m.geom_contype[g] or m.geom_conaffinity[g])]
         for side in sides
+    ]  # fmt: skip
+    carrier = [
+        [m.body(toes).id if m.geom(g).name == metatarsal_head_geom(toes[-1])
+         else int(m.geom_bodyid[g]) for g in side]
+        for (_, toes), side in zip(FOOT_BODIES, geoms)
     ]  # fmt: skip
     n = len(qpos)
     height = np.empty((n, 2))
@@ -210,7 +222,7 @@ def foot_contacts(m: mujoco.MjModel, qpos: np.ndarray) -> tuple[np.ndarray, np.n
             pts = [d.geom_xpos[g] + d.geom_xmat[g].reshape(3, 3) @ lowest_point(m, d, g)
                    for g in side]  # fmt: skip
             k = int(np.argmin([p[2] for p in pts]))
-            b = m.geom_bodyid[side[k]]
+            b = carrier[s][k]
             height[t, s], owner[t, s] = pts[k][2], b
             local[t, s] = xmat[t, b].T @ (pts[k] - xpos[t, b])
     rows = np.arange(n - 1)

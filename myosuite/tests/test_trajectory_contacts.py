@@ -135,6 +135,55 @@ def _runs(mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return np.flatnonzero(np.diff(v) == 1), np.flatnonzero(np.diff(v) == -1)
 
 
+MTP = np.array([0.15, 0.0, 0.02])
+"""MTP axis of :func:`_heel_rise_feet` relative to the root [m] (its radius above the floor)."""
+
+
+def _heel_rise_feet() -> mujoco.MjModel:
+    """Feet hinged at the MTP axis, with the metatarsal-head capsule of
+    ``fix_forefoot_contacts`` (concentric with the axis, on the floor) and toes
+    whose sole is 1 mm above it."""
+    from myosuite.core.fullbody_v2.anatomy_midfoot_neck import metatarsal_head_geom
+
+    x, _, r = MTP
+    leg = f"""<body name="calcn_{{s}}" pos="{x} {{y}} {r}">
+      <joint name="rise_{{s}}" axis="0 1 0"/>
+      <geom type="sphere" size="0.03" pos="-{x} 0 0.011"/>
+      <geom name="{metatarsal_head_geom("{s}")}" type="capsule" size="{r}"
+        fromto="0 -0.03 0 0 0.03 0"/>
+      <body name="toes_{{s}}"><joint name="mtp_{{s}}" axis="0 1 0"/>
+        <geom type="capsule" size="0.01" fromto="0.01 0 -0.009 0.06 0 -0.009"/></body>
+    </body>"""
+    return mujoco.MjModel.from_xml_string(
+        f"""<mujoco><worldbody><body name="pelvis"><freejoint/>
+        <geom type="sphere" size="0.05" pos="0 0 0.5" contype="0" conaffinity="0"/>
+        {leg.format(s="l", y=0.1)}{leg.format(s="r", y=-0.1)}
+        </body></worldbody></mujoco>"""
+    )
+
+
+@pytest.mark.tier1
+def test_heel_rise_over_still_toes_is_not_slip() -> None:
+    """The heel rises 0.6 rad over flat, still toes: the metatarsal-head capsule turns
+    in place on the MTP axis, the plantar plate under the heads stays with the toes
+    (``fix_forefoot_contacts``: the capsule "stays there while the heel rises over
+    flat toes"), so the foot does not slide and the contact fit keeps the root."""
+    m = _heel_rise_feet()
+    n = 31
+    qpos = np.tile(m.qpos0, (n, 1))
+    rise = np.linspace(0.0, 0.6, n)
+    for s in "lr":
+        qpos[:, m.jnt_qposadr[m.joint(f"rise_{s}").id]] = rise
+        qpos[:, m.jnt_qposadr[m.joint(f"mtp_{s}").id]] = -rise
+    height, disp = tc.foot_contacts(m, qpos)
+    np.testing.assert_allclose(height, 0.0, atol=1e-9)
+    slip = np.linalg.norm(disp[..., :2], axis=-1) / DT
+    assert slip.max() < 1e-6, f"apparent slip {slip.max():.4f} m/s"
+    support = np.tile([0.5, 0.5], (n, 1))
+    fitted = tc.fit_root_to_contacts(m, qpos, support, 0, DT)
+    assert np.abs(fitted[:, :2] - qpos[:, :2]).max() < 1e-6
+
+
 @pytest.mark.tier1
 def test_smplh_ground_step_plants_the_stance_feet() -> None:
     """The SMPL+H ground step keeps the stance feet still on the floor and the joint
