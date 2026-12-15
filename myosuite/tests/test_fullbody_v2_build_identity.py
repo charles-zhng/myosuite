@@ -49,13 +49,14 @@ PINNED_PLATFORM = ("4.1.0", "Linux", "x86_64")
 """``(mujoco version, system, machine)`` the digests were recorded on."""
 
 DIGESTS: dict[str, str] = {
-    "default": "3a2ae00ac7c8dcd3d948bdc35bb24579ecb6f3d1b41b44b354bfb0767fb973a4",
+    "default": "02b923a5a7d16fe360125cf15a7feedd91569c30142a155d4e94ebb820d4529e",
     "rigid": "efb96ad64eb6ca5a21fd543a26f3d66e2b9cc5a2a653b1c0e489b1739fa167e4",
-    "calf": "75c3d51f037b6d67ea209985bc63e793433a389f4290054ea78188333c048d1e",
-    "subject": "f119f70c8a0ad032e3b01e182c515d955598d3991e9c3a311a97d220d587b991",
+    "calf": "586db2352741ae0085cb661830645ec2a0b04db200d9063f6a347132d55edef6",
+    "subject": "58d6ad84ba18637b378f1eae0f2db2d51ffd892c0a5922b9ba14e106bb3f0ff5",
 }
-"""SHA-256 of each body's compiled model (``mj_saveModel``), built in a process with
-empty spec caches. A change that alters a body on purpose updates these."""
+"""SHA-256 of each body's compiled model (``mj_saveModel``), built with empty spec
+caches and one BLAS thread (the last bits of the build follow the BLAS thread
+count). A change that alters a body on purpose updates these."""
 
 DEFAULT_FINGERPRINT = "cc8a1affec8310d4"
 
@@ -76,8 +77,10 @@ def test_body_is_pinned(body: str) -> None:
     here = (mujoco.__version__, platform.system(), platform.machine())
     if here != PINNED_PLATFORM:
         pytest.skip(f"digests recorded on {PINNED_PLATFORM}, running on {here}")
+    threadpoolctl = pytest.importorskip("threadpoolctl")
     clear_spec_caches()
-    model = compile_spec(builder.build_fullbody_v2_spec(BODIES[body]()))
+    with threadpoolctl.threadpool_limits(limits=1, user_api="blas"):
+        model = compile_spec(builder.build_fullbody_v2_spec(BODIES[body]()))
     assert model_digest(model) == DIGESTS[body]
 
 
