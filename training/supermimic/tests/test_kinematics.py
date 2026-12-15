@@ -101,22 +101,7 @@ def test_kinematics_match_mj_kinematics(body: str) -> None:
             )
 
 
-PECM1_SPHERE_WRAP = pytest.mark.xfail(
-    strict=True,
-    reason="g94: on the default body (fix_clavicle_length) PECM1_l's length here is 0.17644 m "
-    "against MuJoCo's 0.17345 m (3.0 mm) at 1 of the 64 random states (index 28): its path "
-    "wraps the PEC1hh_ellipsoid sphere (radius 22.15 mm, side site, every site outside it, "
-    "nearest 5.42 mm); every muscle matches without fix_clavicle_length",
-)
-
-
-@pytest.mark.parametrize(
-    "body",
-    [
-        pytest.param(b, marks=PECM1_SPHERE_WRAP) if b == "myofullbody_v2" else b
-        for b in ("myofullbody", *V2_BODIES)
-    ],
-)
+@pytest.mark.parametrize("body", ["myofullbody", *V2_BODIES])
 def test_muscle_lengths_match_mujoco(body: str) -> None:
     """The method's muscle-tendon lengths and velocities equal MuJoCo's ``actuator_length`` / ``actuator_velocity`` at
     random in-range coordinates (side-site wraps follow MuJoCo 4.1's winding rule). The elastic body's actuation runs
@@ -175,5 +160,7 @@ def test_inside_wrap_matches_mujoco() -> None:
     t0, t1 = torch.as_tensor(e0), torch.as_tensor(e1)
     wl, p = wrap_inside(t0, t1, torch.full((n,), r, dtype=torch.float64))
     straight = (t1 - t0).norm(dim=-1)
-    length = torch.where(wl < 0, straight, (p - t0).norm(dim=-1) + (t1 - p).norm(dim=-1))
+    length = torch.where(
+        wl < 0, straight, (p - t0).norm(dim=-1) + (t1 - p).norm(dim=-1)
+    )
     np.testing.assert_allclose(length.numpy(), expected, atol=1e-6)

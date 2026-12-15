@@ -142,10 +142,21 @@ def wrap_circle(
 
 
 @torch.no_grad()
-def wrap_inside(e0: torch.Tensor, e1: torch.Tensor, r: torch.Tensor, maxiter: int = 20, zinit: float = 1.0 - 1e-7,
-                tol: float = 1e-6):  # fmt: skip
-    """2D inside wrap (util_misc.wrap_inside): the single tangent point, without gradient. Returns
-    (0 if wrapped else -1, point)."""
+def wrap_inside(
+    e0: torch.Tensor,
+    e1: torch.Tensor,
+    r: torch.Tensor,
+    maxiter: int = 20,
+    tol: float = 1e-6,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """2D inside wrap (MuJoCo 4.1's ``wrap_inside``): the single tangent point, without gradient.
+
+    Newton's method on ``phi = asin(z)`` from ``phi = pi / 2``, with MuJoCo's exits to the default point (the
+    normalised midpoint on the circle): a start on the far side, a failed step, or ``maxiter`` steps taken.
+
+    Returns:
+        (0 if wrapped else -1, point).
+    """
     len0, len1 = _norm(e0), _norm(e1)
     dif = e1 - e0
     dd = _dot2(dif, dif)
@@ -161,38 +172,37 @@ def wrap_inside(e0: torch.Tensor, e1: torch.Tensor, r: torch.Tensor, maxiter: in
     nowrap |= cosG < -1 + MINVAL
     done = cosG > 1 - MINVAL  # wrap at the default point
     G = torch.acos(cosG.clamp(-1, 1))
-
-    def fun(z):
-        return (
-            torch.asin((A * z).clamp(-1, 1))
-            + torch.asin((B * z).clamp(-1, 1))
-            - 2 * torch.asin(z.clamp(-1, 1))
-            + G
-        )
-
-    z = torch.full_like(A, zinit)
-    f = fun(z)
+    phi = torch.full_like(A, 0.5 * math.pi)
+    asin_a, asin_b = torch.asin(A.clamp(-1, 1)), torch.asin(B.clamp(-1, 1))
+    f = asin_a + asin_b - math.pi + G
     done |= f > 0
+    steps = torch.zeros_like(A)
     for _ in range(maxiter):
         run = ~done & (f.abs() > tol)
-        sz = z * z
-        df = (A / (1 - sz * A * A).clamp(min=0).sqrt().clamp(min=MINVAL) + B / (1 - sz * B * B).clamp(min=0).sqrt().clamp(min=MINVAL)
-              - 2 / (1 - sz).clamp(min=0).sqrt().clamp(min=MINVAL))  # fmt: skip
+        z = torch.sin(phi)
+        df = (
+            torch.cos(phi)
+            * (
+                A / (1 - z * z * A * A).clamp(min=0).sqrt().clamp(min=MINVAL)
+                + B / (1 - z * z * B * B).clamp(min=0).sqrt().clamp(min=MINVAL)
+            )
+            - 2
+        )
         bad = run & (df > -MINVAL)
-        z1 = z - f / torch.where(df.abs() < MINVAL, torch.full_like(df, -MINVAL), df)
-        bad |= run & (z1 > z)
-        f1 = fun(z1)
-        bad |= run & ~bad & (f1 > tol)
-        done |= bad
+        phi1 = phi - f / torch.where(bad, -torch.ones_like(df), df)
+        bad |= run & (phi1 > phi)
         ok = run & ~bad
-        z, f = torch.where(ok, z1, z), torch.where(ok, f1, f)
-    # not converged within maxiter: default point
-    done |= ~done & (f.abs() > tol)
+        z1 = torch.sin(phi1)
+        a1, b1 = torch.asin((A * z1).clamp(-1, 1)), torch.asin((B * z1).clamp(-1, 1))
+        f1 = a1 + b1 - 2 * phi1 + G
+        phi, f = torch.where(ok, phi1, phi), torch.where(ok, f1, f)
+        asin_a, asin_b = torch.where(ok, a1, asin_a), torch.where(ok, b1, asin_b)
+        done |= bad | (ok & (f1 > tol))
+        steps = steps + ok.to(steps.dtype)
+    done |= steps >= maxiter
     pos = e0[..., 0] * e1[..., 1] - e0[..., 1] * e1[..., 0] > 0
     vec = _unit(torch.where(pos.unsqueeze(-1), e0, e1))
-    ang = torch.asin(z.clamp(-1, 1)) - torch.asin(
-        (torch.where(pos, A, B) * z).clamp(-1, 1)
-    )
+    ang = phi - torch.where(pos, asin_a, asin_b)
     c, s = torch.cos(ang), torch.sin(ang)
     rot = r.unsqueeze(-1) * torch.stack(
         (c * vec[..., 0] - s * vec[..., 1], s * vec[..., 0] + c * vec[..., 1]), -1
@@ -340,7 +350,10 @@ class MuscleGeometry:
         z = q.new_zeros(lead + (3,))
         R = self.kin.R_off.expand(lead + (3, 3))  # pelvis body frame = world
         P, Rb, V, W = self.kin.forward(z, R, z, z, q.unsqueeze(-2).expand(qd.shape), qd)
-        P, Rb = P[..., :1, :, :], Rb[..., :1, :, :, :]  # positions do not depend on the velocity
+        P, Rb = (
+            P[..., :1, :, :],
+            Rb[..., :1, :, :, :],
+        )  # positions do not depend on the velocity
         X = P[..., self.site_body, :] + mv3(
             Rb[..., self.site_body, :, :], self.site_pos
         )
@@ -411,7 +424,9 @@ class MuscleGeometry:
         s2 = torch.stack(((sp * ax0).sum(-1), (sp * ax1).sum(-1)), -1)
         e2 = torch.zeros_like(s2)  # no host tensor: the step is captured in CUDA graphs
         e2[..., 0] = 1.0
-        s2 = torch.where((_norm(s2) < MINVAL).unsqueeze(-1), e2, _unit(s2)) * r.unsqueeze(-1)
+        s2 = torch.where(
+            (_norm(s2) < MINVAL).unsqueeze(-1), e2, _unit(s2)
+        ) * r.unsqueeze(-1)
         inside = has_side & (_norm(sp) < r)
         wl_c, c0, c1 = wrap_circle(e0, e1, s2, has_side, r)
         wl_i, ci = wrap_inside(e0, e1, r)
