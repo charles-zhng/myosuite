@@ -224,6 +224,61 @@ def gait_events(
     return t[edges(on)], t[edges(~on)]
 
 
+MUSCLE_CONSTANTS = (
+    "max_isometric_force",
+    "optimal_fiber_length",
+    "max_contraction_velocity",
+)
+"""Recorded per-muscle constants a rebuilt body must reproduce."""
+
+
+def check_rebuilt_body(
+    model: mujoco.MjModel, r: dict[str, Any], label: str, rtol: float = 1e-4
+) -> None:
+    """Raise unless *model* is the body rollout *r* was recorded on.
+
+    Compares the joint layout (``qpos`` width, ``dof_names`` after the root), the total
+    mass and the recorded :data:`MUSCLE_CONSTANTS` (relative tolerance *rtol*). A body
+    rebuilt from a ``body_json`` that lacks fields added since, whose defaults change
+    the muscles, fails the last check.
+
+    Args:
+        model: Rebuilt, compiled body.
+        r: Rollout (:func:`load_rollout`).
+        label: Name used in the error message.
+        rtol: Relative tolerance of the muscle constants.
+
+    Raises:
+        ValueError: On the first difference found.
+    """
+    from myosuite.terms.metabolic_effort import MetabolicIndex  # noqa: PLC0415
+
+    names = [model.joint(int(model.dof_jntid[d])).name for d in range(6, model.nv)]
+    dof = [str(n) for n in r["dof_names"]]
+    if model.nq != np.asarray(r["qpos"]).shape[1] or names != dof[6:]:
+        raise ValueError(f"{label}: the rebuilt model's dofs differ from the rollout's")
+    if abs(float(np.sum(model.body_mass)) - float(r["body_mass_kg"])) > 1e-6:
+        raise ValueError(
+            f"{label}: the rebuilt model's mass differs from the rollout's"
+        )
+    p = MetabolicIndex.from_model(model).params
+    for name in MUSCLE_CONSTANTS:
+        if name not in r:
+            continue
+        rebuilt, recorded = np.asarray(getattr(p, name)), np.asarray(r[name], float)
+        if rebuilt.shape != recorded.shape:
+            raise ValueError(
+                f"{label}: the rebuilt model has other muscles than the rollout"
+            )
+        rel = np.abs(rebuilt - recorded) / np.maximum(np.abs(recorded), 1e-12)
+        if rel.max() > rtol:
+            raise ValueError(
+                f"{label}: the rebuilt model's muscle {name} differs from the rollout's in "
+                f"{int((rel > rtol).sum())} muscles (up to {rel.max():.3g} relative); its "
+                "body_json does not reproduce the recorded body"
+            )
+
+
 def load_rollout(path: str | Path) -> dict[str, Any]:
     """A rollout file as a dict of arrays; 0-d string and number arrays become scalars.
 
