@@ -65,16 +65,8 @@ MEASURED = EnergyModelCfg(muscle_mass="measured_volume", stature_m=STATURE_M)
 @pytest.mark.parametrize(
     "energy",
     [
-        pytest.param(
-            None,
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="F_max / specific tension (the default): right-leg muscle mass "
-                "1.56 x the Handsfield 2014 regression (8.26 kg at 84.3 kg, 1.70 m); "
-                "band +/- 44 %",
-            ),
-            id="force_over_tension",
-        ),
+        # ref_male_pcsa leg tension 28.4 N/cm2: F_max / 25 N/cm2 gives 1.19 x
+        pytest.param(None, id="force_over_tension"),
         pytest.param(MEASURED, id="measured_volume"),
     ],
 )
