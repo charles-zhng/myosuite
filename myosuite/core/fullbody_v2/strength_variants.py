@@ -383,7 +383,17 @@ def uncalibrated_config(cfg: FullbodyV2SpecConfig) -> FullbodyV2SpecConfig:
 
 
 @functools.cache
-def _reference_muscles(cfg: FullbodyV2SpecConfig) -> dict[str, tuple[float, float]]:
+def reference_muscles(cfg: FullbodyV2SpecConfig) -> dict[str, tuple[float, float]]:
+    """Peak isometric force [N] and optimal fibre length [m] of each muscle of *cfg*.
+
+    Cached per config in a process (``reference_muscles.cache_clear()`` drops it).
+
+    Args:
+        cfg: The body whose finished model is measured.
+
+    Returns:
+        ``{actuator name: (F0, l_opt)}`` for every muscle actuator.
+    """
     from myosuite.biomechanics.fullbody_parity import (  # noqa: PLC0415
         muscle_actuators,
         peak_isometric_force,
@@ -433,7 +443,7 @@ def pcsa_strength_factors(
     """
     from myosuite.core.fullbody_v2.muscle_pcsa import measured_pcsa  # noqa: PLC0415
 
-    ref = _reference_muscles(uncalibrated_config(cfg))
+    ref = reference_muscles(uncalibrated_config(cfg))
     names = [a.name for a in spec.actuators]
     muscle = _muscle_mask(spec) & np.array([n in ref for n in names])
     f0 = np.array([ref[n][0] if m else 0.0 for n, m in zip(names, muscle, strict=True)])

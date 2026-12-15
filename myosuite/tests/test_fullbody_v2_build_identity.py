@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import inspect
 import os
 import platform
 import subprocess
@@ -159,7 +160,7 @@ def _reads_before_scaling(
     getattribute = FullbodyV2SpecConfig.__getattribute__
 
     def tracked(self: FullbodyV2SpecConfig, name: str) -> object:
-        caller = sys._getframe(1).f_code.co_name
+        caller = inspect.currentframe().f_back.f_code.co_name
         if current and caller not in ("__hash__", "__eq__", "__repr__"):
             reads.setdefault(current[-1], set()).add(name)
         return getattribute(self, name)
@@ -183,7 +184,7 @@ def _reads_before_scaling(
     monkeypatch.setattr(builder, "enabled_passes", wrapped)
     monkeypatch.setattr(FullbodyV2SpecConfig, "__getattribute__", tracked)
     passes = [e for e, _ in enabled(cfg) if not e.after_scaling]
-    builder._pre_scaling_spec(cfg, len(passes))
+    builder.pre_scaling_spec(cfg, len(passes))
     return reads
 
 
@@ -227,7 +228,7 @@ def test_compiles_per_build_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
         return compile_(self)
 
     clear_spec_caches()
-    strength_variants._reference_muscles.cache_clear()
+    strength_variants.reference_muscles.cache_clear()
     monkeypatch.setattr(mujoco.MjSpec, "compile", counted)
     builder.build_fullbody_v2_spec(FullbodyV2SpecConfig())
     assert count[0] <= MAX_COMPILES

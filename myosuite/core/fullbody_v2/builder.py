@@ -342,7 +342,7 @@ def _with_defaults(
 
 
 @cached_spec(maxsize=8, min_uses=1)
-def _pre_scaling_spec(cfg: FullbodyV2SpecConfig, count: int) -> mujoco.MjSpec:
+def pre_scaling_spec(cfg: FullbodyV2SpecConfig, count: int) -> mujoco.MjSpec:
     """The spec after the first *count* passes before scaling that *cfg* enables.
 
     The passes read only *cfg*, so a build shares this spec with its reference
@@ -350,6 +350,13 @@ def _pre_scaling_spec(cfg: FullbodyV2SpecConfig, count: int) -> mujoco.MjSpec:
     caller resets :data:`STRENGTH_FIELDS` to their defaults, and the passes before
     the first one marked ``reads_muscle_model`` run with
     :data:`MUSCLE_MODEL_FIELDS` reset too.
+
+    Args:
+        cfg: Builder config, with :data:`STRENGTH_FIELDS` at their defaults.
+        count: Number of enabled passes before scaling to apply.
+
+    Returns:
+        The partly built, uncompiled spec, private to the caller.
     """
     import myo_sim  # noqa: PLC0415
 
@@ -360,9 +367,9 @@ def _pre_scaling_spec(cfg: FullbodyV2SpecConfig, count: int) -> mujoco.MjSpec:
     plain = _with_defaults(cfg, MUSCLE_MODEL_FIELDS)
     if count > shared:
         start = shared
-        spec = _pre_scaling_spec(plain, shared)
+        spec = pre_scaling_spec(plain, shared)
     elif cfg != plain:
-        return _pre_scaling_spec(plain, count)
+        return pre_scaling_spec(plain, count)
     else:
         start = 0
         spec = myo_sim.load_spec(BASE_MODEL)
@@ -396,7 +403,7 @@ def build_fullbody_v2_spec(
     """
     cfg = FullbodyV2SpecConfig() if cfg is None else cfg
     passes = enabled_passes(cfg)
-    spec = _pre_scaling_spec(
+    spec = pre_scaling_spec(
         _with_defaults(cfg, STRENGTH_FIELDS),
         sum(not e.after_scaling for e, _ in passes),
     )
