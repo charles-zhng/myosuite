@@ -29,7 +29,7 @@ import gc
 import math
 import os
 import time
-from dataclasses import asdict, fields
+from dataclasses import asdict, fields, replace
 
 import torch
 import torch.nn as nn
@@ -60,7 +60,7 @@ from supermimic.heads import (
 from supermimic.mirror import Mirror
 from supermimic.task import TaskView
 from myosuite.envs.myo.backends.mjlab.tasks.mdp import SYNC_TERM
-from myosuite.envs.myo.tasks.mimic.tracking.config import PRESETS
+from myosuite.envs.myo.tasks.mimic.tracking.config import PRESETS, EffortCfg
 from myosuite.envs.myo.tasks.mimic.tracking.models import model_version
 from myosuite.terms.base_action import advance_motor_noise, motor_noise
 from supermimic.env import body_identity, body_of_model, subject_of_model
@@ -1281,18 +1281,24 @@ class SuperMimicRunner:
     def env_settings(self) -> dict:
         """The env settings a policy depends on, stored in each checkpoint so evaluation can match them."""
         task = self.cmd.task
+
+        def own(effort: EffortCfg, ref: EffortCfg) -> EffortCfg:  # the recipe sets these apart from the preset
+            return replace(effort, metabolic=ref.metabolic, metabolic_model=ref.metabolic_model)
+
         preset = next(
             (
                 k
                 for k, v in PRESETS.items()
-                if (v.effort, v.reward) == (task.effort, task.reward)
+                if (own(task.effort, v.effort), task.reward) == (v.effort, v.reward)
             ),
             "supermimic",
         )
         return {"decimation": self.uenv.cfg.decimation, "stride": self.cmd.stride, "lookahead": self.cmd.lookahead,
                 "muscle_obs": self.cmd.observes_muscles, "obs_dim": self.obs_policy.dim, "goal_dim": self.obs_goal.dim,
                 "body": body_of_model(self.cmd.cfg.model), "subject": subject_of_model(self.cmd.cfg.model),
-                "preset": preset, "train_noise": {"motor": asdict(task.noise.motor), "target": asdict(task.noise.target)}}  # fmt: skip
+                "preset": preset, "metabolic": task.effort.metabolic,
+                "muscle_mass": task.effort.metabolic_model.muscle_mass,
+                "train_noise": {"motor": asdict(task.noise.motor), "target": asdict(task.noise.target)}}  # fmt: skip
 
     def get_inference_policy(self, device=None):
         pi = self.deployed

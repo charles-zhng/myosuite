@@ -147,7 +147,9 @@ force) put it in stance and unloaded in its swing; the method scores it on the w
 Umberger (2010) metabolic power per body mass (`myosuite.terms.metabolic_effort`) and a small mean squared
 activation, without the wasted torque; the method evaluates the power on its states (muscle geometry, activations,
 an elastic body's fiber lengths) and the excitations applied in the step (`EffortCfg.metabolic`, `--env.metabolic`
-sets its weight; `tests/test_energy_noise.py`).
+sets its weight; `tests/test_energy_noise.py`). `--env.muscle-mass measured_volume` charges the muscle masses of
+measured volumes and cross-sections (`EnergyModelCfg.muscle_mass`) instead of peak force over one specific tension, in
+the env's reward term, the method's term and evaluation (the checkpoint records it).
 
 Two training-only noises are opt-in and off in evaluation. `--env.motor-noise K` adds signal-dependent motor noise of
 K times the size matched to isometric force variability (`MotorNoiseCfg.isometric_force_cv()`: a multiplicative

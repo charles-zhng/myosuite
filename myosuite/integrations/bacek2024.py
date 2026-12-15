@@ -263,3 +263,28 @@ def read_free_walking(root: Path, subject_ids: list[str] | None = None) -> FreeW
             for k, v in vals.items():
                 rows[k].append(v)
     return FreeWalking(**{k: np.asarray(v) for k, v in rows.items()})
+
+
+def net_power_summary(root: Path, test: str = "T3") -> dict[str, float | int | str]:
+    """Steady-state net metabolic power of one free-walking test across subjects.
+
+    Args:
+        root: The dataset folder (:func:`dataset_root`).
+        test: A key of :data:`FREE_TESTS` (``"T3"``: 1.1 m/s, preferred cadence).
+
+    Returns:
+        ``test``, ``speed_m_per_s``, ``cadence_offset_pct``, ``n`` (subjects with gas
+        exchange data), ``mean``, ``sd`` (``ddof=1``), ``min`` and ``max`` [W/kg].
+    """
+    root = Path(root)
+    x = []
+    for sub in subjects(root):
+        en, _ = read_energetics(root / "segmented" / f"{sub}_segEnergetics.mat", (test,))
+        p = en.get(test, {}).get("net_power_w_per_kg", float("nan"))
+        if np.isfinite(p):
+            x.append(p)
+    v = np.asarray(x, float)
+    speed, offset = FREE_TESTS[test]
+    return {"test": test, "speed_m_per_s": speed, "cadence_offset_pct": offset,
+            "n": len(v), "mean": float(v.mean()), "sd": float(v.std(ddof=1)),
+            "min": float(v.min()), "max": float(v.max())}  # fmt: skip

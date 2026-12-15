@@ -121,7 +121,7 @@ def test_unmeasured_volumes_are_cross_section_times_fibre_length(
 
 def test_reward_and_scorer_use_the_same_masses(model: mujoco.MjModel) -> None:
     """The reward's index and the rollout scorer give the same masses; the option moves
-    leg and arm muscles only, trunk muscles keep ``F_max`` over specific tension."""
+    leg, arm and trunk muscles."""
     index = MetabolicIndex.from_model(model, energy=MEASURED)
     base = MetabolicIndex.from_model(model)
     p = index.params
@@ -142,7 +142,7 @@ def test_reward_and_scorer_use_the_same_masses(model: mujoco.MjModel) -> None:
     moved = ~np.isclose(np.asarray(p.mass), np.asarray(base.params.mass))
     leg = {f"{m}_{s}" for ms_ in ca.LEG_MUSCLES.values() for m in ms_ for s in "rl"}
     for i, name in enumerate(names):
-        if name in leg or name.removesuffix("_l") in {"DELT1", "TRIlong", "BIClong"}:
+        arm = name.removesuffix("_l") in {"DELT1", "TRIlong", "BIClong"}
+        trunk = name.startswith(("EO", "IO", "IL_", "LTp", "MF_", "Ps_", "QL_", "rect_abd"))
+        if name in leg or arm or trunk:
             assert moved[i], name
-        if name.startswith(("EO", "IO", "IL_", "LTp", "MF_", "Ps_", "QL_", "rect_abd")):
-            assert not moved[i], name
