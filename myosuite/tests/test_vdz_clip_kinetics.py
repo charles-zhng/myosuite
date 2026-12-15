@@ -8,7 +8,7 @@ The clips are fitted (``scripts/mimic/retarget_vdz_markers.py``) to the 1.25 m/s
 preferred-walking trial (T21) of two subjects with upper-body markers (p4 and p7: their
 thigh and shank clusters and acromion span keep the standing trial's distances within
 5 mm in T21, so the standing calibration holds), on each
-subject's scaled ``myofullbody_v2_calf_elastic_toe`` body, the trunk and arms fitted to
+subject's scaled default ``myofullbody_v2`` body, the trunk and arms fitted to
 their markers. Played as kinematics, a clip implies one ground wrench per frame; in
 single support it acts on the stance foot (:mod:`myosuite.biomechanics.clip_consistency`).
 For each subject and leg:

@@ -10,7 +10,7 @@ Per subject, hip centres come from the thigh clusters' motion about the pelvis o
 the preferred-walking trials (:func:`subject_hip_centres`, SCoRE). The body is scaled
 to the standing trial with
 :func:`~myosuite.core.fullbody_v2.subject_bodies.subject_body` on the
-``myofullbody_v2_calf_elastic_toe`` body, strength scaled with mass:
+default ``myofullbody_v2`` body, strength scaled with mass:
 - the leg from those hip centres to the epicondyle and malleolus marker midpoints,
   compared with the model's leg between the same landmarks;
 - the pelvis by the ASIS markers' width;
@@ -56,8 +56,8 @@ from typing import Any
 import mujoco
 import numpy as np
 
-BODY = "myofullbody_v2_calf_elastic_toe"
-"""Default body (the current best of supermimic's ``BODIES``)."""
+BODY = "myofullbody_v2"
+"""Default body: the default ``myofullbody_v2``, the body the training clips are for."""
 MAX_GAP_S = 0.1
 """Longest marker gap filled by interpolation [s]."""
 STANCE_LOWPASS_HZ = 15.0
