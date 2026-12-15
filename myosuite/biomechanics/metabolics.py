@@ -62,10 +62,13 @@ class EnergyModelCfg:
 
     Attributes:
         muscle_mass: ``"force_over_tension"``: :func:`muscle_mass` from ``F_max`` (the
-            OpenSim convention); ``"measured_volume"``: measured volume times density
-            where :mod:`~myosuite.biomechanics.muscle_volumes` has a measurement (legs:
-            Handsfield 2014 regressions, needs ``$MYOSUITE_BIOMECH_REFS``; arms: Holzbaur
-            2007), ``F_max`` over tension for the other muscles (trunk).
+            OpenSim convention); ``"measured_volume"``: volume times density, the
+            measured volume where :mod:`~myosuite.biomechanics.muscle_volumes` has one
+            (legs: Handsfield 2014 regressions, needs ``$MYOSUITE_BIOMECH_REFS``; arms:
+            Holzbaur 2007), else the measured cross-section times the optimal fibre
+            length (trunk, deep hip rotators, foot intrinsics; the cross-sections the
+            ``ref_male_pcsa`` strength is set from), ``F_max`` over tension for muscles
+            with neither (neck, fingers).
         stature_m: Stature [m] for the volume regressions.
     """
 
@@ -243,7 +246,8 @@ def muscle_masses(
     """Muscle masses [kg] of named muscles under ``energy.muscle_mass``.
 
     Args:
-        names: Muscle actuator names, ``(M,)``.
+        names: Muscle actuator names, ``(M,)``; an entity prefix (``robot/``, the
+            mjlab scene's) is ignored.
         max_isometric_force: ``F_max`` in N, ``(M,)``.
         optimal_fiber_length: ``l_opt`` in m, ``(M,)``.
         body_mass_kg: Body mass for the volume regressions.
@@ -262,10 +266,15 @@ def muscle_masses(
     )
     if energy.muscle_mass == "measured_volume":
         from myosuite.biomechanics.muscle_volumes import (  # noqa: PLC0415
+            cross_section_volumes_cm3,
             measured_volumes_cm3,
         )
 
+        names = [str(n).split("/")[-1] for n in names]
         vol = measured_volumes_cm3(names, f, lo, body_mass_kg, energy.stature_m)
+        vol = np.where(
+            np.isnan(vol), cross_section_volumes_cm3(names, f, lo, body_mass_kg), vol
+        )
         mass = np.where(np.isnan(vol), mass, vol * 1e-6 * density_kg_m3)
     return mass
 

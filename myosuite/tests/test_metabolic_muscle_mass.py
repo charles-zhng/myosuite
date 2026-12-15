@@ -65,16 +65,8 @@ MEASURED = EnergyModelCfg(muscle_mass="measured_volume", stature_m=STATURE_M)
 @pytest.mark.parametrize(
     "energy",
     [
-        pytest.param(
-            None,
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="F_max / specific tension (the default): right-leg muscle mass "
-                "1.56 x the Handsfield 2014 regression (8.26 kg at 84.3 kg, 1.70 m); "
-                "band +/- 44 %",
-            ),
-            id="force_over_tension",
-        ),
+        # ref_male_pcsa leg tension 28.4 N/cm2: F_max / 25 N/cm2 gives 1.19 x
+        pytest.param(None, id="force_over_tension"),
         pytest.param(MEASURED, id="measured_volume"),
     ],
 )
@@ -91,9 +83,51 @@ def test_leg_muscle_mass_within_measured_range(
     )
 
 
+def test_unmeasured_volumes_are_cross_section_times_fibre_length(
+    model: mujoco.MjModel,
+) -> None:
+    """A muscle without a measured volume whose peak force comes from a measured
+    cross-section (trunk, deep hip rotators, foot intrinsics) weighs PCSA x l_opt x
+    density, the PCSA carried to the body mass as peak force is; on the default body
+    (``ref_male_pcsa``) the arms' measured volumes are that volume too."""
+    from myosuite.biomechanics.muscle_volumes import measured_volumes_cm3
+    from myosuite.core.fullbody_v2.muscle_pcsa import REFERENCE_MASS_KG, measured_pcsa
+
+    index = MetabolicIndex.from_model(model, energy=MEASURED)
+    names = [model.actuator(int(a)).name for a in index.actuator_ids]
+    f0 = np.asarray(index.params.max_isometric_force)
+    l0 = np.asarray(index.params.optimal_fiber_length)
+    body_mass = mujoco.mj_getTotalmass(model)
+    pcsa, region = measured_pcsa(names, f0, l0)
+    region = np.array(region)
+    want = pcsa * body_mass / REFERENCE_MASS_KG * l0 * 1e-4 * MUSCLE_DENSITY_KG_M3
+    no_volume = np.isnan(measured_volumes_cm3(names, f0, l0, body_mass, STATURE_M))
+    pcsa_only = no_volume & (region != "")
+    assert set(region[pcsa_only]) == {"leg", "trunk"}
+    assert (region[pcsa_only] == "trunk").sum() == (region == "trunk").sum()
+    mass = np.asarray(index.params.mass)
+    np.testing.assert_allclose(mass[pcsa_only], want[pcsa_only], rtol=1e-12)
+    arm = region == "arm"
+    np.testing.assert_allclose(mass[arm], want[arm], rtol=1e-9)
+
+
+def test_masses_ignore_the_entity_prefix(model: mujoco.MjModel) -> None:
+    """The mjlab scene names actuators ``<entity>/<name>``; the masses are found by the
+    muscle's own name, as on the CPU model."""
+    from myosuite.biomechanics.metabolics import muscle_masses
+
+    index = MetabolicIndex.from_model(model)
+    names = [model.actuator(int(a)).name for a in index.actuator_ids]
+    args = (index.params.max_isometric_force, index.params.optimal_fiber_length,
+            mujoco.mj_getTotalmass(model), MEASURED)  # fmt: skip
+    np.testing.assert_array_equal(
+        muscle_masses([f"robot/{n}" for n in names], *args), muscle_masses(names, *args)
+    )
+
+
 def test_reward_and_scorer_use_the_same_masses(model: mujoco.MjModel) -> None:
     """The reward's index and the rollout scorer give the same masses; the option moves
-    leg and arm muscles only, trunk muscles keep ``F_max`` over specific tension."""
+    leg, arm and trunk muscles."""
     index = MetabolicIndex.from_model(model, energy=MEASURED)
     base = MetabolicIndex.from_model(model)
     p = index.params
@@ -114,7 +148,9 @@ def test_reward_and_scorer_use_the_same_masses(model: mujoco.MjModel) -> None:
     moved = ~np.isclose(np.asarray(p.mass), np.asarray(base.params.mass))
     leg = {f"{m}_{s}" for ms_ in ca.LEG_MUSCLES.values() for m in ms_ for s in "rl"}
     for i, name in enumerate(names):
-        if name in leg or name.removesuffix("_l") in {"DELT1", "TRIlong", "BIClong"}:
+        arm = name.removesuffix("_l") in {"DELT1", "TRIlong", "BIClong"}
+        trunk = name.startswith(
+            ("EO", "IO", "IL_", "LTp", "MF_", "Ps_", "QL_", "rect_abd")
+        )
+        if name in leg or arm or trunk:
             assert moved[i], name
-        if name.startswith(("EO", "IO", "IL_", "LTp", "MF_", "Ps_", "QL_", "rect_abd")):
-            assert not moved[i], name

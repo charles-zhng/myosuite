@@ -12,7 +12,10 @@
   (:data:`~myosuite.biomechanics.upper_limb_refs.HOLZBAUR2007B_VOLUME_CM3`), scaled from
   the sample's mean mass and stature to the body's by ``m h`` (the form of Handsfield's
   regressions; Holzbaur gives no regression).
-- Trunk: no measured volume source is used; those muscles get NaN.
+- Trunk: no measured volume source is used; those muscles get NaN from
+  :func:`measured_volumes_cm3`. :func:`cross_section_volumes_cm3` gives every muscle
+  with a measured cross-section (trunk included) that cross-section times its optimal
+  fibre length.
 
 A measured muscle with several model heads (e.g. ``glmax1-3``) is split among the heads
 in proportion to ``F_max l_opt`` (volume at one specific tension). Both sides get the
@@ -99,4 +102,38 @@ def measured_volumes_cm3(
     return out
 
 
-__all__ = ["measured_volume_groups", "measured_volumes_cm3"]
+def cross_section_volumes_cm3(
+    names: Sequence[str], f_max: Any, l_opt: Any, body_mass_kg: float
+) -> np.ndarray:
+    """Measured cross-section times optimal fibre length [cm3] of each named muscle.
+
+    The cross-sections are those the ``ref_male_pcsa`` strength sets peak force from
+    (:func:`~myosuite.core.fullbody_v2.muscle_pcsa.measured_pcsa`, reference person),
+    carried to *body_mass_kg* in proportion to mass, as peak force is
+    (``strength_scale``); the fibre length is the body's own.
+
+    Args:
+        names: Muscle actuator names.
+        f_max: Peak isometric forces [N], ``(M,)``, to split a measured muscle among
+            its model heads.
+        l_opt: Optimal fibre lengths [m], ``(M,)``.
+        body_mass_kg: Body mass.
+
+    Returns:
+        ``(M,)`` volumes, NaN without a measured cross-section.
+    """
+    from myosuite.core.fullbody_v2.muscle_pcsa import (  # noqa: PLC0415
+        REFERENCE_MASS_KG,
+        measured_pcsa,
+    )
+
+    lo = np.asarray(l_opt, float)
+    pcsa, _ = measured_pcsa([str(n) for n in names], f_max, lo)
+    return pcsa * (body_mass_kg / REFERENCE_MASS_KG) * lo * 100.0
+
+
+__all__ = [
+    "cross_section_volumes_cm3",
+    "measured_volume_groups",
+    "measured_volumes_cm3",
+]

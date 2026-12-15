@@ -6,7 +6,8 @@
 
 The scoring reference is ``umberger2010(*mujoco_muscle_inputs(m, d))`` summed over
 muscles per body mass, evaluated on states the CPU env recorded, for the rigid-tendon
-body (``FullbodyV2SpecConfig.rigid()``) and the default body (elastic leg muscles).
+body (``FullbodyV2SpecConfig.rigid()``) and the default body (elastic leg muscles), the
+latter also with the measured muscle masses (``EnergyModelCfg(muscle_mass="measured_volume")``).
 """
 
 from __future__ import annotations
@@ -19,7 +20,12 @@ import numpy as np
 import pytest
 
 from myosuite import make_env
-from myosuite.biomechanics.metabolics import mujoco_muscle_inputs, umberger2010
+from myosuite.biomechanics import calibration_audit as ca
+from myosuite.biomechanics.metabolics import (
+    EnergyModelCfg,
+    mujoco_muscle_inputs,
+    umberger2010,
+)
 from myosuite.core.config import EnvConfig
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig
 from myosuite.envs.myo.tasks.mimic.tracking import MIMIC_V2_ENV_ID
@@ -39,7 +45,13 @@ from myosuite.terms.metabolic_effort import (
 
 pytestmark = pytest.mark.tier2
 
-BODIES = {"rigid": FullbodyV2SpecConfig.rigid(), "default": None}
+MEASURED = EnergyModelCfg(muscle_mass="measured_volume")
+BODIES = {
+    "rigid": (FullbodyV2SpecConfig.rigid(), None),
+    "default": (None, None),
+    "default_measured": (None, MEASURED),
+}
+"""Body config and energy model (``None``: the defaults) of each recorded setting."""
 
 
 @pytest.fixture(scope="module")
@@ -50,22 +62,35 @@ def clip(tmp_path_factory: pytest.TempPathFactory) -> str:
     return str(path)
 
 
-def _scored(m: mujoco.MjModel, d: mujoco.MjData) -> float:
-    state, params = mujoco_muscle_inputs(m, d)
+def _scored(
+    m: mujoco.MjModel, d: mujoco.MjData, energy: EnergyModelCfg | None = None
+) -> float:
+    state, params = mujoco_muscle_inputs(m, d, energy=energy)
     return float(umberger2010(state, params).total_w.sum() / mujoco.mj_getTotalmass(m))
 
 
-@pytest.fixture(scope="module", params=list(BODIES))
+@pytest.fixture(
+    scope="module",
+    params=[
+        pytest.param(k, marks=pytest.mark.biomech_refs(str(ca.HANDSFIELD_DOCX)))
+        if BODIES[k][1] is not None
+        else k
+        for k in BODIES
+    ],
+)
 def recorded(
     request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
-) -> tuple[mujoco.MjModel, list]:
-    """``(model, [(info, MjData copy), ...])`` of four steps of random excitations."""
-    body = BODIES[request.param]
+) -> tuple[mujoco.MjModel, list, EnergyModelCfg | None]:
+    """``(model, [(info, MjData copy, scored), ...], energy)`` of four steps of random
+    excitations."""
+    body, energy = BODIES[request.param]
     name = resolve_model(V2_MODEL, body)
     clip = tmp_path_factory.mktemp(f"clips_{request.param}") / "v2.npz"
     write_synthetic_clip(clip, compiled_body(name), 1.5, 1.0, 0.3, 0, model_name=name)
-    tk = {"preset": "fullbody_v2_metabolic",
-          "overrides": {"motion.clips": str(clip), "reset.mode": "start"}}  # fmt: skip
+    overrides = {"motion.clips": str(clip), "reset.mode": "start"}
+    if energy is not None:
+        overrides["effort.metabolic_model.muscle_mass"] = energy.muscle_mass
+    tk = {"preset": "fullbody_v2_metabolic", "overrides": overrides}
     if body is not None:
         tk["body"] = body
     env = make_env(EnvConfig(MIMIC_V2_ENV_ID, task_kwargs=tk))
@@ -78,11 +103,11 @@ def recorded(
             _, _, _, _, info = env.step(rng.uniform(0.0, 0.8, u.model.nu))
             d = mujoco.MjData(u.model)
             mujoco.mj_copyData(d, u.model, u.data)
-            out.append((info, d, _scored(u.model, u.data)))
+            out.append((info, d, _scored(u.model, u.data, energy)))
         m = u.model
     finally:
         env.close()  # releases the process-global CPU callbacks (mjlab compiles fail under them)
-    return m, out
+    return m, out, energy
 
 
 def test_metabolic_preset_is_activation_cost_plus_metabolic_cost() -> None:
@@ -107,7 +132,7 @@ def test_metabolic_preset_is_activation_cost_plus_metabolic_cost() -> None:
 
 def test_cpu_cost_matches_scoring_on_recorded_states(recorded) -> None:
     """The env's ``effort_metabolic`` is the scored metabolic power per body mass."""
-    m, steps = recorded
+    m, steps, _ = recorded
     for info, _, scored in steps:
         assert scored > 0
         assert info["effort_metabolic"] == pytest.approx(scored, rel=1e-6)
@@ -115,8 +140,8 @@ def test_cpu_cost_matches_scoring_on_recorded_states(recorded) -> None:
 
 def test_cost_detects_a_wrong_muscle_parameter(recorded) -> None:
     """Mutation check: another slow-twitch fraction moves the cost outside the tolerance."""
-    m, steps = recorded
-    bad = MetabolicIndex.from_model(m, slow_twitch_fraction=0.6)
+    m, steps, energy = recorded
+    bad = MetabolicIndex.from_model(m, slow_twitch_fraction=0.6, energy=energy)
     _, d, scored = steps[-1]
     value = float(metabolic_power_from_data(np, bad, d.actuator_length, d.actuator_velocity,
                                             d.act, d.ctrl))  # fmt: skip
@@ -128,8 +153,8 @@ def test_torch_matches_numpy_and_is_differentiable(recorded) -> None:
     NumPy one, and the cost has finite gradients with respect to the excitations,
     activations, muscle-tendon lengths and (elastic) fiber lengths."""
     torch = pytest.importorskip("torch")
-    m, steps = recorded
-    index = MetabolicIndex.from_model(m)
+    m, steps, energy = recorded
+    index = MetabolicIndex.from_model(m, energy=energy)
     ti = index.to_torch("cpu")
     for _, d, scored in steps:
         arr = {k: torch.tensor(getattr(d, k), dtype=torch.float32, requires_grad=True)
@@ -148,10 +173,10 @@ def test_torch_matches_numpy_and_is_differentiable(recorded) -> None:
 
 def test_muscle_state_matches_scoring_inputs(recorded) -> None:
     """Per-muscle fiber length, velocity and forces equal ``mujoco_muscle_inputs``."""
-    m, steps = recorded
-    index = MetabolicIndex.from_model(m)
+    m, steps, energy = recorded
+    index = MetabolicIndex.from_model(m, energy=energy)
     _, d, _ = steps[-1]
-    ref, _ = mujoco_muscle_inputs(m, d)
+    ref, _ = mujoco_muscle_inputs(m, d, energy=energy)
     ids = index.actuator_ids
     mine = muscle_state(np, index, d.actuator_length[ids], d.actuator_velocity[ids],
                         d.act[index.act_adr], d.ctrl[ids], d.act[index.fib_adr])  # fmt: skip
@@ -163,12 +188,12 @@ def test_muscle_state_matches_scoring_inputs(recorded) -> None:
 
 def test_mjlab_term_matches_the_cpu_cost(recorded) -> None:
     """The mjlab twin's ``metabolic_power`` term on the same simulator arrays gives the
-    CPU env's cost, and the twin carries the CPU weight."""
+    CPU env's cost under the same energy model (muscle masses)."""
     torch = pytest.importorskip("torch")
     pytest.importorskip("mjlab")
     from myosuite.envs.myo.backends.mjlab.tasks import mdp
 
-    m, steps = recorded
+    m, steps, energy = recorded
     info, d, _ = steps[-1]
     data = SimpleNamespace(**{k: torch.tensor(getattr(d, k)[None], dtype=torch.float32)
                               for k in ("actuator_length", "actuator_velocity", "act", "ctrl")})  # fmt: skip
@@ -176,11 +201,16 @@ def test_mjlab_term_matches_the_cpu_cost(recorded) -> None:
         sim=SimpleNamespace(mj_model=m, data=data), device="cpu", num_envs=1
     )
     term = mdp.metabolic_power(
-        SimpleNamespace(weight=-1.0, params={"body_mass": None}), env
+        SimpleNamespace(weight=-1.0, params={"body_mass": None, "energy": energy}), env
     )
     value = term(env)
     assert value.shape == (1,)
     assert float(value[0]) == pytest.approx(info["effort_metabolic"], rel=1e-4)
+    if energy is not None:  # mutation: the default masses move the cost off
+        plain = mdp.metabolic_power(
+            SimpleNamespace(weight=-1.0, params={"body_mass": None}), env
+        )
+        assert abs(float(plain(env)[0]) / info["effort_metabolic"] - 1) > 1e-2
 
 
 def test_twin_cfg_has_the_metabolic_term(clip: str) -> None:

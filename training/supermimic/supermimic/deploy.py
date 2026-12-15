@@ -45,14 +45,15 @@ def biomech_policy(path: str, device: str = "cpu") -> dict[str, Any]:
         device: Torch device of the policy.
 
     Returns:
-        ``preset`` and ``overrides`` (the observation options) of the task, ``ctrl_dt``, ``model`` (the task model
+        ``preset`` and ``overrides`` (the observation options and the metabolic model's muscle masses) of the task, ``ctrl_dt``, ``model`` (the task model
         name the env must have), ``body`` (its :data:`~supermimic.env.BODIES` name) and ``policy(obs, env) ->
         excitations`` on a flat ``[policy, goal]`` observation.
     """
     pi, ck = load_deployed(path, device)
     settings = ck["env"]
     task = settings_cfg(settings, motion_file="")
-    overrides = {k: v for k, v in task_overrides(task).items() if k.startswith("obs.")}
+    scored = ("obs.", "effort.metabolic_model.")
+    overrides = {k: v for k, v in task_overrides(task).items() if k.startswith(scored)}
     split = int(settings["obs_dim"])
     width = split + int(settings["goal_dim"])
 

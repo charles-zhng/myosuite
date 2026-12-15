@@ -275,6 +275,9 @@ class TaskEnvCfg:
     """Perturbed copies of every clip with target noise."""
     metabolic: float | None = None
     """The metabolic cost's weight per W/kg (``effort.metabolic``; ``None``: the preset's)."""
+    muscle_mass: Literal["force_over_tension", "measured_volume"] | None = None
+    """The metabolic cost's muscle masses (``effort.metabolic_model.muscle_mass``, ``EnergyModelCfg``; ``None``: the
+    preset's). The env's reward term and the method's own term both charge them, and the checkpoint records them."""
 
 
 TIMESTEP = 0.002
@@ -321,6 +324,8 @@ def task_overrides(cfg: TaskEnvCfg) -> dict[str, Any]:
         out["noise.target.copies"] = cfg.target_copies
     if cfg.metabolic is not None:
         out["effort.metabolic"] = cfg.metabolic
+    if cfg.muscle_mass is not None:
+        out["effort.metabolic_model.muscle_mass"] = cfg.muscle_mass
     return out
 
 
@@ -365,11 +370,19 @@ def make_task_env(
 
 def settings_cfg(settings: dict, **overrides: Any) -> TaskEnvCfg:
     """The task options a checkpoint's ``"env"`` entry (body, subject, preset, control rate, goal stride, muscle
-    observations) asks for."""
+    observations, metabolic weight and muscle masses) asks for."""
     cfg = TaskEnvCfg(**overrides)
     if "decimation" in settings:
         cfg.ctrl_dt = settings["decimation"] * TIMESTEP
-    for key in ("lookahead", "muscle_obs", "body", "preset", "subject"):
+    for key in (
+        "lookahead",
+        "muscle_obs",
+        "body",
+        "preset",
+        "subject",
+        "metabolic",
+        "muscle_mass",
+    ):
         if settings.get(key) not in (None, ""):
             setattr(cfg, key, settings[key])
     if "stride" in settings:
