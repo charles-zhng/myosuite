@@ -36,6 +36,7 @@ import dataclasses
 import importlib
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 import mujoco
 import numpy as np
@@ -62,11 +63,14 @@ class PassEntry:
         module: Module name inside :mod:`myosuite.core.fullbody_v2`.
         toggles: Config fields that enable the pass (any of them).
         after_scaling: Run after subject scaling and strength factors.
+        reads_muscle_model: A pass before scaling that reads a field of
+            :data:`MUSCLE_MODEL_FIELDS`.
     """
 
     module: str
     toggles: tuple[str, ...]
     after_scaling: bool = False
+    reads_muscle_model: bool = False
 
 
 PASSES: tuple[PassEntry, ...] = (
@@ -100,11 +104,15 @@ PASSES: tuple[PassEntry, ...] = (
     PassEntry("thoracic_erectors", ("fix_thoracic_erector_paths",)),
     PassEntry("clavicle_length", ("fix_clavicle_length",)),
     PassEntry("wrist_range", ("fix_wrist_range",)),
-    PassEntry("leg_architecture", ("enable_opensim_leg_architecture",)),
+    PassEntry(
+        "leg_architecture",
+        ("enable_opensim_leg_architecture",),
+        reads_muscle_model=True,
+    ),
     PassEntry("sensors", ("enable_jrf_sensors",)),
     PassEntry("flex_pads", ("enable_flex_pads",)),
     PassEntry("scapula_glide", ("enable_scapula_glide",)),
-    PassEntry("foot_intrinsics", ("enable_foot_intrinsics",)),
+    PassEntry("foot_intrinsics", ("enable_foot_intrinsics",), reads_muscle_model=True),
     PassEntry("passive_params", ("segment_passive_params",), after_scaling=True),
     PassEntry("elastic_muscles", ("enable_elastic_muscles",), after_scaling=True),
     PassEntry("toe_flexors", ("fix_toe_flexor_strength",), after_scaling=True),
@@ -115,6 +123,29 @@ PASSES: tuple[PassEntry, ...] = (
 OPTIONAL_PASSES: tuple[PassEntry, ...] = ()
 """Passes whose toggle is already served by the base model (none: the P2.9 hand
 pass is ``fix_hands`` in :data:`PASSES`, a no-op without ``enable_fingers``)."""
+
+STRENGTH_FIELDS: tuple[str, ...] = (
+    "scales",
+    "total_mass",
+    "length_refit",
+    "strength_calibration",
+    "strength_factors",
+    "strength_scale",
+    "optimal_length_factors",
+    "tendon_slack_shifts",
+    "max_velocity_factors",
+    "passive_strain_shifts",
+)
+"""Fields that act from subject scaling on; no pass before scaling reads them."""
+
+MUSCLE_MODEL_FIELDS: tuple[str, ...] = (
+    "enable_elastic_muscles",
+    "fix_toe_flexor_strength",
+    "fix_gastrocnemius_condyles",
+)
+"""Toggles of passes after scaling, which the reference bodies of a build turn off
+(:func:`unscaled_config`); before scaling only the passes marked
+``reads_muscle_model`` read them."""
 
 
 def _load_pass(entry: PassEntry, required: bool) -> PassFn | None:
@@ -301,6 +332,47 @@ def _muscle_mechanics(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.
     )
 
 
+def _with_defaults(
+    cfg: FullbodyV2SpecConfig, names: tuple[str, ...]
+) -> FullbodyV2SpecConfig:
+    defaults: dict[str, Any] = {
+        f.name: f.default for f in dataclasses.fields(cfg) if f.name in names
+    }
+    return dataclasses.replace(cfg, **defaults)
+
+
+@cached_spec(maxsize=8, min_uses=1)
+def _pre_scaling_spec(cfg: FullbodyV2SpecConfig, count: int) -> mujoco.MjSpec:
+    """The spec after the first *count* passes before scaling that *cfg* enables.
+
+    The passes read only *cfg*, so a build shares this spec with its reference
+    bodies (:func:`unscaled_config`, the uncalibrated body of a calibration): the
+    caller resets :data:`STRENGTH_FIELDS` to their defaults, and the passes before
+    the first one marked ``reads_muscle_model`` run with
+    :data:`MUSCLE_MODEL_FIELDS` reset too.
+    """
+    import myo_sim  # noqa: PLC0415
+
+    passes = [p for p in enabled_passes(cfg) if not p[0].after_scaling]
+    shared = next(
+        (i for i, (e, _) in enumerate(passes) if e.reads_muscle_model), len(passes)
+    )
+    plain = _with_defaults(cfg, MUSCLE_MODEL_FIELDS)
+    if count > shared:
+        start = shared
+        spec = _pre_scaling_spec(plain, shared)
+    elif cfg != plain:
+        return _pre_scaling_spec(plain, count)
+    else:
+        start = 0
+        spec = myo_sim.load_spec(BASE_MODEL)
+        if not cfg.enable_fingers:
+            remove_fingers(spec)
+    for _, fn in passes[start:count]:
+        spec = fn(spec, cfg)
+    return spec
+
+
 @cached_spec(min_uses=1)
 def build_fullbody_v2_spec(
     cfg: FullbodyV2SpecConfig | None = None,
@@ -322,16 +394,12 @@ def build_fullbody_v2_spec(
         ValueError: If ``strength_factors`` or ``optimal_length_factors`` does
             not match the actuator count.
     """
-    import myo_sim  # noqa: PLC0415
-
     cfg = FullbodyV2SpecConfig() if cfg is None else cfg
     passes = enabled_passes(cfg)
-    spec = myo_sim.load_spec(BASE_MODEL)
-    if not cfg.enable_fingers:
-        remove_fingers(spec)
-    for entry, fn in passes:
-        if not entry.after_scaling:
-            spec = fn(spec, cfg)
+    spec = _pre_scaling_spec(
+        _with_defaults(cfg, STRENGTH_FIELDS),
+        sum(not e.after_scaling for e, _ in passes),
+    )
     spec = _scale(spec, cfg)
     for entry, fn in passes:
         if entry.after_scaling:

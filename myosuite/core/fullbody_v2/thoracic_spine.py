@@ -472,8 +472,8 @@ def move_subtree(
     MjSpec cannot re-parent, and deleting a body also deletes the sensors,
     contact pairs and excludes that name it. So the subtree is re-created (same
     names, attributes and local poses; frames folded into the poses) and the old
-    one deleted element by element, and every sensor, pair and exclude of the
-    spec is then re-created from a snapshot, in its original order.
+    one renamed and deleted, and every sensor, pair and exclude of the spec is
+    then re-created from a snapshot, in its original order.
 
     Returns:
         The new body (same name as *body*).
@@ -504,10 +504,13 @@ def move_subtree(
     new = _copy_subtree(spec, body, parent, old)
     new.pos, new.quat = list(pos), list(quat)
     new.alt.type = mujoco.mjtOrientation.mjORIENTATION_QUAT
-    for el, copy in old:
+    # deleting a body deletes every element that names one in its subtree, so the
+    # old subtree is renamed first and then deleted in one call
+    for k, (el, copy) in enumerate(old):
         name = el.name
-        spec.delete(el)
+        el.name = f"_moved_{k}"
         copy.name = name
+    spec.delete(body)
     for kind, add in (
         ("sensors", spec.add_sensor),
         ("pairs", spec.add_pair),
