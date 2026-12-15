@@ -45,16 +45,19 @@ FLEXIBLE_SPINE = {
 }
 """The flexible lumbar spine replaces the default's coupled lumbar and thoracic spine."""
 ANATOMY_FIXES_OFF = {
-    f: False
-    for f in (
-        "enable_knee_capsule", "enable_hip_capsule", "enable_deep_hip_rotators",
-        "fix_forefoot_contacts", "enable_foot_intrinsics", "fix_gastrocnemius_condyles",
-        "fix_lumbar_range", "enable_thoracic_spine", "enable_leg_inertia",
-        "enable_arm_inertia", "fix_wrist_range", "fix_wrist_wraps",
-        "fix_trunk_muscle_paths", "fix_thoracic_erector_paths",
-    )
+    **{
+        f: False
+        for f in (
+            "enable_knee_capsule", "enable_hip_capsule", "enable_deep_hip_rotators",
+            "fix_forefoot_contacts", "enable_foot_intrinsics", "fix_gastrocnemius_condyles",
+            "fix_lumbar_range", "enable_thoracic_spine", "enable_leg_inertia",
+            "enable_arm_inertia", "fix_wrist_range", "fix_wrist_wraps",
+            "fix_trunk_muscle_paths", "fix_thoracic_erector_paths", "fix_clavicle_length",
+        )
+    },
+    "strength_calibration": "ref_male_calf_elastic",
 }  # fmt: skip
-"""The default before 2026-12-14: none of the anatomy fixes."""
+"""The default before 2026-12-14: none of the anatomy fixes, the calf calibration."""
 ALL_PARTS = {
     "enable_midfoot": True,
     "enable_neck": True,
