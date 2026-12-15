@@ -136,12 +136,18 @@ class RefitConfig:
         damping: Initial Levenberg-Marquardt damping (relative to ``diag(J^T J)``).
         max_iters: Gauss-Newton steps per frame.
         step_tol: Stop when the largest step is below this (rad or m).
+        trunk_compliance_split: On a body with a thoracic spine, tie each thoracic
+            master to its lumbar master at the minimum-elastic-energy ratio
+            (:func:`~myosuite.core.fullbody_v2.thoracic_spine.compliance_split`):
+            targets that constrain only the trunk's orientation leave the split
+            open, and the solver's smoothing would set it.
     """
 
     smooth_weight: float = 0.03
     damping: float = 1e-3
     max_iters: int = 30
     step_tol: float = 1e-6
+    trunk_compliance_split: bool = True
 
 
 @dataclass(frozen=True)
@@ -263,6 +269,14 @@ class LandmarkIK:
         ]
         # reduced coordinates: every dof that no coupling or lock sets
         self.couplings = JointCouplings.from_model(m)
+        self.trunk_split = {}
+        if self.config.trunk_compliance_split:
+            from myosuite.core.fullbody_v2.thoracic_spine import (  # noqa: PLC0415
+                compliance_split,
+            )
+
+            self.trunk_split = compliance_split(m)
+            self.couplings = _with_ties(m, self.couplings, self.trunk_split)
         c = self.couplings
         driven = np.zeros(m.nv, bool)
         driven[c.dep_dof] = driven[c.locked_dof] = True
@@ -284,6 +298,11 @@ class LandmarkIK:
                     self.red_qadr[k] = m.jnt_qposadr[j]
                     if m.jnt_limited[j]:
                         self.lo[k], self.hi[k] = m.jnt_range[j]
+        # a tied lumbar master keeps both masters inside their ranges
+        for lum, tho, ratio in self.trunk_split.values():
+            k = col[m.jnt_dofadr[lum]]
+            lo_t, hi_t = sorted(m.jnt_range[tho] / ratio)
+            self.lo[k], self.hi[k] = max(self.lo[k], lo_t), min(self.hi[k], hi_t)
         self.bounded = np.flatnonzero(self.red_qadr >= 0)
         self.indep_qadr = self.red_qadr[self.bounded]
         self._jacp = np.empty((3, m.nv))
@@ -517,6 +536,33 @@ class LandmarkIK:
             mask = None if quat_mask is None else quat_mask[t]
             out[t], iters[t] = self.solve(start, pos[t], quat[t], pred, ref, mask)
         return out, iters
+
+
+def _with_ties(
+    m: mujoco.MjModel,
+    couplings: JointCouplings,
+    ties: dict[str, tuple[int, int, float]],
+) -> JointCouplings:
+    """*couplings* with ``joint2 = ratio * joint1`` ties written in a first pass."""
+    if not ties:
+        return couplings
+    lum = np.array([t[0] for t in ties.values()])
+    tho = np.array([t[1] for t in ties.values()])
+    coef = np.zeros((len(ties), 5))
+    coef[:, 1] = [t[2] for t in ties.values()]
+    qa, da = m.jnt_qposadr, m.jnt_dofadr
+    c = couplings
+    return dataclasses.replace(
+        c,
+        dep_qpos=np.r_[qa[tho], c.dep_qpos].astype(np.int64),
+        dep_dof=np.r_[da[tho], c.dep_dof].astype(np.int64),
+        dep_ref=np.r_[m.qpos0[qa[tho]], c.dep_ref],
+        master_qpos=np.r_[qa[lum], c.master_qpos].astype(np.int64),
+        master_dof=np.r_[da[lum], c.master_dof].astype(np.int64),
+        master_ref=np.r_[m.qpos0[qa[lum]], c.master_ref],
+        coef=np.vstack([coef, c.coef]),
+        level_ends=(len(ties), *(len(ties) + e for e in c.level_ends)),
+    )
 
 
 # ------------------------------------------------------------------------- validation

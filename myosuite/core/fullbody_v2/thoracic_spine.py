@@ -125,6 +125,58 @@ def qpos_addresses(model: mujoco.MjModel) -> Mapping[str, int]:
     return {a: int(model.jnt_qposadr[model.joint(master_joint(a)).id]) for a in AXES}
 
 
+def _total_and_stiffness(
+    model: mujoco.MjModel, master: str, total: Any
+) -> tuple[float, float]:
+    """Total angle per unit *master* angle and the joint springs' stiffness on it."""
+    from myosuite.physics.joint_coupling import (  # noqa: PLC0415
+        JointCouplings,
+        project_joint_couplings,
+    )
+
+    eps = 1e-3
+    q = np.array(model.qpos0, dtype=float)[None]
+    q[0, model.jnt_qposadr[model.joint(master).id]] += eps
+    project_joint_couplings(JointCouplings.from_model(model), q)
+    dq = q[0] - model.qpos0
+    hinges = np.flatnonzero(model.jnt_type == mujoco.mjtJoint.mjJNT_HINGE)
+    energy2 = float(
+        sum(model.jnt_stiffness[j] * dq[model.jnt_qposadr[j]] ** 2 for j in hinges)
+    )
+    tot = total(q[0])
+    return tot / eps, energy2 / tot**2
+
+
+def compliance_split(model: mujoco.MjModel) -> dict[str, tuple[int, int, float]]:
+    """The minimum-elastic-energy split of a trunk rotation, per axis.
+
+    Turned by a total angle about one axis, the lumbar and thoracic spine store the
+    least spring energy when each part's total angle is inversely proportional to its
+    stiffness on that angle (``sum_i k_i s_i^2`` over its coupled levels). In master
+    coordinates that is ``thoracic master = ratio * lumbar master``.
+
+    Args:
+        model: Compiled model.
+
+    Returns:
+        Axis -> ``(lumbar master joint id, thoracic master joint id, ratio)``; empty
+        without the thoracic spine.
+    """
+    if not has_thoracic_spine(model):
+        return {}
+    out = {}
+    for axis in AXES:
+        lum, tho = asp.MASTER_JOINTS[axis], master_joint(axis)
+        tl, kl = _total_and_stiffness(
+            model, lum, lambda q, a=axis: asp.total_angle(model, q, a)
+        )
+        tt, kt = _total_and_stiffness(
+            model, tho, lambda q, a=axis: total_angle(model, q, a)
+        )
+        out[axis] = (model.joint(lum).id, model.joint(tho).id, (kl * tl) / (kt * tt))
+    return out
+
+
 # ------------------------------------------------------------------ geometry
 
 
