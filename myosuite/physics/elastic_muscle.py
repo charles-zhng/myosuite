@@ -1023,7 +1023,10 @@ def equilibrium_fiber_length(
 
     Bisection on ``cos(alpha) * (act * f_L + f_P) - f_T`` between the minimum fiber
     length and :func:`max_fiber_length`; rigid-tendon muscles return their geometric
-    fiber length.
+    fiber length. ``f_P`` and ``f_T`` are clamped at zero: where they are flat the curve
+    tables can round below it. At zero activation with a slack tendon the residual is then
+    exactly zero up to the passive slack length, and the bisection returns the short end,
+    the tendon at its slack length (the limit as the activation goes to zero).
     """
     lmt = np.broadcast_to(np.asarray(lmt, dtype=np.float64), (len(p),))
     act = np.broadcast_to(np.asarray(act, dtype=np.float64), (len(p),))
@@ -1031,8 +1034,10 @@ def equilibrium_fiber_length(
     hi = np.maximum(max_fiber_length(lmt, p), lo)
 
     def r(lm: np.ndarray) -> np.ndarray:
-        fiber = act * active_force_length(lm, p) + passive_force_length(lm, p)
-        return cos_pennation(lm, p) * fiber - tendon_force(lm, lmt, p) / p.f_max
+        passive = np.maximum(passive_force_length(lm, p), 0.0)
+        tendon = np.maximum(tendon_force(lm, lmt, p), 0.0)
+        fiber = act * active_force_length(lm, p) + passive
+        return cos_pennation(lm, p) * fiber - tendon / p.f_max
 
     for _ in range(64):
         mid = 0.5 * (lo + hi)

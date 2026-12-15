@@ -502,11 +502,11 @@ def _equilibrium_kernel(
         mid = 0.5 * (lo + hi)
         cos = _cos_penn(mid, s0)
         lt = (lmt - mid * cos * l_opt) / l_ts
-        fiber = (
-            a * active_force_length(mid, dp, -1.0)[0]
-            + passive_force_length(mid, bp[0], gp[9], -1.0)[0]
+        # f_P, f_T clamped at zero as in em.equilibrium_fiber_length (float32 dips below)
+        fiber = a * active_force_length(mid, dp, -1.0)[0] + wp.max(
+            passive_force_length(mid, bp[0], gp[9], -1.0)[0], 0.0
         )
-        r = cos * fiber - tendon_force_length(lt, gp[8], -1.0)[0]
+        r = cos * fiber - wp.max(tendon_force_length(lt, gp[8], -1.0)[0], 0.0)
         if r < 0.0:
             lo = mid
         else:
