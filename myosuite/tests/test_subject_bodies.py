@@ -404,6 +404,15 @@ def test_reset_height_scaled_and_unscaled(height_body):
     assert scaled.qpos0[2] == pytest.approx(INIT_POS[2] + lift)
 
 
+def test_checked_subject_body_on_the_default_body():
+    """The operating-range check builds the subject on the rigid reference body
+    (``unscaled_config``), which drops ``fix_gastrocnemius_condyles``; the subject
+    body is still the one derived on the default geometry."""
+    body = subject_body(SubjectData(subject="X01", height=1.6, mass=65.0))
+    assert body.base == {}
+    assert body.report["stature_error_m"] == pytest.approx(0.0, abs=0.02)
+
+
 def test_strength_variant_on_subject_body(height_body):
     from myosuite.core.fullbody_v2.strength_variants import strength_variant
 
@@ -420,6 +429,24 @@ def test_strength_variant_on_subject_body(height_body):
     assert subject.strength_scale == body.strength_scale
     with pytest.raises(ValueError, match="geometry"):
         height_body.config(base)
+
+
+def test_subject_body_on_the_calf_elastic_body():
+    """The calf body shifts the elastic muscles' passive curves; its rigid reference
+    body (``unscaled_config``) must drop them, or neither the subject body's config nor
+    a length refit can build it. The calf variant's base is the ``rigid`` geometry, so
+    the subject is derived on it."""
+    from myosuite.core.fullbody_v2.strength_variants import strength_variant
+
+    calf = strength_variant("ref_male_calf_elastic")
+    assert calf.passive_strain_shifts is not None
+    assert unscaled_config(calf).passive_strain_shifts is None
+    body = subject_body(
+        SubjectData(subject="X01", height=1.6, mass=65.0), base=calf, check=False
+    )
+    cfg = body.config(calf)
+    assert cfg.scales is not None
+    assert cfg.passive_strain_shifts == calf.passive_strain_shifts
 
 
 READERS = [

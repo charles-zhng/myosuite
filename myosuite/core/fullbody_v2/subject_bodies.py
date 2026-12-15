@@ -327,21 +327,33 @@ def subject_body(
         sources=_sources(files),
         report={"model_lengths": model_lengths},
     )
-    return _checked(body, ref_cfg, ref) if check else body
+    return _checked(body, base, ref_cfg, ref) if check else body
 
 
 def _built(
-    body: SubjectBody, ref_cfg: FullbodyV2SpecConfig
+    body: SubjectBody, base: FullbodyV2SpecConfig, ref_cfg: FullbodyV2SpecConfig
 ) -> tuple[mujoco.MjSpec, mujoco.MjModel, float]:
+    """*body* scaled on the reference body *ref_cfg* (``unscaled_config(base)``).
+
+    The scaling comes from *base*, the geometry the body was derived on; the
+    reference body may differ from it in passes ``unscaled_config`` drops.
+    """
     from myosuite.physics.elastic_muscle import compile_spec  # noqa: PLC0415
 
     t0 = time.perf_counter()
-    spec = build_fullbody_v2_spec(body.config(ref_cfg))
+    scaled = body.config(base)
+    cfg = dataclasses.replace(
+        ref_cfg, **{f: getattr(scaled, f) for f in _SUBJECT_FIELDS}
+    )
+    spec = build_fullbody_v2_spec(cfg)
     return spec, compile_spec(spec), time.perf_counter() - t0
 
 
 def _checked(
-    body: SubjectBody, ref_cfg: FullbodyV2SpecConfig, ref: mujoco.MjModel
+    body: SubjectBody,
+    base: FullbodyV2SpecConfig,
+    ref_cfg: FullbodyV2SpecConfig,
+    ref: mujoco.MjModel,
 ) -> SubjectBody:
     from myo_sim.scaling_checks import check_scaled_model, fit_length_ranges  # noqa: PLC0415
 
@@ -349,7 +361,7 @@ def _checked(
         strength_group,
     )
 
-    spec, model, build_s = _built(body, ref_cfg)
+    spec, model, build_s = _built(body, base, ref_cfg)
     before = operating_range_errors(model, ref)
     flagged = sorted(m for m, e in before.items() if e > OPERATING_TOL)
     candidates = sorted(m for m in _with_mirrors(flagged) if m in before)
@@ -362,7 +374,7 @@ def _checked(
         accepted = [m for m in candidates if r2.get(m, 0.0) >= MIN_R2]
         while accepted:
             trial = dataclasses.replace(body, length_refit=tuple(accepted))
-            _, trial_model, trial_s = _built(trial, ref_cfg)
+            _, trial_model, trial_s = _built(trial, base, ref_cfg)
             trial_after = operating_range_errors(trial_model, ref)
             kept = [m for m in accepted if trial_after[m] <= OPERATING_TOL]
             if kept == accepted:

@@ -28,6 +28,7 @@ Body = Literal[
     "myofullbody_v2_wide_elastic",
     "myofullbody_v2_calf_elastic",
     "myofullbody_v2_elastic_toe",
+    "myofullbody_v2_calf_calibrated",
 ]
 BODIES: tuple[str, ...] = Body.__args__
 """Bodies the method trains on: myo_sim's ``myofullbody`` (``myoMimic-v0``) and the ``myofullbody_v2`` family
@@ -42,8 +43,9 @@ across knee angle (``ref_male_calf_elastic``); ``_elastic_toe`` is the elastic b
 dorsiflexion limit and the plantar-fascia windlass pulley (``fix_toe_range``, ``fix_windlass_pulley``). The default
 v2 is the calf body's geometry with those and the anatomy fixes (capsules, deep hip rotators, foot intrinsics, forefoot
 contacts, gastrocnemius wrap, lumbar range and thoracic spine, trunk and erector paths, segment inertias, wrist range
-and wraps), calibrated with ``ref_male_pcsa`` (measured cross-sections); every ``rigid``-based body here lacks
-the anatomy fixes."""
+and wraps), calibrated with ``ref_male_pcsa`` (measured cross-sections); ``_calf_calibrated`` is the default
+anatomy with the ``ref_male_calf_elastic`` calibration instead (same kinematics, so the same clips); every
+``rigid``-based body here lacks the anatomy fixes."""
 TOE_BODIES = {"myofullbody_v2_elastic_toe": "myofullbody_v2_elastic"}
 """Each forefoot-corrected body and the body it modifies."""
 CALIBRATIONS = {
@@ -56,6 +58,10 @@ CALIBRATIONS = {
 }
 """Strength variant (``myosuite.core.fullbody_v2.strength_variants``) of each calibrated body, built on the
 variant's own base body (``rigid`` or native, rigid or elastic tendons)."""
+DEFAULT_ANATOMY_CALIBRATIONS = {
+    "myofullbody_v2_calf_calibrated": "ref_male_calf_elastic"
+}
+"""Strength calibration (``FullbodyV2SpecConfig.strength_calibration``) of each body with the default anatomy."""
 
 
 _SUBJECT_MODELS: dict[str, tuple[str, str]] = {}
@@ -104,6 +110,14 @@ def _base_task(body: str) -> tuple[str, str, Any]:
             env_id,
             model,
             dataclasses.replace(cfg, fix_toe_range=True, fix_windlass_pulley=True),
+        )
+    if body in DEFAULT_ANATOMY_CALIBRATIONS:
+        return (
+            MIMIC_V2_ENV_ID,
+            "myofullbody_v2",
+            FullbodyV2SpecConfig(
+                strength_calibration=DEFAULT_ANATOMY_CALIBRATIONS[body]
+            ),
         )
     if body in CALIBRATIONS:
         from myosuite.core.fullbody_v2.strength_variants import (  # noqa: PLC0415

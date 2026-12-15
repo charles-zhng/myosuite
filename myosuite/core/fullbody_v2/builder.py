@@ -169,7 +169,10 @@ def remove_fingers(spec: mujoco.MjSpec) -> mujoco.MjSpec:
 
 
 def unscaled_config(cfg: FullbodyV2SpecConfig) -> FullbodyV2SpecConfig:
-    """*cfg* without subject scaling, strength or refit: the native reference body."""
+    """*cfg* without subject scaling, strength or refit: the native reference body.
+
+    Its muscles are rigid, so the elastic-only passive-curve shifts are dropped too.
+    """
     return dataclasses.replace(
         cfg,
         scales=None,
@@ -181,6 +184,7 @@ def unscaled_config(cfg: FullbodyV2SpecConfig) -> FullbodyV2SpecConfig:
         enable_elastic_muscles=False,
         fix_toe_flexor_strength=False,
         fix_gastrocnemius_condyles=False,
+        passive_strain_shifts=None,
     )
 
 
