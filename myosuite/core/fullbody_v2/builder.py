@@ -118,6 +118,7 @@ PASSES: tuple[PassEntry, ...] = (
     PassEntry("elastic_muscles", ("enable_elastic_muscles",), after_scaling=True),
     PassEntry("toe_flexors", ("fix_toe_flexor_strength",), after_scaling=True),
     PassEntry("knee_geometry", ("fix_gastrocnemius_condyles",), after_scaling=True),
+    PassEntry("spine_passive", ("fix_spine_passive",), after_scaling=True),
 )
 """Every toggled pass, in build order."""
 

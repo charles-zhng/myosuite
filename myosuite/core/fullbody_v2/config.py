@@ -184,6 +184,15 @@ class FullbodyV2SpecConfig:
             twelve coupled vertebral levels T1/T2-T12/L1 with one coordinate per
             axis (the ``T7_T8`` hinges), measured segmental shares, total range
             and rib-cage stiffness (:mod:`~myosuite.core.fullbody_v2.thoracic_spine`).
+        fix_spine_passive: Every articulated lumbar, thoracic and cervical level
+            hinge gets the meta-regressed cadaver moment-rotation curve of its
+            joint and axis (Zhang et al. 2020), the thoracic levels with ribs on
+            the sternum scaled to the intact rib cage
+            (:mod:`~myosuite.core.fullbody_v2.spine_passive`; needs
+            ``fix_lumbar_range`` or ``enable_flexible_spine``).
+        spine_passive_preload: Compressive preload of the ``fix_spine_passive``
+            curves as a multiple of the weight above each level (constant); 0 is
+            the pure-moment test.
         enable_leg_inertia: de Leva 1996 thigh, shank and foot inertia, the
             difference taken from the trunk (:mod:`~myosuite.core.fullbody_v2.leg_inertia`).
         enable_arm_inertia: de Leva 1996 centres of mass and radii of gyration of
@@ -324,6 +333,8 @@ class FullbodyV2SpecConfig:
     spine_thoracic: bool = False
     fix_lumbar_range: bool = True
     enable_thoracic_spine: bool = True
+    fix_spine_passive: bool = False
+    spine_passive_preload: float = 0.0
     enable_leg_inertia: bool = True
     enable_arm_inertia: bool = True
     fix_trunk_mass: bool = False
@@ -402,6 +413,20 @@ class FullbodyV2SpecConfig:
         if self.fix_thoracic_erector_paths and not self.enable_thoracic_spine:
             raise ValueError(
                 "fix_thoracic_erector_paths needs enable_thoracic_spine=True"
+            )
+        if self.fix_spine_passive and not (
+            self.fix_lumbar_range or self.enable_flexible_spine
+        ):
+            raise ValueError(
+                "fix_spine_passive needs fix_lumbar_range or enable_flexible_spine"
+            )
+        if not (
+            math.isfinite(self.spine_passive_preload)
+            and self.spine_passive_preload >= 0
+        ):
+            raise ValueError(
+                f"spine_passive_preload must be finite and >= 0, got "
+                f"{self.spine_passive_preload}"
             )
         if self.fix_lumbar_range and self.enable_flexible_spine:
             raise ValueError(

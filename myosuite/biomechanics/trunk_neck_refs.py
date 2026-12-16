@@ -1425,8 +1425,62 @@ def segment_mass(model: mujoco.MjModel) -> dict[str, float]:
 NECK_DIRECTIONS = ("extension", "flexion", "lateral_bending", "axial_rotation")
 
 
+CATENACCIO2017 = (
+    "Catenaccio, Mu, Kaplan, Fleysher, Kim, Bachrach, Zughaft Sears, Jaspan, "
+    "Caccese, Kim, Wagshul, Stewart, Lipton & Lipton 2017, PM&R, "
+    "doi:10.1016/j.pmrj.2017.01.005, Table 2"
+)
+NECK_FORCE_N: Mapping[str, tuple[Reference, tuple[float, float]]] = {
+    "extension": (
+        Reference(
+            CATENACCIO2017, "84 men, 18-35 y, peak of 3", 223.6, 69.2, "N", "gating"
+        ),
+        (78.6, 1.768),
+    ),
+    "flexion": (
+        Reference(
+            CATENACCIO2017, "84 men, 18-35 y, peak of 3", 147.3, 37.9, "N", "gating"
+        ),
+        (78.6, 1.768),
+    ),
+    "lateral_bending": (
+        Reference(
+            CATENACCIO2017,
+            "84 men, 18-35 y, peak of 3, right lateral flexion",
+            136.0,
+            55.7,
+            "N",
+            "gating",
+            "left 136.5 +/- 51.2",
+        ),
+        (78.6, 1.768),
+    ),
+}
+"""Peak isometric neck force [N] on a fixed-frame dynamometer, seated, belts below
+the axillae and at the waist, arms abducted 90 deg, head neutral; the pad on the
+occipital protuberance (extension), above the eyebrows (flexion) or above the ear
+(lateral flexion). Scaled to :data:`REFERENCE_PERSON` by body mass (a moment scaled by
+``m h`` over a lever proportional to ``h``)."""
+
+CATENACCIO_PADS_M: Mapping[str, tuple[float, float, float]] = {
+    "extension": (-0.080, 0.045, 0.0),
+    "flexion": (0.082, 0.075, 0.0),
+    "lateral_bending": (-0.010, 0.075, 0.068),
+}
+"""Pad points in the skull frame (origin at C0-C1, x anterior, y up, z right) [m],
+read off the skull mesh: the posterior midline at the level of the mandibular
+condyles' top (external occipital protuberance), the anterior midline 2.5 cm above
+the brow ridge's most anterior point (above the eyebrows), and the lateral surface
+3 cm above the condyles (above the ear). Estimated landmarks: a 2 cm error in
+height changes the force by about 10 %."""
+
+
 def neck_strength(
-    model: mujoco.MjModel, direction: str, *, gravity: bool = False
+    model: mujoco.MjModel,
+    direction: str,
+    *,
+    gravity: bool = False,
+    point: tuple[float, float, float] | None = None,
 ) -> dict[str, float | dict[str, float]]:
     """Maximal moment at C7-T1 the neck muscles hold against a head load of Vasavada 2001's form.
 
@@ -1444,6 +1498,8 @@ def neck_strength(
         model: Model with the muscled neck (``enable_neck``).
         direction: One of :data:`NECK_DIRECTIONS` (bending to the right).
         gravity: Include the head and neck weight.
+        point: Load point in the skull frame [m] (e.g. :data:`CATENACCIO_PADS_M`)
+            instead of Vasavada's height; the load stays horizontal.
 
     Returns:
         ``moment_nm`` at C7-T1, ``force_n`` (the couple for axial rotation),
@@ -1484,14 +1540,20 @@ def neck_strength(
         mujoco.mj_jacBody(m, d, np.zeros((3, m.nv)), rot, head)
         load = v @ (rot.T @ -frame[:, 1])
     else:
-        height = (
-            float((centre("C0_C1_FE") - c7) @ frame[:, 1]) / NECK_LOAD_SLOPE[direction]
-        )
+        if point is None:
+            height = (
+                float((centre("C0_C1_FE") - c7) @ frame[:, 1])
+                / NECK_LOAD_SLOPE[direction]
+            )
+            at = c7 + height * frame[:, 1]
+        else:
+            at = d.xpos[head] + d.xmat[head].reshape(3, 3) @ np.asarray(point)
+            height = float((at - c7) @ frame[:, 1])
         push = {"extension": -frame[:, 0], "flexion": frame[:, 0]}.get(
             direction, frame[:, 2]
         )
         jac = np.zeros((3, m.nv))
-        mujoco.mj_jac(m, d, jac, None, c7 + height * frame[:, 1], head)
+        mujoco.mj_jac(m, d, jac, None, at, head)
         load = v @ (jac.T @ -push)
     a_eq = np.hstack([arm * (tension1 - tension0)[None, :], load[:, None]])
     b_eq = v @ d.qfrc_bias - arm @ tension0 - v @ d.qfrc_passive
