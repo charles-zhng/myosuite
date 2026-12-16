@@ -1443,3 +1443,97 @@ def glenohumeral_peak(model: mujoco.MjModel, key: str, *, side: str = "r") -> fl
     angles = np.arange(span[0], span[1] + 1e-9, 5.0)
     arms = glenohumeral_moment_arms(model, ref.muscles, ref.plane, angles, side=side)
     return float((ref.direction * arms.mean(axis=1)).max())
+
+
+# ------------------------------------------------ shoulder fibre lengths
+
+VILA_DIEGUEZ2026 = (
+    "Vila-Dieguez et al. 2026, Ann Anat 269:153367, doi:10.1016/j.aanat.2026.153367 "
+    "(author manuscript PMC13814345), Table 1: fibre bundles normalised to 2.7 um "
+    "sarcomeres (laser diffraction), arm fixed at 0 deg abduction, flexion and rotation"
+)
+ZHANG2024 = (
+    "Zhang, Herbert, Bilston & Bolsterlee 2024, J Anat 245:258, doi:10.1111/joa.14050 "
+    "(PMC11259750, CC BY 4.0), Table 2: diffusion-tensor MRI tractography, arm at the "
+    "side, measured fascicle length (not normalised to a sarcomere length)"
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class FibreLength:
+    """A published mean fibre (fascicle) length of one muscle.
+
+    Attributes:
+        mean_mm: Sample mean [mm].
+        sd_mm: Between-subject SD [mm] (``SE sqrt(n)`` where the source prints SE).
+        n: Sample size.
+        source: Citation and method.
+        sample: Who, how many, in vivo or cadaver.
+        normalised: Normalised to an optimal sarcomere length (an optimal fibre
+            length); ``False`` for a fascicle length at the scanned posture.
+    """
+
+    mean_mm: float
+    sd_mm: float
+    n: int
+    source: str
+    sample: str
+    normalised: bool
+
+    def mean_band(self, k: float = 2.0) -> tuple[float, float]:
+        """``mean -/+ k SE``: where the population mean lies (the model is a mean person)."""
+        s = k * self.sd_mm / math.sqrt(self.n)
+        return self.mean_mm - s, self.mean_mm + s
+
+
+def _vila(mean: float, se: float) -> FibreLength:
+    return FibreLength(
+        mean,
+        se * math.sqrt(12),
+        12,
+        VILA_DIEGUEZ2026,
+        "12 formalin-fixed donors, 50 +/- 6 yr, 7 M / 5 F; SD = SE sqrt(12)",
+        True,
+    )
+
+
+def _zhang(mean: float, sd: float, n: int = 20) -> FibreLength:
+    return FibreLength(
+        mean,
+        sd,
+        n,
+        ZHANG2024,
+        f"{n} adults in vivo (of 20: 11 M / 9 F, 28 +/- 6 yr, 64 +/- 11 kg)",
+        False,
+    )
+
+
+SHOULDER_FIBRE_REFS: dict[str, tuple[FibreLength, ...]] = {
+    "SUBSC": (_vila(63.64, 3.67), _zhang(61.8, 8.7)),
+    "SUPSP": (_vila(56.46, 2.78), _zhang(59.8, 7.2)),
+    "INFSP": (_vila(75.98, 4.06), _zhang(69.7, 11.7, 16)),
+    "TMIN": (_vila(72.45, 4.03), _zhang(41.9, 5.2, 16)),
+    "TMAJ": (_vila(107.36, 8.26),),
+    "DELT1": (_vila(121.42, 4.55),),
+    "DELT2": (_vila(101.97, 8.29),),
+    "DELT3": (_vila(113.91, 6.85),),
+    "PECM1": (_vila(138.07, 8.27),),
+}
+"""Measured shoulder fibre lengths per model muscle (right arm, no suffix). Vila-Dieguez's
+pectoralis major sternocostal part (162.96 +/- 7.83 mm SE) spans the model's PECM2 and
+PECM3 and is not listed per head; latissimus dorsi and coracobrachialis were not
+measured there."""
+
+
+def fibre_means_agree(refs: Sequence[FibreLength], k: float = 2.0) -> bool:
+    """At least two measurements whose ``mean +/- k SE`` intervals all overlap."""
+    if len(refs) < 2:
+        return False
+    lo = max(r.mean_band(k)[0] for r in refs)
+    hi = min(r.mean_band(k)[1] for r in refs)
+    return lo <= hi
+
+
+def gating_shoulder_fibres() -> tuple[str, ...]:
+    """Muscles of :data:`SHOULDER_FIBRE_REFS` whose measured means agree (gating)."""
+    return tuple(m for m, refs in SHOULDER_FIBRE_REFS.items() if fibre_means_agree(refs))
