@@ -74,6 +74,17 @@ def test_fill_gaps_fills_short_runs_only() -> None:
     assert missing[10:16].all() and not missing[:10].any()
 
 
+def test_fill_gaps_fills_a_marker_selection() -> None:
+    """Markers picked out of a ``(T, M, 3)`` array (not C-contiguous) are filled too."""
+    x = np.arange(20.0)[:, None, None].repeat(4, 1).repeat(3, 2)
+    x[3:5, 2] = np.nan
+    sel = x[:, [0, 2]]
+    assert not sel.flags.c_contiguous
+    out, missing = mik.fill_gaps(sel, 3)
+    np.testing.assert_allclose(out[3:5, 1, 0], [3.0, 4.0])
+    assert not missing.any()
+
+
 def test_calibration_and_fit_recover_the_pose() -> None:
     m = mujoco.MjModel.from_xml_string(XML)
     static_q = m.qpos0.copy()

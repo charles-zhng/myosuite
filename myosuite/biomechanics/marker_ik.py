@@ -251,7 +251,7 @@ def fill_gaps(x: np.ndarray, max_gap: int) -> tuple[np.ndarray, np.ndarray]:
     Returns:
         The filled copy and a ``(T, ...)`` mask of the samples still missing.
     """
-    out = np.array(x, dtype=float)
+    out = np.array(x, dtype=float, order="C")
     flat = out.reshape(len(out), -1)
     t = np.arange(len(out))
     for c in range(flat.shape[1]):
