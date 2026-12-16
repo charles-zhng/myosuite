@@ -1596,7 +1596,12 @@ ID_JOINTS = (
 
 
 def belt_inverse_dynamics(
-    m: mujoco.MjModel, qpos: np.ndarray, meta: dict[str, Any], subject: int, trial: int
+    m: mujoco.MjModel,
+    qpos: np.ndarray,
+    meta: dict[str, Any],
+    subject: int,
+    trial: int,
+    markers: dict[str, np.ndarray],
 ) -> dict[str, Any]:
     """Inverse dynamics of a clip with each belt's measured force at its measured centre of pressure.
 
@@ -1606,6 +1611,11 @@ def belt_inverse_dynamics(
     (:func:`~myosuite.biomechanics.joint_kinetics.kinematic_inverse_dynamics`). Per leg
     and joint (ankle, knee, hip; N m/kg, + dorsiflexion / flexion) the mean cycle is
     compared with the authors' Visual3D moments and powers of the same strides.
+    Visual3D reports the ankle moment about the malleoli markers' midpoint, along the
+    lab's lateral axis; the ankle's ``malleoli_*`` entries compare the clip's moment
+    on the foot about that point (*markers*, the clip-frame tracks of
+    :class:`TrialFit`; :func:`~myosuite.biomechanics.joint_kinetics.proximal_moment`)
+    along the same axis.
 
     Returns:
         ``residual_force_bw_rms`` (free joint, fore-aft / lateral / vertical) and per
@@ -1613,7 +1623,8 @@ def belt_inverse_dynamics(
         ``moment_rmsd``, ``power_r``, ``power_rmsd``, ``peak_moment`` /
         ``v3d_peak_moment`` (ankle: most negative before 65 %; others: largest
         magnitude), ``peak_power`` / ``v3d_peak_power``, ``moment_35_50`` /
-        ``v3d_moment_35_50``.
+        ``v3d_moment_35_50``; the ankle also ``malleoli_moment_r``,
+        ``malleoli_moment_rmsd``, ``malleoli_peak_moment``, ``malleoli_moment_35_50``.
     """
     import io  # noqa: PLC0415
     import zipfile  # noqa: PLC0415
@@ -1704,6 +1715,17 @@ def belt_inverse_dynamics(
                 "peak_power": float(np.nanmax(pc)), "v3d_peak_power": float(np.nanmax(vpc)),
                 "moment_35_50": float(np.nanmean(mc[35:51])), "v3d_moment_35_50": float(np.nanmean(vmc[35:51])),
             }  # fmt: skip
+            if key == "ank":
+                S = side.upper()
+                centre = 0.5 * (markers[f"{S}LML"] + markers[f"{S}MML"])
+                pm = jk.proximal_moment(m, qpos, dt, f"talus_{side}", centre, wr)
+                mal = np.nanmean(cc.phase_curves(-pm[:, 1] / mass, t, cyc), 0)
+                rec[key] |= {
+                    "malleoli_moment_r": float(np.corrcoef(mal, vmc)[0, 1]),
+                    "malleoli_moment_rmsd": float(np.sqrt(np.nanmean((mal - vmc) ** 2))),
+                    "malleoli_peak_moment": peak(mal),
+                    "malleoli_moment_35_50": float(np.nanmean(mal[35:51])),
+                }
         out[side] = rec
     return out
 
@@ -1727,7 +1749,9 @@ def trial_report(fit: TrialFit, subject: int, trial: int) -> dict[str, Any]:
         rep[f"belt_{s}"] = {
             k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in belt.items()
         }
-    rep["inverse_dynamics"] = belt_inverse_dynamics(m, q, meta, subject, trial)
+    rep["inverse_dynamics"] = belt_inverse_dynamics(
+        m, q, meta, subject, trial, fit.markers
+    )
     rep["fidelity"] = marker_fidelity(fit)
     return rep
 
