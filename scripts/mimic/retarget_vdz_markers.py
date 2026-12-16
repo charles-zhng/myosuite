@@ -1632,6 +1632,7 @@ def belt_inverse_dynamics(
     t = np.arange(len(qpos)) * dt
     t0 = float(meta["header_time_frame0_s"])
     speed = float(meta["belt_speed_mps"])
+    floor = float(meta["floor_height_m"])
     mass = float(m.body_mass.sum())
     raw = vdz.raw_trial(root, subject, trial)
     tf = np.arange(len(raw.force)) / raw.force_rate - t0
@@ -1643,6 +1644,7 @@ def belt_inverse_dynamics(
         )
         tz = np.interp(t, tf, raw.free_moment[:, k])
         c[:, 0] += speed * t
+        c[:, 2] -= floor  # the clip frame is the lab lowered by the floor height
         load = f[:, 2] > vdz.CONTACT_N
         f[~load] = 0.0
         mom = np.cross(c, f)

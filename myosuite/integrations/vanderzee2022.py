@@ -157,8 +157,9 @@ BELT_SIDES = ("left", "right")
 """Force platforms 1 and 2 (C3D order): the left belt lies at lab +x."""
 BELT_SURFACE_Z_M = 0.0
 """Height of the belt surface in the lab [m]. The C3D corners (and Visual3D's centre
-of pressure) lie 174.6 mm lower; the foot markers put the floor at the lab origin
-(the fifth-metatarsal markers sit 27-60 mm above it in midstance)."""
+of pressure, on the same line of action) lie 174.6 mm lower; the foot markers put the
+floor at the lab origin (the fifth-metatarsal markers sit 27-60 mm above it in
+midstance)."""
 
 
 FORCE_LOWPASS_HZ = 15.0
@@ -193,7 +194,8 @@ class RawTrial:
             belt carries under :data:`CONTACT_N`).
         free_moment: ``(S, 2)`` vertical free moment about the centre of pressure [N m].
         force_rate: Force sample rate [Hz].
-        surface_above_origin: Belt surface height above the moment origin used [m].
+        surface_above_origin: Height of the belt surface above the platforms'
+            moment origin [m].
     """
 
     subject: str
@@ -239,7 +241,6 @@ def raw_trial(
     root: Path,
     subject: int,
     trial: int | str,
-    surface_above_origin: float = 0.0,
     lowpass_hz: float | None = FORCE_LOWPASS_HZ,
 ) -> RawTrial:
     """Markers and belt forces of a C3D trial (lab data rotated by :data:`LAB_TO_MODEL`).
@@ -252,20 +253,17 @@ def raw_trial(
     load. Files without ``FORCE_PLATFORM:CHANNEL`` use channels 1-12; files without
     force-platform data give empty force arrays.
 
-    The centre of pressure comes from forces and moments low-passed at *lowpass_hz*
-    (the raw 1200 Hz centre of pressure swings by tens of cm at loading and unloading),
-    with the moments taken about a point *surface_above_origin* below the belt surface;
-    0 (the default) is Visual3D's reading of ``FORCE_PLATFORM:ORIGIN`` = 0. It is then
-    placed on the floor (:data:`BELT_SURFACE_Z_M`). With 0 the centre of pressure stays
-    under the foot markers from loading to push-off; with the 174.6 mm between the
-    corners and the floor it runs 3-6 cm further forward at both ends of stance.
+    The moments are about the platform origin, ``FORCE_PLATFORM:ORIGIN`` from the centre
+    of the working surface the ``CORNERS`` span (c3d.org, type 4; zero in these files,
+    whose corners lie 174.6 mm below the belt). The centre of pressure is where the
+    wrench's line of action meets the belt surface (:data:`BELT_SURFACE_Z_M`), from
+    forces and moments low-passed at *lowpass_hz* (the raw 1200 Hz centre of pressure
+    swings by tens of cm at loading and unloading).
 
     Args:
         root: Dataset root (:func:`dataset_root`).
         subject: Subject number.
         trial: Trial number, or ``"standing"``.
-        surface_above_origin: Height of the belt surface above the plates' moment
-            origin [m].
         lowpass_hz: Zero-lag low-pass of the calibrated forces and moments
             (``None``: unfiltered).
 
@@ -284,29 +282,30 @@ def raw_trial(
     n = len(d.analog) if d.analog.shape[1] >= 12 and "CAL_MATRIX" in fp else 0
     force, cop = np.zeros((n, 2, 3)), np.full((n, 2, 3), np.nan)
     free = np.zeros((n, 2))
+    origin = np.asarray(fp.get("ORIGIN", np.zeros((2, 3))), dtype=float) * unit
+    height = 0.0
     for k in range(2 if n else 0):
         cal = np.asarray(fp["CAL_MATRIX"][k], dtype=float)
-        rot, centre = _plate_frame(fp["CORNERS"][k])
+        rot, centre = _plate_frame(np.asarray(fp["CORNERS"][k], dtype=float) * unit)
         v = d.analog[:, chans[k]]
         v = v - _unloaded_baseline(v, cal, float(np.sign(rot[2, 2])), d.analog_rate)
         w = jk.lowpass(v @ cal, d.analog_rate, lowpass_hz)  # CAL is column-major
-        f, mom = w[:, :3], w[:, 3:] * 1e-3
-        pz = surface_above_origin * float(rot[2, 2])
+        f, mom = w[:, :3] @ rot.T, w[:, 3:] * 1e-3 @ rot.T
+        o = centre - rot @ origin[k]
+        rz = BELT_SURFACE_Z_M - o[2]
+        height = float(rz)
         fz = np.where(np.abs(f[:, 2]) > 1e-6, f[:, 2], np.nan)
-        px = (pz * f[:, 0] - mom[:, 1]) / fz
-        py = (mom[:, 0] + pz * f[:, 1]) / fz
-        tz = mom[:, 2] - px * f[:, 1] + py * f[:, 0]
-        p_lab = centre * 1e-3 + np.stack([px, py, np.zeros(n)], 1) @ rot.T
-        p_lab[:, 2] = BELT_SURFACE_Z_M
-        f_lab = f @ rot.T
-        force[:, k] = f_lab @ LAB_TO_MODEL.T
-        loaded = f_lab[:, 2] > CONTACT_N
+        rx = (rz * f[:, 0] - mom[:, 1]) / fz
+        ry = (mom[:, 0] + rz * f[:, 1]) / fz
+        p_lab = o + np.stack([rx, ry, np.full(n, rz)], 1)
+        force[:, k] = f @ LAB_TO_MODEL.T
+        loaded = f[:, 2] > CONTACT_N
         cop[loaded, k] = (p_lab @ LAB_TO_MODEL.T)[loaded]
-        free[:, k] = tz * np.sign(rot[2, 2])
+        free[:, k] = mom[:, 2] - rx * f[:, 1] + ry * f[:, 0]
     return RawTrial(
         subject=f"p{subject}", trial=trial, marker_names=d.labels, markers=markers,
         marker_rate=d.point_rate, force=force, cop=cop, free_moment=free,
-        force_rate=d.analog_rate, surface_above_origin=surface_above_origin,
+        force_rate=d.analog_rate, surface_above_origin=height,
     )  # fmt: skip
 
 
