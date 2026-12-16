@@ -103,6 +103,7 @@ PASSES: tuple[PassEntry, ...] = (
     PassEntry("wrist_wraps", ("fix_wrist_wraps",)),
     PassEntry("trunk_muscles", ("fix_trunk_muscle_paths",)),
     PassEntry("thoracic_erectors", ("fix_thoracic_erector_paths",)),
+    PassEntry("thoracic_extensors", ("enable_thoracic_extensors",)),
     PassEntry("clavicle_length", ("fix_clavicle_length",)),
     PassEntry("wrist_range", ("fix_wrist_range",)),
     PassEntry(

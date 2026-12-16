@@ -229,6 +229,11 @@ class FullbodyV2SpecConfig:
             T4/T5-T11/T12, each fascicle's fibre length at neutral kept
             (:mod:`~myosuite.core.fullbody_v2.thoracic_erectors`; needs
             ``enable_thoracic_spine``).
+        enable_thoracic_extensors: The thoracic transversospinalis (semispinalis,
+            multifidus and rotatores), lumped into one 3-segment fascicle per
+            insertion vertebra T1-T11 per side at the measured centroid and
+            cross-section (:mod:`~myosuite.core.fullbody_v2.thoracic_extensors`;
+            needs ``enable_thoracic_spine``).
         fix_clavicle_length: Both clavicles at the measured adult male length for
             the body's stature (CT morphometry), which moves the scapula and arm
             laterally to the measured shoulder breadth; neutral fibre lengths kept
@@ -348,6 +353,7 @@ class FullbodyV2SpecConfig:
     fix_wrist_wraps: bool = True
     fix_trunk_muscle_paths: bool = True
     fix_thoracic_erector_paths: bool = True
+    enable_thoracic_extensors: bool = False
     fix_clavicle_length: bool = True
     enable_jrf_sensors: bool = False
     jrf_sensor_groups: tuple[str, ...] = ("joint_loads", "plantar")
@@ -419,6 +425,10 @@ class FullbodyV2SpecConfig:
         if self.fix_thoracic_erector_paths and not self.enable_thoracic_spine:
             raise ValueError(
                 "fix_thoracic_erector_paths needs enable_thoracic_spine=True"
+            )
+        if self.enable_thoracic_extensors and not self.enable_thoracic_spine:
+            raise ValueError(
+                "enable_thoracic_extensors needs enable_thoracic_spine=True"
             )
         if self.fix_spine_passive and not (
             self.fix_lumbar_range or self.enable_flexible_spine

@@ -296,16 +296,24 @@ def _arm_groups() -> list[MuscleGroup]:
 
 def _trunk_groups() -> list[MuscleGroup]:
     from myosuite.biomechanics.trunk_neck_refs import PCSA_CM2  # noqa: PLC0415
+    from myosuite.core.fullbody_v2.thoracic_extensors import (  # noqa: PLC0415
+        muscle_group,
+    )
 
     return [
-        MuscleGroup(
-            "trunk",
-            g,
-            pattern,
-            "; ".join(f"{r.source} ({r.sample}): {r.mean} cm2" for r in PCSA_CM2[g]),
-            pcsa_cm2=float(np.mean([r.mean for r in PCSA_CM2[g]])),
-        )
-        for g, pattern in TRUNK_PATTERNS.items()
+        *(
+            MuscleGroup(
+                "trunk",
+                g,
+                pattern,
+                "; ".join(
+                    f"{r.source} ({r.sample}): {r.mean} cm2" for r in PCSA_CM2[g]
+                ),
+                pcsa_cm2=float(np.mean([r.mean for r in PCSA_CM2[g]])),
+            )
+            for g, pattern in TRUNK_PATTERNS.items()
+        ),
+        muscle_group(),
     ]
 
 
