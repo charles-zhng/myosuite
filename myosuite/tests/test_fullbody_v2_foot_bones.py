@@ -41,9 +41,40 @@ HEAD_DEPTH = 0.02
 """Distal depth [m] of the medial ray fitted as the first metatarsal head."""
 
 
+AXIS_DEFECT = pytest.mark.xfail(
+    strict=True,
+    reason="myo_sim's MTP axis lies 21.3 mm from the centre of the first metatarsal "
+    "head (radius 10.3 mm), outside it; Shereff et al. 1986 put the centre of rotation "
+    "inside the head and Welte et al. 2023's walking axes lie at most 4.0 mm from it "
+    "(fixed by fix_toe_axis, off by default)",
+)
+AXIS_BODIES = [
+    pytest.param({}, id="default", marks=AXIS_DEFECT),
+    pytest.param({"fix_toe_axis": True}, id="fix_toe_axis"),
+]
+MIDFOOT_BODIES = [
+    pytest.param(
+        {},
+        id="default",
+        marks=pytest.mark.xfail(
+            strict=True,
+            reason="the default foot is rigid from heel to metatarsal heads (no midfoot "
+            "joint), against 7.8 deg peak midtarsal flattening and 10.9 deg recoil to "
+            "3.1 deg above standing at toe-off (Sanchis-Sales, 70 men) and 13.9 deg "
+            "recoil from maximum flattening to maximum MTP dorsiflexion (Welte, n = 7)",
+        ),
+    ),
+    pytest.param({"enable_midfoot": True}, id="enable_midfoot"),
+]
+
+
 @functools.cache
+def _model_of(fields: tuple[tuple[str, bool], ...]) -> mujoco.MjModel:
+    return compile_spec(build_fullbody_v2_spec(FullbodyV2SpecConfig(**dict(fields))))
+
+
 def _model(**fields: bool) -> mujoco.MjModel:
-    return compile_spec(build_fullbody_v2_spec(FullbodyV2SpecConfig(**fields)))
+    return _model_of(tuple(sorted(fields.items())))
 
 
 def _sphere(points: np.ndarray) -> tuple[np.ndarray, float]:
@@ -92,18 +123,24 @@ def _welte_offsets() -> np.ndarray:
     )
 
 
-def test_toe_axis_lies_in_the_first_metatarsal_head() -> None:
+@pytest.mark.parametrize("fields", AXIS_BODIES)
+def test_toe_axis_lies_in_the_first_metatarsal_head(fields: dict[str, bool]) -> None:
     """Shereff et al. 1986: the first MTP turns about a centre inside its metatarsal head."""
-    d, r = toe_axis_offset(_model())
-    print(f"MTP axis {1e3 * d:.1f} mm from the MT1 head centre, head radius {1e3 * r:.1f} mm")
+    d, r = toe_axis_offset(_model(**fields))
+    print(
+        f"MTP axis {1e3 * d:.1f} mm from the MT1 head centre, head radius {1e3 * r:.1f} mm"
+    )
     assert d < r
 
 
 @pytest.mark.biomech_refs(WELTE)
-def test_toe_axis_is_as_close_to_the_head_centre_as_in_walking() -> None:
+@pytest.mark.parametrize("fields", AXIS_BODIES)
+def test_toe_axis_is_as_close_to_the_head_centre_as_in_walking(
+    fields: dict[str, bool],
+) -> None:
     """Welte et al. 2023: no farther from the head's centre than any walking subject's axis."""
     measured = 1e-3 * _welte_offsets()
-    d, _ = toe_axis_offset(_model())
+    d, _ = toe_axis_offset(_model(**fields))
     print(
         f"model {1e3 * d:.1f} mm; walking {1e3 * measured.mean():.1f} +- "
         f"{1e3 * measured.std(ddof=1):.1f} mm, max {1e3 * measured.max():.1f} (n = {len(measured)})"
@@ -139,7 +176,8 @@ def _arch_recoil() -> dict[str, float]:
 
 
 @pytest.mark.biomech_refs(WELTE, SANCHIS)
-def test_midfoot_follows_the_late_stance_arch_recoil() -> None:
+@pytest.mark.parametrize("fields", MIDFOOT_BODIES)
+def test_midfoot_follows_the_late_stance_arch_recoil(fields: dict[str, bool]) -> None:
     """A midfoot hinge whose range spans the measured flattening and recoil.
 
     Midfoot angle positive is arch rise (``midfoot_angle``); Sanchis-Sales' midtarsal
@@ -147,7 +185,7 @@ def test_midfoot_follows_the_late_stance_arch_recoil() -> None:
     """
     ref = _arch_recoil()
     print({k: round(v, 1) for k, v in ref.items()})
-    model = _model()
+    model = _model(**fields)
     try:
         lo, hi = np.degrees(model.joint("midfoot_angle_r").range)
     except KeyError:
@@ -170,7 +208,10 @@ def test_welte_reader_reproduces_the_deposit_angles() -> None:
         s = subjects[t.subject]
         assert t.tracked[0] == t.key_frames["max_archFlat"]
         assert t.tracked[-1] == t.key_frames["max_mtpDP"]
-        for name, (p, d) in {"DP_calmet": ("cal", "mt1"), "DP_mt1ph1": ("mt1", "ph1")}.items():
+        for name, (p, d) in {
+            "DP_calmet": ("cal", "mt1"),
+            "DP_mt1ph1": ("mt1", "ph1"),
+        }.items():
             a = w.sagittal_angle(t, s, p, d)[t.tracked]
             np.testing.assert_allclose(a, t.angles[name][t.tracked], atol=1e-9)
 

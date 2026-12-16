@@ -138,6 +138,12 @@ class FullbodyV2SpecConfig:
             load up to the metatarsal heads, also while the heel rises over flat
             toes, without sliding
             (:func:`~myosuite.core.fullbody_v2.anatomy_midfoot_neck.metatarsal_head_geom`).
+        fix_toe_axis: The toe (MTP) hinge through the centres of the first and
+            fifth metatarsal heads instead of myo_sim's axis 25 mm (MT1) to 10 mm
+            (MT5) distal to and 5.5 mm below them, as the first MTP's rotation
+            axis passes through its metatarsal head in vivo and in cadavers
+            (:data:`~myosuite.core.fullbody_v2.anatomy_midfoot_neck.TOE_AXIS_SOURCES`);
+            off by default.
         fix_toe_flexor_strength: Peak forces of the long toe flexors (``fhl``,
             ``fdl``) set from their measured cross-section relative to the
             triceps surae (:mod:`~myosuite.core.fullbody_v2.toe_flexors`),
@@ -307,6 +313,7 @@ class FullbodyV2SpecConfig:
     fix_toe_range: bool = True
     fix_windlass_pulley: bool = True
     fix_forefoot_contacts: bool = True
+    fix_toe_axis: bool = False
     fix_toe_flexor_strength: bool = False
     enable_foot_intrinsics: bool = True
     fix_gastrocnemius_condyles: bool = True

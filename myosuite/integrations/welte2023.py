@@ -131,7 +131,11 @@ def load(path: Path) -> tuple[tuple[Trial, ...], dict[str, Subject]]:
             for b in BONES
         }
         subjects[str(s.subject)] = Subject(
-            str(s.subject), float(s.weight), float(s.height), float(s.archUnloaded), bones
+            str(s.subject),
+            float(s.weight),
+            float(s.height),
+            float(s.archUnloaded),
+            bones,
         )
     trials = []
     for d in np.atleast_1d(m["dataStruct"]):
@@ -146,15 +150,16 @@ def load(path: Path) -> tuple[tuple[Trial, ...], dict[str, Subject]]:
                 transforms=tx,
                 angles={a: np.asarray(getattr(d.angles, a), float) for a in ANGLES},
                 key_frames={
-                    k: int(getattr(d.keyFrames, k)) - 1
-                    for k in d.keyFrames._fieldnames
+                    k: int(getattr(d.keyFrames, k)) - 1 for k in d.keyFrames._fieldnames
                 },
             )
         )
     return tuple(trials), subjects
 
 
-def sagittal_angle(trial: Trial, subject: Subject, proximal: str, distal: str) -> np.ndarray:
+def sagittal_angle(
+    trial: Trial, subject: Subject, proximal: str, distal: str
+) -> np.ndarray:
     """The deposit's angle convention recomputed from the transforms [deg] ``(T,)``.
 
     The first angle of an extrinsic ``xzy`` decomposition of the distal bone's
@@ -164,7 +169,10 @@ def sagittal_angle(trial: Trial, subject: Subject, proximal: str, distal: str) -
     from scipy.spatial.transform import Rotation  # noqa: PLC0415
 
     out = np.full(len(trial.stance_pct), np.nan)
-    rp, rd = subject.bones[proximal].inertial[:3, :3], subject.bones[distal].inertial[:3, :3]
+    rp, rd = (
+        subject.bones[proximal].inertial[:3, :3],
+        subject.bones[distal].inertial[:3, :3],
+    )
     for i in trial.tracked:
         a = trial.transforms[proximal][i, :3, :3] @ rp
         b = trial.transforms[distal][i, :3, :3] @ rd
@@ -184,7 +192,9 @@ def long_axis(points: np.ndarray) -> np.ndarray:
     return np.linalg.svd(points - points.mean(axis=0), full_matrices=False)[2][0]
 
 
-def metatarsal_head(subject: Subject, depth_fraction: float = 0.2) -> tuple[np.ndarray, float]:
+def metatarsal_head(
+    subject: Subject, depth_fraction: float = 0.2
+) -> tuple[np.ndarray, float]:
     """Sphere fitted to the distal *depth_fraction* of the first metatarsal [mm, CT].
 
     The distal end is the end of the long axis nearer the proximal phalanx.
@@ -197,7 +207,9 @@ def metatarsal_head(subject: Subject, depth_fraction: float = 0.2) -> tuple[np.n
     return sphere_fit(p[s > s.max() - depth_fraction * np.ptp(s)])
 
 
-def helical_axis(t1: np.ndarray, t2: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
+def helical_axis(
+    t1: np.ndarray, t2: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, float]:
     """Finite helical axis of the motion from pose *t1* to *t2* (4x4 maps).
 
     Returns:
@@ -224,6 +236,7 @@ def mtp_axis_offset(trial: Trial, subject: Subject) -> tuple[float, float]:
     Returns:
         The distance and the rotation angle [deg].
     """
+
     def rel(i: int) -> np.ndarray:
         return np.linalg.inv(trial.transforms["mt1"][i]) @ trial.transforms["ph1"][i]
 
