@@ -12,7 +12,7 @@ mass of Christophy et al.'s torso-only model (7.486 kg at the frame origin; its 
 18.6 % of body mass, the sacrum's 6.36 kg at the midpoint of the anterior superior
 iliac spines, 11 cm in front of the sacrum. Measured, the trunk below L5 is 10.7 %
 (Pearsall et al. 1996, CT, 4 adults) or 11.17 % (de Leva 1996, males); the
-``myolegs`` pelvis alone is 11.04 %. The T1-L5 levels hold 25.5 % (Pearsall 30.9 %)
+``myolegs`` pelvis alone is 11.03 %. The T1-L5 levels hold 23.7 % (Pearsall 30.9 %)
 and the body above L5-S1 41.7 % (de Leva 49.1 %).
 
 With ``fix_trunk_mass`` the sacrum's mass goes to the seventeen T1-L5 bodies, which
