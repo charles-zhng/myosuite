@@ -251,6 +251,76 @@ def kinematic_inverse_dynamics(
     return out
 
 
+def proximal_moment(
+    model: mujoco.MjModel,
+    qpos: np.ndarray,
+    dt: float,
+    body: str,
+    point: np.ndarray,
+    wrenches: Mapping[str, np.ndarray],
+) -> np.ndarray:
+    """Moment the parent of *body* applies to the subtree of *body*, about a moving point.
+
+    Newton-Euler of the subtree from differentiated kinematics (central differences of
+    the bodies' centres of mass and orientations): the moment the subtree's motion and
+    gravity need about *point*, less that of the external wrenches. This is the
+    intersegmental moment a laboratory reports about its joint centre (Visual3D's
+    segment proximal-end torque); about a point of a hinge axis, its component on the
+    axis is the hinge's generalized force less the dof's armature term.
+
+    Args:
+        model: Compiled model.
+        qpos: ``(T, nq)`` positions.
+        dt: Sample period [s].
+        body: Root body of the subtree (e.g. ``talus_r`` for the foot).
+        point: ``(T, 3)`` point, world frame [m].
+        wrenches: As in :func:`kinematic_inverse_dynamics`; those on bodies outside
+            the subtree are ignored.
+
+    Returns:
+        ``(T, 3)`` moment [N m], world frame.
+    """
+    root = model.body(body).id
+    ids = [b for b in range(model.nbody) if b == root or _is_descendant(model, b, root)]
+    d = mujoco.MjData(model)
+    n = len(qpos)
+    x = np.empty((n, len(ids), 3))
+    rot = np.empty((n, len(ids), 3, 3))
+    for k in range(n):
+        d.qpos[:] = qpos[k]
+        mujoco.mj_kinematics(model, d)
+        x[k], rot[k] = d.xipos[ids], d.ximat[ids].reshape(-1, 3, 3)
+    acc = np.gradient(np.gradient(x, dt, axis=0), dt, axis=0) - model.opt.gravity
+    skew = np.einsum("tbij,tbkj->tbik", np.gradient(rot, dt, axis=0), rot)
+    w = 0.5 * np.stack(
+        [skew[..., 2, 1] - skew[..., 1, 2], skew[..., 0, 2] - skew[..., 2, 0],
+         skew[..., 1, 0] - skew[..., 0, 1]], -1,
+    )  # fmt: skip
+    alpha = np.gradient(w, dt, axis=0)
+    inertia = np.einsum("tbij,bj,tbkj->tbik", rot, model.body_inertia[ids], rot)
+    iw = np.einsum("tbij,tbj->tbi", inertia, w)
+    mass = model.body_mass[ids][None, :, None]
+    p = np.asarray(point, dtype=float)[:, None]
+    need = (
+        np.einsum("tbij,tbj->tbi", inertia, alpha)
+        + np.cross(w, iw)
+        + np.cross(x - p, mass * acc)
+    ).sum(1)
+    ext = np.zeros((n, 3))
+    for name, wr in wrenches.items():
+        if model.body(name).id in ids:
+            ext += wr[:, 3:] - np.cross(point, wr[:, :3])
+    return need - ext
+
+
+def _is_descendant(model: mujoco.MjModel, b: int, root: int) -> bool:
+    while b:
+        b = int(model.body_parentid[b])
+        if b == root:
+            return True
+    return False
+
+
 def walking_speed(r: Mapping[str, Any]) -> float:
     """Mean root speed along the rollout's forward axis [m/s] (start to end)."""
     t, q = r["time"], r["qpos"]
