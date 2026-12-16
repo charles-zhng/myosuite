@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import re
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -52,6 +53,27 @@ MIN_HEAT_RATE_W_PER_KG: float = 1.0
 # (2003) p. 105. Never applied implicitly: pass it to :func:`integrate_metabolics`.
 UMBERGER2003_BASAL_W_PER_KG: float = 1.2
 MUSCLE_MASS_SOURCES: tuple[str, ...] = ("force_over_tension", "measured_volume")
+SLOW_TWITCH_SOURCES: tuple[str, ...] = ("uniform", "measured")
+# Measured type I fibre fraction of the muscles where at least two independent human
+# measurements agree, as the sample-weighted mean of the published means:
+# - soleus: Johnson et al. 1973 (J Neurol Sci 18:111; autopsy, n = 6) 89 %, as reprinted
+#   in Moore et al. 2017 (J Anat 231:626) Table 1; Edgerton et al. 1975 (Histochem J
+#   7:259; autopsy, n = 32) 70 %; Soendenbroe et al. 2026 (J Anat; biopsy, n = 9)
+#   82 +/- 14 % (Table 1).
+# - tibialis anterior: Johnson et al. 1973 73 % (Moore 2017 Table 1); consistent with
+#   the 10-50 % type 2 by depth in whole cross-sections (Henriksson-Larsen et al. 1983,
+#   Histochem J 15:167; autopsy, n = 5).
+# - vastus lateralis: Staron et al. 2000 (J Histochem Cytochem 48:623; biopsy, n = 150)
+#   41 %; Lexell et al. 1983 (Acta Physiol Scand 117:115; whole cross-sections, n = 5)
+#   52 %; Soendenbroe et al. 2026 59 +/- 10 % (n = 9); Edgerton et al. 1975 32 % (n = 32).
+# - medial gastrocnemius: Van de Casteele et al. 2024 (J Appl Physiol 137:1341; biopsy,
+#   n = 40) 64.7 %; Edgerton et al. 1975 gastrocnemius about 50 % (n = 32).
+MEASURED_SLOW_TWITCH_FRACTION: dict[str, float] = {
+    "soleus": 0.75,
+    "tibant": 0.73,
+    "vaslat": 0.41,
+    "gasmed": 0.58,
+}
 # Stature of the reference person the strength calibration is scaled to (Rajagopal 2016).
 REFERENCE_STATURE_M: float = 1.70
 
@@ -70,16 +92,50 @@ class EnergyModelCfg:
             ``ref_male_pcsa`` strength is set from), ``F_max`` over tension for muscles
             with neither (neck, fingers).
         stature_m: Stature [m] for the volume regressions.
+        slow_twitch: ``"uniform"``: every muscle has the OpenSim default slow-twitch
+            fraction; ``"measured"``: the measured fraction of
+            :data:`MEASURED_SLOW_TWITCH_FRACTION` where one exists, the default
+            elsewhere (:func:`slow_twitch_fractions`).
     """
 
     muscle_mass: str = "force_over_tension"
     stature_m: float = REFERENCE_STATURE_M
+    slow_twitch: str = "uniform"
 
     def __post_init__(self) -> None:
         if self.muscle_mass not in MUSCLE_MASS_SOURCES:
             raise ValueError(
                 f"muscle_mass {self.muscle_mass!r} not in {MUSCLE_MASS_SOURCES}"
             )
+        if self.slow_twitch not in SLOW_TWITCH_SOURCES:
+            raise ValueError(
+                f"slow_twitch {self.slow_twitch!r} not in {SLOW_TWITCH_SOURCES}"
+            )
+
+
+def slow_twitch_fractions(
+    names: Sequence[str],
+    energy: EnergyModelCfg | None = None,
+    default: float = OPENSIM_SLOW_TWITCH_FRACTION,
+) -> np.ndarray:
+    """Slow-twitch fraction of each named muscle under ``energy.slow_twitch``.
+
+    Args:
+        names: Muscle actuator names, ``(M,)``; an entity prefix (``robot/``) and a
+            side suffix (``_r`` / ``_l``) are ignored.
+        energy: Energy-model options (``None``: the defaults).
+        default: Fraction of muscles without a measurement.
+
+    Returns:
+        ``(M,)`` float64 fractions.
+    """
+    energy = energy or EnergyModelCfg()
+    out = np.full(len(names), float(default))
+    if energy.slow_twitch == "measured":
+        for i, n in enumerate(names):
+            base = re.sub(r"_(r|l)$", "", str(n).split("/")[-1])
+            out[i] = MEASURED_SLOW_TWITCH_FRACTION.get(base, out[i])
+    return out
 
 
 def _array_module(x: Any) -> Any:
@@ -616,7 +672,8 @@ def mujoco_muscle_inputs(
         specific_tension_pa: Specific tension for :func:`muscle_mass`, in Pa.
         density_kg_m3: Muscle density for :func:`muscle_mass`, in kg/m^3.
         energy: Energy-model options for the muscle masses (:func:`muscle_masses`;
-            body mass ``mj_getTotalmass``).
+            body mass ``mj_getTotalmass``) and the measured slow-twitch fractions,
+            which replace *slow_twitch_fraction* where they exist.
 
     Returns:
         ``(state, params)`` as NumPy float64 arrays of shape ``(M,)``.
@@ -708,7 +765,11 @@ def mujoco_muscle_inputs(
             specific_tension_pa=specific_tension_pa,
             density_kg_m3=density_kg_m3,
         )
-        params = dataclasses.replace(params, mass=mass)
+        slow = params.slow_twitch_fraction
+        if energy.slow_twitch != "uniform":
+            fixed = slow_twitch_fractions(names, energy, default=np.nan)
+            slow = np.where(np.isnan(fixed), slow, fixed)
+        params = dataclasses.replace(params, mass=mass, slow_twitch_fraction=slow)
     return state, params
 
 

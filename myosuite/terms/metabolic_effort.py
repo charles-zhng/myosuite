@@ -34,6 +34,7 @@ from myosuite.biomechanics.metabolics import (
     MuscleParameters,
     MuscleState,
     muscle_masses,
+    slow_twitch_fractions,
     umberger2010,
 )
 from myosuite.physics import elastic_muscle as em
@@ -95,11 +96,14 @@ class MetabolicIndex:
         Args:
             model: Compiled model.
             body_mass: Normaliser in kg (``None``: ``mj_getTotalmass``).
-            slow_twitch_fraction: Slow-twitch fraction of every muscle (the scoring
-                default of :func:`~myosuite.biomechanics.metabolics.mujoco_muscle_inputs`).
+            slow_twitch_fraction: Slow-twitch fraction of every muscle without a
+                measured one (the scoring default of
+                :func:`~myosuite.biomechanics.metabolics.mujoco_muscle_inputs`).
             energy: Energy-model options (muscle masses,
                 :func:`~myosuite.biomechanics.metabolics.muscle_masses`, with the body
-                mass ``mj_getTotalmass``); ``None``: the defaults.
+                mass ``mj_getTotalmass``; slow-twitch fractions,
+                :func:`~myosuite.biomechanics.metabolics.slow_twitch_fractions`);
+                ``None``: the defaults.
 
         Raises:
             ValueError: If the model has no muscles.
@@ -144,15 +148,13 @@ class MetabolicIndex:
             curves = p.curves
             f_max[el_pos], lo[el_pos], vmax[el_pos] = p.f_max, p.l_opt, p.v_max
             fib_adr = model.actuator_actadr[e_ids[~p.rigid]].astype(np.int64)
+        names = [model.actuator(int(a)).name for a in ids]
         params = MuscleParameters(
             max_isometric_force=f_max,
             optimal_fiber_length=lo,
             max_contraction_velocity=vmax,
-            slow_twitch_fraction=np.full(len(ids), float(slow_twitch_fraction)),
-            mass=muscle_masses(
-                [model.actuator(int(a)).name for a in ids], f_max, lo,
-                mujoco.mj_getTotalmass(model), energy,
-            ),
+            slow_twitch_fraction=slow_twitch_fractions(names, energy, slow_twitch_fraction),
+            mass=muscle_masses(names, f_max, lo, mujoco.mj_getTotalmass(model), energy),
         )  # fmt: skip
         act_adr = model.actuator_actadr[ids] + model.actuator_actnum[ids] - 1
         mass = mujoco.mj_getTotalmass(model) if body_mass is None else body_mass

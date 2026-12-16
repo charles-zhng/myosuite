@@ -341,6 +341,8 @@ class MimicTaskCfg:
                 data["effort"].pop("metabolic")
             if self.effort.metabolic_model == EnergyModelCfg():
                 data["effort"].pop("metabolic_model")
+            elif self.effort.metabolic_model.slow_twitch == "uniform":
+                data["effort"]["metabolic_model"].pop("slow_twitch")
         if self.noise == NoiseCfg():
             data.pop("noise")
         blob = json.dumps(data, sort_keys=True, default=str)
