@@ -3,7 +3,8 @@
 Gating references only (sources, samples and spreads in
 :mod:`myosuite.biomechanics.trunk_neck_refs`). Every body is built from explicit
 options through :func:`_config`: the anatomy checks gate on the elastic body
-(``enable_elastic_muscles``) and are repeated on the default (calibrated) body.
+(``enable_elastic_muscles``) and are repeated on ``pre1214``, the default before
+2026-12-14 (calibrated, anatomy fixes off).
 """
 
 from __future__ import annotations
@@ -19,10 +20,10 @@ pytest.importorskip("myo_sim")
 
 pytestmark = pytest.mark.tier2
 
-BODIES = ("elastic", "default")
+BODIES = ("elastic", "pre1214")
 AXES = ("FE", "LB", "AR")
-# "default" is the calibrated body without the anatomy fixes, plus the lumbar and
-# thoracic options under test.
+# "pre1214" is the default before 2026-12-14 (without_fixes: calibrated with
+# ref_male_calf_elastic, anatomy fixes off), plus the lumbar and thoracic options under test.
 
 TRUNK_FLEXION = pytest.mark.xfail(
     strict=True,
@@ -33,7 +34,7 @@ TRUNK_FLEXION = pytest.mark.xfail(
 
 STANDING_LOAD = pytest.mark.xfail(
     strict=True,
-    reason="g76: standing L4-L5 compression 1999 N (elastic) and 1898 N (default) against "
+    reason="g76: standing L4-L5 compression 1999 N (elastic) and 1898 N (pre1214) against "
     "445-1000 N (582 and 662 N without the thoracic spine): no muscle has an extensor "
     "moment arm worth the name about T1-T6 (peak 0.6-4.6 N m per level against a gravity "
     "moment of 6-11 N m; LTpT_T1-T5 run straight from the chest wrap on T9), so static "
@@ -42,12 +43,12 @@ STANDING_LOAD = pytest.mark.xfail(
 FLEXED_RATIO = pytest.mark.xfail(
     strict=True,
     reason="g76: flexed/standing L4-L5 load 2576/1999 = 1.29 (elastic) and 1884/1898 = 0.99 "
-    "(default) against >= 2 (Wilke, Rohlmann, Nachemson); the standing load is inflated by the "
+    "(pre1214) against >= 2 (Wilke, Rohlmann, Nachemson); the standing load is inflated by the "
     "saturated thoracic extensors (STANDING_LOAD)",
 )
 CALF_FLEXION = pytest.mark.xfail(
     strict=True,
-    reason="g70/g76: default body trunk flexion 159.0 N m with and without the thoracic spine "
+    reason="g70/g76: pre1214 body trunk flexion 159.0 N m with and without the thoracic spine "
     "against Sheikhzadeh 2008's 120 +/- 37 (+1.05 SD): the lumbar moment arms are unchanged",
 )
 
@@ -63,7 +64,7 @@ def _config(body: str, thoracic: bool = True, **extra: object):  # noqa: ANN202
     }
     if body == "elastic":
         return FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True, **opts)
-    if body == "default":
+    if body == "pre1214":
         from myosuite.tests.support.fullbody_v2_fixes import without_fixes  # noqa: PLC0415
 
         return without_fixes(**opts)
@@ -444,7 +445,7 @@ def test_flexed_over_standing_l4_l5_load(body: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "body", ["elastic", pytest.param("default", marks=CALF_FLEXION)]
+    "body", ["elastic", pytest.param("pre1214", marks=CALF_FLEXION)]
 )
 def test_trunk_flexion_moment_within_sheikhzadeh2008(body: str) -> None:
     from myosuite.biomechanics import trunk_neck_refs as tn  # noqa: PLC0415
