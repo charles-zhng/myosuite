@@ -75,6 +75,10 @@ the fitted pelvis's early-stance fore-aft acceleration missed its markers' by up
 0.056 g and p4's fitted acromion missed its markers' by 0.05 g (the arm markers moved
 the trunk); at 5 both stay within 0.004 g on p3, p4, p7 and p8."""
 
+PUSH_OFF_TOE_DORSIFLEXION_DEG = 41.1
+"""Peak first-MTP dorsiflexion in barefoot walking [deg]: the mean of 40.2 +- 5.5
+(n = 26, 1.3 m/s; Williams, Arch & Bruening 2023, J Foot Ankle Res 16:44, Table 1)
+and 42 (n = 33; Nawoczenski et al. 1999, J Bone Joint Surg Am 81:370)."""
 _ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -548,6 +552,84 @@ def belt_floor(m: mujoco.MjModel, qpos: np.ndarray, stance: np.ndarray) -> float
     h = tc.foot_contacts(m, qpos)[0]
     mid = tc.stance_part(stance, *MIDSTANCE)
     return float(np.median(h[mid]))
+
+
+def push_off_toes(
+    m: mujoco.MjModel, qpos: np.ndarray, stance: np.ndarray, dt: float
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """Toes flat on the belt in stance up to the walking peak dorsiflexion, then rolled over.
+
+    The MTP carries no marker (held at zero by the fit). In stance the toes stay at
+    their standing pitch (``flat_toes`` of ``retarget_opensim_ik.py``) until that
+    takes the MTP past :data:`PUSH_OFF_TOE_DORSIFLEXION_DEG`; from then to toe-off
+    the foot turns over the toe tips: the MTP is the dorsiflexion (at most the peak)
+    that keeps the toes' lowest point at the height it had when the peak was
+    reached, so the dorsiflexion is undone as the forefoot rises (Bojsen-Moller &
+    Lamoreux 1979, Acta Orthop Scand 50:471). After toe-off the toes relax back with
+    ``MTP_RELAX_S``.
+    """
+    from myosuite.core import trajectory_contacts as tc  # noqa: PLC0415
+
+    rt = _module(
+        "retarget_opensim_ik", _ROOT / "scripts" / "mimic" / "retarget_opensim_ik.py"
+    )
+    flat, _ = rt._flat_toes(m, qpos, stance, dt, standing_target=True)
+    peak = float(np.radians(PUSH_OFF_TOE_DORSIFLEXION_DEG))
+    decay = float(np.exp(-dt / rt.MTP_RELAX_S))
+    out = np.array(qpos, float)
+    d = mujoco.MjData(m)
+    coll = m.geom_contype.astype(bool) | m.geom_conaffinity.astype(bool)
+    info: dict[str, Any] = {"peak_deg": PUSH_OFF_TOE_DORSIFLEXION_DEG}
+    for s, side in enumerate("lr"):
+        j = m.joint(f"mtp_angle_{side}").id
+        adr = m.jnt_qposadr[j]
+        geoms = np.flatnonzero((m.geom_bodyid == m.jnt_bodyid[j]) & coll)
+
+        def toe_low(q: np.ndarray, dorsi: float) -> float:
+            d.qpos[:] = q
+            d.qpos[adr] = q[adr] - dorsi  # negative mtp_angle is dorsiflexion
+            mujoco.mj_kinematics(m, d)
+            return min(
+                float((d.geom_xpos[g] + d.geom_xmat[g].reshape(3, 3) @ tc.lowest_point(m, d, g))[2])
+                for g in geoms
+            )  # fmt: skip
+
+        raw = np.where(stance[:, s], qpos[:, adr] - flat[:, adr], 0.0)
+        rolled = at_peak = 0
+        v = np.r_[False, stance[:, s], False].astype(int)
+        for a, b in zip(np.flatnonzero(np.diff(v) == 1), np.flatnonzero(np.diff(v) == -1)):
+            over = np.flatnonzero(raw[a:b] > peak)
+            if not len(over):
+                continue
+            t0 = a + int(over[0])
+            level = toe_low(qpos[t0], float(raw[t0]))
+            for t in range(t0, b):
+                hi = min(peak, float(raw[t]))
+                if toe_low(qpos[t], hi) <= level:
+                    raw[t] = hi
+                    at_peak += 1
+                    continue
+                lo_, hi_ = 0.0, hi
+                if toe_low(qpos[t], 0.0) < level:
+                    for _ in range(30):
+                        mid = 0.5 * (lo_ + hi_)
+                        lo_, hi_ = (lo_, mid) if toe_low(qpos[t], mid) >= level else (mid, hi_)
+                raw[t] = hi_ if toe_low(qpos[t], 0.0) < level else 0.0
+                rolled += 1
+        extra = raw.copy()
+        for t in range(1, len(extra)):
+            if not stance[t, s]:
+                extra[t] = extra[t - 1] * decay
+        out[:, adr] = qpos[:, adr] - extra
+        ends = np.flatnonzero(np.diff(v) == -1) - 1
+        ends = ends[(ends >= 0) & (ends < len(extra) - 1)]
+        info[f"mtp_angle_{side}"] = {
+            "max_dorsiflexion_deg": float(np.degrees(extra[stance[:, s]].max(initial=0.0))),
+            "toe_off_dorsiflexion_deg_mean": float(np.degrees(extra[ends].mean())) if len(ends) else None,
+            "frames_rolled": int(rolled),
+            "frames_at_peak_below_level": int(at_peak),
+        }  # fmt: skip
+    return out, info
 
 
 def clear_swing_toes(
@@ -1024,7 +1106,7 @@ def fit_details(
     fz = jk.lowpass(raw.force[:, :, 2], raw.force_rate, STANCE_LOWPASS_HZ)
     load = np.stack([np.interp(start + t, tf, fz[:, k]) for k in range(2)], 1)
     stance = tc.clean_runs(load > vdz.CONTACT_N, max(1, round(rt.MIN_PHASE_S * rate)))
-    qpos, toes = rt._flat_toes(m, qpos, stance, dt, standing_target=True)
+    qpos, toes = push_off_toes(m, qpos, stance, dt)
     floor = belt_floor(m, qpos, stance)
     qpos[:, r + 2] -= floor
     qpos, swing_toes = clear_swing_toes(m, qpos, stance)
@@ -1081,7 +1163,7 @@ def fit_details(
             "markers": {lm.source: lm.body for lm in cal.lmap.landmarks},
             "marker_lowpass_hz": lowpass_hz,
             "gaps_filled_up_to_s": MAX_GAP_S,
-            "mtp": "no marker: held at 0 in the IK, dorsiflexed in stance (flat_toes) "
+            "mtp": "no marker: held at 0 in the IK, dorsiflexed in stance (push_off_toes) "
             "and in swing where the toes would reach below the belt",
             "lab_to_model": vdz.LAB_TO_MODEL.tolist(),
         },
