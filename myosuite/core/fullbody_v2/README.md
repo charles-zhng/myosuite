@@ -13,6 +13,29 @@ evaluation (`scripts/eval_fullbody_v2_biomech.py`) need reference data that is n
 distributed with the repository: the OpenSim source models, the tables derived from them,
 and gait, strength and joint-load data.
 
+## Stepping the elastic body without an environment
+
+`make_env` and the mjlab reset event put the elastic muscles' fibres at static equilibrium.
+With a raw `MjModel`, compile with `elastic_muscle.compile_spec`, hold a
+`CpuElasticRuntime`, set the pose and run `mj_forward` *before* `CpuElasticRuntime.reset`:
+
+```python
+from myosuite.physics import elastic_muscle as em
+
+model = em.compile_spec(spec)
+rt = em.CpuElasticRuntime.acquire(model)
+data = mujoco.MjData(model)
+data.qpos[:] = qpos  # project the joint couplings first
+mujoco.mj_forward(model, data)  # actuator_length of this pose
+rt.reset(model, data)  # equilibrium fibre lengths, then mj_forward
+```
+
+`reset` reads `data.actuator_length`, which a fresh `MjData` holds as zeros. Without the
+first `mj_forward` every fibre starts at its minimum length with its tendon stretched (up
+to 21 F_max): on the pinned default body that is 111.6 rad/s at both ankles in the first
+step, against 3.3 rad/s after a proper reset. The same holds on mujoco-warp: run
+`mujoco_warp.forward` before `elastic_muscle_warp.initialize_fiber_lengths`.
+
 ## Pointing at the data
 
 Set `MYOSUITE_BIOMECH_REFS` to the reference-data folder. Without it, MyoSuite looks for a
