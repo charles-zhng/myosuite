@@ -189,6 +189,11 @@ class FullbodyV2SpecConfig:
         enable_arm_inertia: de Leva 1996 centres of mass and radii of gyration of
             the upper arms, forearms and hands, their masses kept
             (:mod:`~myosuite.core.fullbody_v2.arm_inertia`).
+        fix_trunk_mass: The sacrum's duplicated pelvis mass moved to the T1-L5
+            vertebral bodies, which get the measured level-by-level mass profile
+            (Keenan et al. 2014, Pearsall et al. 1996), each level's centre of mass
+            and radii of gyration kept (:mod:`~myosuite.core.fullbody_v2.trunk_mass`;
+            needs ``enable_thoracic_spine``).
         fix_wrist_range: Wrist deviation range at measured norms with myo_sim's
             radial-positive sign, 40 deg ulnar to 25 deg radial instead of 10 deg
             ulnar to 25 deg radial (:mod:`~myosuite.core.fullbody_v2.wrist_range`).
@@ -321,6 +326,7 @@ class FullbodyV2SpecConfig:
     enable_thoracic_spine: bool = True
     enable_leg_inertia: bool = True
     enable_arm_inertia: bool = True
+    fix_trunk_mass: bool = False
     fix_wrist_range: bool = True
     fix_wrist_wraps: bool = True
     fix_trunk_muscle_paths: bool = True
@@ -389,6 +395,8 @@ class FullbodyV2SpecConfig:
             raise ValueError("spine_thoracic needs enable_flexible_spine=True")
         if self.enable_thoracic_spine and not self.fix_lumbar_range:
             raise ValueError("enable_thoracic_spine needs fix_lumbar_range=True")
+        if self.fix_trunk_mass and not self.enable_thoracic_spine:
+            raise ValueError("fix_trunk_mass needs enable_thoracic_spine=True")
         if self.fix_trunk_muscle_paths and not self.fix_symmetry:
             raise ValueError("fix_trunk_muscle_paths needs fix_symmetry=True")
         if self.fix_thoracic_erector_paths and not self.enable_thoracic_spine:
