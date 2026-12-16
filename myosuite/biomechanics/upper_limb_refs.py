@@ -1536,4 +1536,6 @@ def fibre_means_agree(refs: Sequence[FibreLength], k: float = 2.0) -> bool:
 
 def gating_shoulder_fibres() -> tuple[str, ...]:
     """Muscles of :data:`SHOULDER_FIBRE_REFS` whose measured means agree (gating)."""
-    return tuple(m for m, refs in SHOULDER_FIBRE_REFS.items() if fibre_means_agree(refs))
+    return tuple(
+        m for m, refs in SHOULDER_FIBRE_REFS.items() if fibre_means_agree(refs)
+    )
