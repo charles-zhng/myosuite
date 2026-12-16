@@ -597,7 +597,9 @@ def push_off_toes(
         raw = np.where(stance[:, s], qpos[:, adr] - flat[:, adr], 0.0)
         rolled = at_peak = 0
         v = np.r_[False, stance[:, s], False].astype(int)
-        for a, b in zip(np.flatnonzero(np.diff(v) == 1), np.flatnonzero(np.diff(v) == -1)):
+        for a, b in zip(
+            np.flatnonzero(np.diff(v) == 1), np.flatnonzero(np.diff(v) == -1)
+        ):
             over = np.flatnonzero(raw[a:b] > peak)
             if not len(over):
                 continue
@@ -613,7 +615,9 @@ def push_off_toes(
                 if toe_low(qpos[t], 0.0) < level:
                     for _ in range(30):
                         mid = 0.5 * (lo_ + hi_)
-                        lo_, hi_ = (lo_, mid) if toe_low(qpos[t], mid) >= level else (mid, hi_)
+                        lo_, hi_ = (
+                            (lo_, mid) if toe_low(qpos[t], mid) >= level else (mid, hi_)
+                        )
                 raw[t] = hi_ if toe_low(qpos[t], 0.0) < level else 0.0
                 rolled += 1
         extra = raw.copy()
@@ -1804,7 +1808,9 @@ def belt_inverse_dynamics(
                 mal = np.nanmean(cc.phase_curves(-pm[:, 1] / mass, t, cyc), 0)
                 rec[key] |= {
                     "malleoli_moment_r": float(np.corrcoef(mal, vmc)[0, 1]),
-                    "malleoli_moment_rmsd": float(np.sqrt(np.nanmean((mal - vmc) ** 2))),
+                    "malleoli_moment_rmsd": float(
+                        np.sqrt(np.nanmean((mal - vmc) ** 2))
+                    ),
                     "malleoli_peak_moment": peak(mal),
                     "malleoli_moment_35_50": float(np.nanmean(mal[35:51])),
                 }

@@ -281,11 +281,7 @@ def proximal_moment(
         ``(T, 3)`` moment [N m], world frame.
     """
     root = model.body(body).id
-    ids = [
-        b
-        for b in range(model.nbody)
-        if b == root or _is_descendant(model, b, root)
-    ]
+    ids = [b for b in range(model.nbody) if b == root or _is_descendant(model, b, root)]
     d = mujoco.MjData(model)
     n = len(qpos)
     x = np.empty((n, len(ids), 3))
@@ -301,9 +297,7 @@ def proximal_moment(
          skew[..., 1, 0] - skew[..., 0, 1]], -1,
     )  # fmt: skip
     alpha = np.gradient(w, dt, axis=0)
-    inertia = np.einsum(
-        "tbij,bj,tbkj->tbik", rot, model.body_inertia[ids], rot
-    )
+    inertia = np.einsum("tbij,bj,tbkj->tbik", rot, model.body_inertia[ids], rot)
     iw = np.einsum("tbij,tbj->tbi", inertia, w)
     mass = model.body_mass[ids][None, :, None]
     p = np.asarray(point, dtype=float)[:, None]
