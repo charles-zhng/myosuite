@@ -69,9 +69,10 @@ def test_record_is_built_on_the_new_geometry() -> None:
 
     rec = sv.load_strength_variants()["variants"][VARIANT]
     assert sv.is_pcsa_record(rec)
-    # fitted before fix_clavicle_length existed; rigid() leaves it off
+    # fitted before fix_clavicle_length and fix_spine_passive existed; rigid() leaves them off
     toggles = ca.new_geometry_toggles()
     assert not toggles.pop("fix_clavicle_length")
+    assert not toggles.pop("fix_spine_passive")
     assert rec["base_config"]["toggles"] == toggles
     assert set(rec["pcsa_specific_tension"]) == {"leg", "arm", "trunk"}
     for key in ("group_multipliers", "slack_shifts", "passive_strain_shifts"):
