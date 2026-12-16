@@ -144,17 +144,24 @@ def score_shape(
     b = ec.band(subj)
     s = ec.score_curve(ec.peak_normalize(curve), b, cycle_s, threshold)
     loo = ec.leave_one_out(subj, cycle_s, threshold=threshold)
-    ceil = {k: ec.summarize([x[k] for x in loo]) for k in ("r", "max_onset_offset_ms", "in_band")}
+    ceil = {
+        k: ec.summarize([x[k] for x in loo])
+        for k in ("r", "max_onset_offset_ms", "in_band")
+    }
     ceil["abs_lag_ms"] = ec.summarize([abs(x["lag_ms"]) for x in loo])
     ceil["frac_lag_within_tol"] = float(np.mean([x["lag_within_tol"] for x in loo]))
-    ceil["frac_timing_within_tol"] = float(np.mean([x["timing_within_tol"] for x in loo]))
+    ceil["frac_timing_within_tol"] = float(
+        np.mean([x["timing_within_tol"] for x in loo])
+    )
     out = {k: v for k, v in s.items() if k not in ("bursts", "burst_timing")}
     out.update(model_bursts=s["bursts"], n_subjects=len(subj), ceiling=ceil,
                model_r_percentile=float(np.mean([x["r"] < s["r"] for x in loo]) * 100.0))  # fmt: skip
     return out
 
 
-def burst_spread(subjects: np.ndarray, threshold: float = 0.3) -> list[dict[str, float]]:
+def burst_spread(
+    subjects: np.ndarray, threshold: float = 0.3
+) -> list[dict[str, float]]:
     """On/off timing of the cohort-mean bursts with the between-person spread [% cycle].
 
     Each subject's bursts are paired with the mean curve's (:func:`emg_cohort.match_bursts`);
@@ -194,7 +201,9 @@ def side_cycles(
     return c[(c[:, 0] >= skip_s) & (d >= lo_s) & (d <= hi_s)]
 
 
-def anatomical_frames(model: Any, qpos: np.ndarray, bodies: tuple[str, ...]) -> dict[str, Any]:
+def anatomical_frames(
+    model: Any, qpos: np.ndarray, bodies: tuple[str, ...]
+) -> dict[str, Any]:
     """Segment frames and origins of *bodies* over a rollout.
 
     Args:
@@ -224,7 +233,9 @@ def anatomical_frames(model: Any, qpos: np.ndarray, bodies: tuple[str, ...]) -> 
     return {b: (frames[b], pos[b]) for b in bodies}
 
 
-def model_motion(seg: dict[str, Any], t: np.ndarray, cycles: np.ndarray) -> dict[str, np.ndarray]:
+def model_motion(
+    seg: dict[str, Any], t: np.ndarray, cycles: np.ndarray
+) -> dict[str, np.ndarray]:
     """Cycle curves of pelvis and thorax angles and arm swing [deg].
 
     Args:
@@ -260,3 +271,91 @@ def model_motion(seg: dict[str, Any], t: np.ndarray, cycles: np.ndarray) -> dict
 def curve_ranges(curves: dict[str, np.ndarray]) -> dict[str, float]:
     """Range of the cycle-mean curve of each ``(K, 101)`` entry [deg]."""
     return {k: float(np.ptp(v.mean(0))) for k, v in curves.items()}
+
+
+SEGMENT_BODIES = ("pelvis", "torso", "humerus_r", "ulna_r", "humerus_l", "ulna_l")
+"""Bodies :func:`model_motion` needs."""
+
+SEXES: dict[str, bool | None] = {"all": None, "M": True, "F": False}
+
+MIN_SUBJECTS = 5
+"""Fewest subjects a reference group needs to be scored against."""
+
+
+def model_emg_curve(
+    r: dict[str, Any], cycles: np.ndarray, muscles: tuple[str, ...], side: str,
+    signal: str = "activation",
+) -> tuple[np.ndarray | None, list[str]]:  # fmt: skip
+    """Cycle-mean ``(101,)`` force-weighted *signal* of *muscles* + ``_<side>`` (``r``/``l``)."""
+    names = [str(n) for n in r["muscle_names"]]
+    idx = [names.index(f"{m}_{side}") for m in muscles if f"{m}_{side}" in names]
+    if not idx or not len(cycles):
+        return None, []
+    fmax = np.asarray(r["max_isometric_force"], dtype=float)[idx]
+    x = np.asarray(r[signal], dtype=float)[:, idx] @ (fmax / fmax.sum())
+    return ec.cycle_curves(x, np.asarray(r["time"]), cycles)[:, :, 0].mean(0), [
+        names[i] for i in idx
+    ]
+
+
+def score_rollout(
+    r: dict[str, Any], cohorts: dict[str, Cohort], model: Any, band: str = "band",
+    ages: tuple[float, float] = (20.0, 45.0), skip_s: float = 1.0,
+) -> dict[str, Any]:  # fmt: skip
+    """EMG shape and timing (both sides where the cohort has them), pelvis and thorax
+    ranges and arm swing of one rollout against each cohort, overall and by sex.
+
+    Args:
+        r: Rollout (``rollout_record.load_rollout``).
+        cohorts: Name -> :class:`Cohort`.
+        model: The rollout's compiled body (for :func:`anatomical_frames`).
+        band: Speed band of the reference subjects.
+        ages: Age range of the reference subjects [y].
+        skip_s: Model cycles starting earlier are dropped [s].
+
+    Returns:
+        ``emg`` and ``rom``: ``"<cohort>/<side>/<name>/<sex>"`` -> :func:`score_shape` /
+        :func:`score_value` result; ``model_rom`` per side; cycle counts.
+    """
+    t = np.asarray(r["time"])
+    cyc = {s: side_cycles(r[f"heel_strike_{s.lower()}"], skip_s) for s in "RL"}
+    seg = anatomical_frames(model, np.asarray(r["qpos"]), SEGMENT_BODIES)
+    motion = {s: model_motion(seg, t, c) for s, c in cyc.items() if len(c)}
+    out: dict[str, Any] = {
+        "n_cycles": {s: int(len(c)) for s, c in cyc.items()},
+        "model_rom": {s: curve_ranges(m) for s, m in motion.items()}, "emg": {}, "rom": {},
+    }  # fmt: skip
+    for cn, c in cohorts.items():
+        for side in "LR" if cn == "vancriekinge2023" else "R":
+            if side not in motion:
+                continue
+            for ch, muscles in EMG_MAP[cn].items():
+                curve, used = model_emg_curve(r, cyc[side], muscles, side.lower())
+                if curve is None:
+                    continue
+                for sx, male in SEXES.items():
+                    sel = select(c, band, side, ages, male)
+                    subj = emg_curves(c, band, side, ch)[sel]
+                    subj = subj[np.all(np.isfinite(subj), 1)]
+                    if len(subj) < MIN_SUBJECTS:
+                        continue
+                    cycle_s = float(np.nanmean(c.get(band, side, "stride_s")[sel]))
+                    s = score_shape(curve, subj, cycle_s)
+                    s["muscles"] = used
+                    out["emg"][f"{cn}/{side}/{ch}/{sx}"] = s
+            ranges = motion_ranges(c, band, side)
+            for sx, male in SEXES.items():
+                sel = select(c, band, side, ages, male)
+                for key, vals in ranges.items():
+                    v = vals[sel]
+                    if np.isfinite(v).sum() < MIN_SUBJECTS:
+                        continue
+                    mkey = (
+                        f"arm_swing_{side}"
+                        if key in ("arm_swing", "arm_swing_pig")
+                        else key
+                    )
+                    out["rom"][f"{cn}/{side}/{key}/{sx}"] = score_value(
+                        out["model_rom"][side][mkey], v
+                    )
+    return out

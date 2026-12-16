@@ -34,6 +34,14 @@ Method:
   Hicks et al. 2015 100 ms timing criterion, RMSE and the fraction of the cycle inside
   the population mean +/- 2 SD band. The between-subject ceiling scores every matched
   subject against the mean and band of the others with the same measures.
+
+With ``--cohorts`` the same rollouts are also scored against the walking cohorts of
+:mod:`myosuite.biomechanics.gait_cohort` (Van Criekinge 2023: seven muscles on both legs
+including erector spinae; Schreiber 2019: eight right-leg muscles including gluteus
+maximus and medius; pelvis and thorax ranges of motion and arm swing), from the derived
+``gait/<cohort>/derived/subject_means.npz`` under the reference data (or
+``--cohort-dir``). This rebuilds each rollout's body for the segment kinematics. These are
+cohort references (speed band 1.15-1.35 m/s, ages 20-45), not the tracked person's data.
 """
 
 from __future__ import annotations
@@ -49,8 +57,10 @@ from typing import Any
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from myosuite.biomechanics import emg_cohort as ec  # noqa: E402
+from myosuite.biomechanics import gait_cohort as gc  # noqa: E402
 from myosuite.biomechanics.rollout_record import load_rollout  # noqa: E402
 from myosuite.integrations import gait120  # noqa: E402
 
@@ -435,12 +445,44 @@ def markdown(rep: dict[str, Any]) -> str:
             "",
             "Unmapped right-leg muscles: " + ", ".join(r["unmapped_right_leg_muscles"]),
         ]
+    lines += cohort_markdown(rep.get("cohort_runs", {}))
     if rep.get("skipped"):
         lines += [
             "",
             "Not scored: " + "; ".join(f"{k} ({v})" for k, v in rep["skipped"].items()),
         ]
     return "\n".join(lines) + "\n"
+
+
+def cohort_markdown(runs: dict[str, Any]) -> list[str]:
+    """Per-run tables of the cohort scores (all subjects of the band, both sexes)."""
+
+    def f(x: Any, s: str = ".2f") -> str:
+        return "n/a" if x is None else format(x, s)
+
+    lines: list[str] = []
+    for name, r in runs.items():
+        lines += ["", f"## {name}: walking cohorts (cohort references, not the tracked person)", "",
+                  "| cohort | side | channel | subjects | r | ceiling r | lag ms | ceiling abs lag ms | "
+                  "max on/off ms | ceiling max on/off ms |", "|---|---|---|---|---|---|---|---|---|---|"]  # fmt: skip
+        for key, e in r["emg"].items():
+            coh, side, ch, sex = key.split("/")
+            if sex != "all":
+                continue
+            c = e["ceiling"]
+            lines.append(
+                f"| {coh} | {side} | {ch} | {e['n_subjects']} | {f(e['r'])} | {f(c['r']['median'])} | "
+                f"{f(e['lag_ms'], '.0f')} | {f(c['abs_lag_ms']['median'], '.0f')} | "
+                f"{f(e['max_onset_offset_ms'], '.0f')} | {f(c['max_onset_offset_ms']['median'], '.0f')} |"
+            )
+        lines += ["", "| cohort | side | range of motion [deg] | model | cohort mean +/- SD (n) | z |",
+                  "|---|---|---|---|---|---|"]  # fmt: skip
+        for key, v in r["rom"].items():
+            coh, side, q, sex = key.split("/")
+            if sex == "all":
+                lines.append(f"| {coh} | {side} | {q} | {f(v['model'], '.1f')} | {f(v['mean'], '.1f')} +/- "
+                             f"{f(v['sd'], '.1f')} ({v['n']}) | {f(v['z'], '.1f')} |")  # fmt: skip
+    return lines
 
 
 def figure(rep: dict[str, Any], path: Path) -> None:
@@ -521,6 +563,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument(
         "--model-speed", type=float, default=None, help="m/s, for treadmill clips"
     )
+    p.add_argument(
+        "--cohorts", nargs="*", default=[], choices=tuple(gc.EMG_MAP),
+        help="also score against these walking cohorts (gait_cohort)",
+    )  # fmt: skip
+    p.add_argument(
+        "--cohort-dir", type=Path, default=None,
+        help="folder holding <cohort>/subject_means.npz (default <refs>/gait/<cohort>/derived)",
+    )  # fmt: skip
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--figure", type=Path, default=None)
     a = p.parse_args(argv)
@@ -528,6 +578,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if a.label and len(a.label) != len(a.rollout):
         p.error("--label needs one name per --rollout")
     return a
+
+
+def cohort_path(args: argparse.Namespace, cohort: str) -> Path:
+    """``subject_means.npz`` of *cohort* (``--cohort-dir`` or the reference data)."""
+    if args.cohort_dir is not None:
+        return args.cohort_dir / cohort / "subject_means.npz"
+    return args.refs / "gait" / cohort / "derived" / "subject_means.npz"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -540,12 +597,24 @@ def main(argv: list[str] | None = None) -> int:
            "settings": {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()
                         if k not in ("rollout", "refs")},
            "channel_map": CHANNEL_MAP, "runs": {}, "skipped": {}}  # fmt: skip
+    cohorts = {c: gc.load_cohort(c, cohort_path(args, c)) for c in args.cohorts}
+    if cohorts:
+        rep["cohort_runs"] = {}
     for name, path in zip(labels, args.rollout):
+        r = load_rollout(path)
         try:
-            rep["runs"][name] = score_rollout(load_rollout(path), pop, args)
+            rep["runs"][name] = score_rollout(r, pop, args)
         except NoCycleError as e:
             rep["skipped"][name] = str(e)
             print(f"skipped {name}: {e}", flush=True)
+            continue
+        if cohorts:
+            import score_joint_kinetics as sjk  # noqa: PLC0415
+
+            model, _ = sjk.model_for(r)
+            rep["cohort_runs"][name] = gc.score_rollout(
+                r, cohorts, model, skip_s=args.skip_s
+            )
     rep = _jsonable(rep)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(rep, indent=1))

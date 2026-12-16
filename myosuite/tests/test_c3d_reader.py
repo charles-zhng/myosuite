@@ -5,12 +5,17 @@ from __future__ import annotations
 import struct
 
 import numpy as np
+import pytest
 
 from myosuite.integrations.capture.c3d import _INTEL, _parameters
 
+pytestmark = pytest.mark.tier1
+
 
 def _group(gid: int, name: str) -> bytes:
-    body = struct.pack("<h", 3) + b"\x00"  # offset to the next record, empty description
+    body = (
+        struct.pack("<h", 3) + b"\x00"
+    )  # offset to the next record, empty description
     return struct.pack("<bb", len(name), -gid) + name.encode() + body
 
 
