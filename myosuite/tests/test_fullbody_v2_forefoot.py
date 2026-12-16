@@ -12,6 +12,10 @@
 * Windlass: the plantar fascia wraps the metatarsal heads, whose radii are 5.9-9.2 mm
   (MH5-MH1, Caravaggi et al. 2009, Table 2), so its moment arm about the MTP stays near
   that radius over the toe range instead of vanishing.
+* Toe tendons: the long extensors (extensor digitorum and hallucis longus) pass dorsal
+  to the MTP and extend (dorsiflex) the toes, the long flexors (flexor digitorum and
+  hallucis longus) pass plantar to it and flex them, over the whole toe range,
+  wherever the joint axis lies.
 """
 
 from __future__ import annotations
@@ -106,6 +110,12 @@ def test_toe_dorsiflexion_limit_admits_walking(
         ),
         pytest.param("default", {}, id="default"),
         pytest.param("default", {"enable_midfoot": True}, id="default_midfoot"),
+        pytest.param("default", {"fix_toe_axis": True}, id="toe_axis"),
+        pytest.param(
+            "default",
+            {"fix_toe_axis": True, "enable_midfoot": True},
+            id="toe_axis_midfoot",
+        ),
     ],
 )
 @pytest.mark.parametrize("side", ["r", "l"])
@@ -142,3 +152,47 @@ def test_forefoot_fixes_change_only_toe_limit_and_fascia_path() -> None:
             fascia_moment_arms(fixed, side)[:5],
             atol=1e-9,
         )
+
+
+TOE_RANGE_DEG = np.arange(30.0, -73.0, -6.0)
+"""Toe angles [deg] from the 30 deg plantarflexion limit to the 72 deg dorsiflexion
+limit (negative = dorsiflexion)."""
+TOE_TENDONS = {"edl": -1.0, "ehl": -1.0, "fdl": 1.0, "fhl": 1.0}
+"""Sign of each long toe muscle's moment arm (positive plantarflexes the toes)."""
+MIN_ARM_M = 1e-3
+"""Smallest moment arm [m] that counts as acting about the joint."""
+
+
+def toe_tendon_arms(model: mujoco.MjModel, side: str) -> dict[str, np.ndarray]:
+    """Moment arm [m] of each :data:`TOE_TENDONS` tendon about the MTP over
+    :data:`TOE_RANGE_DEG` (positive plantarflexes the toes)."""
+    data = mujoco.MjData(model)
+    joint = model.joint(f"mtp_angle_{side}")
+    ids = {k: model.tendon(f"{k}_{side}_tendon").id for k in TOE_TENDONS}
+    out: dict[str, list[float]] = {k: [] for k in TOE_TENDONS}
+    for q in np.radians(TOE_RANGE_DEG):
+        data.qpos[:] = model.qpos0
+        data.qpos[joint.qposadr[0]] = q
+        mujoco.mj_forward(model, data)
+        for k, t in ids.items():
+            out[k].append(-tendon_jacobian(model, data, t)[joint.dofadr[0]])
+    return {k: np.array(v) for k, v in out.items()}
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        pytest.param({}, id="default"),
+        pytest.param({"fix_toe_axis": True}, id="toe_axis"),
+        pytest.param({"fix_toe_axis": True, "enable_midfoot": True}, id="toe_axis_midfoot"),
+    ],
+)
+@pytest.mark.parametrize("side", ["r", "l"])
+def test_long_toe_muscles_keep_their_action_over_the_toe_range(
+    fields: dict, side: str
+) -> None:
+    arms = toe_tendon_arms(_model("default", **fields), side)
+    for name in TOE_TENDONS:
+        print(f"{side} {name}: {np.round(arms[name] * 1e3, 1).tolist()} mm")
+    for name, sign in TOE_TENDONS.items():
+        assert (sign * arms[name]).min() >= MIN_ARM_M, name
