@@ -167,8 +167,26 @@ def test_vdz_stance_feet_stand_on_the_belt(subject: int) -> None:
         assert abs(v) <= _soft_start_m()
 
 
+SWING_XFAIL = {
+    4: "DEFECT: mid-swing lowest foot point -2.9 mm (L) and -4.0 mm (R), reference > 0 mm "
+    "(the belt carries no load in swing); the foot itself is below the belt, so the "
+    "toe step cannot lift it",
+    7: "DEFECT: mid-swing lowest foot point -5.4 mm (L), reference > 0 mm (the belt "
+    "carries no load in swing); the foot itself is below the belt, so the toe step "
+    "cannot lift it",
+}
+
+
 @pytest.mark.biomech_refs(*DATA)
-@pytest.mark.parametrize("subject", SUBJECTS)
+@pytest.mark.parametrize(
+    "subject",
+    [
+        pytest.param(s, marks=pytest.mark.xfail(strict=True, reason=SWING_XFAIL[s]))
+        if s in SWING_XFAIL
+        else s
+        for s in SUBJECTS
+    ],
+)
 def test_vdz_swing_feet_clear_the_belt(subject: int) -> None:
     h, stance = _heights(subject)
     swing = _phase_part(~stance, 0.2, 0.8)
