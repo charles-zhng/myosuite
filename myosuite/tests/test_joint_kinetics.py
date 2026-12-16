@@ -151,6 +151,24 @@ def test_kinematic_inverse_dynamics_recovers_the_joint_torque() -> None:
     assert np.sqrt(np.mean((wrong[inner] - tau[inner]) ** 2)) > 0.5
 
 
+def test_proximal_moment_about_the_hinge_is_the_joint_torque() -> None:
+    """The subtree's Newton-Euler moment about the hinge, along its axis, is the applied torque."""
+    f = np.array([0.0, 0.0, 15.0])
+    m, q, v, tau, w, dt = _simulate_pendulum(f)
+    anchor = np.tile([0.0, 0.0, 1.0], (len(q), 1))
+    arm = m.dof_armature[0] * np.gradient(v[:, 0], dt)
+    inner = slice(2, -2)
+    for wr, ok in ((w, True), (-w, False)):
+        est = jk.proximal_moment(m, q, dt, "link", anchor, {"foot": wr})[:, 1]
+        err = np.sqrt(np.mean((est[inner] + arm[inner] - tau[inner]) ** 2))
+        assert (err < 0.05 * np.sqrt(np.mean(tau**2))) == ok
+    # about a point off the axis the moment changes by the lever of the joint force
+    off = anchor + [0.1, 0.0, 0.0]
+    a = jk.proximal_moment(m, q, dt, "link", anchor, {"foot": w})
+    b = jk.proximal_moment(m, q, dt, "link", off, {"foot": w})
+    assert np.abs(b - a)[inner].max() > 0.1
+
+
 def _fake_rollout(t: np.ndarray) -> dict:
     """Two hinge dofs after a 6-dof root; three muscles, one an antagonist on dof a."""
     n = len(t)
