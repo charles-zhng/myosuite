@@ -142,6 +142,11 @@ class FullbodyV2SpecConfig:
             ``fdl``) set from their measured cross-section relative to the
             triceps surae (:mod:`~myosuite.core.fullbody_v2.toe_flexors`),
             applied after strength factors and subject scaling.
+        fix_trunk_pcsa: Peak forces of the trunk groups whose in-vivo MRI
+            cross-sections of young men agree (the rectus abdominis) multiplied by
+            that cross-section over the cadaver one ``ref_male_pcsa`` uses
+            (:mod:`~myosuite.core.fullbody_v2.trunk_pcsa`), after strength factors
+            and subject scaling; opt-in, the trunk specific tension is not refitted.
         enable_foot_intrinsics: Plantar intrinsic foot muscles (abductor
             hallucis, flexor digitorum brevis, abductor digiti minimi, quadratus
             plantae, flexor hallucis brevis) from measured architecture
@@ -322,6 +327,7 @@ class FullbodyV2SpecConfig:
     fix_windlass_pulley: bool = True
     fix_forefoot_contacts: bool = True
     fix_toe_flexor_strength: bool = False
+    fix_trunk_pcsa: bool = False
     enable_foot_intrinsics: bool = True
     fix_gastrocnemius_condyles: bool = True
     enable_neck: bool = False
