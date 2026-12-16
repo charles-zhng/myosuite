@@ -83,10 +83,14 @@ def _parameters(buf: bytes, proc: int) -> dict[str, dict[str, Any]]:
                     value: Any = raw.decode("latin-1").strip()
                 else:
                     w = dims[0]
-                    value = [
-                        raw[k : k + w].decode("latin-1").strip()
-                        for k in range(0, len(raw), w)
-                    ]
+                    value = (
+                        [
+                            raw[k : k + w].decode("latin-1").strip()
+                            for k in range(0, len(raw), w)
+                        ]
+                        if w
+                        else [""] * int(np.prod(dims[1:]))
+                    )
             else:
                 dtype = {1: "u1", 2: "<i2"}.get(kind)
                 arr = _floats(raw, proc) if kind == 4 else np.frombuffer(raw, dtype)
