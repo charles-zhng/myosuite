@@ -14,7 +14,10 @@ the belts' vertical force (``scripts/mimic/retarget_vdz_markers.py``).
 * Real (T21 of p3, p4, p7, p8): over 20-80 % of each belt stance the median height
   lies within the contact's soft-start depth (``CONTACT_SOLIMP`` width, 5 mm) of the
   belt, and over 20-80 % of each swing, while the belt carries no load, no point of
-  the foot lies below it.
+  the foot lies below it; in belt stance the toe (MTP) joint dorsiflexes no more
+  than the barefoot walking population's mean + 2 SD for the first MTP at about
+  this speed (40.2 +- 5.5 deg, n = 26, 1.3 m/s, Williams, Arch & Bruening 2023,
+  J Foot Ankle Res 16:44, Table 1; 42 deg, n = 33, Nawoczenski et al. 1999).
 """
 
 from __future__ import annotations
@@ -46,6 +49,7 @@ SHOE_M = 0.025
 SHOE_MARKER_LIFT_M = {"CAL": 0.035, "5TH": 0.015}
 FLAT_TOL_DEG = 1.0
 SOLE_TOL_M = 0.002
+TOE_DORSIFLEXION_MAX_DEG = 40.2 + 2 * 5.5
 
 
 def _soft_start_m() -> float:
@@ -194,3 +198,16 @@ def test_vdz_swing_feet_clear_the_belt(subject: int) -> None:
     print(subject, "mid-swing lowest point mm (L, R)", [1e3 * v for v in low])
     for v in low:
         assert v > 0.0
+
+
+@pytest.mark.biomech_refs(*DATA)
+@pytest.mark.parametrize("subject", SUBJECTS)
+def test_vdz_stance_toes_within_walking_dorsiflexion(subject: int) -> None:
+    f = _fit(subject)
+    peak = []
+    for s, side in enumerate("lr"):
+        adr = f.model.jnt_qposadr[f.model.joint(f"mtp_angle_{side}").id]
+        peak.append(float(np.degrees(-f.qpos[f.stance[:, s], adr]).max()))
+    print(subject, "stance peak MTP dorsiflexion deg (L, R)", peak)
+    for v in peak:
+        assert v <= TOE_DORSIFLEXION_MAX_DEG

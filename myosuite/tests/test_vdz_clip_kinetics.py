@@ -20,8 +20,19 @@ For each subject and leg:
   (Scherpereel et al. 2023 at 1.2 m/s, van der Zee et al. 2022 at 1.25 m/s);
 * in single support the implied centre of pressure must stay between the rear and
   front edges of the stance foot's contact geoms (95 % of frames);
-* the clip must move at the nominal belt speed within 3 % with the stance feet still (the
-  limits of ``test_retarget_opensim_ik.py``);
+* the clip must move at the nominal belt speed within 3 % (the limit of
+  ``test_retarget_opensim_ik.py``), its stance feet sliding no more than the foot
+  markers do: each slip statistic of the clip's lowest foot point
+  (:func:`~myosuite.core.trajectory_contacts.contact_kinematics`: stance and
+  midstance median speed, mean forward speed) must not exceed the same statistic of
+  the same material points on the same frames carried rigidly by the foot markers
+  alone (CAL, 5TH and the malleoli midpoint,
+  :func:`~myosuite.biomechanics.marker_ik.cluster_poses`). The markers are what the
+  clip is fitted to, so their own motion on the belt (skin motion, the cluster's
+  rigid-body error, the belt speed) is the least slip the fit can be asked for;
+* the ankle moment is compared with Visual3D's about the malleoli markers' midpoint
+  along the lab's lateral axis, Visual3D's centre and component; along the hinge axis
+  about the hinge, that moment of the foot is the clip's ankle torque less armature;
 * the marker residuals must stay within 20 mm RMS and 40 mm at the 99th percentile
   (OpenSim's IK guideline: RMS under 2 cm, maximum 2-4 cm).
 """
@@ -37,6 +48,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+import mujoco
 import numpy as np
 import pytest
 
@@ -80,20 +92,65 @@ def _cache() -> Path:
 
 
 @functools.cache
-def _fit(subject: int) -> tuple[Any, np.ndarray, dict[str, Any], np.ndarray]:
-    """The fitted clip: model, positions, metadata and ``(T, 2)`` belt stance."""
-    return _workflow().fit_trial(subject, TRIAL, _cache())
+def _fit(subject: int) -> Any:
+    """The fitted clip (``TrialFit``)."""
+    return _workflow().fit_details(subject, TRIAL, _cache())
 
 
 @functools.cache
 def _clip(subject: int, side: str) -> dict[str, Any]:
-    m, q, meta, stance = _fit(subject)
-    return _workflow().clip_kinetics(m, q, meta, stance, side)
+    f = _fit(subject)
+    return _workflow().clip_kinetics(f.model, f.qpos, f.meta, f.stance, side)
 
 
 @functools.cache
 def _belts(subject: int, side: str) -> dict[str, Any]:
-    return _workflow().belt_kinetics(subject, TRIAL, _fit(subject)[2], side)
+    return _workflow().belt_kinetics(subject, TRIAL, _fit(subject).meta, side)
+
+
+@functools.cache
+def _marker_slip(subject: int) -> dict[str, float]:
+    """Slip statistics of the clip's lowest foot points carried by the foot markers alone."""
+    from myosuite.biomechanics import marker_ik as mik  # noqa: PLC0415
+    from myosuite.core import trajectory_contacts as tc  # noqa: PLC0415
+
+    f = _fit(subject)
+    m, q, stance = f.model, f.qpos, f.stance
+    dt = 1.0 / float(f.meta["frequency"])
+    coll = m.geom_contype.astype(bool) | m.geom_conaffinity.astype(bool)
+    geoms = [
+        [g for g in np.flatnonzero(coll) if m.body(int(m.geom_bodyid[g])).name in side]
+        for side in tc.FOOT_BODIES
+    ]
+    d = mujoco.MjData(m)
+    low = np.empty((len(q), 2, 3))
+    for t, row in enumerate(q):
+        d.qpos[:] = row
+        mujoco.mj_kinematics(m, d)
+        for s, side in enumerate(geoms):
+            pts = [d.geom_xpos[g] + d.geom_xmat[g].reshape(3, 3) @ tc.lowest_point(m, d, g)
+                   for g in side]  # fmt: skip
+            low[t, s] = pts[int(np.argmin([p[2] for p in pts]))]
+    disp = np.empty((len(q) - 1, 2, 3))
+    for s, S in enumerate("LR"):
+        mk = f.markers
+        cluster = np.stack(
+            [mk[f"{S}CAL"], mk[f"{S}5TH"], 0.5 * (mk[f"{S}LML"] + mk[f"{S}MML"])], 1
+        )
+        rot, tr, _ = mik.cluster_poses(cluster[0], cluster)
+        local = np.einsum("tji,tj->ti", rot[:-1], low[:-1, s] - tr[:-1])
+        disp[:, s] = np.einsum("tij,tj->ti", rot[1:], local) + tr[1:] - low[:-1, s]
+    vel = disp[..., :2] / dt
+    slip = np.linalg.norm(vel, axis=-1)
+    both = stance[:-1] & stance[1:]
+    mid = tc.stance_part(stance, 0.2, 0.8)[:-1]
+    return {
+        "stance_slip_mps_median": float(np.median(slip[both])),
+        "midstance_slip_mps_median": float(np.median(slip[both & mid])),
+        "stance_slip_fwd_mps_mean": float(
+            np.mean((vel @ tc.walk_direction(m, q))[both])
+        ),
+    }
 
 
 @functools.lru_cache(maxsize=1)
@@ -199,25 +256,51 @@ SLIP_XFAIL = {
     ],
 )
 def test_vdz_clip_walks_at_the_belt_speed_on_still_feet(subject: int) -> None:
-    _, _, meta, _ = _fit(subject)
+    meta = _fit(subject).meta
     r = meta["residuals"]
     belt = meta["belt_speed_nominal_mps"]
-    print(
-        subject,
-        r["root_speed_mps_fitted"],
-        belt,
-        {k: v for k, v in r.items() if "slip" in k},
-    )
+    markers = _marker_slip(subject)
+    print(subject, r["root_speed_mps_fitted"], belt, {k: (r[k], v) for k, v in markers.items()})
     assert abs(r["root_speed_mps_fitted"] / belt - 1.0) < SPEED_TOL
-    assert r["stance_slip_mps_median"] < 0.03
-    assert r["midstance_slip_mps_median"] < 0.02
-    assert abs(r["stance_slip_fwd_mps_mean"]) < 0.02
+    for key, v in markers.items():
+        assert abs(r[key]) <= abs(v), key
 
 
 @pytest.mark.biomech_refs(*DATA)
 @pytest.mark.parametrize("subject", SUBJECTS)
 def test_vdz_marker_residuals_bounded(subject: int) -> None:
-    err = _fit(subject)[2]["residuals"]["marker_error"]
+    err = _fit(subject).meta["residuals"]["marker_error"]
     print(subject, err["rms_mm"], err["p99_mm"], err["max_mm"])
     assert err["rms_mm"] < MARKER_RMS_MM
     assert err["p99_mm"] < MARKER_P99_MM
+
+
+@pytest.mark.biomech_refs(*DATA)
+@pytest.mark.parametrize("subject", SUBJECTS)
+def test_vdz_ankle_moment_compared_about_the_malleoli(subject: int) -> None:
+    from myosuite.biomechanics import clip_consistency as cc  # noqa: PLC0415
+    from myosuite.biomechanics import joint_kinetics as jk  # noqa: PLC0415
+    from myosuite.physics.joint_coupling import JointCouplings  # noqa: PLC0415
+
+    f = _fit(subject)
+    m, q = f.model, f.qpos
+    rep = _workflow().belt_inverse_dynamics(m, q, f.meta, subject, TRIAL, f.markers)
+    for side in SIDES:
+        ank = rep[side]["ank"]
+        print(subject, side, {k: v for k, v in ank.items() if "35_50" in k})
+        assert np.isfinite(ank["malleoli_moment_35_50"])
+    dt = 1.0 / float(f.meta["frequency"])
+    tau = jk.kinematic_inverse_dynamics(m, q, cc.finite_difference_velocity(m, q, dt), dt, {})
+    j = m.joint("ankle_angle_r").id
+    d = mujoco.MjData(m)
+    anchor, axis = np.empty((len(q), 3)), np.empty((len(q), 3))
+    for t, row in enumerate(q):
+        d.qpos[:] = row
+        mujoco.mj_kinematics(m, d)
+        anchor[t], axis[t] = d.xanchor[j], d.xaxis[j]
+    foot = (jk.proximal_moment(m, q, dt, "talus_r", anchor, {}) * axis).sum(1)
+    qacc = np.gradient(cc.finite_difference_velocity(m, q, dt), dt, axis=0)
+    cpl = JointCouplings.from_model(m)
+    want = cc.coordinate_moment(m, cpl, q, tau - m.dof_armature * qacc, "ankle_angle_r")
+    inner = slice(2, -2)
+    assert np.allclose(foot[inner], want[inner], atol=1e-3 * np.abs(want).max())
