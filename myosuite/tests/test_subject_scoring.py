@@ -115,6 +115,53 @@ def test_emg_scorer_scores_st_sm_group_next_to_st() -> None:
     assert ts["population"]["n"] == 5
 
 
+def test_emg_scorer_cohort_options_and_tables(tmp_path: Path) -> None:
+    """``--cohorts`` reads ``<refs>/gait/<cohort>/derived/subject_means.npz`` unless
+    ``--cohort-dir`` is given, and the report lists the all-subject rows only."""
+    emg = _script("score_emg_gait120")
+    a = emg.parse_args(["--rollout", "x.npz", "--out", "o.json", "--refs", str(tmp_path),
+                        "--cohorts", "vancriekinge2023", "schreiber2019"])  # fmt: skip
+    assert a.cohorts == ["vancriekinge2023", "schreiber2019"]
+    assert emg.cohort_path(a, "schreiber2019") == (
+        tmp_path / "gait" / "schreiber2019" / "derived" / "subject_means.npz"
+    )
+    a.cohort_dir = tmp_path / "staged"
+    assert (
+        emg.cohort_path(a, "schreiber2019")
+        == tmp_path / "staged" / "schreiber2019" / "subject_means.npz"
+    )
+    with pytest.raises(SystemExit):
+        emg.parse_args(
+            ["--rollout", "x.npz", "--out", "o.json", "--cohorts", "camargo2021"]
+        )
+    ceiling = {
+        "r": {"median": 0.9},
+        "abs_lag_ms": {"median": 20.0},
+        "max_onset_offset_ms": {"median": 80.0},
+    }
+    e = {
+        "n_subjects": 27,
+        "r": 0.5,
+        "lag_ms": -40.0,
+        "max_onset_offset_ms": 120.0,
+        "ceiling": ceiling,
+    }
+    v = {"model": 8.0, "mean": 10.0, "sd": 2.0, "n": 31, "z": -1.0}
+    runs = {"run": {"emg": {"schreiber2019/R/GMAX/all": e, "schreiber2019/R/GMAX/M": e},
+                    "rom": {"vancriekinge2023/L/pelvis_obliquity/all": v,
+                            "vancriekinge2023/L/pelvis_obliquity/F": v}}}  # fmt: skip
+    text = "\n".join(emg.cohort_markdown(runs))
+    assert (
+        "| schreiber2019 | R | GMAX | 27 | 0.50 | 0.90 | -40 | 20 | 120 | 80 |" in text
+    )
+    assert (
+        "| vancriekinge2023 | L | pelvis_obliquity | 8.0 | 10.0 +/- 2.0 (31) | -1.0 |"
+        in text
+    )
+    assert text.count("GMAX") == 1 and text.count("pelvis_obliquity") == 1
+    assert "not the tracked person" in text
+
+
 def test_emg_summary_lag_against_own_trial(ev: ModuleType) -> None:
     """A model envelope 10 % of the cycle later than the subject's gives a +10 % lag,
     100 ms at the subject's 1 s stride."""
