@@ -84,7 +84,8 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
         *spec*.
 
     Raises:
-        ValueError: If a target muscle is missing or not a native muscle.
+        ValueError: If a target muscle is missing or not a native muscle, or its two
+            sides have different length ranges.
     """
     del cfg
     names = [f"{m}{s}" for m in OPTIMAL_FIBRE_LENGTH_M for s in SIDES]
@@ -93,22 +94,26 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
         a = model.actuator(n).id
         if int(model.actuator_gaintype[a]) != _GAIN_MUSCLE:
             raise ValueError(f"{n} is not a native muscle")
-    nfl = neutral_fibre_lengths(model, names)
-    probe_len = {}
-    for n, x in zip(names, nfl, strict=True):
-        a = model.actuator(n).id
+    right = list(OPTIMAL_FIBRE_LENGTH_M)
+    nfl = neutral_fibre_lengths(model, right)
+    for m, x in zip(right, nfl, strict=True):
+        # solved on the right side and written to both, so the mirror is exact
+        a = model.actuator(m).id
         lr, rng = model.actuator_lengthrange[a], model.actuator_gainprm[a, :2]
-        l0 = (lr[1] - lr[0]) / (rng[1] - rng[0])
-        probe_len[n] = lr[0] - rng[0] * l0 + x * l0
-    for n, x in zip(names, nfl, strict=True):
-        l0 = OPTIMAL_FIBRE_LENGTH_M[n.removesuffix("_l")]
-        lt = probe_len[n] - x * l0
-        lo, hi = (float(v) for v in model.actuator(n).lengthrange)
-        act = spec.actuator(n)
+        old = (lr[1] - lr[0]) / (rng[1] - rng[0])
+        neutral = lr[0] - rng[0] * old + x * old
+        l0 = OPTIMAL_FIBRE_LENGTH_M[m]
+        lt = neutral - x * l0
+        lo, hi = (float(v) for v in lr)
+        lr_l = model.actuator(m + "_l").lengthrange
+        if not np.allclose(lr_l, lr, rtol=0.0, atol=1e-9):
+            raise ValueError(f"{m}: left length range {lr_l} differs from right {lr}")
         prm = [(lo - lt) / l0, (hi - lt) / l0]
-        act.gainprm[:2] = prm
-        act.biasprm[:2] = prm
-        act.lengthrange = [lo, hi]
+        for side in SIDES:
+            act = spec.actuator(m + side)
+            act.gainprm[:2] = prm
+            act.biasprm[:2] = prm
+            act.lengthrange = [lo, hi]
     return spec
 
 

@@ -148,6 +148,19 @@ def test_pass_is_idempotent() -> None:
         np.testing.assert_allclose(getattr(twice, f), getattr(once, f), atol=1e-12)
 
 
+def test_left_and_right_get_identical_parameters() -> None:
+    """The pass writes one solution to both sides, so the mirror is bit-exact."""
+    from myosuite.core.fullbody_v2 import shoulder_fibres as sf  # noqa: PLC0415
+
+    on = _model("default+fibres", False)
+    for m in sf.OPTIMAL_FIBRE_LENGTH_M:
+        r, left = on.actuator(m).id, on.actuator(m + "_l").id
+        for f in ("actuator_lengthrange", "actuator_gainprm", "actuator_biasprm"):
+            np.testing.assert_array_equal(
+                getattr(on, f)[left], getattr(on, f)[r], f"{m} {f}"
+            )
+
+
 def test_shorter_fibres_stay_on_the_active_force_length_curve() -> None:
     """Over the swept joint ranges the re-solved fibres stay inside the active curve
     (``lmin`` < l < ``lmax``) and are shorter than before."""
