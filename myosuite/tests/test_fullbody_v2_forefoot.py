@@ -110,11 +110,11 @@ def test_toe_dorsiflexion_limit_admits_walking(
         ),
         pytest.param("default", {}, id="default"),
         pytest.param("default", {"enable_midfoot": True}, id="default_midfoot"),
-        pytest.param("default", {"fix_toe_axis": True}, id="toe_axis"),
+        pytest.param("default", {"fix_toe_axis": False}, id="myo_sim_axis"),
         pytest.param(
             "default",
-            {"fix_toe_axis": True, "enable_midfoot": True},
-            id="toe_axis_midfoot",
+            {"fix_toe_axis": False, "enable_midfoot": True},
+            id="myo_sim_axis_midfoot",
         ),
     ],
 )
@@ -183,9 +183,9 @@ def toe_tendon_arms(model: mujoco.MjModel, side: str) -> dict[str, np.ndarray]:
     "fields",
     [
         pytest.param({}, id="default"),
-        pytest.param({"fix_toe_axis": True}, id="toe_axis"),
+        pytest.param({"fix_toe_axis": False}, id="myo_sim_axis"),
         pytest.param(
-            {"fix_toe_axis": True, "enable_midfoot": True}, id="toe_axis_midfoot"
+            {"fix_toe_axis": False, "enable_midfoot": True}, id="myo_sim_axis_midfoot"
         ),
     ],
 )

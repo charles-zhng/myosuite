@@ -44,12 +44,12 @@ from myosuite.envs.myo.tasks.mimic.tracking.motion import write_synthetic_clip
 pytestmark = pytest.mark.tier2
 
 MODELS = (V2_MODEL, V2_NATIVE_MODEL)
-POLICY_DIM = {V2_MODEL: 1183, V2_NATIVE_MODEL: 1079}
+POLICY_DIM = {V2_MODEL: 1227, V2_NATIVE_MODEL: 1079}
 GOAL_DIM = 277
-NU = {V2_MODEL: 368, V2_NATIVE_MODEL: 354}
+NU = {V2_MODEL: 390, V2_NATIVE_MODEL: 354}
 NV = {V2_MODEL: 126, V2_NATIVE_MODEL: 88}
-"""The default (anatomy fixes: deep hip rotators, foot intrinsics, thoracic spine,
-carpal rows) and the native body."""
+"""The default (anatomy fixes: deep hip rotators, foot intrinsics, thoracic spine and
+transversospinalis, carpal rows) and the native body."""
 POLICY_DIM_RIGID, NU_RIGID = 1079, 354
 
 
@@ -126,6 +126,8 @@ def _names(cls: type) -> dict[str, str]:
             fix_lumbar_range=False,
             enable_thoracic_spine=False,
             fix_thoracic_erector_paths=False,
+            fix_trunk_mass=False,
+            enable_thoracic_extensors=False,
         ),
     }
     return {k: resolve_model(V2_MODEL, b) for k, b in bodies.items()}
@@ -138,7 +140,7 @@ def test_body_names_hash_changed_fields_only() -> None:
     assert names["default"] == V2_MODEL and names["native"] == V2_NATIVE_MODEL
     assert names["rigid"] == V2_RIGID_MODEL
     # pinned: these hashes must not move when a default-valued field is added
-    assert names["elastic"] == f"{V2_MODEL}@134dc34448d4"
+    assert names["elastic"] == f"{V2_MODEL}@41966783b180"
     extended = dataclasses.make_dataclass(
         "Extended",
         [("new_option", bool, dataclasses.field(default=False))],

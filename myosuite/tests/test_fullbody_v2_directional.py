@@ -41,13 +41,13 @@ pytestmark = pytest.mark.tier2
 
 ID = DIRECTIONAL_V2_ENV_ID
 POLICY_DIM = {
-    V2_MODEL: 1183,
+    V2_MODEL: 1227,
     V2_NATIVE_MODEL: 1079,
 }  # myoMimicFullbodyV2-v0's policy group
 COMMAND_DIM = 2
-NU = {V2_MODEL: 368, V2_NATIVE_MODEL: 354}
-"""The default (anatomy fixes: deep hip rotators, foot intrinsics, thoracic spine,
-carpal rows) and the native body."""
+NU = {V2_MODEL: 390, V2_NATIVE_MODEL: 354}
+"""The default (anatomy fixes: deep hip rotators, foot intrinsics, thoracic spine and
+transversospinalis, carpal rows) and the native body."""
 POLICY_DIM_RIGID, NU_RIGID = 1079, 354
 MODELS = (V2_MODEL, V2_NATIVE_MODEL)
 # one fixed command and pose: the CPU env and the twin start in the same state

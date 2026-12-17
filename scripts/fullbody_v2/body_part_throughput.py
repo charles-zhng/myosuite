@@ -42,6 +42,8 @@ FLEXIBLE_SPINE = {
     "fix_lumbar_range": False,
     "enable_thoracic_spine": False,
     "fix_thoracic_erector_paths": False,
+    "fix_trunk_mass": False,
+    "enable_thoracic_extensors": False,
 }
 """The flexible lumbar spine replaces the default's coupled lumbar and thoracic spine."""
 ANATOMY_FIXES_OFF = {
@@ -53,6 +55,8 @@ ANATOMY_FIXES_OFF = {
             "fix_lumbar_range", "enable_thoracic_spine", "enable_leg_inertia",
             "enable_arm_inertia", "fix_wrist_range", "fix_wrist_wraps",
             "fix_trunk_muscle_paths", "fix_thoracic_erector_paths", "fix_clavicle_length",
+            "fix_trunk_mass", "fix_spine_passive", "enable_thoracic_extensors", "fix_toe_axis",
+            "fix_shoulder_fibre_lengths",
         )
     },
     "strength_calibration": "ref_male_calf_elastic",

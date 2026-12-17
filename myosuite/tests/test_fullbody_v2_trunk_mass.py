@@ -13,8 +13,8 @@ iliac spines. The gating references (two independent measurements that agree):
 * limb segment masses: de Leva 1996 and Chandler et al. 1975 (6 male cadavers,
   AMRL-TR-74-137, Tables 5, 7, 10, 13 and 17; per-subject fractions computed here).
 
-The trunk assertions are strict expected failures on the default body and pass with
-``fix_trunk_mass``.
+The trunk assertions are strict expected failures on the body without
+``fix_trunk_mass`` and pass on the default, which has it since 2026-12-16.
 """
 
 from __future__ import annotations
@@ -56,14 +56,14 @@ MIN_MASS = 0.01
 """Bodies lighter than this [kg] (phantom frames) are not checked."""
 
 DEFAULT = FullbodyV2SpecConfig()
-OPTION = dataclasses.replace(DEFAULT, fix_trunk_mass=True)
+WITHOUT = dataclasses.replace(DEFAULT, fix_trunk_mass=False)
 
 
 @pytest.fixture(scope="module")
 def models() -> dict[str, mujoco.MjModel]:
     return {
+        "without": build_fullbody_v2_spec(WITHOUT).compile(),
         "default": build_fullbody_v2_spec(DEFAULT).compile(),
-        "option": build_fullbody_v2_spec(OPTION).compile(),
     }
 
 
@@ -127,8 +127,8 @@ def _check_limb_masses(model: mujoco.MjModel) -> None:
     reason="myotorso's sacrum holds the torso-only model's pelvis mass: 6.36 kg at the "
     "pelvis origin, 11.3 cm in front of the sacrum",
 )
-def test_default_no_body_com_at_pelvis_origin(models) -> None:
-    _check_no_com_at_pelvis_origin(models["default"])
+def test_without_option_no_body_com_at_pelvis_origin(models) -> None:
+    _check_no_com_at_pelvis_origin(models["without"])
 
 
 @pytest.mark.xfail(
@@ -136,19 +136,19 @@ def test_default_no_body_com_at_pelvis_origin(models) -> None:
     reason="pelvis and sacrum hold 18.57 % of body mass vs 10.7 % (Pearsall 1996) and "
     "11.17 % (de Leva 1996)",
 )
-def test_default_pelvis_segment_mass(models) -> None:
-    _check_pelvis_mass(models["default"])
+def test_without_option_pelvis_segment_mass(models) -> None:
+    _check_pelvis_mass(models["without"])
 
 
 @pytest.mark.xfail(
     strict=True,
     reason="L5 holds 1.84 % of body mass vs 2.6 % (Pearsall 1996, Keenan 2014)",
 )
-def test_default_t1_l5_level_masses(models) -> None:
-    _check_level_masses(models["default"])
+def test_without_option_t1_l5_level_masses(models) -> None:
+    _check_level_masses(models["without"])
 
 
-@pytest.mark.parametrize("body", ("default", "option"))
+@pytest.mark.parametrize("body", ("without", "default"))
 def test_limb_masses(models, body: str) -> None:
     _check_limb_masses(models[body])
 
@@ -158,14 +158,14 @@ def test_limb_masses(models, body: str) -> None:
     (_check_no_com_at_pelvis_origin, _check_pelvis_mass, _check_level_masses),
     ids=lambda f: f.__name__.removeprefix("_check_"),
 )
-def test_option_matches_measurements(models, check) -> None:
-    check(models["option"])
+def test_default_matches_measurements(models, check) -> None:
+    check(models["default"])
 
 
 def test_option_keeps_trunk_and_total_mass_and_kinematics(models) -> None:
     from myosuite.biomechanics.fullbody_parity import body_segments  # noqa: PLC0415
 
-    a, b = models["default"], models["option"]
+    a, b = models["without"], models["default"]
     np.testing.assert_allclose(b.body_subtreemass[0], a.body_subtreemass[0], rtol=1e-12)
     trunk = tuple(body_segments(a)["trunk"])
     np.testing.assert_allclose(_fraction(b, trunk), _fraction(a, trunk), rtol=1e-12)
@@ -183,8 +183,8 @@ def test_option_keeps_trunk_and_total_mass_and_kinematics(models) -> None:
 def test_option_is_idempotent(models) -> None:
     from myosuite.core.fullbody_v2 import trunk_mass  # noqa: PLC0415
 
-    twice = trunk_mass.apply(build_fullbody_v2_spec(OPTION), OPTION).compile()
-    once = models["option"]
+    twice = trunk_mass.apply(build_fullbody_v2_spec(DEFAULT), DEFAULT).compile()
+    once = models["default"]
     np.testing.assert_allclose(twice.body_mass, once.body_mass, rtol=1e-12)
     np.testing.assert_allclose(
         twice.body_inertia, once.body_inertia, rtol=1e-9, atol=1e-12

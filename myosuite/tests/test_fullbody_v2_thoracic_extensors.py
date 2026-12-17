@@ -13,8 +13,8 @@ Gating references (sources, samples and spreads in
 The model area of a slice through a vertebra is the mean, over its two discs, of the
 summed PCSA (peak force over the record's trunk specific tension) of the right
 fascicles crossing the disc.
-``default`` is the current default body (with joint-load sensors); ``extensors``
-adds ``enable_thoracic_extensors``.
+``default`` is the default body (with joint-load sensors), which has
+``enable_thoracic_extensors`` since 2026-12-16; ``without`` turns it off.
 """
 
 from __future__ import annotations
@@ -30,11 +30,12 @@ pytest.importorskip("myo_sim")
 
 pytestmark = pytest.mark.tier2
 
-BODIES = ("default", "extensors")
+BODIES = ("without", "default")
 
 STANDING_LOAD = pytest.mark.xfail(
     strict=True,
-    reason="g126: the default (ref_male_pcsa) has standing L4-L5 compression 1585.5 N "
+    reason="g128: the default without enable_thoracic_extensors (ref_male_pcsa) has "
+    "standing L4-L5 compression 1736.2 N (1585.5 N on the default before 2026-12-16) "
     "against 445-1000 N (Wilke's converted 594 N - 25 % to Sato's 800 N + 25 %): gravity "
     "needs 5.7-12.2 N m of extension at T1/T2-T11/T12, the only muscles crossing T1-T5 "
     "are the longissimus slips LTpT_T1-T5 (peak 0.8-11.4 N m per level), whose paths "
@@ -42,32 +43,34 @@ STANDING_LOAD = pytest.mark.xfail(
 )
 FLEXED_RATIO = pytest.mark.xfail(
     strict=True,
-    reason="g126: the default has flexed/standing L4-L5 load 1524/1586 = 0.96 against "
+    reason="g128: without enable_thoracic_extensors flexed/standing L4-L5 load is "
+    "1640.0/1736.2 = 0.94 against "
     ">= 2 (Wilke, Rohlmann, Nachemson): the standing load is inflated (STANDING_LOAD)",
 )
 NO_TS = pytest.mark.xfail(
     strict=True,
-    reason="g126: the default has no thoracic transversospinalis (Christophy's "
+    reason="g126: without enable_thoracic_extensors there is no thoracic "
+    "transversospinalis (Christophy's "
     "multifidus starts at L1): 0 cm2 per side at T7-T11 against Anderson 2012's "
     "2.4-2.9 cm2 (SEE 0.5-0.6; Pai 2021 2.3 and 2.6 at T8, T9)",
 )
 FLEXED_RATIO_EXT = pytest.mark.xfail(
     strict=True,
-    reason="g126: with enable_thoracic_extensors flexed/standing L4-L5 load "
-    "987/820 = 1.20 against >= 2 (Wilke, Rohlmann, Nachemson): the standing load is "
-    "now in band, but the flexed load stays low (987 N); unexplained",
+    reason="g128: the default (enable_thoracic_extensors) has flexed/standing L4-L5 "
+    "load 1028.9/887.9 = 1.16 against >= 2 (Wilke, Rohlmann, Nachemson): the standing "
+    "load is in band, but the flexed load stays low (1028.9 N); unexplained",
 )
 PARASPINAL_EXT = pytest.mark.xfail(
     strict=True,
-    reason="g126: with enable_thoracic_extensors erector and TS fascicles through T8 "
+    reason="g126: the default (enable_thoracic_extensors) erector and TS fascicles through T8 "
     "and T9 have 5.34 and 6.23 cm2 per side against 12.96 +/- 2.1 and 13.91 +/- 2.5 "
     "cm2 (Marras 2001; Pai 2021 13.3, 14.7): iliocostalis thoracis and spinalis are "
     "still absent and the longissimus thoracic bellies small",
 )
 PARASPINAL = pytest.mark.xfail(
     strict=True,
-    reason="g126: the default's erector fascicles through T8 and T9 have 2.69 and 3.58 "
-    "cm2 per side (peak force / 99.03 N/cm2) against 12.96 +/- 2.1 and 13.91 +/- 2.5 cm2 "
+    reason="g126: without enable_thoracic_extensors the erector fascicles through T8 "
+    "and T9 have 2.69 and 3.58 cm2 per side (peak force / 97.38 N/cm2) against 12.96 +/- 2.1 and 13.91 +/- 2.5 cm2 "
     "of erector spinae with transversospinalis in young men (Marras 2001; Pai 2021 13.3, "
     "14.7): the longissimus slips are small at their thoracic bellies and iliocostalis "
     "thoracis and spinalis are absent",
@@ -78,10 +81,10 @@ def _config(body: str):  # noqa: ANN202
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
 
     return {
-        "default": FullbodyV2SpecConfig(enable_jrf_sensors=True),
-        "extensors": FullbodyV2SpecConfig(
-            enable_jrf_sensors=True, enable_thoracic_extensors=True
+        "without": FullbodyV2SpecConfig(
+            enable_jrf_sensors=True, enable_thoracic_extensors=False
         ),
+        "default": FullbodyV2SpecConfig(enable_jrf_sensors=True),
     }[body]
 
 
@@ -161,7 +164,7 @@ def _marked(body: str, mark: pytest.MarkDecorator | None) -> object:
 
 
 @pytest.mark.parametrize(
-    "body", [_marked("default", STANDING_LOAD), _marked("extensors", None)]
+    "body", [_marked("without", STANDING_LOAD), _marked("default", None)]
 )
 def test_standing_l4_l5_compression_within_measured(body: str) -> None:
     from myosuite.biomechanics import trunk_neck_refs as tn  # noqa: PLC0415
@@ -172,7 +175,7 @@ def test_standing_l4_l5_compression_within_measured(body: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "body", [_marked("default", FLEXED_RATIO), _marked("extensors", FLEXED_RATIO_EXT)]
+    "body", [_marked("without", FLEXED_RATIO), _marked("default", FLEXED_RATIO_EXT)]
 )
 def test_flexed_over_standing_l4_l5_load(body: str) -> None:
     from myosuite.biomechanics import trunk_neck_refs as tn  # noqa: PLC0415
@@ -186,9 +189,7 @@ TS_GATED = (7, 8, 9, 10, 11)
 
 
 @pytest.mark.parametrize("k", TS_GATED)
-@pytest.mark.parametrize(
-    "body", [_marked("default", NO_TS), _marked("extensors", None)]
-)
+@pytest.mark.parametrize("body", [_marked("without", NO_TS), _marked("default", None)])
 def test_transversospinalis_area_within_measured(body: str, k: int) -> None:
     from myosuite.biomechanics.thoracic_extensor_refs import TS_REFS  # noqa: PLC0415
 
@@ -200,7 +201,7 @@ def test_transversospinalis_area_within_measured(body: str, k: int) -> None:
 
 @pytest.mark.parametrize("k", (8, 9))
 @pytest.mark.parametrize(
-    "body", [_marked("default", PARASPINAL), _marked("extensors", PARASPINAL_EXT)]
+    "body", [_marked("without", PARASPINAL), _marked("default", PARASPINAL_EXT)]
 )
 def test_paraspinal_area_within_young_adults(body: str, k: int) -> None:
     from myosuite.biomechanics.thoracic_extensor_refs import (  # noqa: PLC0415
@@ -222,12 +223,13 @@ def test_needs_enable_thoracic_spine() -> None:
         FullbodyV2SpecConfig(
             enable_thoracic_spine=False,
             fix_thoracic_erector_paths=False,
+            fix_trunk_mass=False,
             enable_thoracic_extensors=True,
         )
 
 
-def test_default_has_no_fascicles_and_option_adds_22() -> None:
-    off, on = _model("default"), _model("extensors")
+def test_option_adds_22_fascicles() -> None:
+    off, on = _model("without"), _model("default")
     assert not any(off.actuator(a).name.startswith("TS_") for a in range(off.nu))
     added = [
         on.actuator(a).name
@@ -243,7 +245,7 @@ def test_other_actuators_unchanged() -> None:
         peak_isometric_force,
     )
 
-    off, on = _model("default"), _model("extensors")
+    off, on = _model("without"), _model("default")
     for a in range(off.nu):
         name = off.actuator(a).name
         b = on.actuator(name).id
@@ -261,7 +263,7 @@ def test_peak_force_is_trunk_tension_times_measured_area() -> None:
     )
     from myosuite.core.fullbody_v2 import thoracic_extensors as te  # noqa: PLC0415
 
-    m = _model("extensors")
+    m = _model("default")
     for side in te.SIDES:
         for j, o in te.fascicles():
             a = m.actuator(te.muscle_name(j, o, side)).id
@@ -273,9 +275,9 @@ def test_peak_force_is_trunk_tension_times_measured_area() -> None:
 def test_symmetry() -> None:
     from myosuite.core.fullbody_v2 import symmetry  # noqa: PLC0415
 
-    violations, _, func = symmetry.symmetry_violations(_model("extensors"))
+    violations, _, func = symmetry.symmetry_violations(_model("default"))
     assert violations == []
-    _, _, ref = symmetry.symmetry_violations(_model("default"))
+    _, _, ref = symmetry.symmetry_violations(_model("without"))
     for key in ("max_abs_dma_m", "max_abs_dF_n"):
         assert func.metrics[key] <= ref.metrics[key] + 1e-9, key
 
@@ -283,9 +285,9 @@ def test_symmetry() -> None:
 def test_pass_is_idempotent() -> None:
     from myosuite.core.fullbody_v2 import thoracic_extensors as te  # noqa: PLC0415
 
-    spec = _spec("extensors").copy()
+    spec = _spec("default").copy()
     once = spec.copy().compile()
-    twice = te.apply(spec, _config("extensors")).copy().compile()
+    twice = te.apply(spec, _config("default")).copy().compile()
     assert twice.nu == once.nu
     np.testing.assert_array_equal(once.site_pos, twice.site_pos)
 
@@ -313,7 +315,7 @@ def _limit_pose(m: mujoco.MjModel, direction: int) -> np.ndarray:
 
 @pytest.mark.parametrize("direction", [-1, 1], ids=["flexion", "extension"])
 def test_fibre_length_within_operating_range_at_spine_limits(direction: int) -> None:
-    m = _model("extensors")
+    m = _model("default")
     d = mujoco.MjData(m)
     d.qpos[:] = _limit_pose(m, direction)
     mujoco.mj_fwdPosition(m, d)
@@ -331,7 +333,7 @@ def test_passive_drop_is_stable() -> None:
     """5 s passive drop from 5 cm: stable, couplings held."""
     from myosuite.biomechanics.fullbody_parity import rollout_stats  # noqa: PLC0415
 
-    s = rollout_stats(_model("extensors"), duration=5.0, excitation="none")
+    s = rollout_stats(_model("default"), duration=5.0, excitation="none")
     assert s["stable"], s
     assert s["eq_resid_max_m"] < 1e-4
 
@@ -348,7 +350,7 @@ def test_transversospinalis_arm_within_measured(level: str) -> None:
     from myosuite.biomechanics.thoracic_extensor_refs import TS_REFS  # noqa: PLC0415
     from myosuite.core.fullbody_v2 import thoracic_spine as ts  # noqa: PLC0415
 
-    m = _model("extensors")
+    m = _model("default")
     a = tr.thoracic_level_moment_arms(m)[level]
     cm = 100.0 * tr.group_arm(m, a["FE"], r"^TS_.*_r$", tr.crossing_mask(a))
     k = ts.LEVELS.index(level) + 1

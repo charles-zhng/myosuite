@@ -24,6 +24,8 @@ SPINE = FullbodyV2SpecConfig(
     enable_thoracic_spine=False,
     fix_trunk_muscle_paths=False,
     fix_thoracic_erector_paths=False,
+    fix_trunk_mass=False,
+    enable_thoracic_extensors=False,
 )
 COUPLED = dataclasses.replace(
     SPINE, spine_compliant_axes=(), spine_wrap_body=False, spine_ligaments=True
