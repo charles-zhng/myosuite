@@ -11,9 +11,9 @@ its midstance height. Where the model's foot instead rises in late stance, the r
 down while the other foot swings, which takes the swing foot's clearance.
 
 * Float: median height of the stance foot's lowest material point in late stance minus midstance, on the
-  trajectory the root fit receives (after the stance toe flattening). Subject: the same for the MTP
+  trajectory the first root fit receives (the toes held at the level of the rest of the foot). Subject: the same for the MTP
   joint centre (``toes_*`` origin).
-* Pelvis drop: the root fit's vertical correction while the other foot is in 25-75 % of its swing, minus
+* Pelvis drop: the root fits' vertical correction while the other foot is in 25-75 % of its swing, minus
   its median over the clip.
 """
 
@@ -75,20 +75,20 @@ def fit_stages(
     from myosuite.integrations import camargo2021
 
     cap: dict[str, Any] = {}
-    flat, fit = rt._flat_toes, rt.tc.fit_root_to_contacts
+    landing, fit = rt._landing_heel, rt.tc.fit_root_to_contacts
 
-    def flat_spy(
+    def landing_spy(
         m: Any, q: np.ndarray, stance: np.ndarray, dt: float, *args: Any
     ) -> Any:
         cap["stance"] = stance.copy()
-        return flat(m, q, stance, dt, *args)
+        return landing(m, q, stance, dt, *args)
 
     def fit_spy(m: Any, q: np.ndarray, *args: Any) -> np.ndarray:
-        cap["pre"] = q.copy()
+        cap.setdefault("pre", q.copy())
         cap["fit"] = fit(m, q, *args)
         return cap["fit"]
 
-    monkeypatch.setattr(rt, "_flat_toes", flat_spy)
+    monkeypatch.setattr(rt, "_landing_heel", landing_spy)
     monkeypatch.setattr(rt.tc, "fit_root_to_contacts", fit_spy)
     root = camargo2021.dataset_root(biomech_refs_root())
     trial = root / TRIALS[subject]

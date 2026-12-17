@@ -408,3 +408,170 @@ def fit_root_to_contacts(
             lift[lo:hi] = np.maximum(lift[lo:hi], seg)
         out[:, root_qadr + 2] += lift
     return out
+
+
+def _toe_hinges(
+    m: mujoco.MjModel, bodies: tuple[tuple[str, ...], ...]
+) -> list[tuple[int, int, list[int], list[int], float, float]]:
+    """Per foot: the toe hinge's joint id and qpos address, the toe and rest-of-foot
+    collision geoms, the sign of dorsiflexion (the direction that lifts the toes at
+    ``qpos0``) and the toes' standing pitch (world z of the toe body's x axis at ``qpos0``)."""
+    coll = m.geom_contype.astype(bool) | m.geom_conaffinity.astype(bool)
+    d = mujoco.MjData(m)
+    out = []
+    for side in bodies:
+        toes = m.body(side[-1]).id
+        if m.body_jntnum[toes] != 1:
+            raise ValueError(f"{side[-1]}: expected one toe hinge")
+        j = int(m.body_jntadr[toes])
+        adr = int(m.jnt_qposadr[j])
+        toe_g = list(np.flatnonzero((m.geom_bodyid == toes) & coll))
+        rest = [m.body(b).id for b in side[:-1]]
+        foot_g = list(np.flatnonzero(np.isin(m.geom_bodyid, rest) & coll))
+        tip = []
+        for dq in (0.1, -0.1):
+            d.qpos[:] = m.qpos0
+            d.qpos[adr] += dq
+            mujoco.mj_kinematics(m, d)
+            tip.append(_lowest(m, d, toe_g))
+        d.qpos[:] = m.qpos0
+        mujoco.mj_kinematics(m, d)
+        flat = float(d.xmat[toes].reshape(3, 3)[2, 0])
+        out.append((j, adr, toe_g, foot_g, 1.0 if tip[0] > tip[1] else -1.0, flat))
+    return out
+
+
+def _lowest(m: mujoco.MjModel, d: mujoco.MjData, geoms: list[int]) -> float:
+    return min(
+        float((d.geom_xpos[g] + d.geom_xmat[g].reshape(3, 3) @ lowest_point(m, d, g))[2])
+        for g in geoms
+    )
+
+
+def _bisect(f: Any, a: float, b: float, iters: int = 30) -> float:
+    """The end of ``[a, b]`` nearest *a* at which ``f`` turns true (``f(b)`` true)."""
+    for _ in range(iters):
+        mid = 0.5 * (a + b)
+        a, b = (a, mid) if f(mid) else (mid, b)
+    return b
+
+
+def rest_toes(
+    m: mujoco.MjModel,
+    qpos: np.ndarray,
+    floor: float | None = 0.0,
+    bodies: tuple[tuple[str, ...], ...] = FOOT_BODIES,
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """Dorsiflex each toe hinge just enough that the toes stay out of the floor.
+
+    For sources without toe data (the MTP held at zero by the fit): the toes keep the
+    source's angle wherever they are out of the floor. Where they would reach below it
+    (or below the rest of the foot, where that is lower), the hinge is dorsiflexed by
+    the least angle that brings their lowest point up to that level, but not past the
+    angle at which the toes lie flat (their standing pitch): with the hinge at or below
+    its standing height the toes lie flat, as the heel rises and the hinge lifts they
+    rest on the floor at the angle the hinge's height sets and the foot turns over
+    them, and in swing they stay at the source's angle unless they would touch the
+    floor.
+
+    Args:
+        m: Model with the foot *bodies*, the last of each foot carrying the toe hinge.
+        qpos: ``(T, nq)`` trajectory.
+        floor: Floor height (m); ``None`` holds the toes only at the level of the rest
+            of the foot (before the floor is known).
+        bodies: Bodies of the left and right foot, toes last.
+
+    Returns:
+        The trajectory with the toe hinges set, and per hinge the largest dorsiflexion
+        added (deg), the frames changed, the frames where the toes lie flat and still
+        below the level, and the frames at the joint's range.
+    """
+    out = np.array(qpos, float)
+    d = mujoco.MjData(m)
+    info: dict[str, Any] = {}
+    for j, adr, toe_g, foot_g, up, flat in _toe_hinges(m, bodies):
+        lo, hi = m.jnt_range[j] if m.jnt_limited[j] else (-np.pi, np.pi)
+        end = float(hi if up > 0 else lo)
+        toes = int(m.jnt_bodyid[j])
+
+        def pose(t: int, a: float) -> None:
+            d.qpos[:] = out[t]
+            d.qpos[adr] = a
+            mujoco.mj_kinematics(m, d)
+
+        def low(t: int, a: float) -> float:
+            pose(t, a)
+            return _lowest(m, d, toe_g)
+
+        def pitch(t: int, a: float) -> float:
+            pose(t, a)
+            return float(d.xmat[toes].reshape(3, 3)[2, 0])
+
+        added = np.zeros(len(out))
+        held_flat = at_limit = 0
+        for t in range(len(out)):
+            base = float(out[t, adr])
+            toe_low = low(t, base)
+            lvl = _lowest(m, d, foot_g)
+            lvl = lvl if floor is None else min(floor, lvl)
+            if toe_low >= lvl or pitch(t, base) >= flat:
+                continue
+            stop = end
+            if pitch(t, end) >= flat:
+                stop = _bisect(lambda a, t=t: pitch(t, a) >= flat, base, end)
+            if low(t, stop) <= lvl:
+                b = stop
+                held_flat += 1
+            else:
+                b = _bisect(lambda a, t=t, lvl=lvl: low(t, a) >= lvl, base, stop)
+            out[t, adr] = b
+            added[t] = abs(b - base)
+            at_limit += abs(b - end) < 1e-9
+        info[m.joint(j).name] = {
+            "max_dorsiflexion_added_deg": float(np.degrees(added.max())),
+            "frames_changed": int((added > 0).sum()),
+            "frames_flat_below_level": held_flat,
+            "frames_at_limit": at_limit,
+        }
+    return out, info
+
+
+def fit_root_and_toes(
+    m: mujoco.MjModel,
+    qpos: np.ndarray,
+    support: np.ndarray,
+    root_qadr: int,
+    dt: float,
+    iterations: int = 3,
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """:func:`fit_root_to_contacts` with the toes resting on the floor (:func:`rest_toes`).
+
+    The toes' angle depends on the floor under the foot and the root fit on the toes'
+    contact, so the two alternate: the toes are first held at the level of the rest of
+    the foot, then each root fit is followed by toes rested on the floor (``z = 0``),
+    each time from the source's angles.
+
+    Args:
+        m: Model with the :data:`FOOT_BODIES`.
+        qpos: ``(T, nq)`` trajectory, toe hinges at the source's angles.
+        support: ``(T, 2)`` support shares (:func:`support_share`).
+        root_qadr: ``qpos`` address of the free-joint root.
+        dt: Frame time (s).
+        iterations: Root fits.
+
+    Returns:
+        The trajectory and :func:`rest_toes`' report of the last pass, with the largest
+        change of a toe angle (deg) in that pass.
+    """
+    adr = [h[1] for h in _toe_hinges(m, FOOT_BODIES)]
+    source = np.array(qpos, float)[:, adr]
+    q, _ = rest_toes(m, qpos, None)
+    prev = q[:, adr]
+    for _ in range(iterations):
+        q = fit_root_to_contacts(m, q, support, root_qadr, dt)
+        q[:, adr] = source
+        q, info = rest_toes(m, q, 0.0)
+        change = float(np.degrees(np.abs(q[:, adr] - prev).max()))
+        prev = q[:, adr]
+    info["last_pass_change_deg"] = change
+    return q, info

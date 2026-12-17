@@ -21,7 +21,8 @@ The van der Zee workflow (``retarget_vdz_markers.py``) with what this marker set
   with the model's leg between the same landmarks (:func:`lateral_leg_ratio`).
 - **No arm, head or toe markers used.** The arms are held at the model's ``qpos0``
   (:data:`ARM_POSTURE`); the toe markers ``LTOE``/``RTOE`` and the navel marker
-  are not fitted (the MTP follows van der Zee's push-off rule; the toe markers'
+  are not fitted (the MTP is dorsiflexed only as far as keeps the toes out of the
+  belt, :func:`~myosuite.core.trajectory_contacts.rest_toes`; the toe markers'
   distance from their calibrated points is reported).
 
 Per subject the body is scaled once, from the 1.3 m/s level trial (trial 1), with
@@ -29,8 +30,8 @@ Per subject the body is scaled once, from the 1.3 m/s level trial (trial 1), wit
 length, leg length, ASIS width). Clips cover whole right-leg gait cycles of
 ``--duration`` seconds from the first right heel strike after ``--skip`` seconds whose
 window holds no gap of a fitted marker over :data:`MAX_GAP_S` (default from 180 s: inside
-the last four minutes, over which the metabolic rate is averaged). Belt speed, stance, floor,
-push-off and swing toes follow the van der Zee workflow. Nothing here is committed:
+the last four minutes, over which the metabolic rate is averaged). Belt speed, stance, floor
+and toes follow the van der Zee workflow. Nothing here is committed:
 clips and records hold data derived from the dataset.
 """
 
@@ -70,7 +71,7 @@ MARKER_BODIES: dict[str, str] = {
 """Marker -> model body. The acromion markers are fitted on the torso as van der Zee's
 (``ACROMION_BODY``); ``NAVE`` (skin over the abdomen) is not used."""
 NOT_FITTED = ("LTOE", "RTOE")
-"""Calibrated but not fitted: the MTP carries the van der Zee push-off rule."""
+"""Calibrated but not fitted: the MTP follows the toes' contact with the belt."""
 MARKER_WEIGHTS = dict.fromkeys(
     ("SACR", "LASIS", "RASIS", "LPSIS", "RPSIS", "LACR", "RACR"), 5.0
 )
@@ -628,10 +629,9 @@ def fit_details(
     lab_speed = float((qpos[-1, r] - qpos[0, r]) / (t[-1] - t[0]))
     qpos[:, r] += speed * t
     stance = p.stance[a : b + 1]
-    qpos, toes = wf.push_off_toes(m, qpos, stance, dt)
-    floor = wf.belt_floor(m, qpos, stance)
+    floor = wf.belt_floor(m, tc.rest_toes(m, qpos, None)[0], stance)
     qpos[:, r + 2] -= floor
-    qpos, swing_toes = wf.clear_swing_toes(m, qpos, stance)
+    qpos, toes = tc.rest_toes(m, qpos, 0.0)
     events = vdz.belt_events(raw, STANCE_LOWPASS_HZ)
     ev = {
         k: [round(float(v - start), 4) for v in e if start - 1e-9 <= v <= end + 1e-9]
@@ -679,8 +679,8 @@ def fit_details(
             "marker_lowpass_hz": lowpass_hz,
             "gaps_filled_up_to_s": MAX_GAP_S,
             "calibration": "walking single-support frames (no standing trial)",
-            "mtp": "no marker fitted: held at 0 in the IK, dorsiflexed in stance (push_off_toes) "
-            "and in swing where the toes would reach below the belt",
+            "mtp": "no marker fitted: held at 0 in the IK, dorsiflexed only as far as "
+            "keeps the toes out of the belt (residuals.toes)",
             "arms": "no markers: held at qpos0 by priors",
             "lab_to_model": kw.LAB_TO_MODEL.tolist(),
         },
@@ -690,8 +690,7 @@ def fit_details(
             "calibration": cal_info,
             "hip_centres": p.hip.info,
             "ik_iterations_max": int(err.iterations.max()),
-            "flat_toes": toes,
-            "swing_toes": swing_toes,
+            "toes": toes,
             "toe_marker_error_mm": toe_err,
             "lab_root_drift_mps": lab_speed,
             "root_speed_mps_fitted": float(
@@ -715,10 +714,7 @@ def fit_details(
 
 def toe_marker_error(m: mujoco.MjModel, qpos: np.ndarray, offsets: dict[str, tuple[float, ...]],
                      tracks: dict[str, np.ndarray]) -> dict[str, Any]:  # fmt: skip
-    """Distance of the unfitted toe markers from their calibrated points on the clip's toes [mm].
-
-    ``stance_late`` covers the frames where the toes are dorsiflexed by the push-off rule.
-    """
+    """Distance of the unfitted toe markers from their calibrated points on the clip's toes [mm]."""
     d = mujoco.MjData(m)
     out = {}
     for n, off in offsets.items():

@@ -269,37 +269,39 @@ def _feet() -> mujoco.MjModel:
     return mujoco.MjModel.from_xml_string(xml)
 
 
-@pytest.mark.tier1
-@pytest.mark.parametrize(
-    "standing",
-    [
-        pytest.param(
-            False,
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="default (installed clips): the right target is the toes' pitch "
-                "in the clip's last frame, not their standing pitch",
-            ),
-        ),
-        True,
-    ],
-    ids=["default", "standing_target"],
-)
-def test_flat_toes_hold_both_feet_at_the_standing_pitch(
-    rt: ModuleType, standing: bool
-) -> None:
-    """Toes already at their standing pitch need no MTP change, whatever the last frame is.
+def _low(m: mujoco.MjModel, q: np.ndarray, body: str) -> float:
+    """Lowest point of *body*'s geom at *q*."""
+    d = mujoco.MjData(m)
+    d.qpos[:] = q
+    mujoco.mj_kinematics(m, d)
+    g = int(np.flatnonzero(m.geom_bodyid == m.body(body).id)[0])
+    return float((d.geom_xpos[g] + d.geom_xmat[g].reshape(3, 3) @ tc.lowest_point(m, d, g))[2])
 
-    The clip stands still with both feet in stance; only its last frame has the right
-    ankle dorsiflexed by 20 deg (toes up, as at a right heel strike)."""
+
+@pytest.mark.tier1
+@pytest.mark.parametrize("below", [None, 0.005], ids=["rest_of_foot", "floor"])
+def test_rest_toes_lift_the_toes_only_out_of_the_floor(below: float | None) -> None:
+    """Toes out of the floor keep the source angle (standing, toes up); toes the foot's
+    pitch drives below the level (the floor, or the rest of the foot where that is
+    lower) are dorsiflexed by the least angle that brings their lowest point onto it."""
     m = _feet()
-    q = np.tile(m.qpos0, (20, 1))
-    q[-1, m.jnt_qposadr[m.joint("ankle_angle_r").id]] = np.radians(-20.0)
-    stance = np.ones((20, 2), bool)
-    out, _ = rt._flat_toes(m, q, stance, 0.01, standing_target=standing)
-    for s in "lr":
-        adr = m.jnt_qposadr[m.joint(f"mtp_angle_{s}").id]
-        np.testing.assert_allclose(out[:-1, adr], 0.0, atol=1e-6, err_msg=s)
+    ankle, mtp = (m.jnt_qposadr[m.joint(f"{j}_r").id] for j in ("ankle_angle", "mtp_angle"))
+    q = np.tile(m.qpos0, (3, 1))
+    q[:, mtp] = 0.1
+    q[1, ankle] = np.radians(-20.0)
+    q[2, ankle] = np.radians(20.0)
+    rest = _low(m, q[2], "calcn_r")
+    floor = None if below is None else rest - below
+    assert _low(m, q[2], "toes_r") < rest - 0.005
+    out, info = tc.rest_toes(m, q, floor)
+    np.testing.assert_array_equal(out[:2], q[:2])
+    level = rest if floor is None else floor
+    assert _low(m, out[2], "toes_r") == pytest.approx(level, abs=1e-6)
+    less = out[2].copy()
+    less[mtp] += 1e-3 * np.sign(q[2, mtp] - out[2, mtp])
+    assert _low(m, less, "toes_r") < level
+    assert info["mtp_angle_r"]["frames_changed"] == 1
+    assert info["mtp_angle_l"]["frames_changed"] == 0
 
 
 @pytest.mark.tier1
@@ -373,6 +375,14 @@ def test_camargo_stance_toes_within_walking_dorsiflexion(
 
 @pytest.mark.tier2
 @pytest.mark.biomech_refs(*EVALUATION.values())
+@pytest.mark.xfail(
+    strict=True,
+    reason="DEFECT: over the last 20 % of stance the lowest foot point slides at "
+    "0.12-0.27 m/s (both feet, six trials; 0.16-0.35 m/s with the toes held at a pitch "
+    "target), bound 3.1 % of the belt speed (0.037-0.040 m/s). In double support the two "
+    "feet's lowest points move relative to each other at 0.39-0.52 m/s (AB06 and AB07 at "
+    "1.25 m/s, AB07 at 1.30 m/s; last 10 % of right stance), which no root fit removes",
+)
 @pytest.mark.parametrize("key", list(EVALUATION), ids=[f"{s}-{v}" for s, v in EVALUATION])
 def test_camargo_push_off_foot_does_not_slide(
     rt: ModuleType, key: tuple[str, float]

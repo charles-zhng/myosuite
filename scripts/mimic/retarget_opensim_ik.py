@@ -23,11 +23,13 @@ IK's pelvis path is refitted to the contacts: the root translation is shifted by
 that keeps the lowest material point of each stance foot still and on the floor,
 each foot weighted by its share of the belt force (least squares; see
 :func:`~myosuite.core.trajectory_contacts.fit_root_to_contacts`), and is lifted
-locally where a swing foot would go through the floor. The IK locks the MTP joint,
-so in push-off the rigid foot's toes would rotate into the floor: in stance the MTP
-is dorsiflexed until the toes point no further down than standing
-(:func:`_flat_toes`). With ``--level-feet`` each stance ankle is first offset so the
-foot is flat in midstance (:func:`_level_feet`). The model's heel reaches lower below the ankle than the
+locally where a swing foot would go through the floor. The IK locks the MTP joint
+and no toe marker was staged, so the toe angle follows from contact: the MTP is
+dorsiflexed only as far as keeps the toes out of the floor, alternating with the root
+fit (:func:`~myosuite.core.trajectory_contacts.fit_root_and_toes`); the toes lie flat
+with the forefoot down, rest on the floor as the heel rises and the foot turns over
+them, and stay near neutral in swing. With ``--level-feet`` each stance ankle is first
+offset so the foot is flat in midstance (:func:`_level_feet`). The model's heel reaches lower below the ankle than the
 subject's, so just before heel strike the swing ankle is plantarflexed where the
 foot would skim the floor (:func:`_landing_heel`). The other joint angles and the
 timing are kept, so the stride length and the walking speed scale with the model's
@@ -190,84 +192,8 @@ def gait_events(trial: Path, time: np.ndarray) -> tuple[dict[str, np.ndarray], s
 
 
 MTP_RELAX_S = 0.05
-"""Time constant (s) of the toes' return to the IK's MTP angle after toe-off."""
-
-
-def _flat_toes(
-    m: mujoco.MjModel,
-    qpos: np.ndarray,
-    stance: np.ndarray,
-    dt: float,
-    standing_target: bool = False,
-) -> tuple[np.ndarray, dict[str, Any]]:
-    """Dorsiflex the MTP in stance so the toes do not point further down than in the
-    standing pose.
-
-    Camargo's IK locks ``mtp_angle`` at zero, so in push-off the rigid foot's toes
-    would rotate into the floor (by 4 cm at 45 deg of heel rise on myofullbody_v2,
-    whose toe geoms reach 6 cm past the joint). Where a stance foot's toes pitch below
-    their standing pitch, the MTP is dorsiflexed (within its range) until they do not;
-    after toe-off it relaxes back with time constant :data:`MTP_RELAX_S`.
-
-    Without *standing_target* (as the installed clips were made) the right foot's
-    target is not its standing pitch but its toes' pitch in the clip's last frame (a
-    right heel strike, toes up about 19 deg on AB06): the kinematics of the left
-    side's frames are not reset to ``qpos0`` before the right target is read.
-    *standing_target* reads both targets at ``qpos0``.
-    """
-    d = mujoco.MjData(m)
-    mujoco.mj_kinematics(m, d)
-    out = qpos.copy()
-    info: dict[str, Any] = {}
-    for s, side in enumerate("lr"):
-        if standing_target:
-            d.qpos[:] = m.qpos0
-            mujoco.mj_kinematics(m, d)
-        j = m.joint(f"mtp_angle_{side}").id
-        adr, toes, calcn = m.jnt_qposadr[j], m.jnt_bodyid[j], m.body(f"calcn_{side}").id
-        rel = np.empty(9)
-        mujoco.mju_quat2Mat(rel, m.body_quat[toes])
-        rel = rel.reshape(3, 3)
-        axis = m.jnt_axis[j]
-        x0 = d.xmat[toes].reshape(3, 3)[:, 0]
-        target = float(np.arcsin(x0[2]))
-
-        def pitch(rc: np.ndarray, theta: np.ndarray) -> np.ndarray:
-            c, sn = np.cos(theta)[:, None], np.sin(theta)[:, None]
-            ex = np.array([1.0, 0.0, 0.0])
-            rot_x = ex * c + np.cross(axis, ex) * sn + axis * (axis @ ex) * (1 - c)
-            return np.arcsin(np.einsum("tij,jk,tk->ti", rc, rel, rot_x)[:, 2])
-
-        rc = np.empty((len(qpos), 3, 3))
-        for t, q in enumerate(qpos):
-            d.qpos[:] = q
-            mujoco.mj_kinematics(m, d)
-            rc[t] = d.xmat[calcn].reshape(3, 3)
-        lo, hi = m.jnt_range[j]
-        probe = pitch(rc[:1].repeat(2, 0), np.array([0.1, -0.1]))
-        up = 1.0 if probe[0] > probe[1] else -1.0
-        base = qpos[:, adr]
-        limit = np.maximum(hi - base if up > 0 else base - lo, 0.0)
-        a, b = np.zeros(len(qpos)), limit.copy()
-        need = pitch(rc, base) < target
-        for _ in range(40):
-            mid = 0.5 * (a + b)
-            low = pitch(rc, base + up * mid) < target
-            a, b = np.where(low, mid, a), np.where(low, b, mid)
-        extra = np.where(stance[:, s] & need, b, 0.0)
-        decay = np.exp(-dt / MTP_RELAX_S)
-        for t in range(1, len(extra)):
-            extra[t] = max(extra[t], extra[t - 1] * decay)
-        out[:, adr] = base + up * extra
-        info[f"mtp_angle_{side}"] = {
-            "max_added_rad": float(extra.max()),
-            "frames_at_limit": int((stance[:, s] & need & (b >= limit - 1e-6)).sum()),
-        }
-        if standing_target:
-            info[f"mtp_angle_{side}"]["target_toe_pitch_deg"] = float(
-                np.degrees(target)
-            )
-    return out, info
+"""Time constant (s) of the ramps that blend the ankle changes of :func:`_level_feet`
+and :func:`_landing_heel` into the neighbouring phase."""
 
 
 def _level_feet(
@@ -538,7 +464,6 @@ def retarget_trial(
     duration: float = 10.0,
     window: tuple[float, float] | None = None,
     level_feet: bool = False,
-    standing_toes: bool = False,
     trunk_fill: tuple[str, ...] = (),
     arm_swing: bool = False,
 ) -> tuple[mujoco.MjModel, np.ndarray, dict[str, Any]]:
@@ -554,10 +479,7 @@ def retarget_trial(
         window: ``(t0, t1)`` in ``Header`` time to take the clip from (e.g. a
             straight walking segment); ``None``: the whole file.
         level_feet: Offset each stance ankle so the foot is flat in midstance
-            (:func:`_level_feet`) before the stance toes and the root are fitted.
-        standing_toes: Hold each stance foot's toes at their standing pitch
-            (``_flat_toes(standing_target=True)``); off, the right foot's target is
-            its pitch at the clip's last frame, as in the installed clips.
+            (:func:`_level_feet`) before the toes and the root are fitted.
         trunk_fill: Thorax axes (``pitch``, ``list``, ``rotation``) held at their
             cycle-mean world orientation through the lumbar joints, which the
             source must not have measured
@@ -665,10 +587,14 @@ def retarget_trial(
     level = None
     if level_feet:
         qpos, level = _level_feet(m, qpos, stance, dt)
-    qpos, toes = _flat_toes(m, qpos, stance, dt, standing_toes)
     pre = tc.contact_kinematics(m, qpos, stance, dt)
-    qpos = tc.fit_root_to_contacts(m, qpos, support, info.root_qadr, dt)
+    mtp = qpos[:, [m.jnt_qposadr[m.joint(f"mtp_angle_{x}").id] for x in "lr"]].copy()
+    qpos, toes = tc.fit_root_and_toes(m, qpos, support, info.root_qadr, dt)
     qpos, landing = _landing_heel(m, qpos, stance, dt)
+    # the landing ankle moves the swing toes: rest them again from the IK's angles
+    qpos[:, [m.jnt_qposadr[m.joint(f"mtp_angle_{x}").id] for x in "lr"]] = mtp
+    qpos, toes_final = tc.rest_toes(m, qpos, 0.0)
+    toes["after_landing_heel"] = toes_final
     fills: dict[str, Any] = {}
     if trunk_fill or arm_swing:
         qpos, fills = _fill_unmeasured(
@@ -693,7 +619,7 @@ def retarget_trial(
         "height of each stance foot's lowest material point, root acceleration "
         f"(SLIP_SD {tc.SLIP_SD} m/s, HEIGHT_SD {tc.HEIGHT_SD} m, ACCEL_SD {tc.ACCEL_SD} m/s^2)",
         "level_feet": level,
-        "flat_toes": toes,
+        "toes": toes,
         "landing_heel": landing,
         "stance_fraction": {s: float(stance[:, i].mean()) for i, s in enumerate("lr")},
         "gc_vs_fp_stance_agreement": None
@@ -739,8 +665,8 @@ def retarget_trial(
             "unmapped": list(mapped.unmapped),
             "signs": dict(om.GAIT2392_SIGNS),
             "unset_joints": "arms and lumbar at qpos0 (no data; lumbar locked in the IK)",
-            "mtp": "locked at 0 in the IK; dorsiflexed in stance so the toes stay "
-            "flat (residuals.flat_toes)",
+            "mtp": "locked at 0 in the IK; dorsiflexed only as far as keeps the toes "
+            "out of the floor (residuals.toes)",
             "ankle": f"plantarflexed in the last {LAND_S} s of swing where the foot "
             "would skim the floor (residuals.landing_heel)",
             "walk_direction_rad_in_opensim_ground": theta,
@@ -777,11 +703,6 @@ def main(argv: list[str] | None = None) -> int:
         help="offset each stance ankle so the foot is flat in midstance (off by default)",
     )
     p.add_argument(
-        "--standing-toes",
-        action="store_true",
-        help="hold both stance feet's toes at their standing pitch (off by default)",
-    )
-    p.add_argument(
         "--trunk-fill",
         nargs="+",
         default=(),
@@ -807,7 +728,7 @@ def main(argv: list[str] | None = None) -> int:
     m, qpos, meta = retarget_trial(
         args.trial, model, args.belt_speed, rate=args.rate, skip=args.skip,
         duration=args.duration, window=tuple(args.window) if args.window else None,
-        level_feet=args.level_feet, standing_toes=args.standing_toes,
+        level_feet=args.level_feet,
         trunk_fill=tuple(args.trunk_fill), arm_swing=args.arm_swing,
     )  # fmt: skip
     if args.subject is not None:

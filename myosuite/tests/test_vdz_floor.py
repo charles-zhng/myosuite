@@ -17,7 +17,7 @@ the belts' vertical force (``scripts/mimic/retarget_vdz_markers.py``).
   the foot the foot markers place (the calcaneus body, which carries the metatarsals)
   lies above it and no point of the toes below it. The toes carry no marker: where
   at zero MTP they would reach below the belt, the fit dorsiflexes them until their
-  lowest point is exactly on it (``clear_swing_toes``), so the whole foot's lowest
+  lowest point is exactly on it (``trajectory_contacts.rest_toes``), so the whole foot's lowest
   point is 0 by construction there and does not measure clearance; in belt stance the toe (MTP) joint dorsiflexes no more
   than the barefoot walking population's mean + 2 SD for the first MTP at about
   this speed (40.2 +- 5.5 deg, n = 26, 1.3 m/s, Williams, Arch & Bruening 2023,
