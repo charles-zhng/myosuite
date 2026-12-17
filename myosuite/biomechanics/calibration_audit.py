@@ -684,6 +684,12 @@ NEW_GEOMETRY_TOGGLES = (
     "fix_wrist_wraps",
     "fix_trunk_muscle_paths",
     "fix_thoracic_erector_paths",
+    "fix_clavicle_length",
+    "fix_trunk_mass",
+    "fix_spine_passive",
+    "enable_thoracic_extensors",
+    "fix_toe_axis",
+    "fix_shoulder_fibre_lengths",
 )
 """Pass toggles added by the new geometry (on the elastic ``v2`` body) the
 measured-PCSA strength variant is fitted on."""

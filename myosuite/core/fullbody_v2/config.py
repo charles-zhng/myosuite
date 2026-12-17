@@ -55,8 +55,11 @@ class FullbodyV2SpecConfig:
     capsules, deep hip rotators, forefoot contacts, intrinsic foot muscles, the
     gastrocnemius condyle wrap, the lumbar range with the thoracic spine, the
     trunk and thoracic erector paths, de Leva leg and arm inertia, the wrist
-    range and wraps, and the measured clavicle length. :meth:`rigid` is the body
-    before all of these.
+    range and wraps, and the measured clavicle length; since 2026-12-16 also the
+    measured trunk mass profile, the measured intervertebral curves, the thoracic
+    transversospinalis, the toe axis in the metatarsal heads and the measured
+    subscapularis and supraspinatus fibre lengths. :meth:`rigid` is the body before
+    all of these.
 
     Attributes:
         variant: ``"v2"``, or ``"v2_flex"`` with deformable pads.
@@ -146,7 +149,7 @@ class FullbodyV2SpecConfig:
             The tendon and fascia sites next to the joint move with it, and with
             ``fix_forefoot_contacts`` the sole capsules end at the plantar plate
             (:data:`~myosuite.core.fullbody_v2.anatomy_midfoot_neck.PLANTAR_PLATE_LENGTH`);
-            off by default.
+            on by default since 2026-12-16.
         fix_toe_flexor_strength: Peak forces of the long toe flexors (``fhl``,
             ``fdl``) set from their measured cross-section relative to the
             triceps surae (:mod:`~myosuite.core.fullbody_v2.toe_flexors`),
@@ -345,7 +348,7 @@ class FullbodyV2SpecConfig:
     fix_toe_range: bool = True
     fix_windlass_pulley: bool = True
     fix_forefoot_contacts: bool = True
-    fix_toe_axis: bool = False
+    fix_toe_axis: bool = True
     fix_toe_flexor_strength: bool = False
     fix_trunk_pcsa: bool = False
     enable_foot_intrinsics: bool = True
@@ -359,18 +362,18 @@ class FullbodyV2SpecConfig:
     spine_thoracic: bool = False
     fix_lumbar_range: bool = True
     enable_thoracic_spine: bool = True
-    fix_spine_passive: bool = False
+    fix_spine_passive: bool = True
     spine_passive_preload: float = 0.0
     enable_leg_inertia: bool = True
     enable_arm_inertia: bool = True
-    fix_trunk_mass: bool = False
+    fix_trunk_mass: bool = True
     fix_wrist_range: bool = True
     fix_wrist_wraps: bool = True
     fix_trunk_muscle_paths: bool = True
     fix_thoracic_erector_paths: bool = True
-    enable_thoracic_extensors: bool = False
+    enable_thoracic_extensors: bool = True
     fix_clavicle_length: bool = True
-    fix_shoulder_fibre_lengths: bool = False
+    fix_shoulder_fibre_lengths: bool = True
     enable_jrf_sensors: bool = False
     jrf_sensor_groups: tuple[str, ...] = ("joint_loads", "plantar")
 
@@ -527,6 +530,11 @@ class FullbodyV2SpecConfig:
             "fix_trunk_muscle_paths": False,
             "fix_thoracic_erector_paths": False,
             "fix_clavicle_length": False,
+            "fix_trunk_mass": False,
+            "fix_spine_passive": False,
+            "enable_thoracic_extensors": False,
+            "fix_toe_axis": False,
+            "fix_shoulder_fibre_lengths": False,
         }
         fields.update(changes)
         return dataclasses.replace(cls(), **fields)

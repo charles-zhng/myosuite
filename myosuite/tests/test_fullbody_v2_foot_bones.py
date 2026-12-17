@@ -46,11 +46,11 @@ AXIS_DEFECT = pytest.mark.xfail(
     reason="myo_sim's MTP axis lies 21.3 mm from the centre of the first metatarsal "
     "head (radius 10.3 mm), outside it; Shereff et al. 1986 put the centre of rotation "
     "inside the head and Welte et al. 2023's walking axes lie at most 4.0 mm from it "
-    "(fixed by fix_toe_axis, off by default)",
+    "(fixed by fix_toe_axis, on in the default since 2026-12-16)",
 )
 AXIS_BODIES = [
-    pytest.param({}, id="default", marks=AXIS_DEFECT),
-    pytest.param({"fix_toe_axis": True}, id="fix_toe_axis"),
+    pytest.param({"fix_toe_axis": False}, id="myo_sim_axis", marks=AXIS_DEFECT),
+    pytest.param({}, id="default"),
 ]
 MIDFOOT_BODIES = [
     pytest.param(

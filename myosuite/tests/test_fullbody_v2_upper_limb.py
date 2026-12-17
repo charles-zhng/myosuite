@@ -21,17 +21,17 @@ pytestmark = pytest.mark.tier2
 BODIES = ("rigid", "default")
 
 CALF_VOLUME_FAILS = {
-    "DELT": "deltoid 25.2 % of arm volume against 16.9 +/- 2.5 (Holzbaur 2007b) and 16.0 (Riem 2026)",
-    "SUPRA": "supraspinatus 3.4 % against 2.2 (Holzbaur 2007b) and 2.6 (Riem 2026)",
-    "INFRA+TMIN": "infraspinatus + teres minor 4.6 % against 6.6 (Holzbaur 2007b) and 6.5 (Riem 2026)",
-    "TRI": "triceps 22.1 % against 16.1 (Holzbaur 2007b) and 15.6 (Riem 2026)",
-    "BIC": "biceps 3.5 % against 6.2 (Holzbaur 2007b) and 6.2 (Riem 2026)",
-    "BRA": "brachialis 3.4 % against 6.3 (Holzbaur 2007b) and 5.1 (Riem 2026)",
+    "DELT": "deltoid 25.8 % of arm volume against 16.9 +/- 2.5 (Holzbaur 2007b) and 16.0 (Riem 2026)",
+    "INFRA+TMIN": "infraspinatus + teres minor 4.8 % against 6.6 (Holzbaur 2007b) and 6.5 (Riem 2026)",
+    "TRI": "triceps 22.7 % against 16.1 (Holzbaur 2007b) and 15.6 (Riem 2026)",
+    "BIC": "biceps 3.6 % against 6.2 (Holzbaur 2007b) and 6.2 (Riem 2026)",
+    "BRA": "brachialis 3.5 % against 6.3 (Holzbaur 2007b) and 5.1 (Riem 2026)",
     "BRD": "brachioradialis 1.6 % against 2.8 (Holzbaur 2007b) and 2.5 (Riem 2026)",
     "ECU": "extensor carpi ulnaris 0.15 % against 0.78 (Holzbaur 2007b) and 0.75 (Riem 2026)",
-    "FCR+PL": "FCR + palmaris longus 1.2 % against 1.9 (Holzbaur 2007b) and 2.0 (Riem 2026)",
+    "FCR+PL": "FCR + palmaris longus 1.3 % against 1.9 (Holzbaur 2007b) and 2.0 (Riem 2026)",
 }
-"""Groups whose F0 l_opt share the strength calibration moved outside both MRI studies (g68)."""
+"""Groups whose F0 l_opt share the strength calibration moved outside both MRI studies (g68; shares
+measured on the default geometry of 2026-12-16)."""
 
 
 def _config(body: str):  # noqa: ANN202

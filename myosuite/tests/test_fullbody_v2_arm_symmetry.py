@@ -26,7 +26,7 @@ OPTIONS = {
         "fix_wrist_range": True,
     },
     "arm_inertia+wrist_range": {"enable_arm_inertia": True, "fix_wrist_range": True},
-    "default+shoulder_fibres": {"fix_shoulder_fibre_lengths": True},
+    "default-shoulder_fibres": {"fix_shoulder_fibre_lengths": False},
     "wrist_range": {"fix_wrist_range": True},
     "wrist_wraps": {"fix_wrist_wraps": True},
     "arm_inertia+wrist_range+elastic": {

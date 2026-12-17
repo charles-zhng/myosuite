@@ -48,6 +48,9 @@ LUMPED = FullbodyV2SpecConfig(
     fix_lumbar_range=False,
     enable_thoracic_spine=False,
     fix_thoracic_erector_paths=False,
+    fix_trunk_mass=False,
+    enable_thoracic_extensors=False,
+    fix_spine_passive=False,
 )
 SPINE = dataclasses.replace(LUMPED, enable_flexible_spine=True)
 THORACIC = dataclasses.replace(SPINE, spine_thoracic=True)

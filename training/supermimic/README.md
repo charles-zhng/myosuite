@@ -87,7 +87,7 @@ loads only with `accept_contract_mismatch`.
 |---|---|---|
 | `myofullbody` (default) | `myoMimic-v0` | myo_sim's MyoFullBody; the KIT benchmark |
 | `myofullbody_v2_native` | `myoMimicFullbodyV2-v0` | v2 with every pass off (`FullbodyV2SpecConfig.all_passes_off`) |
-| `myofullbody_v2` | `myoMimicFullbodyV2-v0` | v2 defaults: elastic leg muscles, the `ref_male_calf_elastic` variant, the measured toe range and the windlass pulley |
+| `myofullbody_v2` | `myoMimicFullbodyV2-v0` | v2 defaults (`FullbodyV2SpecConfig()`): elastic leg muscles, the `ref_male_pcsa` variant, the measured toe range and the windlass pulley, and the 20 anatomy fixes (since 2026-12-16 also the measured trunk mass, intervertebral curves, thoracic transversospinalis, toe axis and shoulder fibre lengths; 390 actuators) |
 | `myofullbody_v2_rigid` | `myoMimicFullbodyV2-v0` | the v2 default before 2026-12-13 (`FullbodyV2SpecConfig.rigid()`): rigid tendons, no strength variant, myo_sim's toe range, no pulley; the base of the bodies below |
 | `myofullbody_v2_calibrated` | `myoMimicFullbodyV2-v0` | rigid v2 with the `ref_male_rigid` strength variant |
 | `myofullbody_v2_elastic` | `myoMimicFullbodyV2-v0` | rigid v2 with elastic-tendon leg muscles (below) |
@@ -98,7 +98,7 @@ loads only with `accept_contract_mismatch`.
 | `myofullbody_v2_wide_elastic` | `myoMimicFullbodyV2-v0` | rigid v2 with elastic leg muscles and the `ref_male_wide_elastic` variant (also shifts the passive fiber curve) |
 | `myofullbody_v2_calf_elastic` | `myoMimicFullbodyV2-v0` | `myofullbody_v2_wide_elastic` with the `ref_male_calf_elastic` variant: soleus and gastrocnemius peak forces refitted so plantarflexion strength matches measurements with the knee extended and flexed |
 | `myofullbody_v2_elastic_toe` | `myoMimicFullbodyV2-v0` | `myofullbody_v2_elastic` with the measured toe dorsiflexion limit (`fix_toe_range`, -72 deg instead of -30 deg) and the plantar-fascia windlass pulley (`fix_windlass_pulley`); needs clips fitted to its toe range |
-| `myofullbody_v2_calf_calibrated` | `myoMimicFullbodyV2-v0` | the default anatomy (all 15 anatomy fixes) with the `ref_male_calf_elastic` variant instead of `ref_male_pcsa`; same kinematic fingerprint as `myofullbody_v2`, so it trains on the same clips |
+| `myofullbody_v2_calf_calibrated` | `myoMimicFullbodyV2-v0` | the default anatomy (all 20 anatomy fixes) with the `ref_male_calf_elastic` variant instead of `ref_male_pcsa`; same kinematic fingerprint as `myofullbody_v2`, so it trains on the same clips |
 
 There is no rigid calf body: with a rigid tendon, no choice of soleus and gastrocnemius strength and tendon
 slack meets the measured plantarflexion strength at both knee angles while keeping the fibres above 0.5 optimal

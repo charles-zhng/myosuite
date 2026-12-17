@@ -69,16 +69,7 @@ def test_record_is_built_on_the_new_geometry() -> None:
 
     rec = sv.load_strength_variants()["variants"][VARIANT]
     assert sv.is_pcsa_record(rec)
-    # fitted before these options existed; all are off here
-    toggles = ca.new_geometry_toggles()
-    assert not toggles.pop("fix_clavicle_length")
-    assert not toggles.pop("fix_trunk_mass")
-    assert not toggles.pop("fix_spine_passive")
-    assert not toggles.pop("fix_trunk_pcsa")
-    assert not toggles.pop("enable_thoracic_extensors")
-    assert not toggles.pop("fix_toe_axis")
-    assert not toggles.pop("fix_shoulder_fibre_lengths")
-    assert rec["base_config"]["toggles"] == toggles
+    assert rec["base_config"]["toggles"] == ca.new_geometry_toggles()
     assert set(rec["pcsa_specific_tension"]) == {"leg", "arm", "trunk"}
     for key in ("group_multipliers", "slack_shifts", "passive_strain_shifts"):
         assert key not in rec
@@ -89,13 +80,13 @@ def test_record_is_built_on_the_new_geometry() -> None:
 
 
 def test_every_muscle_has_a_measured_cross_section() -> None:
-    """All 368 muscles of the new geometry are covered; 10 (gluteus minimus 1-3, TFL,
+    """All 390 muscles of the new geometry are covered; 10 (gluteus minimus 1-3, TFL,
     piriformis, both sides) take the source model's fibre length."""
     from myosuite.core.fullbody_v2.muscle_pcsa import FLAGGED, measured_pcsa  # noqa: PLC0415
 
     names, f0, l0 = _peak_forces(_model(None))
     pcsa, region = measured_pcsa(names, f0, l0)
-    assert len(names) == 368
+    assert len(names) == 390
     assert all(region) and np.all(pcsa > 0)
     flagged = [n for n in names if n.removesuffix("_r").removesuffix("_l") in FLAGGED]
     assert len(flagged) == 10
@@ -156,23 +147,23 @@ def test_subject_strength_scale_multiplies_the_cross_sections() -> None:
 
 # ------------------------------------------------------------------ joint outcome
 
-_G = "g95 (new geometry, ref_male_pcsa; median model / norm, band 0.67-1.49): "
+_G = "g128 (default body, ref_male_pcsa refitted 2026-12-16; median model / norm, band 0.67-1.49): "
 OUTSIDE_NORM = {
     "ankle_plantarflexion|fit": _G
     + "1.85 over 9 Anderson 2007 targets (133 Nm at 21 deg, "
     "hip 80 / knee 50 deg; model 173 Nm: soleus 82 Nm at fl 0.74, gastrocnemii 78 Nm). "
     "Most likely cause: one leg specific tension (28.4 N/cm2) where in-vivo plantarflexor "
     "values are lower (Persad 2024: plantarflexors median 10.4, upper leg 29.0 N/cm2)",
-    "ankle_inversion|fit": _G + "1.75 against Alfuth 2016 (22.8 Nm; model 40.0 Nm: "
+    "ankle_inversion|fit": _G + "1.76 against Alfuth 2016 (22.8 Nm; model 40.1 Nm: "
     "tibialis posterior 13.3, soleus 8.7 on a 3.7 mm arm, FHL 5.7 Nm). Most likely cause: lower-leg "
     "specific tension, as plantarflexion (Persad 2024 lower leg 11.2 N/cm2)",
-    "elbow_extension|fit": _G + "0.668 against Holzbaur 2007 (59.8 Nm at 90 deg; model "
-    "39.9 Nm). Moment arm and operating length: triceps arm 16.2 mm, long head at fl 0.58 "
+    "elbow_extension|fit": _G + "0.653 against Holzbaur 2007 (59.8 Nm at 90 deg; model "
+    "39.0 Nm). Moment arm and operating length: triceps arm 16.2 mm, long head at fl 0.58 "
     "(g73 audit)",
     "elbow_flexion|heldout": _G
-    + "3.37 against Chen 2026 / Harbo 2012 (54.1 Nm at 90 deg; "
-    "model 121 Nm). Norms disagree: the fit norm (Holzbaur 2007, 78.5 Nm at 90 deg) gives "
-    "1.47; the arm specific tension (71.4 N/cm2) is raised by the weak shoulder and triceps",
+    + "3.29 over 5 Chen 2026 / Harbo 2012 targets (median model "
+    "110.1 Nm). Norms disagree: the fit norm (Holzbaur 2007, 78.5 Nm at 90 deg) gives "
+    "1.43; the arm specific tension (69.75 N/cm2) is raised by the weak shoulder and triceps",
     "hip_adduction|heldout": _G
     + "1.79 against Goncalves 2021 (108.5 Nm; model 194.5 Nm) "
     "while the fit norm (Welsh 2020) gives 0.79 on the same muscles: the norms conflict "
@@ -189,17 +180,14 @@ OUTSIDE_NORM = {
     "90 deg hip; model 82.2 Nm). Moment arm and operating length: vasti arms fall from "
     "30-33 mm at 65 deg to 18.5-20.8 mm at 90 deg and fl 0.65-0.70, rectus femoris fl 0.53 "
     "(no measured arm at 90 deg read)",
-    "shoulder_abduction|fit": _G
-    + "0.65 against Holzbaur 2007 (73.5 Nm at 60 deg; model "
-    "48.0 Nm). Moment arm and missing muscles: middle deltoid arm 14.0 mm, 0.85 deg "
-    "glenohumeral per deg, no scapulothoracic muscles (g73 audit)",
-    "wrist_extension|heldout": _G + "1.59 over 13 Delp 1996 targets while the fit norm "
-    "(Holzbaur 2007, 13.8 Nm) gives 0.83: the norms conflict",
+    "wrist_extension|heldout": _G + "1.56 over 13 Delp 1996 targets while the fit norm "
+    "(Holzbaur 2007, 13.8 Nm) gives 0.81: the norms conflict",
     "wrist_flexion|heldout": _G
-    + "1.79 over 14 Delp 1996 / Harbo 2012 targets while the "
-    "fit norm (Holzbaur 2007) gives 0.87: the norms conflict",
-    "wrist_radial_deviation|fit": _G + "1.79 over 3 Delp 1996 targets (10.9 Nm; model "
-    "15.6 Nm, ECRL 8.6 Nm on a 23.6 mm arm). The shared arm specific tension (71.4 N/cm2) "
+    + "1.75 over 14 Delp 1996 / Harbo 2012 targets while the "
+    "fit norm (Holzbaur 2007) gives 0.85: the norms conflict",
+    "wrist_radial_deviation|fit": _G + "1.75 over 3 Delp 1996 targets (median norm "
+    "7.5 Nm, model 13.2 Nm; g95: ECRL 8.6 Nm on a 23.6 mm arm). The shared arm specific "
+    "tension (69.75 N/cm2) "
     "is set by the shoulder and elbow targets; no measured wrist-only value read",
 }
 """Joint directions (``action|role``) whose median model / norm is outside the band."""
@@ -217,6 +205,7 @@ INSIDE_NORM: tuple[str, ...] = (
     "hip_internal_rotation|fit",
     "knee_extension|fit",
     "knee_flexion|fit",
+    "shoulder_abduction|fit",
     "shoulder_abduction|heldout",
     "shoulder_adduction|fit",
     "shoulder_flexion|fit",

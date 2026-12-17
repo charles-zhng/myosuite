@@ -43,8 +43,8 @@ def _config(body: str, neck: bool = False):  # noqa: ANN202
 
     if body == "default":
         return FullbodyV2SpecConfig(enable_neck=neck)
-    if body == "passive":
-        return FullbodyV2SpecConfig(enable_neck=neck, fix_spine_passive=True)
+    if body == "without":
+        return FullbodyV2SpecConfig(enable_neck=neck, fix_spine_passive=False)
     raise ValueError(body)
 
 
@@ -157,14 +157,14 @@ def test_rib_cage_factor_reproduces_liebsch() -> None:
 
 # ------------------------------------------------------------------ per level
 
-BODIES = ("default", "passive")
+BODIES = ("without", "default")
 
 
 def _xfail(reason: str) -> pytest.MarkDecorator:
     return pytest.mark.xfail(strict=True, reason=reason)
 
 
-DEFAULT_FAILS = {
+WITHOUT_FAILS = {
     ("lumbar", "FE"): _xfail(
         "g117: L4-L5 extension 4.51 deg at 7.5 N m against Zhang's 2.98 (x1.51): "
         "Yamamoto 1989's 10 N m point gives the softer extension"
@@ -203,15 +203,16 @@ DEFAULT_FAILS = {
         "C1-C2 (0.62)"
     ),
 }
-"""Strict expected failures of the default body (measured, job 2981149)."""
+"""Strict expected failures of the body without ``fix_spine_passive`` (the default
+before 2026-12-16; measured, job 2981149)."""
 
 
 def _cases(region: str) -> list[object]:
     out = []
     for axis in AXES:
-        mark = DEFAULT_FAILS.get((region, axis))
-        out.append(pytest.param("default", axis, marks=mark or ()))
-        out.append(pytest.param("passive", axis))
+        mark = WITHOUT_FAILS.get((region, axis))
+        out.append(pytest.param("without", axis, marks=mark or ()))
+        out.append(pytest.param("default", axis))
     return out
 
 
@@ -256,7 +257,7 @@ def test_option_changes_only_the_level_springs() -> None:
     """Same joints, ranges, couplings, masses and actuators; only level springs differ."""
     from myosuite.core.fullbody_v2 import spine_passive as sp  # noqa: PLC0415
 
-    a, b = _model("default"), _model("passive")
+    a, b = _model("without"), _model("default")
     levels = {a.joint(n).id for n in sp.level_hinges(a).values()}
     for field in (
         "jnt_range",
@@ -289,7 +290,7 @@ def test_preload_adds_zhang_compression_term() -> None:
     assert 300.0 < weight < 0.7 * m.body_mass.sum() * 9.81
     k1 = spp.level_polynomial("FE", "L4_L5", weight)[0]
     assert m.jnt_stiffness[m.joint("L4_L5_FE").id] == pytest.approx(k1)
-    assert k1 > _model("passive").jnt_stiffness[_model("passive").joint("L4_L5_FE").id]
+    assert k1 > _model("default").jnt_stiffness[_model("default").joint("L4_L5_FE").id]
 
 
 # ------------------------------------------------------------------ neck strength

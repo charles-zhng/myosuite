@@ -4,8 +4,9 @@ The references are :data:`~myosuite.biomechanics.upper_limb_refs.SHOULDER_FIBRE_
 a muscle gates when two independent means agree (their mean +/- 2 SE intervals
 overlap); the model, a mean person, passes when its ``L0`` lies within 2 SE of the
 mean of at least one of them. ``fix_shoulder_fibre_lengths``
-(:mod:`~myosuite.core.fullbody_v2.shoulder_fibres`) sets the two that fail on the
-default body; the default keeps them as strict xfails.
+(:mod:`~myosuite.core.fullbody_v2.shoulder_fibres`, on in the default since
+2026-12-16) sets the two that fail without it; the body without it keeps them as strict
+xfails.
 """
 
 from __future__ import annotations
@@ -20,9 +21,9 @@ pytest.importorskip("myo_sim")
 
 pytestmark = pytest.mark.tier2
 
-BODIES = ("default", "default+fibres")
+BODIES = ("without", "default")
 
-DEFAULT_FAILS = {
+WITHOUT_FAILS = {
     "SUBSC": "g113: subscapularis L0 87.3 mm (MoBL-ARMS) against 63.6 +/- 7.3 mm "
     "(2 SE; Vila-Dieguez 2026, 12 donors, 2.7 um) and 61.8 +/- 3.9 mm (2 SE; Zhang 2024, "
     "20 adults in vivo); fixed by fix_shoulder_fibre_lengths",
@@ -35,9 +36,7 @@ DEFAULT_FAILS = {
 def _config(body: str, **changes: object):  # noqa: ANN202
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
 
-    return FullbodyV2SpecConfig(
-        fix_shoulder_fibre_lengths=body.endswith("+fibres"), **changes
-    )
+    return FullbodyV2SpecConfig(fix_shoulder_fibre_lengths=body != "without", **changes)
 
 
 @cache
@@ -76,9 +75,9 @@ def _fibre_cases() -> list:
     for body in BODIES:
         for muscle in ("SUBSC", "SUPSP", "INFSP"):
             for side in ("", "_l"):
-                fails = body == "default" and muscle in DEFAULT_FAILS
+                fails = body == "without" and muscle in WITHOUT_FAILS
                 marks = (
-                    pytest.mark.xfail(strict=True, reason=DEFAULT_FAILS[muscle])
+                    pytest.mark.xfail(strict=True, reason=WITHOUT_FAILS[muscle])
                     if fails
                     else ()
                 )
@@ -103,10 +102,10 @@ def test_optimal_fibre_length_within_measured_mean(
     )
 
 
-def test_option_off_by_default() -> None:
+def test_option_on_by_default_and_off_in_rigid() -> None:
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
 
-    assert not FullbodyV2SpecConfig().fix_shoulder_fibre_lengths
+    assert FullbodyV2SpecConfig().fix_shoulder_fibre_lengths
     assert not FullbodyV2SpecConfig.rigid().fix_shoulder_fibre_lengths
 
 
@@ -115,7 +114,7 @@ def test_tendon_slack_absorbs_the_fibre_change_at_the_neutral_pose() -> None:
     kept, so ``LT`` grows by ``(L0_old - L0_new)`` times it; no other muscle moves."""
     from myosuite.core.fullbody_v2 import shoulder_fibres as sf  # noqa: PLC0415
 
-    off, on = _model("default", False), _model("default+fibres", False)
+    off, on = _model("without", False), _model("default", False)
     np.testing.assert_array_equal(off.actuator_lengthrange, on.actuator_lengthrange)
     np.testing.assert_array_equal(off.actuator_gainprm[:, 2], on.actuator_gainprm[:, 2])
     n_off = sf.neutral_fibre_lengths(off, list(TARGETS))
@@ -138,7 +137,7 @@ def test_pass_is_idempotent() -> None:
     from myosuite.core.fullbody_v2 import build_fullbody_v2_spec  # noqa: PLC0415
     from myosuite.core.fullbody_v2 import shoulder_fibres as sf  # noqa: PLC0415
 
-    cfg = _config("default+fibres", strength_calibration=None)
+    cfg = _config("default", strength_calibration=None)
     spec = build_fullbody_v2_spec(
         dataclasses.replace(cfg, enable_elastic_muscles=False)
     )
@@ -152,7 +151,7 @@ def test_left_and_right_get_identical_parameters() -> None:
     """The pass writes one solution to both sides, so the mirror is bit-exact."""
     from myosuite.core.fullbody_v2 import shoulder_fibres as sf  # noqa: PLC0415
 
-    on = _model("default+fibres", False)
+    on = _model("default", False)
     for m in sf.OPTIMAL_FIBRE_LENGTH_M:
         r, left = on.actuator(m).id, on.actuator(m + "_l").id
         for f in ("actuator_lengthrange", "actuator_gainprm", "actuator_biasprm"):
@@ -168,7 +167,7 @@ def test_shorter_fibres_stay_on_the_active_force_length_curve() -> None:
         path_length_ranges,
     )
 
-    off, on = _model("default", False), _model("default+fibres", False)
+    off, on = _model("without", False), _model("default", False)
     ids = [on.actuator(n).id for n in TARGETS]
     lo, hi = path_length_ranges(on, ids)
     for name, a, lo_a, hi_a in zip(TARGETS, ids, lo, hi, strict=True):

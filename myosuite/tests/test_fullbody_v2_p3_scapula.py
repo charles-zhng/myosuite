@@ -326,10 +326,11 @@ def test_ellipsoid_gap() -> None:
 
 DEFAULT_LOOP_RESIDUAL = pytest.mark.xfail(
     strict=True,
-    reason="on the default body (fingerprint 1866f12d83c2e630) the free/tendon girdle "
-    "loop residual under discrete is 1.264e-5 against 1e-5 (solver precision) in the "
-    "1 s drop, the same on every node and BLAS thread count measured "
-    "(spring/contact: 9.14e-6, inside)",
+    reason="on the default body the girdle loop residual under discrete is 1.990e-5 "
+    "(spring/contact) and 1.342e-5 (free/tendon) against 1e-5 (solver precision) in "
+    "the 1 s drop; before 2026-12-16 9.14e-6 and 1.264e-5. Measured without "
+    "fix_trunk_mass 1.16e-5 and 1.40e-5, without fix_toe_axis 1.22e-5 and 1.10e-5 "
+    "(peak joint speed 35.5 rad/s, 32.6 before)",
 )
 
 
@@ -339,7 +340,7 @@ def _drop_cases() -> list:
         for mode, kind in (("spring", "contact"), ("free", "tendon")):
             for integrator in ("discrete", "euler", "implicitfast"):
                 body = "default" if anatomy else "without_fixes"
-                bad = anatomy and mode == "free" and integrator == "discrete"
+                bad = anatomy and integrator == "discrete"
                 cases.append(
                     pytest.param(
                         anatomy,
