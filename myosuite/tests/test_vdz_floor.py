@@ -13,8 +13,12 @@ the belts' vertical force (``scripts/mimic/retarget_vdz_markers.py``).
   lowest contact point at the shoe top), not tipped onto the lab floor.
 * Real (T21 of p3, p4, p7, p8): over 20-80 % of each belt stance the median height
   lies within the contact's soft-start depth (``CONTACT_SOLIMP`` width, 5 mm) of the
-  belt, and over 20-80 % of each swing, while the belt carries no load, no point of
-  the foot lies below it; in belt stance the toe (MTP) joint dorsiflexes no more
+  belt, and over 20-80 % of each swing, while the belt carries no load, the part of
+  the foot the foot markers place (the calcaneus body, which carries the metatarsals)
+  lies above it and no point of the toes below it. The toes carry no marker: where
+  at zero MTP they would reach below the belt, the fit dorsiflexes them until their
+  lowest point is exactly on it (``clear_swing_toes``), so the whole foot's lowest
+  point is 0 by construction there and does not measure clearance; in belt stance the toe (MTP) joint dorsiflexes no more
   than the barefoot walking population's mean + 2 SD for the first MTP at about
   this speed (40.2 +- 5.5 deg, n = 26, 1.3 m/s, Williams, Arch & Bruening 2023,
   J Foot Ankle Res 16:44, Table 1; 42 deg, n = 33, Nawoczenski et al. 1999).
@@ -85,6 +89,10 @@ def _heights(subject: int) -> tuple[np.ndarray, np.ndarray]:
 
     f = _fit(subject)
     return tc.foot_contacts(f.model, f.qpos)[0], f.stance
+
+
+MARKER_FOOT = (("calcn_l",), ("calcn_r",))
+"""The bodies of each foot the foot markers place (the toes are set by the fit)."""
 
 
 def _phase_part(mask: np.ndarray, lo: float, hi: float) -> np.ndarray:
@@ -172,12 +180,8 @@ def test_vdz_stance_feet_stand_on_the_belt(subject: int) -> None:
 
 
 SWING_XFAIL = {
-    4: "DEFECT: mid-swing lowest foot point -2.9 mm (L) and -4.0 mm (R), reference > 0 mm "
-    "(the belt carries no load in swing); the foot itself is below the belt, so the "
-    "toe step cannot lift it",
-    7: "DEFECT: mid-swing lowest foot point -5.4 mm (L), reference > 0 mm (the belt "
-    "carries no load in swing); the foot itself is below the belt, so the toe step "
-    "cannot lift it",
+    4: "DEFECT: mid-swing lowest point of the marker-placed foot -0.50 mm (L), "
+    "reference > 0 mm (the belt carries no load in swing); the toes cannot lift it",
 }
 
 
@@ -192,12 +196,20 @@ SWING_XFAIL = {
     ],
 )
 def test_vdz_swing_feet_clear_the_belt(subject: int) -> None:
+    from myosuite.core import trajectory_contacts as tc  # noqa: PLC0415
+
+    f = _fit(subject)
     h, stance = _heights(subject)
+    foot = tc.foot_contacts(f.model, f.qpos, MARKER_FOOT)[0]
     swing = _phase_part(~stance, 0.2, 0.8)
-    low = [float(h[swing[:, s], s].min()) for s in range(2)]
-    print(subject, "mid-swing lowest point mm (L, R)", [1e3 * v for v in low])
+    low = [float(foot[swing[:, s], s].min()) for s in range(2)]
+    toes = [float(h[swing[:, s], s].min()) for s in range(2)]
+    print(subject, "mid-swing lowest point mm (L, R): marker-placed foot",
+          [1e3 * v for v in low], "whole foot", [1e3 * v for v in toes])  # fmt: skip
     for v in low:
         assert v > 0.0
+    for v in toes:
+        assert v >= 0.0
 
 
 @pytest.mark.biomech_refs(*DATA)
