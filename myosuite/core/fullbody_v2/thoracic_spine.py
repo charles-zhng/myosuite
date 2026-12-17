@@ -153,7 +153,9 @@ def compliance_split(model: mujoco.MjModel) -> dict[str, tuple[int, int, float]]
     Turned by a total angle about one axis, the lumbar and thoracic spine store the
     least spring energy when each part's total angle is inversely proportional to its
     stiffness on that angle (``sum_i k_i s_i^2`` over its coupled levels). In master
-    coordinates that is ``thoracic master = ratio * lumbar master``.
+    coordinates that is ``thoracic master = ratio * lumbar master``. The stiffness is
+    the springs' tangent at neutral (``jnt_stiffness``; the polynomial terms are left
+    out), so the ratio is that of small bends.
 
     Args:
         model: Compiled model.
