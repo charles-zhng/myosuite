@@ -184,7 +184,12 @@ def test_option_moves_only_the_medial_gastrocnemius_tendon_slack() -> None:
     gain = on.actuator_gainprm.copy()
     gain[ids, 2] = off.actuator_gainprm[ids, 2]
     np.testing.assert_array_equal(gain, off.actuator_gainprm)
-    for f in ("actuator_biasprm", "actuator_dynprm", "actuator_gear", "tendon_lengthspring"):
+    for f in (
+        "actuator_biasprm",
+        "actuator_dynprm",
+        "actuator_gear",
+        "tendon_lengthspring",
+    ):
         np.testing.assert_array_equal(getattr(off, f), getattr(on, f), f)
     np.testing.assert_array_equal(off.wrap_prm, on.wrap_prm)
     np.testing.assert_array_equal(off.site_pos, on.site_pos)
@@ -207,7 +212,11 @@ def test_native_muscles_shift_their_length_range() -> None:
 
     base = FullbodyV2SpecConfig.rigid()
     off = build_fullbody_v2_spec(base).compile()
-    on = build_fullbody_v2_spec(dataclasses.replace(base, fix_calf_slack=True)).compile()
+    on = build_fullbody_v2_spec(
+        dataclasses.replace(base, fix_calf_slack=True)
+    ).compile()
     name = f"{cs.MUSCLE}_r"
     assert cs.slack_length(off, name) != pytest.approx(cs.posture_length(off, name))
-    assert cs.slack_length(on, name) == pytest.approx(cs.posture_length(on, name), abs=1e-9)
+    assert cs.slack_length(on, name) == pytest.approx(
+        cs.posture_length(on, name), abs=1e-9
+    )

@@ -63,7 +63,9 @@ gastrocnemius slack angle [deg]."""
 def posture_length(model: mujoco.MjModel, name: str) -> float:
     """MTU length [m] of actuator *name* at :data:`SLACK_POSTURE_DEG` (both sides, couplings applied)."""
     data = mujoco.MjData(model)
-    q = {f"{k}_{s}": math.radians(v) for s in SIDES for k, v in SLACK_POSTURE_DEG.items()}
+    q = {
+        f"{k}_{s}": math.radians(v) for s in SIDES for k, v in SLACK_POSTURE_DEG.items()
+    }
     data.qpos[:] = coupled_qpos(model, q)
     mujoco.mj_fwdPosition(model, data)
     return float(data.actuator_length[model.actuator(name).id])
@@ -112,7 +114,9 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
     model = em.compile_spec(spec.copy())
     right, left = (slack_length(model, f"{MUSCLE}_{s}") for s in SIDES)
     if not np.isclose(right, left, rtol=0.0, atol=1e-9):
-        raise ValueError(f"{MUSCLE}: left slack length {left} differs from right {right}")
+        raise ValueError(
+            f"{MUSCLE}: left slack length {left} differs from right {right}"
+        )
     dl = slack_shift(model)
     return shift_slack(spec, {f"{MUSCLE}_{s}": dl for s in SIDES})
 
