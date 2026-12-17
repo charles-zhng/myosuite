@@ -22,7 +22,7 @@ With ``fix_calf_slack`` the tendon slack length of both medial gastrocnemii is
 re-solved so that the right one reaches its slack length at Wang's posture
 (:data:`SLACK_POSTURE_DEG`); the left takes the same shift. Nothing else changes: the
 path, optimal fibre length, peak force, curves and the other muscles are untouched,
-and the same shift puts the knee-extended slack angle at about -20.5 deg, the
+and the same shift puts the knee-extended slack angle at -20.0 deg, close to the
 elastography means. Lateral gastrocnemius and soleus already reach slack within the
 measured ranges and are not changed.
 
