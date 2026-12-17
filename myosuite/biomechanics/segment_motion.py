@@ -54,7 +54,12 @@ def pelvis_frame_markers(
     midpoint to the ASIS midpoint, made orthogonal to it.
     """
     left = _unit(np.asarray(l_asis, float) - np.asarray(r_asis, float))
-    a = (np.asarray(l_asis) + np.asarray(r_asis) - np.asarray(l_psis) - np.asarray(r_psis)) / 2
+    a = (
+        np.asarray(l_asis)
+        + np.asarray(r_asis)
+        - np.asarray(l_psis)
+        - np.asarray(r_psis)
+    ) / 2
     fwd = _unit(a - np.sum(a * left, -1, keepdims=True) * left)
     return np.stack([fwd, left, np.cross(fwd, left)], axis=-1)
 
@@ -69,7 +74,9 @@ def thorax_frame_markers(
     up_mid = (np.asarray(c7, float) + np.asarray(ij, float)) / 2
     low_mid = (np.asarray(t_low, float) + np.asarray(px, float)) / 2
     sup = _unit(up_mid - low_mid)
-    left = _unit(np.cross(np.asarray(c7, float) - low_mid, np.asarray(ij, float) - low_mid))
+    left = _unit(
+        np.cross(np.asarray(c7, float) - low_mid, np.asarray(ij, float) - low_mid)
+    )
     fwd = np.cross(left, sup)
     return np.stack([fwd, np.cross(sup, fwd), sup], axis=-1)
 
@@ -96,7 +103,9 @@ def segment_angles(frames: np.ndarray, walk: np.ndarray) -> np.ndarray:
     return np.degrees(np.stack([tilt, obl, rot], axis=-1))
 
 
-def humerus_flexion(shoulder: np.ndarray, elbow: np.ndarray, thorax: np.ndarray) -> np.ndarray:
+def humerus_flexion(
+    shoulder: np.ndarray, elbow: np.ndarray, thorax: np.ndarray
+) -> np.ndarray:
     """Humerus angle in the thorax's sagittal plane [deg], positive forward (flexion).
 
     Args:

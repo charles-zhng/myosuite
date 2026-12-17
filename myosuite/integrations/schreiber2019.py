@@ -156,7 +156,9 @@ def read_trial(path: Path) -> TrialData:
         ValueError: If the file lacks the documented EMG channels or subject fields.
     """
     d = read_c3d(path)
-    scale = {"mm": 1e-3, "m": 1.0}[str(d.parameters["POINT"].get("UNITS", "mm")).strip()]
+    scale = {"mm": 1e-3, "m": 1.0}[
+        str(d.parameters["POINT"].get("UNITS", "mm")).strip()
+    ]
     markers = {lab: d.points[:, i] * scale for i, lab in enumerate(d.labels)}
     missing = [k for k in EMG if k not in d.analog_labels]
     if missing:
@@ -166,7 +168,12 @@ def read_trial(path: Path) -> TrialData:
     meta = dict(zip(sub["LABELS"], np.asarray(sub["VALUES"], dtype=float).ravel()))
     ev = d.parameters["EVENT"]
     times = np.asarray(ev["TIMES"], dtype=float).reshape(-1, 2)
-    events: dict[str, list[float]] = {"R_strike": [], "R_off": [], "L_strike": [], "L_off": []}
+    events: dict[str, list[float]] = {
+        "R_strike": [],
+        "R_off": [],
+        "L_strike": [],
+        "L_off": [],
+    }
     for ctx, label, (minutes, sec) in zip(ev["CONTEXTS"], ev["LABELS"], times):
         kind = "strike" if "strike" in label.lower() else "off"
         events[f"{ctx.strip()[0].upper()}_{kind}"].append(60.0 * minutes + sec)

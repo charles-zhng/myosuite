@@ -73,17 +73,24 @@ def _band_means(
         for k, v in values.items():
             ok = sel & ~np.all(np.isnan(v.reshape(len(v), -1)), axis=1)
             out[b][k] = (
-                np.nanmean(v[ok], 0) if ok.sum() >= MIN_STRIDES else np.full(v.shape[1:], np.nan)
+                np.nanmean(v[ok], 0)
+                if ok.sum() >= MIN_STRIDES
+                else np.full(v.shape[1:], np.nan)
             )
         out[b]["n_strides"] = np.array(float(sel.sum()))
-        out[b]["speed_m_s"] = np.array(float(np.nanmean(speed[sel])) if sel.any() else np.nan)
+        out[b]["speed_m_s"] = np.array(
+            float(np.nanmean(speed[sel])) if sel.any() else np.nan
+        )
     return out
 
 
 def _vc_arm_swing(mat: Any, i: int, side: str) -> np.ndarray:
     """``(strides, 1001)`` humerus angle in the thorax sagittal plane [deg], strides cut on *side*
     (NaN if a marker is missing)."""
-    need = [("B", k) for k in ("C7", "T10", "CLAV", "STRN")] + [(side, "SHO"), (side, "ELB")]
+    need = [("B", k) for k in ("C7", "T10", "CLAV", "STRN")] + [
+        (side, "SHO"),
+        (side, "ELB"),
+    ]
     if not all(vc.has(mat, i, side, b, k) for b, k in need):
         return np.full((len(vc.strides(mat, i, side).stride_s), vc.POINTS), np.nan)
     pts = {k: np.stack([vc.curves(mat, i, side, "B", k, d) for d in "xyz"], -1)
@@ -109,10 +116,16 @@ def build_vancriekinge(root: Path, out: Path) -> dict[str, Any]:
             rom = {}
             for seg, var in (("pelvis", "PelvisAngles"), ("thorax", "ThoraxAngles")):
                 for d, ang in zip("xyz", ("tilt", "obliquity", "rotation")):
-                    rom[f"{seg}_{ang}"] = np.ptp(vc.curves(mat, s.index, side, side, var, d), 1)
-            rom["arm_swing"] = np.ptp(vc.curves(mat, s.index, side, side, "ShoulderAngles", "x"), 1)
+                    rom[f"{seg}_{ang}"] = np.ptp(
+                        vc.curves(mat, s.index, side, side, var, d), 1
+                    )
+            rom["arm_swing"] = np.ptp(
+                vc.curves(mat, s.index, side, side, "ShoulderAngles", "x"), 1
+            )
             rom["arm_swing_markers"] = np.ptp(arm, 1)
-            rom["elbow"] = np.ptp(vc.curves(mat, s.index, side, side, "ElbowAngles", "x"), 1)
+            rom["elbow"] = np.ptp(
+                vc.curves(mat, s.index, side, side, "ElbowAngles", "x"), 1
+            )
             vals.update({f"rom/{k}": v for k, v in rom.items()})
             vals["stride_s"] = st.stride_s
             vals["toe_off_pct"] = st.toe_off_pct
@@ -157,14 +170,19 @@ def _schreiber_cycle(t: sch.TrialData) -> dict[str, Any] | None:
     q = np.linspace(t0, t1, 101)
     if q[-1] > fr[-1] + 1e-9:
         return None
+
     def interp(k: str) -> np.ndarray:
         """Marker *k* on the cycle's 101 points (NaN if the trial lacks it)."""
         if k not in mk:
             return np.full((len(q), 3), np.nan)
         return np.stack([np.interp(q, fr, mk[k][:, j]) for j in range(3)], -1)
 
-    pelvis = sm.pelvis_frame_markers(*(interp(k) for k in ("L_IAS", "R_IAS", "L_IPS", "R_IPS")))
-    thorax = sm.thorax_frame_markers(*(interp(k) for k in ("CV7", "TV10", "SXS", "SJN")))
+    pelvis = sm.pelvis_frame_markers(
+        *(interp(k) for k in ("L_IAS", "R_IAS", "L_IPS", "R_IPS"))
+    )
+    thorax = sm.thorax_frame_markers(
+        *(interp(k) for k in ("CV7", "TV10", "SXS", "SJN"))
+    )
     walk = sm.walking_frame(pelvis[:, :, 0].mean(0))
     pa, ta = sm.segment_angles(pelvis, walk), sm.segment_angles(thorax, walk)
     arm = {s: sm.humerus_flexion(interp(f"{s}_SIA"), interp(f"{s}_HLE"), thorax)
@@ -178,7 +196,9 @@ def _schreiber_cycle(t: sch.TrialData) -> dict[str, Any] | None:
     for k, a in (("pelvis", pa), ("thorax", ta)):
         for j, n in enumerate(sm.ANGLES):
             out[f"rom/{k}_{n}"] = float(np.ptp(a[:, j]))
-    out["rom/arm_swing_R"], out["rom/arm_swing_L"] = (float(np.ptp(arm[s])) for s in "RL")
+    out["rom/arm_swing_R"], out["rom/arm_swing_L"] = (
+        float(np.ptp(arm[s])) for s in "RL"
+    )
     # np.ptp propagates NaN, so a missing marker leaves NaN ranges, not zeros.
     return out
 
@@ -199,11 +219,21 @@ def build_schreiber(root: Path, out: Path) -> dict[str, Any]:
             continue
         c.update(subject=tr.subject, condition=tr.condition, trial=tr.number)
         cycles.append(c)
-        meta_s[tr.subject] = {"age": t.age, "male": t.male, "mass_kg": t.mass_kg, "height_m": t.height_m}
+        meta_s[tr.subject] = {
+            "age": t.age,
+            "male": t.male,
+            "mass_kg": t.mass_kg,
+            "height_m": t.height_m,
+        }
     table = sch.read_participants(root)
     for k, p in table.items():
         if k in meta_s:
-            meta_s[k] = {"age": p.age, "male": p.male, "mass_kg": p.mass_kg, "height_m": p.height_m}
+            meta_s[k] = {
+                "age": p.age,
+                "male": p.male,
+                "mass_kg": p.mass_kg,
+                "height_m": p.height_m,
+            }
     subs = sorted(meta_s)
     subj = np.array([c["subject"] for c in cycles])
     emg = np.stack([c["emg"] for c in cycles])
@@ -217,7 +247,10 @@ def build_schreiber(root: Path, out: Path) -> dict[str, Any]:
     rec: dict[str, list] = {}
     for s in subs:
         sel = subj == s
-        vals = {k: np.array([c[k] for c, m in zip(cycles, sel) if m], dtype=float) for k in keys}
+        vals = {
+            k: np.array([c[k] for c, m in zip(cycles, sel) if m], dtype=float)
+            for k in keys
+        }
         for b, means in _band_means(vals, speed[sel]).items():
             for k, v in means.items():
                 rec.setdefault(f"{b}/R/{k}", []).append(v)
@@ -253,13 +286,21 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--refs", type=Path, default=None)
     p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--only", choices=("vancriekinge2023", "schreiber2019"), default=None)
+    p.add_argument(
+        "--only", choices=("vancriekinge2023", "schreiber2019"), default=None
+    )
     a = p.parse_args(argv)
     refs = a.refs or biomech_refs_root()
     if a.only in (None, "schreiber2019"):
-        print("schreiber2019", build_schreiber(sch.dataset_root(refs), a.out), flush=True)
+        print(
+            "schreiber2019", build_schreiber(sch.dataset_root(refs), a.out), flush=True
+        )
     if a.only in (None, "vancriekinge2023"):
-        print("vancriekinge2023", build_vancriekinge(vc.dataset_root(refs), a.out), flush=True)
+        print(
+            "vancriekinge2023",
+            build_vancriekinge(vc.dataset_root(refs), a.out),
+            flush=True,
+        )
     return 0
 
 

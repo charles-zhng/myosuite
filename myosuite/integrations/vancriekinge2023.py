@@ -131,7 +131,9 @@ def subjects(mat: Any) -> list[Subject]:
     return out
 
 
-def curves(mat: Any, index: int, segmented: str, side: str, name: str, dim: str) -> np.ndarray:
+def curves(
+    mat: Any, index: int, segmented: str, side: str, name: str, dim: str
+) -> np.ndarray:
     """``(strides, 1001)`` curves of one variable.
 
     Args:
