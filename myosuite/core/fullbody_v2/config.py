@@ -247,6 +247,11 @@ class FullbodyV2SpecConfig:
             the body's stature (CT morphometry), which moves the scapula and arm
             laterally to the measured shoulder breadth; neutral fibre lengths kept
             (:mod:`~myosuite.core.fullbody_v2.clavicle_length`).
+        fix_shoulder_fibre_lengths: Subscapularis and supraspinatus at the optimal
+            fibre length two independent measurements agree on (cadaver, normalised
+            to 2.7 um sarcomeres; in vivo MRI) instead of MoBL-ARMS's 1.37 and 1.21
+            times longer values; tendon slack re-solved so the neutral fibre length
+            is kept (:mod:`~myosuite.core.fullbody_v2.shoulder_fibres`).
         enable_jrf_sensors: P2.12, joint-contact-force and plantar sensors
             (:mod:`~myosuite.core.fullbody_v2.sensors`).
         jrf_sensor_groups: Sensor groups of P2.12: ``"joint_loads"`` (force and
@@ -365,6 +370,7 @@ class FullbodyV2SpecConfig:
     fix_thoracic_erector_paths: bool = True
     enable_thoracic_extensors: bool = False
     fix_clavicle_length: bool = True
+    fix_shoulder_fibre_lengths: bool = False
     enable_jrf_sensors: bool = False
     jrf_sensor_groups: tuple[str, ...] = ("joint_loads", "plantar")
 
