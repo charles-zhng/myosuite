@@ -174,10 +174,6 @@ def _populations() -> dict[str, tuple[float, float]]:
 
 
 BRAKING_XFAIL = {
-    (4, "l"): (
-        "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.1106 BW, outside "
-        "the subject's per-stride belt range [-0.1067, -0.0938] BW"
-    ),
     (7, "r"): (
         "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.1113 BW, outside "
         "the subject's per-stride belt range [-0.1056, -0.1003] BW"
@@ -278,23 +274,8 @@ def test_vdz_marker_residuals_bounded(subject: int) -> None:
     assert err["p99_mm"] < MARKER_P99_MM
 
 
-HINGE_XFAIL = {
-    4: "DEFECT: per-frame RMS difference 0.025 N m between the foot's Newton-Euler "
-    "moment about the hinge and the ID ankle torque less armature, above 5 % of its "
-    "RMS (0.020 N m); the 35-50 % window means agree to 1e-4 N m/kg",
-}
-
-
 @pytest.mark.biomech_refs(*DATA)
-@pytest.mark.parametrize(
-    "subject",
-    [
-        pytest.param(s, marks=pytest.mark.xfail(strict=True, reason=HINGE_XFAIL[s]))
-        if s in HINGE_XFAIL
-        else s
-        for s in SUBJECTS
-    ],
-)
+@pytest.mark.parametrize("subject", SUBJECTS)
 def test_vdz_ankle_moment_compared_about_the_malleoli(subject: int) -> None:
     from myosuite.biomechanics import clip_consistency as cc  # noqa: PLC0415
     from myosuite.biomechanics import joint_kinetics as jk  # noqa: PLC0415

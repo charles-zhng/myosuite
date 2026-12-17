@@ -255,9 +255,6 @@ SPEED_XFAIL: dict[tuple[int, ...], str] = {
     (7, 1): (
         "DEFECT: clip speed 3.5 % below nominal (limit 3 %); stance slip median 0.065 vs 0.064 m/s and forward mean -0.054 vs -0.048 m/s of the marker-carried points"
     ),
-    (7, 2): (
-        "DEFECT: stance forward slip mean -0.028 m/s vs -0.026 m/s of the marker-carried points (speed 2.6 % below nominal passes)"
-    ),
     (12, 1): (
         "DEFECT: clip speed 3.4 % below nominal (limit 3 %); forward slip mean -0.072 vs -0.052 m/s of the marker-carried points"
     ),
