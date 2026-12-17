@@ -121,6 +121,7 @@ PASSES: tuple[PassEntry, ...] = (
     PassEntry("elastic_muscles", ("enable_elastic_muscles",), after_scaling=True),
     PassEntry("toe_flexors", ("fix_toe_flexor_strength",), after_scaling=True),
     PassEntry("knee_geometry", ("fix_gastrocnemius_condyles",), after_scaling=True),
+    PassEntry("calf_slack", ("fix_calf_slack",), after_scaling=True),
     PassEntry("spine_passive", ("fix_spine_passive",), after_scaling=True),
     PassEntry("trunk_pcsa", ("fix_trunk_pcsa",), after_scaling=True),
 )
@@ -148,6 +149,7 @@ MUSCLE_MODEL_FIELDS: tuple[str, ...] = (
     "enable_elastic_muscles",
     "fix_toe_flexor_strength",
     "fix_gastrocnemius_condyles",
+    "fix_calf_slack",
     "fix_trunk_pcsa",
 )
 """Toggles of passes after scaling, which the reference bodies of a build turn off
@@ -222,6 +224,7 @@ def unscaled_config(cfg: FullbodyV2SpecConfig) -> FullbodyV2SpecConfig:
         enable_elastic_muscles=False,
         fix_toe_flexor_strength=False,
         fix_gastrocnemius_condyles=False,
+        fix_calf_slack=False,
         fix_trunk_pcsa=False,
         passive_strain_shifts=None,
     )
