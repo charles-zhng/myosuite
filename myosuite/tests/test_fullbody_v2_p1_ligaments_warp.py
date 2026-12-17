@@ -93,8 +93,36 @@ def test_poses_load_every_group(model) -> None:
     assert groups == {s.group for s in lg.enabled_strands()}
 
 
+def _tendon_spring_force(
+    model: mujoco.MjModel, data: mujoco.MjData, length: np.ndarray
+) -> np.ndarray:
+    """Generalized force of the tendon springs at tendon lengths *length* (float32
+    spring lengths, as on Warp), through the CPU tendon Jacobian."""
+    jac = np.zeros((model.ntendon, model.nv))
+    mujoco.mju_sparse2dense(
+        jac, data.ten_J, model.ten_J_rownnz, model.ten_J_rowadr, model.ten_J_colind
+    )
+    lo, hi = model.tendon_lengthspring.astype(np.float32).astype(float).T
+    stretch = np.maximum(length - hi, 0.0) + np.minimum(length - lo, 0.0)
+    return -jac.T @ (model.tendon_stiffness * stretch)
+
+
 def test_zero_force_when_slack_on_warp(model) -> None:
+    """With both knees at 120 deg every ligament is slack and the CPU spring force is
+    exactly zero. The plantar fascia sits on its slack length at ``mtp_angle = 0`` by
+    design (taut from neutral), so Warp's float32 length can put it taut by rounding:
+    its overshoot stays within the length tolerance, and Warp's force is the spring
+    law on its own lengths."""
     data, wd = _forward(model, {"knee_angle_r": 2.09, "knee_angle_l": 2.09})
     ids = lg.ligament_tendon_ids(model)
-    assert np.all(data.ten_length[ids] <= model.tendon_lengthspring[ids, 1])
-    np.testing.assert_array_equal(wd.qfrc_spring.numpy()[0], 0.0)
+    hi = model.tendon_lengthspring[ids, 1]
+    assert np.all(data.ten_length[ids] <= hi)
+    np.testing.assert_array_equal(data.qfrc_spring, 0.0)
+    length = wd.ten_length.numpy()[0].astype(float)
+    assert np.all(length[ids] - hi.astype(np.float32) <= LENGTH_ATOL)
+    np.testing.assert_allclose(
+        wd.qfrc_spring.numpy()[0],
+        _tendon_spring_force(model, data, length),
+        rtol=FORCE_RTOL,
+        atol=0.0,
+    )
