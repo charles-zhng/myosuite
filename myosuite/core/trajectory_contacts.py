@@ -425,9 +425,9 @@ def _toe_hinges(
             raise ValueError(f"{side[-1]}: expected one toe hinge")
         j = int(m.body_jntadr[toes])
         adr = int(m.jnt_qposadr[j])
-        toe_g = list(np.flatnonzero((m.geom_bodyid == toes) & coll))
+        toe_g = [int(g) for g in np.flatnonzero((m.geom_bodyid == toes) & coll)]
         rest = [m.body(b).id for b in side[:-1]]
-        foot_g = list(np.flatnonzero(np.isin(m.geom_bodyid, rest) & coll))
+        foot_g = [int(g) for g in np.flatnonzero(np.isin(m.geom_bodyid, rest) & coll)]
         tip = []
         for dq in (0.1, -0.1):
             d.qpos[:] = m.qpos0
@@ -443,7 +443,9 @@ def _toe_hinges(
 
 def _lowest(m: mujoco.MjModel, d: mujoco.MjData, geoms: list[int]) -> float:
     return min(
-        float((d.geom_xpos[g] + d.geom_xmat[g].reshape(3, 3) @ lowest_point(m, d, g))[2])
+        float(
+            (d.geom_xpos[g] + d.geom_xmat[g].reshape(3, 3) @ lowest_point(m, d, g))[2]
+        )
         for g in geoms
     )
 

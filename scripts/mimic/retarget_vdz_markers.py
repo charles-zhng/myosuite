@@ -964,7 +964,9 @@ def fit_details(
     if not contact_fit:
         qpos = held
     else:
-        fitted, toes = tc.fit_root_and_toes(m, qpos, tc.support_share(stance, load), r, dt)
+        fitted, toes = tc.fit_root_and_toes(
+            m, qpos, tc.support_share(stance, load), r, dt
+        )
         shift = np.linalg.norm(fitted[:, r : r + 3] - qpos[:, r : r + 3], axis=1)
         correction = {"root_shift_mm_median": float(np.median(shift) * 1e3),
                       "root_shift_mm_max": float(shift.max() * 1e3)}  # fmt: skip

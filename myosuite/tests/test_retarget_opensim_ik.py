@@ -275,7 +275,9 @@ def _low(m: mujoco.MjModel, q: np.ndarray, body: str) -> float:
     d.qpos[:] = q
     mujoco.mj_kinematics(m, d)
     g = int(np.flatnonzero(m.geom_bodyid == m.body(body).id)[0])
-    return float((d.geom_xpos[g] + d.geom_xmat[g].reshape(3, 3) @ tc.lowest_point(m, d, g))[2])
+    return float(
+        (d.geom_xpos[g] + d.geom_xmat[g].reshape(3, 3) @ tc.lowest_point(m, d, g))[2]
+    )
 
 
 @pytest.mark.tier1
@@ -285,7 +287,9 @@ def test_rest_toes_lift_the_toes_only_out_of_the_floor(below: float | None) -> N
     pitch drives below the level (the floor, or the rest of the foot where that is
     lower) are dorsiflexed by the least angle that brings their lowest point onto it."""
     m = _feet()
-    ankle, mtp = (m.jnt_qposadr[m.joint(f"{j}_r").id] for j in ("ankle_angle", "mtp_angle"))
+    ankle, mtp = (
+        m.jnt_qposadr[m.joint(f"{j}_r").id] for j in ("ankle_angle", "mtp_angle")
+    )
     q = np.tile(m.qpos0, (3, 1))
     q[:, mtp] = 0.1
     q[1, ankle] = np.radians(-20.0)
@@ -347,21 +351,27 @@ def _evaluation_clip(rt: ModuleType, key: tuple[str, float]) -> dict[str, list[f
     trial = rd.biomech_refs_path(*EVALUATION[key].split("/"))
     m, qpos, meta = rt.retarget_trial(trial, "myofullbody_v2", key[1], level_feet=True)
     dt = 1.0 / meta["frequency"]
-    stance = rt.trial_stance(trial, meta["header_time_frame0_s"] + np.arange(len(qpos)) * dt)["stance"]
+    stance = rt.trial_stance(
+        trial, meta["header_time_frame0_s"] + np.arange(len(qpos)) * dt
+    )["stance"]
     _, disp = tc.foot_contacts(m, qpos)
     slip = np.linalg.norm(disp[..., :2], axis=-1) / dt
     late = tc.stance_part(stance, 0.8, 1.0)[:-1] & stance[:-1] & stance[1:]
     out: dict[str, list[float]] = {"peak_dorsiflexion_deg": [], "late_slip_mps": []}
     for s, side in enumerate("lr"):
         adr = m.jnt_qposadr[m.joint(f"mtp_angle_{side}").id]
-        out["peak_dorsiflexion_deg"].append(float(np.degrees(-qpos[stance[:, s], adr]).max()))
+        out["peak_dorsiflexion_deg"].append(
+            float(np.degrees(-qpos[stance[:, s], adr]).max())
+        )
         out["late_slip_mps"].append(float(slip[late[:, s], s].mean()))
     return out
 
 
 @pytest.mark.tier2
 @pytest.mark.biomech_refs(*EVALUATION.values())
-@pytest.mark.parametrize("key", list(EVALUATION), ids=[f"{s}-{v}" for s, v in EVALUATION])
+@pytest.mark.parametrize(
+    "key", list(EVALUATION), ids=[f"{s}-{v}" for s, v in EVALUATION]
+)
 def test_camargo_stance_toes_within_walking_dorsiflexion(
     rt: ModuleType, key: tuple[str, float]
 ) -> None:
@@ -383,7 +393,9 @@ def test_camargo_stance_toes_within_walking_dorsiflexion(
     "feet's lowest points move relative to each other at 0.39-0.52 m/s (AB06 and AB07 at "
     "1.25 m/s, AB07 at 1.30 m/s; last 10 % of right stance), which no root fit removes",
 )
-@pytest.mark.parametrize("key", list(EVALUATION), ids=[f"{s}-{v}" for s, v in EVALUATION])
+@pytest.mark.parametrize(
+    "key", list(EVALUATION), ids=[f"{s}-{v}" for s, v in EVALUATION]
+)
 def test_camargo_push_off_foot_does_not_slide(
     rt: ModuleType, key: tuple[str, float]
 ) -> None:
