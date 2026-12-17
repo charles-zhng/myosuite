@@ -75,6 +75,7 @@ def test_record_is_built_on_the_new_geometry() -> None:
     assert not toggles.pop("fix_trunk_mass")
     assert not toggles.pop("fix_spine_passive")
     assert not toggles.pop("fix_trunk_pcsa")
+    assert not toggles.pop("enable_thoracic_extensors")
     assert rec["base_config"]["toggles"] == toggles
     assert set(rec["pcsa_specific_tension"]) == {"leg", "arm", "trunk"}
     for key in ("group_multipliers", "slack_shifts", "passive_strain_shifts"):

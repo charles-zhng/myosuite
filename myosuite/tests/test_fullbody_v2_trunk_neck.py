@@ -1,4 +1,4 @@
-"""Trunk and neck of the default (calf-elastic-toe) body against published human measurements.
+"""Trunk and neck of the pre-2026-12-14 default body (``pre1214``) and of the default against published human measurements.
 
 Only gating references are checked (two agreeing independent measurements, or one
 large-sample norm); sources, samples and spreads are in
@@ -23,7 +23,7 @@ pytest.importorskip("myo_sim")
 
 pytestmark = pytest.mark.tier2
 
-BODIES = ("default", "flexible", "fixed")
+BODIES = ("pre1214", "flexible", "fixed")
 
 RA_SPECIFIC_TENSION = pytest.mark.xfail(
     strict=True,
@@ -69,7 +69,7 @@ NEUTRAL_FIXED = pytest.mark.xfail(
 FIXED_FLEXION = pytest.mark.xfail(
     strict=True,
     reason="g70: fix_lumbar_range trunk flexion 159.0 N m against Sheikhzadeh 2008's "
-    "120 +/- 37 (+1.05 SD; McNeill and Perez pass); the default has 152.7: the rhythm "
+    "120 +/- 37 (+1.05 SD; McNeill and Perez pass); pre1214 has 152.7: the rhythm "
     "reweights the flexor moment arms of the levels (same without the springs)",
 )
 FIXED_FLEXED_RATIO = pytest.mark.xfail(
@@ -96,7 +96,7 @@ STALE_CALIBRATION = pytest.mark.xfail(
     strict=True,
     reason="g88: with fix_trunk_muscle_paths the calibrated multipliers, fitted on "
     "Christophy's short arms (L4-L5 rectus 5.7, erectors 4.5 cm), overshoot: flexion "
-    "185.9 / 181.3 / 191.1 N m (default / flexible / fixed) against Sheikhzadeh 2008's "
+    "185.9 / 181.3 / 191.1 N m (pre1214 / flexible / fixed) against Sheikhzadeh 2008's "
     "120 +/- 37, extension 303.6 / 353.4 against McNeill 1980's 238.4 +/- 25 % (Perez "
     "2002 223.5 +/- 110.5: 353.4 also fails), flexible lateral bending 197.7 against "
     "McNeill's 157.6 +/- 25 %, axial rotation 72.9 / 73.7 / 73.7 against Sheikhzadeh's "
@@ -114,13 +114,13 @@ TRUNK_FLEXED_RATIO = pytest.mark.xfail(
 ANATOMY_FLEXED_RATIO = pytest.mark.xfail(
     strict=True,
     reason="g94: the default (thoracic spine, trunk and thoracic erector paths, "
-    "ref_male_pcsa) has flexed/standing L4-L5 load 1518/1581 = 0.96 against >= 2 "
+    "ref_male_pcsa) has flexed/standing L4-L5 load 1524/1586 = 0.96 against >= 2 "
     "(Wilke, Rohlmann, Nachemson); 1130/817 = 1.38 with ref_male_calf_elastic on the "
     "same geometry, 2.66 on the old default",
 )
 ANATOMY_STANDING_LOAD = pytest.mark.xfail(
     strict=True,
-    reason="g94: the default (ref_male_pcsa) has standing L4-L5 compression 1581.1 N "
+    reason="g94: the default (ref_male_pcsa) has standing L4-L5 compression 1585.5 N "
     "against 445-1000 N (Wilke's converted 594 N - 25 % to Sato's 800 N + 25 %); the "
     "same geometry has 816.5 N with ref_male_calf_elastic and 1257.9 N uncalibrated",
 )
@@ -140,16 +140,17 @@ TRUNK_ACTIONS = {
 
 
 def _config(body: str):  # noqa: ANN202
-    """Every body but ``anatomy`` is the default without its anatomy fixes (the
-    calf-elastic toe body, ``"default"``) plus its own option; ``anatomy`` is the
-    default itself."""
+    """Every body but ``default`` is the default before 2026-12-14 (anatomy fixes off,
+    ``ref_male_calf_elastic``: ``"pre1214"``,
+    :func:`~myosuite.tests.support.fullbody_v2_fixes.without_fixes`) plus its own
+    option; ``default`` is the current default."""
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
     from myosuite.tests.support.fullbody_v2_fixes import without_fixes  # noqa: PLC0415
 
-    if body == "anatomy":
+    if body == "default":
         return FullbodyV2SpecConfig(enable_jrf_sensors=True)
     toggles = {
-        "default": {"enable_jrf_sensors": True},
+        "pre1214": {"enable_jrf_sensors": True},
         "neck": {"enable_neck": True},
         "flexible": {"enable_flexible_spine": True, "enable_jrf_sensors": True},
         "fixed": {"fix_lumbar_range": True, "enable_jrf_sensors": True},
@@ -215,7 +216,7 @@ def _refs(table, key: str) -> list:  # noqa: ANN001
 def test_rectus_abdominis_fibre_length_within_two_sd() -> None:
     from myosuite.biomechanics import trunk_neck_refs as tn  # noqa: PLC0415
 
-    cm = 100.0 * tn.muscle_groups(_model("default"))["rectus_abdominis"]["fibre_m"]
+    cm = 100.0 * tn.muscle_groups(_model("pre1214"))["rectus_abdominis"]["fibre_m"]
     for ref in _refs(tn.FIBRE_CM, "rectus_abdominis"):
         assert tn.within(cm, ref, k=2.0), (ref.source, round(cm, 2))
 
@@ -226,7 +227,7 @@ def test_rectus_abdominis_fibre_length_within_two_sd() -> None:
 def test_implied_specific_tension_within_band(group: str) -> None:
     from myosuite.biomechanics import trunk_neck_refs as tn  # noqa: PLC0415
 
-    force = tn.muscle_groups(_model("default"))[group]["force_n"]
+    force = tn.muscle_groups(_model("pre1214"))[group]["force_n"]
     lo, hi = tn.SPECIFIC_TENSION_BAND
     for ref in _refs(tn.PCSA_CM2, group):
         sigma = force / ref.mean
@@ -246,7 +247,7 @@ def _trunk_cases() -> list:
         ("flexible_trunk", "lateral_bending", tn.MCNEILL1980),
     }
     cases = []
-    for body in (*BODIES, *TRUNK_BODIES, "anatomy"):
+    for body in (*BODIES, *TRUNK_BODIES, "default"):
         for action in TRUNK_ACTIONS:
             for i, (ref, _) in enumerate(tn.TRUNK_MOMENT_NM[action]):
                 if ref.grade != "gating":
@@ -255,7 +256,7 @@ def _trunk_cases() -> list:
                     ("flexible", "lateral_bending", tn.MCNEILL1980): FLEXIBLE_BENDING,
                     ("fixed", "flexion", tn.SHEIKHZADEH2008): FIXED_FLEXION,
                     (
-                        "anatomy",
+                        "default",
                         "axial_rotation",
                         tn.SHEIKHZADEH2008,
                     ): ANATOMY_AXIAL_ROTATION,
@@ -313,7 +314,7 @@ def test_neck_flexion_over_extension_within_measured() -> None:
     assert tn.within(ratio, ref), round(ratio, 3)
 
 
-LUMBAR_BODIES = ("default", "fixed")
+LUMBAR_BODIES = ("pre1214", "fixed")
 """The coupled spines: myo_sim's, and the same joints with ``fix_lumbar_range``."""
 
 
@@ -322,7 +323,7 @@ def _marked(body: str, mark: pytest.MarkDecorator | None) -> object:
 
 
 @pytest.mark.parametrize(
-    "body", [_marked("default", LUMBAR_ROM), _marked("fixed", None)]
+    "body", [_marked("pre1214", LUMBAR_ROM), _marked("fixed", None)]
 )
 @pytest.mark.parametrize(
     ("direction", "axis", "sign"),
@@ -343,7 +344,7 @@ def test_lumbar_range_within_troke2005(
     assert tn.within(deg, ref), (direction, round(deg, 1), ref.mean)
 
 
-@pytest.mark.parametrize("body", [_marked("default", L5S1_ROM), _marked("fixed", None)])
+@pytest.mark.parametrize("body", [_marked("pre1214", L5S1_ROM), _marked("fixed", None)])
 def test_l5_s1_flexion_extension_range(body: str) -> None:
     from myosuite.biomechanics import trunk_neck_refs as tn  # noqa: PLC0415
 
@@ -355,7 +356,7 @@ def test_l5_s1_flexion_extension_range(body: str) -> None:
 
 def _level_cases() -> list:
     failing = {
-        "default": (LEVEL_ROM_DEFAULT, ("L1_L2", "L2_L3", "L3_L4", "L5_S1")),
+        "pre1214": (LEVEL_ROM_DEFAULT, ("L1_L2", "L2_L3", "L3_L4", "L5_S1")),
         "fixed": (LEVEL_ROM_FIXED, ("L1_L2", "L2_L3", "L3_L4", "L4_L5")),
     }
     cases = []
@@ -393,7 +394,7 @@ def _stiffness_cases() -> list:
     for body in LUMBAR_BODIES:
         for axis in ("FE", "LB", "AR"):
             mark = {
-                ("default", "LB"): NEUTRAL_LB_DEFAULT,
+                ("pre1214", "LB"): NEUTRAL_LB_DEFAULT,
                 ("fixed", "FE"): NEUTRAL_FIXED,
                 ("fixed", "LB"): NEUTRAL_FIXED,
                 ("fixed", "AR"): NEUTRAL_FIXED,
@@ -412,7 +413,7 @@ def test_neutral_passive_stiffness_within_pooled_in_vivo(body: str, axis: str) -
 
 
 @pytest.mark.parametrize(
-    "body", (*BODIES, *TRUNK_BODIES, _marked("anatomy", ANATOMY_STANDING_LOAD))
+    "body", (*BODIES, *TRUNK_BODIES, _marked("default", ANATOMY_STANDING_LOAD))
 )
 def test_standing_l4_l5_compression_within_measured(body: str) -> None:
     from myosuite.biomechanics import trunk_neck_refs as tn  # noqa: PLC0415
@@ -427,7 +428,7 @@ def test_standing_l4_l5_compression_within_measured(body: str) -> None:
     [_marked(b, FIXED_FLEXED_RATIO if b == "fixed" else None) for b in BODIES]
     + ["trunk"]
     + [_marked(b, TRUNK_FLEXED_RATIO) for b in ("flexible_trunk", "fixed_trunk")]
-    + [_marked("anatomy", ANATOMY_FLEXED_RATIO)],
+    + [_marked("default", ANATOMY_FLEXED_RATIO)],
 )
 def test_flexed_over_standing_l4_l5_load(body: str) -> None:
     from myosuite.biomechanics import trunk_neck_refs as tn  # noqa: PLC0415
@@ -439,10 +440,10 @@ def test_flexed_over_standing_l4_l5_load(body: str) -> None:
 @pytest.mark.parametrize(
     "body",
     [
-        pytest.param("default", marks=TRUNK_MASS),
+        pytest.param("pre1214", marks=TRUNK_MASS),
         pytest.param("neck", marks=TRUNK_MASS),
         "leg_inertia",
-        "anatomy",
+        "default",
     ],
 )
 def test_trunk_mass_fraction_within_tables(body: str) -> None:
@@ -453,7 +454,7 @@ def test_trunk_mass_fraction_within_tables(body: str) -> None:
     assert min(refs) <= frac <= max(refs), (body, round(frac, 4))
 
 
-@pytest.mark.parametrize("body", ("default", "neck"))
+@pytest.mark.parametrize("body", ("pre1214", "neck"))
 def test_head_neck_mass_fraction_within_tables(body: str) -> None:
     from myosuite.biomechanics import trunk_neck_refs as tn  # noqa: PLC0415
 
@@ -473,7 +474,7 @@ def test_body_segments_keep_head_neck_mass_with_the_neck() -> None:
             for seg, bodies in fp.body_segments(model).items()
         }
 
-    with_neck, without = masses(_model("neck")), masses(_model("default"))
+    with_neck, without = masses(_model("neck")), masses(_model("pre1214"))
     assert with_neck.keys() == without.keys()
     for seg, kg in without.items():
         assert with_neck[seg] == pytest.approx(kg, abs=1e-9), seg

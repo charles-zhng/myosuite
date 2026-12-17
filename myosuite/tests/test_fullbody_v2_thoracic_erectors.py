@@ -5,8 +5,8 @@ Gating references are in :mod:`myosuite.biomechanics.trunk_muscle_refs`
 vertebral bodies of Anderson et al. 2012 (QCT, 100 adults). The model arm of the
 group is the peak-force-weighted extension arm of its fascicles (``IL_*``,
 ``LTp*``) that cross the level, at ``qpos0``. Every body is built from explicit
-options: the uncalibrated elastic body and the default (calibrated) body without its
-other anatomy fixes.
+options: the uncalibrated elastic body and ``pre1214``, the default before 2026-12-14
+(calibrated, other anatomy fixes off; :func:`~myosuite.tests.support.fullbody_v2_fixes.without_fixes`).
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ pytest.importorskip("myo_sim")
 
 pytestmark = pytest.mark.tier2
 
-BODIES = ("elastic", "default")
+BODIES = ("elastic", "pre1214")
 GATED = ("T7_T8", "T8_T9", "T9_T10", "T10_T11")
 ERECTOR = r"^(IL_|LTp).*_r$"
 
@@ -46,7 +46,7 @@ STANDING_LOAD = pytest.mark.xfail(
 FLEXED_RATIO = pytest.mark.xfail(
     strict=True,
     reason="g88: with fix_thoracic_erector_paths flexed/standing L4-L5 load "
-    "1142/1225 = 0.93 (elastic) and 1151/854 = 1.35 (default) against >= 2 (Wilke, "
+    "1142/1225 = 0.93 (elastic) and 1151/854 = 1.35 (pre1214) against >= 2 (Wilke, "
     "Rohlmann, Nachemson): the standing load still carries the upper thoracic "
     "extension through the long erectors and the obliques (STANDING_LOAD)",
 )
@@ -66,7 +66,7 @@ def _config(body: str, erector: bool, trunk: bool = False, **extra: object):  # 
         opts["fix_thoracic_erector_paths"] = True
     if body == "elastic":
         return FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True, **opts)
-    if body == "default":
+    if body == "pre1214":
         from myosuite.tests.support.fullbody_v2_fixes import without_fixes  # noqa: PLC0415
 
         return without_fixes(**opts)
@@ -147,7 +147,7 @@ def test_default_body_has_the_same_arms() -> None:
     from myosuite.core.fullbody_v2 import thoracic_spine as ts  # noqa: PLC0415
 
     for level in ts.LEVELS:
-        assert _group_cm("default", True, False, level) == pytest.approx(
+        assert _group_cm("pre1214", True, False, level) == pytest.approx(
             _group_cm("elastic", True, False, level), abs=1e-6
         ), level
 
@@ -280,7 +280,7 @@ def test_peak_forces_unchanged() -> None:
 
 
 def test_actuators_unchanged() -> None:
-    off, on = _model("default", False), _model("default", True)
+    off, on = _model("pre1214", False), _model("pre1214", True)
     assert [on.actuator(a).name for a in range(on.nu)] == [
         off.actuator(a).name for a in range(off.nu)
     ]
@@ -422,8 +422,8 @@ def _load(body: str, trunk: bool, case: str) -> float:
     [
         pytest.param("elastic", False, marks=STANDING_LOAD, id="elastic"),
         pytest.param("elastic", True, marks=STANDING_LOAD, id="elastic-trunk"),
-        pytest.param("default", False, id="default"),
-        pytest.param("default", True, id="default-trunk"),
+        pytest.param("pre1214", False, id="pre1214"),
+        pytest.param("pre1214", True, id="pre1214-trunk"),
     ],
 )
 def test_standing_l4_l5_compression_within_measured(body: str, trunk: bool) -> None:
