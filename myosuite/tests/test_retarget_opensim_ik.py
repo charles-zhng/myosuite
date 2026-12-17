@@ -315,3 +315,72 @@ def test_fills_refuse_measured_joints(rt: ModuleType) -> None:
         rt._require_unmeasured(
             motion, ("flex_extension",), ["flex_extension"], rt.LUMBAR_COLUMNS
         )
+
+
+EVALUATION = {
+    (subject, speed): f"gait/camargo2021/{subject}/treadmill/{name}"
+    for subject in ("AB06", "AB07")
+    for speed, name in TRIALS.items()
+}
+"""The six treadmill trials the training clips are evaluated on."""
+TOE_DORSIFLEXION_MAX_DEG = 40.2 + 2 * 5.5
+"""Peak first-MTP dorsiflexion in barefoot walking, mean + 2 SD (40.2 +- 5.5 deg, n = 26,
+1.3 m/s; Williams, Arch & Bruening 2023, J Foot Ankle Res 16:44, Table 1; 42 deg, n = 33,
+Nawoczenski et al. 1999, J Bone Joint Surg Am 81:370)."""
+BELT_SPEED_RANGE = 0.031
+"""Intra-stride range (maximum less minimum) of an instrumented Bertec belt's speed under a
+walking subject, as a fraction of the set speed: 3.1 % at 1.2 m/s (n = 20; Tielke, Ahn &
+Lee 2019, Sci Rep 9:12755) and about 3 % on a high-power treadmill (Savelberg et al. 1998,
+Gait Posture 7:26). Camargo et al. 2021 walked their subjects on a Bertec instrumented
+treadmill."""
+
+
+@functools.cache
+def _evaluation_clip(rt: ModuleType, key: tuple[str, float]) -> dict[str, list[float]]:
+    """Per foot (L, R) of the default-body clip of one trial, fitted as the training
+    clips are (``level_feet``): the largest stance MTP dorsiflexion (deg) and the mean
+    slip of the lowest foot point over the last 20 % of each stance (m/s)."""
+    from myosuite.core.fullbody_v2 import reference_data as rd
+
+    trial = rd.biomech_refs_path(*EVALUATION[key].split("/"))
+    m, qpos, meta = rt.retarget_trial(trial, "myofullbody_v2", key[1], level_feet=True)
+    dt = 1.0 / meta["frequency"]
+    stance = rt.trial_stance(trial, meta["header_time_frame0_s"] + np.arange(len(qpos)) * dt)["stance"]
+    _, disp = tc.foot_contacts(m, qpos)
+    slip = np.linalg.norm(disp[..., :2], axis=-1) / dt
+    late = tc.stance_part(stance, 0.8, 1.0)[:-1] & stance[:-1] & stance[1:]
+    out: dict[str, list[float]] = {"peak_dorsiflexion_deg": [], "late_slip_mps": []}
+    for s, side in enumerate("lr"):
+        adr = m.jnt_qposadr[m.joint(f"mtp_angle_{side}").id]
+        out["peak_dorsiflexion_deg"].append(float(np.degrees(-qpos[stance[:, s], adr]).max()))
+        out["late_slip_mps"].append(float(slip[late[:, s], s].mean()))
+    return out
+
+
+@pytest.mark.tier2
+@pytest.mark.biomech_refs(*EVALUATION.values())
+@pytest.mark.parametrize("key", list(EVALUATION), ids=[f"{s}-{v}" for s, v in EVALUATION])
+def test_camargo_stance_toes_within_walking_dorsiflexion(
+    rt: ModuleType, key: tuple[str, float]
+) -> None:
+    """No toe marker or angle is in the data, so the fitter sets the MTP: in belt stance it
+    may not dorsiflex past the barefoot walking population's mean + 2 SD."""
+    got = _evaluation_clip(rt, key)
+    print(key, got)
+    for v in got["peak_dorsiflexion_deg"]:
+        assert v <= TOE_DORSIFLEXION_MAX_DEG
+
+
+@pytest.mark.tier2
+@pytest.mark.biomech_refs(*EVALUATION.values())
+@pytest.mark.parametrize("key", list(EVALUATION), ids=[f"{s}-{v}" for s, v in EVALUATION])
+def test_camargo_push_off_foot_does_not_slide(
+    rt: ModuleType, key: tuple[str, float]
+) -> None:
+    """A loaded foot does not slide on the belt; the clip adds the set belt speed, so in
+    the last 20 % of stance (push-off) its lowest point may move at most as fast as the
+    belt's own speed varies within a stride."""
+    got = _evaluation_clip(rt, key)
+    print(key, got)
+    for v in got["late_slip_mps"]:
+        assert v <= BELT_SPEED_RANGE * key[1]
