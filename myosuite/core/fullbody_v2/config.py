@@ -142,7 +142,10 @@ class FullbodyV2SpecConfig:
             fifth metatarsal heads instead of myo_sim's axis 25 mm (MT1) to 10 mm
             (MT5) distal to and 5.5 mm below them, as the first MTP's rotation
             axis passes through its metatarsal head in vivo and in cadavers
-            (:data:`~myosuite.core.fullbody_v2.anatomy_midfoot_neck.TOE_AXIS_SOURCES`);
+            (:data:`~myosuite.core.fullbody_v2.anatomy_midfoot_neck.TOE_AXIS_SOURCES`).
+            The tendon and fascia sites next to the joint move with it, and with
+            ``fix_forefoot_contacts`` the sole capsules end at the plantar plate
+            (:data:`~myosuite.core.fullbody_v2.anatomy_midfoot_neck.PLANTAR_PLATE_LENGTH`);
             off by default.
         fix_toe_flexor_strength: Peak forces of the long toe flexors (``fhl``,
             ``fdl``) set from their measured cross-section relative to the
