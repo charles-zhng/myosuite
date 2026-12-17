@@ -184,7 +184,9 @@ def toe_tendon_arms(model: mujoco.MjModel, side: str) -> dict[str, np.ndarray]:
     [
         pytest.param({}, id="default"),
         pytest.param({"fix_toe_axis": True}, id="toe_axis"),
-        pytest.param({"fix_toe_axis": True, "enable_midfoot": True}, id="toe_axis_midfoot"),
+        pytest.param(
+            {"fix_toe_axis": True, "enable_midfoot": True}, id="toe_axis_midfoot"
+        ),
     ],
 )
 @pytest.mark.parametrize("side", ["r", "l"])

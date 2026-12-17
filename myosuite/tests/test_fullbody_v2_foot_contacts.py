@@ -219,7 +219,9 @@ FIELDS = [
     for name, fields in VARIANTS
 ]
 HEEL_RISE_FIELDS = [
-    pytest.param(body, fields, theta, marks=_marks(name, theta), id=f"{theta:g}-{body}-{name}")
+    pytest.param(
+        body, fields, theta, marks=_marks(name, theta), id=f"{theta:g}-{body}-{name}"
+    )
     for body in BODIES
     for name, fields in VARIANTS
     for theta in HEEL_RISE_DEG
@@ -297,10 +299,16 @@ def test_forefoot_contacts_change_only_the_contact_geometry(
     np.testing.assert_allclose(base.qpos0, fixed.qpos0)
     for side in "rl":
         sb = tilt_support(
-            body, _key({"fix_forefoot_contacts": False, "fix_toe_axis": toe_axis}), side, 0.0
+            body,
+            _key({"fix_forefoot_contacts": False, "fix_toe_axis": toe_axis}),
+            side,
+            0.0,
         )
         sf = tilt_support(
-            body, _key({"fix_forefoot_contacts": True, "fix_toe_axis": toe_axis}), side, 0.0
+            body,
+            _key({"fix_forefoot_contacts": True, "fix_toe_axis": toe_axis}),
+            side,
+            0.0,
         )
         # Same sole plane, so the standing pose on a floor is unchanged.
         np.testing.assert_allclose(
