@@ -176,12 +176,19 @@ def lowest_point(m: mujoco.MjModel, d: mujoco.MjData, g: int) -> np.ndarray:
     raise ValueError(f"geom {g}: type {kind} is not supported as a foot contact")
 
 
-def foot_contacts(m: mujoco.MjModel, qpos: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def foot_contacts(
+    m: mujoco.MjModel,
+    qpos: np.ndarray,
+    bodies: tuple[tuple[str, ...], ...] = FOOT_BODIES,
+) -> tuple[np.ndarray, np.ndarray]:
     """Height and motion of each foot's lowest material point.
 
     Args:
-        m: Model with the :data:`FOOT_BODIES`.
+        m: Model with the *bodies*.
         qpos: ``(T, nq)`` trajectory.
+        bodies: Bodies of the left and right foot whose collision geoms count
+            (default :data:`FOOT_BODIES`; e.g. only the calcanei for the part of
+            the foot the foot markers place).
 
     Returns:
         ``(height, disp)``: the height of the lowest point of the foot's collision
@@ -190,7 +197,7 @@ def foot_contacts(m: mujoco.MjModel, qpos: np.ndarray) -> tuple[np.ndarray, np.n
         over the floor without sliding has zero displacement.
     """
     d = mujoco.MjData(m)
-    sides = [[m.body(b).id for b in side] for side in FOOT_BODIES]
+    sides = [[m.body(b).id for b in side] for side in bodies]
     geoms = [
         [g for g in range(m.ngeom) if m.geom_bodyid[g] in side
          and (m.geom_contype[g] or m.geom_conaffinity[g])]

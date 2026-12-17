@@ -174,10 +174,6 @@ def _populations() -> dict[str, tuple[float, float]]:
 
 
 BRAKING_XFAIL = {
-    (4, "l"): (
-        "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.1106 BW, outside "
-        "the subject's per-stride belt range [-0.1067, -0.0938] BW"
-    ),
     (7, "r"): (
         "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.1113 BW, outside "
         "the subject's per-stride belt range [-0.1056, -0.1003] BW"
@@ -237,9 +233,16 @@ def test_vdz_clip_centre_of_pressure_inside_the_foot(subject: int, side: str) ->
 
 
 SLIP_XFAIL = {
-    7: "DEFECT: stance-foot slip median 0.036 m/s, above the 0.030 m/s of the same "
-    "contact points carried by the foot markers alone (midstance 0.025 vs 0.026 and "
-    "forward mean +0.010 vs +0.017 m/s pass)",
+    4: "DEFECT: stance-foot slip median 0.0452 m/s and forward mean +0.0235 m/s, above "
+    "the 0.0450 and +0.0203 m/s of the same contact points carried by the foot "
+    "markers alone (midstance 0.037 vs 0.040 m/s passes); the excess is in the last "
+    "20 % of stance (0.145 vs 0.096 m/s; right foot 0.126 vs 0.058 m/s), where the "
+    "toes, which carry no marker, roll about the metatarsal-head axis at the angle "
+    "that holds only their height (push_off_toes)",
+    7: "DEFECT: stance-foot slip median 0.037 m/s, midstance 0.0262 and forward mean "
+    "+0.034 m/s, above the 0.030, 0.0258 and +0.030 m/s of the same contact points "
+    "carried by the foot markers alone (on the previous default 0.036 vs 0.030, "
+    "midstance 0.025 vs 0.026 and forward +0.010 vs +0.017 m/s)",
 }
 
 
@@ -278,23 +281,8 @@ def test_vdz_marker_residuals_bounded(subject: int) -> None:
     assert err["p99_mm"] < MARKER_P99_MM
 
 
-HINGE_XFAIL = {
-    4: "DEFECT: per-frame RMS difference 0.025 N m between the foot's Newton-Euler "
-    "moment about the hinge and the ID ankle torque less armature, above 5 % of its "
-    "RMS (0.020 N m); the 35-50 % window means agree to 1e-4 N m/kg",
-}
-
-
 @pytest.mark.biomech_refs(*DATA)
-@pytest.mark.parametrize(
-    "subject",
-    [
-        pytest.param(s, marks=pytest.mark.xfail(strict=True, reason=HINGE_XFAIL[s]))
-        if s in HINGE_XFAIL
-        else s
-        for s in SUBJECTS
-    ],
-)
+@pytest.mark.parametrize("subject", SUBJECTS)
 def test_vdz_ankle_moment_compared_about_the_malleoli(subject: int) -> None:
     from myosuite.biomechanics import clip_consistency as cc  # noqa: PLC0415
     from myosuite.biomechanics import joint_kinetics as jk  # noqa: PLC0415

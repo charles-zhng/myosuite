@@ -941,11 +941,13 @@ def marker_bounded_slip(fit: Any) -> dict[str, float]:
 
 def floor_measures(fit: Any) -> dict[str, Any]:
     """Van der Zee's floor-test measures: midstance median and mid-swing minimum of each
-    foot's lowest point [mm], stance peak MTP dorsiflexion [deg]."""
+    foot's lowest point [mm], the mid-swing minimum of the part the foot markers place
+    (the calcaneus body) [mm], stance peak MTP dorsiflexion [deg]."""
     from myosuite.core import trajectory_contacts as tc  # noqa: PLC0415
 
     m, q, stance = fit.model, fit.qpos, fit.stance
     h = tc.foot_contacts(m, q)[0]
+    foot = tc.foot_contacts(m, q, (("calcn_l",), ("calcn_r",)))[0]
 
     def part(mask: np.ndarray, lo: float, hi: float) -> np.ndarray:
         out = np.zeros_like(mask)
@@ -970,6 +972,9 @@ def floor_measures(fit: Any) -> dict[str, Any]:
             float(1e3 * np.median(h[mid[:, s], s])) for s in range(2)
         ],
         "midswing_min_mm": [float(1e3 * h[swing[:, s], s].min()) for s in range(2)],
+        "midswing_marker_foot_min_mm": [
+            float(1e3 * foot[swing[:, s], s].min()) for s in range(2)
+        ],
         "stance_mtp_peak_deg": mtp,
     }
 
