@@ -168,18 +168,63 @@ def _key(fields: dict) -> tuple[tuple[str, bool], ...]:
     return tuple(sorted(fields.items()))
 
 
+TOE_AXIS_DEFECT = pytest.mark.xfail(
+    strict=True,
+    reason="with the MTP axis in the metatarsal heads (fix_toe_axis) myo_sim's sole "
+    "capsules reach under the heads on the hindfoot: the lateral one ends 7.4 mm behind "
+    "the axis, and with the heel raised 5-10 deg points up to 8.3 mm behind it stay "
+    "within 1 mm of the floor",
+)
+PLATE_LIMIT = pytest.mark.xfail(
+    strict=True,
+    reason="heel raised 5 deg: the sole capsules, which end where the plantar plate "
+    "begins (19 mm plate, Johnston 1994 / Deland 1995, from the phalanx base one head "
+    "radius in front of the axis: 8.7 mm medial, 9.7 mm lateral behind it), are "
+    "0.77-0.86 mm above the floor, within the 1 mm touch tolerance, 9.6-10.7 mm behind "
+    "the axis against the 3 mm criterion; clearing 1 mm at 5 deg needs 11.3 mm",
+)
+VARIANTS = (
+    ("plain", {"fix_forefoot_contacts": False, "fix_toe_axis": False}),
+    ("fix_forefoot_contacts", {"fix_forefoot_contacts": True, "fix_toe_axis": False}),
+    (
+        "fix_forefoot_contacts_midfoot",
+        {"fix_forefoot_contacts": True, "enable_midfoot": True, "fix_toe_axis": False},
+    ),
+    ("plain_toe_axis", {"fix_forefoot_contacts": False, "fix_toe_axis": True}),
+    (
+        "fix_forefoot_contacts_toe_axis",
+        {"fix_forefoot_contacts": True, "fix_toe_axis": True},
+    ),
+    (
+        "fix_forefoot_contacts_midfoot_toe_axis",
+        {"fix_forefoot_contacts": True, "enable_midfoot": True, "fix_toe_axis": True},
+    ),
+)
+
+
+def _marks(name: str, theta: float | None) -> tuple:
+    """Expected failures of variant *name* (``theta``: heel rise, ``None`` for flat)."""
+    if name == "plain":
+        return (DEFECT,)
+    if name == "plain_toe_axis" and (theta is None or theta <= 10.0):
+        return (TOE_AXIS_DEFECT,)
+    if name.endswith("_toe_axis") and name != "plain_toe_axis" and theta == 5.0:
+        return (PLATE_LIMIT,)
+    return ()
+
+
 FIELDS = [
-    pytest.param(body, fields, marks=marks, id=f"{body}-{name}")
+    pytest.param(body, fields, marks=_marks(name, None), id=f"{body}-{name}")
     for body in BODIES
-    for name, fields, marks in (
-        ("plain", {"fix_forefoot_contacts": False}, DEFECT),
-        ("fix_forefoot_contacts", {"fix_forefoot_contacts": True}, ()),
-        (
-            "fix_forefoot_contacts_midfoot",
-            {"fix_forefoot_contacts": True, "enable_midfoot": True},
-            (),
-        ),
+    for name, fields in VARIANTS
+]
+HEEL_RISE_FIELDS = [
+    pytest.param(
+        body, fields, theta, marks=_marks(name, theta), id=f"{theta:g}-{body}-{name}"
     )
+    for body in BODIES
+    for name, fields in VARIANTS
+    for theta in HEEL_RISE_DEG
 ]
 
 
@@ -201,8 +246,7 @@ def test_flat_sole_reaches_the_metatarsal_heads(
     assert medial.min() <= AXIS_TOL and lateral.min() <= AXIS_TOL
 
 
-@pytest.mark.parametrize(("body", "fields"), FIELDS)
-@pytest.mark.parametrize("theta", HEEL_RISE_DEG)
+@pytest.mark.parametrize(("body", "fields", "theta"), HEEL_RISE_FIELDS)
 @pytest.mark.parametrize("side", ["r", "l"])
 def test_metatarsal_heads_bear_load_while_the_heel_rises(
     body: str, fields: dict, theta: float, side: str
@@ -219,7 +263,13 @@ def test_metatarsal_heads_bear_load_while_the_heel_rises(
 
 @pytest.mark.parametrize("body", BODIES)
 @pytest.mark.parametrize(
-    "fields", [{"fix_forefoot_contacts": False}, {"fix_forefoot_contacts": True}]
+    "fields",
+    [
+        {"fix_forefoot_contacts": False, "fix_toe_axis": False},
+        {"fix_forefoot_contacts": True, "fix_toe_axis": False},
+        {"fix_forefoot_contacts": False, "fix_toe_axis": True},
+        {"fix_forefoot_contacts": True, "fix_toe_axis": True},
+    ],
 )
 @pytest.mark.parametrize("theta", (0.0, *HEEL_RISE_DEG))
 def test_toes_bear_load_beyond_the_metatarsal_heads(
@@ -233,10 +283,13 @@ def test_toes_bear_load_beyond_the_metatarsal_heads(
     assert ahead.max() >= 0.05
 
 
+@pytest.mark.parametrize("toe_axis", [False, True], ids=["myo_sim_axis", "toe_axis"])
 @pytest.mark.parametrize("body", BODIES)
-def test_forefoot_contacts_change_only_the_contact_geometry(body: str) -> None:
-    base = _model(body, fix_forefoot_contacts=False)
-    fixed = _model(body, fix_forefoot_contacts=True)
+def test_forefoot_contacts_change_only_the_contact_geometry(
+    body: str, toe_axis: bool
+) -> None:
+    base = _model(body, fix_forefoot_contacts=False, fix_toe_axis=toe_axis)
+    fixed = _model(body, fix_forefoot_contacts=True, fix_toe_axis=toe_axis)
     for attr in ("nq", "nv", "nu", "ntendon", "njnt", "nbody"):
         assert getattr(base, attr) == getattr(fixed, attr), attr
     assert fixed.ngeom == base.ngeom + 2
@@ -245,8 +298,18 @@ def test_forefoot_contacts_change_only_the_contact_geometry(body: str) -> None:
     np.testing.assert_allclose(base.body_inertia, fixed.body_inertia)
     np.testing.assert_allclose(base.qpos0, fixed.qpos0)
     for side in "rl":
-        sb = tilt_support(body, _key({"fix_forefoot_contacts": False}), side, 0.0)
-        sf = tilt_support(body, _key({"fix_forefoot_contacts": True}), side, 0.0)
+        sb = tilt_support(
+            body,
+            _key({"fix_forefoot_contacts": False, "fix_toe_axis": toe_axis}),
+            side,
+            0.0,
+        )
+        sf = tilt_support(
+            body,
+            _key({"fix_forefoot_contacts": True, "fix_toe_axis": toe_axis}),
+            side,
+            0.0,
+        )
         # Same sole plane, so the standing pose on a floor is unchanged.
         np.testing.assert_allclose(
             (sb["mt"] @ sb["up"]).min(), (sf["mt"] @ sf["up"]).min(), atol=1e-6
@@ -298,7 +361,10 @@ def _rising_feet() -> mujoco.MjModel:
         </actuator></mujoco>"""
     )
     cfg = FullbodyV2SpecConfig(
-        fix_toe_range=False, fix_windlass_pulley=False, fix_forefoot_contacts=True
+        fix_toe_range=False,
+        fix_windlass_pulley=False,
+        fix_forefoot_contacts=True,
+        fix_toe_axis=False,
     )
     anatomy_midfoot_neck.apply(spec, cfg)
     return spec.compile()

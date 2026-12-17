@@ -89,6 +89,7 @@ PASSES: tuple[PassEntry, ...] = (
         (
             "enable_midfoot",
             "enable_neck",
+            "fix_toe_axis",
             "fix_toe_range",
             "fix_windlass_pulley",
             "fix_forefoot_contacts",

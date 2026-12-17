@@ -27,9 +27,17 @@ Mortensen et al. (2018)'s HYOID 1.2 neck (:mod:`~myosuite.core.fullbody_v2.data.
   body mass is unchanged (records ``skull_mass``, ``neck_mass_budget``,
   ``vertebra_inertia``); the cervical mesh is split among the vertebrae.
 
-Forefoot corrections (``fix_toe_range``, ``fix_windlass_pulley``,
+Forefoot corrections (``fix_toe_axis``, ``fix_toe_range``, ``fix_windlass_pulley``,
 ``fix_forefoot_contacts``), opt-in:
 
+- (``fix_toe_axis``) the toe (MTP) hinge through the first and fifth metatarsal
+  head centres (:func:`metatarsal_head_spheres`, :data:`TOE_AXIS_SOURCES`);
+  myo_sim's axis runs 25 mm (MT1) to 10 mm (MT5) distal to them and 5.5 mm low,
+  so a dorsiflexed toe swings below where the phalanx rolls on the head. The path
+  sites next to the joint move with the hinge, so the tendons keep their course
+  around it; the pulleys and the metatarsal-head capsule are built on the hinge,
+  so they follow it, and with ``fix_forefoot_contacts`` the sole capsules end
+  where the plantar plate begins, leaving the sole under the heads to the toes;
 - the toe (MTP) joint's dorsiflexion limit at the measured passive range
   (:data:`TOE_DORSIFLEXION_LIMIT_DEG`) instead of myo_sim's -30 deg, which
   walking exceeds;
@@ -1217,11 +1225,171 @@ def _apply_windlass_pulley(spec: mujoco.MjSpec) -> None:
         new.name = name
 
 
+METATARSAL_HEAD_BANDS: dict[str, tuple[float, float]] = {
+    "mt1": (-0.045, -0.011),
+    "mt5": (0.026, 0.061),
+}
+"""Right-foot ``calcn`` z bands [m] of myo_sim's ``r_foot`` mesh holding the first and
+fifth metatarsal rays (z points laterally); the left foot mirrors them."""
+
+METATARSAL_HEAD_DEPTH = 0.02
+"""Distal depth [m] of a ray's mesh vertices fitted as its head's sphere: about the
+head's diameter (the fit gives radii of 10.3 mm for MT1 and 9.3 mm for MT5)."""
+
+TOE_AXIS_SOURCES = (
+    "Welte, Holowka, Kelly, Arndt & Rainbow 2023, Front Bioeng Biotechnol "
+    "11:1155439 (biplanar videoradiography of the first metatarsal and proximal "
+    "phalanx, 7 adults walking at 1.6 m/s; CC0 data doi 10.5061/dryad.866t1g1vt)",
+    "Shereff, Bejjani & Kummer 1986, J Bone Joint Surg Am 68:392 (cadavers: the "
+    "centre of rotation of the normal first MTP lies in the metatarsal head through "
+    "flexion and extension; as cited in World J Orthop 2025, 16:102506)",
+)
+"""Measurements placing the first MTP's rotation axis in its metatarsal head."""
+
+
+def _sphere_fit(points: np.ndarray) -> tuple[np.ndarray, float]:
+    a = np.c_[2.0 * points, np.ones(len(points))]
+    x = np.linalg.lstsq(a, (points**2).sum(axis=1), rcond=None)[0]
+    return x[:3], float(np.sqrt(x[3] + x[:3] @ x[:3]))
+
+
+def _foot_mesh_vertices(model: mujoco.MjModel, side: str) -> np.ndarray:
+    """Vertices of the ``foot_<side>`` mesh (whole or split) in the ``calcn`` frame."""
+    stem = f"{FOOT_MESH_GEOM}_{side}"
+    calcn = model.body(f"calcn_{side}").id
+    out = []
+    for g in range(model.ngeom):
+        name = model.geom(g).name
+        if name != stem and not name.startswith(f"{stem}_"):
+            continue
+        if model.geom_type[g] != mujoco.mjtGeom.mjGEOM_MESH:
+            continue
+        body = int(model.geom_bodyid[g])
+        if body != calcn and model.body_parentid[body] != calcn:
+            continue
+        shift = np.zeros(3) if body == calcn else model.body_pos[body]
+        out.append(geom_vertices(model, name) + shift)
+    if not out:
+        raise ValueError(f"{stem} not found on calcn_{side}")
+    return np.concatenate(out)
+
+
+def metatarsal_head_spheres(
+    model: mujoco.MjModel, side: str
+) -> dict[str, tuple[np.ndarray, float]]:
+    """Centres (``calcn`` frame) and radii [m] of the first and fifth metatarsal heads.
+
+    A least-squares sphere through the distal :data:`METATARSAL_HEAD_DEPTH` of the foot
+    mesh's vertices in each ray's band (:data:`METATARSAL_HEAD_BANDS`).
+
+    Args:
+        model: Compiled model whose ``calcn_<side>`` carries the ``foot_<side>`` mesh,
+            or its pieces after the midfoot split.
+        side: Foot.
+    """
+    verts = _foot_mesh_vertices(model, side)
+    q = verts if side == "r" else verts * _MIRROR
+    out = {}
+    for ray, (lo, hi) in METATARSAL_HEAD_BANDS.items():
+        band = q[(q[:, 2] > lo) & (q[:, 2] < hi)]
+        head = band[band[:, 0] > band[:, 0].max() - METATARSAL_HEAD_DEPTH]
+        centre, radius = _sphere_fit(head)
+        out[ray] = (centre if side == "r" else centre * _MIRROR, radius)
+    return out
+
+
+def toe_crossing_sites(model: mujoco.MjModel, side: str) -> list[tuple[str, str]]:
+    """``(tendon, site)`` of each spatial tendon's two sites next to the toe joint.
+
+    For every tendon running from ``calcn_<side>`` onto ``toes_<side>``: its last
+    site on the calcaneus before the first one on the toes, and that first one.
+    """
+    calcn, toes = model.body(f"calcn_{side}").id, model.body(f"toes_{side}").id
+    out = []
+    for t in range(model.ntendon):
+        adr, num = model.tendon_adr[t], model.tendon_num[t]
+        sites = [
+            int(model.wrap_objid[w])
+            for w in range(adr, adr + num)
+            if model.wrap_type[w] == mujoco.mjtWrap.mjWRAP_SITE
+        ]
+        body = [int(model.site_bodyid[i]) for i in sites]
+        for k in range(1, len(sites)):
+            if body[k - 1] == calcn and body[k] == toes:
+                name = model.tendon(t).name
+                out += [(name, model.site(sites[k - 1]).name)]
+                out += [(name, model.site(sites[k]).name)]
+                break
+    return out
+
+
+def _apply_toe_axis(spec: mujoco.MjSpec) -> None:
+    """Put each toe hinge through the first and fifth metatarsal head centres.
+
+    The axis joins the two centres, levelled to their mean height so it stays
+    parallel to the sole plane (the centres differ by 0.5 mm in height), and is
+    anchored at their midpoint. The toes' body frame, geoms and insertion sites
+    stay. The path sites next to the joint (:func:`toe_crossing_sites`) move with
+    the axis (the rigid motion, a shift and a turn about the vertical, that takes
+    myo_sim's axis onto the new one), so each tendon keeps its course around the
+    joint and close to the moment-arm curve myo_sim's paths give about myo_sim's
+    axis. The plantar fascia's slack stays its neutral length (taut at
+    ``mtp_angle = 0``, :mod:`~myosuite.core.fullbody_v2.ligaments`).
+    """
+    model, _ = _compiled(spec)
+    for side in SIDES:
+        toes = spec.body(f"toes_{side}")
+        joint = spec.joint(f"{TOE_JOINT}_{side}")
+        if toes is None or joint is None or toes.parent.name != f"calcn_{side}":
+            raise ValueError(f"toes_{side} is not a child of calcn_{side}")
+        if not np.allclose(toes.quat, [1.0, 0.0, 0.0, 0.0]):
+            raise ValueError(f"toes_{side} is rotated against its parent")
+        jid = model.joint(joint.name).id
+        old_axis = np.asarray(model.jnt_axis[jid])
+        if abs(old_axis[1]) > 1e-9:
+            raise ValueError(f"{joint.name} is not parallel to the sole")
+        old_anchor = np.asarray(toes.pos) + model.jnt_pos[jid]
+        heads = metatarsal_head_spheres(model, side)
+        c1, c5 = heads["mt1"][0], heads["mt5"][0]
+        axis = c1 - c5
+        axis[1] = 0.0
+        axis /= np.linalg.norm(axis)
+        anchor = 0.5 * (c1 + c5)
+        joint.axis = (axis if axis @ old_axis > 0 else -axis).tolist()
+        joint.pos = (anchor - np.asarray(toes.pos)).tolist()
+        new_axis = np.asarray(joint.axis)
+        turn = np.arctan2(np.cross(old_axis, new_axis)[1], old_axis @ new_axis)
+        rot = _rot(np.array([0.0, 1.0, 0.0]), turn)
+        for _, name in toe_crossing_sites(model, side):
+            site = spec.site(name)
+            base = np.asarray(toes.pos) if site.parent.name == toes.name else 0.0
+            p = np.asarray(site.pos) + base
+            site.pos = (anchor + rot @ (p - old_anchor) - base).tolist()
+    fascia = [f"{PLANTAR_FASCIA}_{s}" for s in SIDES]
+    if all(spec.tendon(n) is not None for n in fascia):
+        model, data = _compiled(spec)
+        mujoco.mj_forward(model, data)
+        for n in fascia:
+            length = float(data.ten_length[model.tendon(n).id])
+            spec.tendon(n).springlength = [0.0, length]
+
+
 METATARSAL_HEAD_CAPSULE = "foot_mth"
 """Stem of the metatarsal-head contact capsule of ``fix_forefoot_contacts``."""
 
 SOLE_CAPSULE_STEMS = ("foot_col1", "foot_col3")
 """Medial and lateral sole capsules whose front ends bound the metatarsal-head capsule."""
+
+PLANTAR_PLATE_LENGTH = 0.019
+"""Length [m] of the MTP plantar plate: 19 mm (16-23 mm at the second MTP; 20 joints
+of 5 cadavers, Johnston et al. 1994) and 18.8 mm (30 lesser MTP joints of 6
+cadavers, Deland et al. 1995), as tabulated by Maas et al. 2016, J Foot Ankle Res
+9:32, Table 1. It inserts firmly on the proximal phalanx base and only thinly on
+the metatarsal neck, and the metatarsal head's fat pad moves with it (same review).
+"""
+
+SOLE_CAPSULE_RAYS = {"foot_col1": "mt1", "foot_col3": "mt5"}
+"""Metatarsal ray under each sole capsule's front end."""
 
 
 def metatarsal_head_geom(side: str) -> str:
@@ -1236,7 +1404,40 @@ def _capsule_world_ends(
     return np.stack([data.geom_xpos[gid] - half, data.geom_xpos[gid] + half])
 
 
-def _apply_forefoot_contacts(spec: mujoco.MjSpec) -> None:
+def _cut_sole_capsules(
+    spec: mujoco.MjSpec,
+    model: mujoco.MjModel,
+    data: mujoco.MjData,
+    names: Sequence[str],
+    centre: np.ndarray,
+    axis: np.ndarray,
+    up: np.ndarray,
+    forward: np.ndarray,
+    heads: Mapping[str, tuple[np.ndarray, float]],
+) -> None:
+    """Shorten each sole capsule so its front end lies at the plantar plate's
+    proximal end, measured from the toe axis perpendicular to it."""
+    normal = np.cross(axis, up)
+    if normal @ forward < 0:
+        normal = -normal
+    for name in names:
+        gid = model.geom(name).id
+        ends = _capsule_world_ends(model, data, gid)
+        stem = name.removeprefix("fore").rsplit("_", 1)[0]
+        behind = PLANTAR_PLATE_LENGTH - heads[SOLE_CAPSULE_RAYS[stem]][1]
+        f = (ends - centre) @ normal
+        back, front = (ends[0], ends[1]) if f[1] > f[0] else (ends[1], ends[0])
+        fb, ff = min(f), max(f)
+        if ff <= -behind:
+            continue
+        cut = back + (front - back) * (-behind - fb) / (ff - fb)
+        bid = int(model.geom_bodyid[gid])
+        rot, pos = data.xmat[bid].reshape(3, 3), data.xpos[bid]
+        local = [rot.T @ (p - pos) for p in (back, cut)]
+        spec.geom(name).fromto = np.concatenate(local).tolist()
+
+
+def _apply_forefoot_contacts(spec: mujoco.MjSpec, head_pad: bool = False) -> None:
     """Add a capsule under the metatarsal heads on the MTP axis, carried by the toes.
 
     Its radius is the axis' height above the sole plane, so its lower edge lies on
@@ -1247,6 +1448,12 @@ def _apply_forefoot_contacts(spec: mujoco.MjSpec) -> None:
     plantar plate and sesamoids under the heads move with the proximal phalanges:
     its floor contact does not slide as the heel rises, and its normal force
     passes through the joint axis to the segment of the metatarsals.
+
+    With *head_pad* (the hinge in the metatarsal heads, ``fix_toe_axis``) the sole
+    capsules end where the plantar plate begins, so the sole under the heads is the
+    toes' only: the plate inserts on the phalanx base, which sits one head radius
+    in front of the axis (:func:`metatarsal_head_spheres`), and reaches
+    :data:`PLANTAR_PLATE_LENGTH` back from there.
     """
     model, data = _compiled(spec)
     for side in SIDES:
@@ -1278,6 +1485,11 @@ def _apply_forefoot_contacts(spec: mujoco.MjSpec) -> None:
             centre + axis * ((front - centre) @ lateral) / (axis @ lateral)
             for front in fronts
         ]
+        if head_pad:
+            heads = metatarsal_head_spheres(model, side)
+            _cut_sole_capsules(
+                spec, model, data, names, centre, axis, up, forward, heads
+            )
         tid = model.body(toes.name).id
         trot = data.xmat[tid].reshape(3, 3)
         local = [trot.T @ (p - data.xpos[tid]) for p in span]
@@ -1316,7 +1528,8 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
     Args:
         spec: Uncompiled full-body spec (before subject scaling).
         cfg: Builder config (``enable_midfoot``, ``enable_neck``,
-            ``fix_toe_range``, ``fix_windlass_pulley``, ``fix_forefoot_contacts``).
+            ``fix_toe_axis``, ``fix_toe_range``, ``fix_windlass_pulley``,
+            ``fix_forefoot_contacts``).
 
     Returns:
         *spec*.
@@ -1326,6 +1539,8 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
     """
     if cfg.enable_neck and spec.body(BODIES[0]) is None:
         _apply_neck(spec, cfg)
+    if cfg.fix_toe_axis and spec.body(forefoot_body("r")) is None:
+        _apply_toe_axis(spec)
     if cfg.enable_midfoot and spec.body(forefoot_body("r")) is None:
         _apply_midfoot(spec, cfg)
     if cfg.fix_toe_range:
@@ -1333,7 +1548,7 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
     if cfg.fix_windlass_pulley and spec.geom(pulley_geom("r")) is None:
         _apply_windlass_pulley(spec)
     if cfg.fix_forefoot_contacts and spec.geom(metatarsal_head_geom("r")) is None:
-        _apply_forefoot_contacts(spec)
+        _apply_forefoot_contacts(spec, head_pad=cfg.fix_toe_axis)
     return spec
 
 

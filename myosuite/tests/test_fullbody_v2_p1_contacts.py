@@ -619,16 +619,17 @@ def _stance_qpos(model: mujoco.MjModel) -> np.ndarray:
     return q
 
 
-def quiet_stance(toe_drop: float = 0.0) -> dict[str, float]:
+def quiet_stance(toe_drop: float = 0.0, toe_axis: bool = False) -> dict[str, float]:
     """Regional plantar load [% of body weight] and MTP angle [deg] in held stance.
 
     Every joint but the MTPs is held by a stiff spring at :func:`_stance_qpos`;
     the MTPs keep their passive properties. *toe_drop* lowers ``bofoot_col2``
-    [m] after the build (``0.002`` restores myo_sim's geometry).
+    [m] after the build (``0.002`` restores myo_sim's geometry); *toe_axis* is
+    ``fix_toe_axis``.
     """
     from myosuite.core.fullbody_v2 import sensors  # noqa: PLC0415
 
-    spec = build_fullbody_v2_spec(STANCE)
+    spec = build_fullbody_v2_spec(dataclasses.replace(STANCE, fix_toe_axis=toe_axis))
     for side in contacts.SIDES:
         geom = spec.geom(f"{contacts.TOE_CAPSULE}_{side}")
         geom.pos = [geom.pos[0], geom.pos[1] - toe_drop, geom.pos[2]]
@@ -668,8 +669,14 @@ def quiet_stance(toe_drop: float = 0.0) -> dict[str, float]:
     return out
 
 
-@pytest.mark.parametrize("levelled", [True, False], ids=["levelled", "myo_sim"])
-def test_quiet_stance_loads_heel_and_metatarsal_heads(levelled: bool) -> None:
+@pytest.mark.parametrize(
+    ("levelled", "toe_axis"),
+    [(True, False), (False, False), (True, True)],
+    ids=["levelled", "myo_sim", "levelled_toe_axis"],
+)
+def test_quiet_stance_loads_heel_and_metatarsal_heads(
+    levelled: bool, toe_axis: bool
+) -> None:
     """Quiet stance: heel 60%, midfoot 8%, forefoot 28%, toes the ~4% rest.
 
     Cavanagh et al. 1987 (Foot Ankle 7:262; 107 feet, abstract read). The model
@@ -678,7 +685,7 @@ def test_quiet_stance_loads_heel_and_metatarsal_heads(levelled: bool) -> None:
     (2 mm low) the metatarsal heads carry nothing, the toes 38%, and the MTP is
     pushed into 4.8 deg of dorsiflexion.
     """
-    load = quiet_stance(0.0 if levelled else 0.002)
+    load = quiet_stance(0.0 if levelled else 0.002, toe_axis)
     print(
         "levelled" if levelled else "myo_sim", {k: round(v, 2) for k, v in load.items()}
     )
