@@ -11,9 +11,9 @@ its midstance height. Where the model's foot instead rises in late stance, the r
 down while the other foot swings, which takes the swing foot's clearance.
 
 * Float: median height of the stance foot's lowest material point in late stance minus midstance, on the
-  trajectory the root fit receives (after the stance toe flattening). Subject: the same for the MTP
+  trajectory the first root fit receives (the toes held at the level of the rest of the foot). Subject: the same for the MTP
   joint centre (``toes_*`` origin).
-* Pelvis drop: the root fit's vertical correction while the other foot is in 25-75 % of its swing, minus
+* Pelvis drop: the root fits' vertical correction while the other foot is in 25-75 % of its swing, minus
   its median over the clip.
 """
 
@@ -75,20 +75,20 @@ def fit_stages(
     from myosuite.integrations import camargo2021
 
     cap: dict[str, Any] = {}
-    flat, fit = rt._flat_toes, rt.tc.fit_root_to_contacts
+    landing, fit = rt._landing_heel, rt.tc.fit_root_to_contacts
 
-    def flat_spy(
+    def landing_spy(
         m: Any, q: np.ndarray, stance: np.ndarray, dt: float, *args: Any
     ) -> Any:
         cap["stance"] = stance.copy()
-        return flat(m, q, stance, dt, *args)
+        return landing(m, q, stance, dt, *args)
 
     def fit_spy(m: Any, q: np.ndarray, *args: Any) -> np.ndarray:
-        cap["pre"] = q.copy()
+        cap.setdefault("pre", q.copy())
         cap["fit"] = fit(m, q, *args)
         return cap["fit"]
 
-    monkeypatch.setattr(rt, "_flat_toes", flat_spy)
+    monkeypatch.setattr(rt, "_landing_heel", landing_spy)
     monkeypatch.setattr(rt.tc, "fit_root_to_contacts", fit_spy)
     root = camargo2021.dataset_root(biomech_refs_root())
     trial = root / TRIALS[subject]
@@ -135,9 +135,9 @@ def stance_float(cap: dict[str, Any]) -> dict[str, dict[str, float]]:
             marks=pytest.mark.xfail(
                 strict=True,
                 reason=(
-                    "the IK leaves the model's foot 4-6 deg toe-up in midstance, so its forefoot rises 7-14 mm "
-                    "above the heel's midstance level in late stance; the root fit lowers the pelvis 2-4 mm "
-                    "over the other foot's swing"
+                    "the IK leaves the model's foot 4-6 deg toe-up in midstance, so its forefoot rises 11.7 (L) "
+                    "and 16.7 mm (R) above its midstance level in late stance against the subject's -1.1 mm + 3 mm; "
+                    "the root fits lower the pelvis 3.7-4.3 mm over the other foot's swing (bound 2 mm)"
                 ),
             ),
         ),  # fmt: skip
@@ -146,8 +146,8 @@ def stance_float(cap: dict[str, Any]) -> dict[str, dict[str, float]]:
             marks=pytest.mark.xfail(
                 strict=True,
                 reason=(
-                    "the root fit lowers the pelvis 4.6 mm over the left foot's swing, and the right forefoot "
-                    "drops 3 mm less than the subject's in late stance"
+                    "the right forefoot floats 1.5 mm in late stance against the subject's -4.0 mm + 3 mm "
+                    "(the pelvis drops 2.0 mm over the left foot's swing, bound 2 mm)"
                 ),
             ),
         ),  # fmt: skip
@@ -167,8 +167,8 @@ def test_stance_foot_does_not_float_in_late_stance(
 @pytest.mark.xfail(
     strict=True,
     reason=(
-        "g128: with fix_toe_axis (default since 2026-12-16) the right forefoot of AB06 floats 5.08 mm against "
-        "the subject's -1.15 mm + 3 mm in late stance (pelvis drop -0.53 mm); passes with myo_sim's toe axis. "
+        "g128: with fix_toe_axis (default since 2026-12-16) the right forefoot of AB06 floats 5.48 mm against "
+        "the subject's -1.15 mm + 3 mm in late stance (pelvis drop -0.14 mm); passes with myo_sim's toe axis. "
         "The subject value is the MTP joint centre of its scaled OpenSim model, not a foot measurement"
     ),
 )

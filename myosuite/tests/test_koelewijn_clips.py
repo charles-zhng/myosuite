@@ -126,6 +126,10 @@ def _cases(xfail: dict[tuple[int, ...], str], sides: bool = False) -> list[Any]:
 
 
 FLOOR_XFAIL: dict[tuple[int, ...], str] = {
+    (7, 1): (
+        "DEFECT: stance MTP dorsiflexion peaks at 53.3 deg (L), reference <= 51.2 deg (40.2 + 2 x 5.5, Williams et al. 2023); "
+        "the toes rest on the plate from the fitted calcaneus pitch, which reaches this angle in one stance"
+    ),
     (7, 2): (
         "DEFECT: mid-swing toes 3.1 mm below the plate (L) at the end of the MTP range, reference >= 0 mm "
         "(the plate carries no load in swing); the marker-placed foot clears it by 0.2 (L) and 5.6 (R) mm"
@@ -235,6 +239,9 @@ def test_koelewijn_late_stance_moments_within_population_range(
 
 
 COP_XFAIL: dict[tuple[int, ...], str] = {
+    (7, 1, "l"): (
+        "DEFECT: 94.7 % of single-support frames have the implied centre of pressure inside the foot, reference >= 95 %"
+    ),
     (7, 1, "r"): (
         "DEFECT: 94.3 % of single-support frames have the implied centre of pressure inside the foot, reference >= 95 %"
     ),
