@@ -233,16 +233,14 @@ def test_vdz_clip_centre_of_pressure_inside_the_foot(subject: int, side: str) ->
 
 
 SLIP_XFAIL = {
-    4: "DEFECT: stance-foot slip median 0.0452 m/s and forward mean +0.0235 m/s, above "
-    "the 0.0450 and +0.0203 m/s of the same contact points carried by the foot "
-    "markers alone (midstance 0.037 vs 0.040 m/s passes); the excess is in the last "
-    "20 % of stance (0.145 vs 0.096 m/s; right foot 0.126 vs 0.058 m/s), where the "
-    "toes, which carry no marker, roll about the metatarsal-head axis at the angle "
-    "that holds only their height (push_off_toes)",
-    7: "DEFECT: stance-foot slip median 0.037 m/s, midstance 0.0262 and forward mean "
-    "+0.034 m/s, above the 0.030, 0.0258 and +0.030 m/s of the same contact points "
-    "carried by the foot markers alone (on the previous default 0.036 vs 0.030, "
-    "midstance 0.025 vs 0.026 and forward +0.010 vs +0.017 m/s)",
+    4: "DEFECT: stance-foot forward slip mean +0.0258 m/s, above the +0.0155 m/s of the "
+    "same contact points carried by the foot markers alone (median 0.0453 vs 0.0463 and "
+    "midstance 0.037 vs 0.042 m/s pass); before the toes rested on the belt the clip "
+    "had median 0.0452 vs 0.0450 and forward +0.0235 vs +0.0203 m/s",
+    7: "DEFECT: stance-foot slip median 0.0320 m/s and forward mean +0.0400 m/s, above "
+    "the 0.0307 and +0.0219 m/s of the same contact points carried by the foot markers "
+    "alone (midstance 0.023 vs 0.026 m/s passes); before the toes rested on the belt "
+    "the clip had median 0.0375 vs 0.0299 and forward +0.034 vs +0.030 m/s",
 }
 
 

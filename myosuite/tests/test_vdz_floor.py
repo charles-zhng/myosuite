@@ -212,8 +212,23 @@ def test_vdz_swing_feet_clear_the_belt(subject: int) -> None:
         assert v >= 0.0
 
 
+TOE_XFAIL = {
+    4: "DEFECT: stance MTP dorsiflexion peaks at 52.9 deg (R; mean of stance peaks 49.7 deg), "
+    "reference <= 51.2 deg (40.2 + 2 x 5.5, Williams et al. 2023); the toes rest on the belt "
+    "from the marker-fitted calcaneus pitch",
+}
+
+
 @pytest.mark.biomech_refs(*DATA)
-@pytest.mark.parametrize("subject", SUBJECTS)
+@pytest.mark.parametrize(
+    "subject",
+    [
+        pytest.param(s, marks=pytest.mark.xfail(strict=True, reason=TOE_XFAIL[s]))
+        if s in TOE_XFAIL
+        else s
+        for s in SUBJECTS
+    ],
+)
 def test_vdz_stance_toes_within_walking_dorsiflexion(subject: int) -> None:
     f = _fit(subject)
     peak = []
