@@ -162,7 +162,9 @@ class DirectionalEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
         self._metabolic_index = effort_metabolic_index(m, self.task.effort)
         self._resample_steps = self.task.command.resample_steps(self._ctrl_dt)
         self.obs_dims = {
-            **policy_dims(self.task.policy, self.info, len(self._tracked)),
+            **policy_dims(
+                self.task.policy, self.info, len(self._tracked), len(self._touch_adr)
+            ),
             "command": COMMAND_DIM,
         }
         self.obs_groups = {"policy": tuple(self.task.policy), "command": ("command",)}

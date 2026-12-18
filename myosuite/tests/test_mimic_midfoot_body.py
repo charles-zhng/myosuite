@@ -9,7 +9,7 @@ from myosuite.envs.myo.tasks.mimic.tracking.env import body_indices, policy_dims
 from myosuite.envs.myo.tasks.mimic.tracking.models import (
     MODELS,
     ModelInfo,
-    compiled_body,
+    compiled_scene,
     fullbody_v2_model,
 )
 from myosuite.terms import mimic_track as mt
@@ -18,11 +18,9 @@ from myosuite.terms import mimic_track as mt
 def test_midfoot_body_touches_with_the_forefoot() -> None:
     name = fullbody_v2_model(FullbodyV2SpecConfig(enable_midfoot=True))
     cfg = MODELS[name]
-    m = compiled_body(name)
+    m = compiled_scene(name, False)
     feet = sorted(cfg.foot_bodies, key=lambda n: m.body(n).id)
-    assert feet == [
-        f"{b}_{s}" for s in "rl" for b in ("calcn", "forefoot", "toes")
-    ]
+    assert feet == [f"{b}_{s}" for s in "rl" for b in ("calcn", "forefoot", "toes")]
     _, _, touch = body_indices(m, cfg)
     dims = policy_dims(("touch",), ModelInfo(m), len(cfg.tracked_bodies), len(touch))
     assert len(touch) == dims["touch"] == 6
@@ -37,6 +35,7 @@ def test_contact_reward_sums_each_foot() -> None:
     """Rigid feet (heel, toe) score as before, bit for bit; split feet sum their three bodies."""
     rng = np.random.default_rng(0)
     contact = rng.integers(-1, 2, (5, 2)).astype(float)
+
     def score(touch: np.ndarray) -> np.ndarray:
         s = _Obj(touch=touch)
         r = _Obj(foot_contact=contact)
