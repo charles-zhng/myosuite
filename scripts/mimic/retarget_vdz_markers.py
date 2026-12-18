@@ -755,9 +755,12 @@ def standing_arch(m: mujoco.MjModel) -> tuple[tuple[str, float, float], ...]:
     forces are zeroed with their unloaded baseline, so the load is not measured)."""
     from myosuite.core.fullbody_v2 import anatomy_midfoot_neck as amn  # noqa: PLC0415
 
+    joints = midfoot_joints(m)
+    if not joints:
+        return ()
     bw = float(m.body_mass.sum()) * 9.81
     return tuple((j, float(amn.arch_state(m, 0.5 * bw, side=s).angle), ARCH_WEIGHT)
-                 for j, s in zip(midfoot_joints(m), "lr", strict=True))  # fmt: skip
+                 for j, s in zip(joints, "lr", strict=True))  # fmt: skip
 
 
 def arch_angles(
