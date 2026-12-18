@@ -566,7 +566,7 @@ HALLUX_CURVE_DEG = (
     (100, 8.5),
 )
 """Hallux dorsiflexion relative to the forefoot over the gait cycle [% cycle, deg]:
-mean of 50 barefoot young women at 1.24 m/s (Lee et al. 2017, J Foot Ankle Res 10:30,
+mean of 50 barefoot young women at 1.24 m/s (Lee et al. 2017, J Foot Ankle Res 10:29,
 Fig. 3a, young group), read off the figure to about +-1.5 deg."""
 HALLUX_TOE_OFF_PCT = 59.1
 """Stance share of that cycle [%] (Lee et al. 2017, young group)."""
