@@ -48,6 +48,9 @@ Method (conventions in :mod:`myosuite.biomechanics.joint_kinetics`):
 * Population push-off targets (``population_pushoff``): per-stride plantarflexor peak and
   A2 of each population set, mean and range over subjects, beside the model's per-stride
   values.
+* Swing-foot ground contacts of each foot (``swing_contacts``, :func:`swing_contact_record`):
+  contacts per swing, their median peak (BW) and the share of swing time with any force,
+  from the rollout's own events, in the headline (``swing_contacts_<side>:``) and a table.
 * Measures per coordinate (:func:`~myosuite.biomechanics.joint_kinetics.score_kinetic_curve`):
   Pearson r and best circular lag, RMSE in N m/kg (W/kg) and as a fraction of the
   reference peak, fraction of the cycle inside the mean +/- 2 SD band, value and timing
@@ -75,6 +78,7 @@ from myosuite.biomechanics import joint_kinetics as jk  # noqa: E402
 from myosuite.biomechanics.rollout_record import (  # noqa: E402
     check_rebuilt_body,
     load_rollout,
+    swing_contacts,
 )
 
 SIDE = "r"
@@ -658,6 +662,31 @@ def _stances_in(sig: dict[str, Any], t0: float, t1: float) -> np.ndarray:
     return st[(st[:, 0] >= t0) & (st[:, 1] <= t1)]
 
 
+def swing_contact_record(r: dict[str, Any], skip_s: float) -> dict[str, Any]:
+    """Swing-foot ground contacts of each foot in swings from *skip_s* on.
+
+    :func:`~myosuite.biomechanics.rollout_record.swing_contacts` of the rollout's own
+    events and vertical ground force, contact threshold :data:`CONTACT_BW`.
+    """
+    bw = float(r["body_mass_kg"]) * 9.81
+    t = np.asarray(r["time"], float)
+    out = {}
+    for s in "rl":
+        to = np.asarray(r[f"toe_off_{s}"], float)
+        out[s] = swing_contacts(np.asarray(r[f"grf_{s}"], float)[:, 2], t,
+                                np.asarray(r[f"heel_strike_{s}"], float), to[to >= skip_s],
+                                bw, CONTACT_BW)  # fmt: skip
+    return out
+
+
+SWING_KEYS = (
+    ("contacts_per_swing", "contacts/swing"),
+    ("peak_bw_median", "median peak BW"),
+    ("force_fraction", "swing time with force"),
+)
+"""Headline measures of :func:`swing_contact_record` (``swing_contacts_<side>:<key>``)."""
+
+
 def plate_signals(refs: Path, trial: tuple[int, int]) -> dict[str, Any]:
     """A van der Zee trial's belts in :func:`foot_agreement`'s layout (C3D clock, subject body weights)."""
     from myosuite.integrations import vanderzee2022 as vdz  # noqa: PLC0415
@@ -1042,6 +1071,14 @@ def markdown(rep: dict[str, Any]) -> str:
                   "misplaced body. Groups: "
                   + ", ".join(sorted(flagged)) + "."]  # fmt: skip
     lines += vdz_markdown(rep)
+    lines += ["", "## Swing-foot ground contacts (vertical GRF > 5 % BW between toe off and heel strike)", "",
+              "| group | n | " + " | ".join(f"{lab} {s.upper()}" for s in "rl" for _, lab in SWING_KEYS) + " |",
+              "|---|---|" + "---|" * (2 * len(SWING_KEYS))]  # fmt: skip
+    for g, v in agg.items():
+        keys = [f"swing_contacts_{s}:{k}" for s in "rl" for k, _ in SWING_KEYS]
+        if all(k in v for k in keys):
+            lines.append(f"| {g} | {v[keys[0]]['n']} | "
+                         + " | ".join(f"{_f(v[k]['mean'])} ± {_f(v[k]['sd'])}" for k in keys) + " |")  # fmt: skip
     pop = rep.get("population_pushoff", {})
     lines += ["", "## Push-off per stride (each stride's own peak)", "",
               "| source | PF peak N m/kg | A2 W/kg | n |", "|---|---|---|---|"]  # fmt: skip
@@ -1129,6 +1166,13 @@ def markdown(rep: dict[str, Any]) -> str:
             + ")",
             "",
         ]  # fmt: skip
+        sc = run.get("swing_contacts")
+        if sc:
+            lines += ["Swing contacts: " + "; ".join(
+                f"{s.upper()} {sc[s]['n_contacts']} in {sc[s]['n_swings']} swings, median peak "
+                f"{_f(sc[s]['peak_bw_median'])} BW, at "
+                + (", ".join(f"{c['swing_pct']:.0f}" for c in sc[s]["contacts"]) or "-") + " % of swing"
+                for s in "rl"), ""]  # fmt: skip
         lines += ["| coordinate | ref | kind | r | lag % | RMSE | RMSE/peak | in-band | ceiling r | ceiling in-band |",
                   "|---|---|---|---|---|---|---|---|---|---|"]  # fmt: skip
         for ref, res in run["vs"].items():
@@ -1394,6 +1438,12 @@ def main(argv: list[str] | None = None) -> int:
                 "model_rmse_deg": float(np.sqrt(np.mean((ma - meas) ** 2))),
                 "clip_rmse_deg": float(np.sqrt(np.mean((ra - meas) ** 2)))}  # fmt: skip
         heads[name] = run["headline"] = headline(run, a)
+        run["swing_contacts"] = swing_contact_record(r, args.skip_s)
+        for side in "rl":
+            for k, _ in SWING_KEYS:
+                run["headline"][f"swing_contacts_{side}:{k}"] = run["swing_contacts"][
+                    side
+                ][k]
         cres = clip_run["vs"][own_name]
         tag = "vdz" if is_vdz else "camargo"
         for kind in ("moment", "power"):

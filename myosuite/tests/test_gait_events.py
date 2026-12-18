@@ -19,7 +19,7 @@ from types import ModuleType, SimpleNamespace
 import numpy as np
 import pytest
 
-from myosuite.biomechanics.rollout_record import gait_events
+from myosuite.biomechanics.rollout_record import gait_events, swing_contacts
 
 pytestmark = pytest.mark.tier1
 
@@ -106,3 +106,58 @@ def test_no_event_within_min_phase_of_the_record_ends() -> None:
     start = _k(hs[2] - 0.06) - 1
     got_hs, _ = gait_events(fz[start:], t[start:], THRESHOLD)
     np.testing.assert_allclose(got_hs, hs[3:], atol=1e-9)
+
+
+def test_swing_contacts_of_one_step_hits_and_a_light_scuff() -> None:
+    t, fz, hs, to, hits = walking_fz()
+    fz[_k(to[0]) - 1] = 0.03 * BW  # unloading tail at toe off: no contact, not counted
+    scuff = _k(to[6] + 0.20) - 1
+    fz[scuff : scuff + 3] = 0.02 * BW  # below the threshold, above the floor
+    got_hs, got_to = gait_events(fz, t, THRESHOLD)
+    sc = swing_contacts(fz, t, got_hs, got_to, BW)
+    assert sc["n_swings"] == 8
+    assert sc["n_contacts"] == sc["n_swings_with_contact"] == 2
+    assert sc["contacts_per_swing"] == pytest.approx(0.25)
+    assert sc["peak_bw_median"] == pytest.approx(0.4)
+    for c, hit, k in zip(sc["contacts"], hits, (1, 4)):
+        assert c["swing"] == k and c["time_s"] == pytest.approx(hit)
+        assert c["duration_s"] == pytest.approx(DT)
+        assert c["swing_pct"] == pytest.approx(100 * 0.12 / (STRIDE_S - STANCE_S))
+    swing_samples = 8 * _k(STRIDE_S - STANCE_S)
+    assert sc["force_fraction"] == pytest.approx(5 / swing_samples)
+
+
+def test_swing_contacts_without_swings() -> None:
+    t = np.arange(1, 50) * DT
+    sc = swing_contacts(np.full_like(t, BW), t, np.zeros(0), np.zeros(0), BW)
+    assert sc["n_swings"] == sc["n_contacts"] == 0
+    assert np.isnan(sc["contacts_per_swing"]) and np.isnan(sc["peak_bw_median"])
+
+
+def test_eval_reports_swing_contacts_of_both_feet(ev: ModuleType) -> None:
+    t, fz, _, _, _ = walking_fz()
+    grf = {s: np.zeros((len(t), 3)) for s in "rl"}
+    grf["r"][:, 2] = fz
+    grf["l"][:, 2] = walking_fz(hits_after=())[1]
+    rep = SimpleNamespace(t=t, grf=grf, body_mass=BW / ev.G)
+    out = ev.swing_contact_summary(rep)
+    assert out["r"]["n_contacts"] == 2 and out["l"]["n_contacts"] == 0
+    assert out["r"]["peak_bw_median"] == pytest.approx(0.4)
+
+
+def test_score_headline_swing_contacts_after_skip() -> None:
+    spec = importlib.util.spec_from_file_location(
+        "score_joint_kinetics", SCRIPTS / "score_joint_kinetics.py"
+    )
+    jks = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = jks
+    spec.loader.exec_module(jks)
+    t, fz, _, _, hits = walking_fz()
+    r = {"time": t, "body_mass_kg": BW / 9.81}
+    for s in "rl":
+        r[f"grf_{s}"] = np.zeros((len(t), 3))
+        r[f"grf_{s}"][:, 2] = fz
+        r[f"heel_strike_{s}"], r[f"toe_off_{s}"] = gait_events(fz, t, THRESHOLD)
+    out = jks.swing_contact_record(r, skip_s=3.0)
+    assert out["r"]["n_swings"] == 6
+    assert [c["time_s"] for c in out["r"]["contacts"]] == pytest.approx(hits[1:])

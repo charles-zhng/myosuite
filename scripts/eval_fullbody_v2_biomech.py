@@ -36,6 +36,9 @@ through ``mj_forward`` on the CPU model, so both backends are scored by the same
   per gait cycle and divided by the peak of that mean (per subject and channel); the
   model side is the mean activation of the mapped muscles (:data:`EMG_MAP`), averaged
   per gait cycle and divided by its own peak: correlation r and RMSE of the shapes;
+* swing contacts (each foot): ground contacts of the swing foot (vertical GRF over 5 %
+  BW between a toe off and the next heel strike): count per swing, peak (BW), duration,
+  time in the swing, and the share of swing time with any force (``swing_contacts``);
 * GRF (right foot): vertical, anterior-posterior and medio-lateral in body weights,
   gait-cycle normalised, R^2 and RMSE against Camargo's right treadmill belt;
 * CoP progression along the stance foot (cm, treadmill belt motion added back), free
@@ -905,6 +908,24 @@ def gait_cycles(
     return np.zeros((0, 2)), "none"
 
 
+def swing_contact_summary(rep: Replay) -> dict[str, Any]:
+    """Ground contacts of each swing foot (:func:`~myosuite.biomechanics.rollout_record.swing_contacts`)."""
+    from myosuite.biomechanics import rollout_record as rr  # noqa: PLC0415
+
+    bw = rep.body_mass * G
+    out: dict[str, Any] = {}
+    for s in "rl":
+        fz = np.abs(rep.grf[s][:, 2])
+        hs, to = rr.gait_events(fz, rep.t, 0.05 * bw)
+        out[s] = rr.swing_contacts(fz, rep.t, hs, to, bw)
+    out["definition"] = (
+        "swing = toe off to the next heel strike (rollout_record.gait_events); contact = "
+        "vertical GRF > 5 % BW in swing; force_fraction = swing samples > "
+        f"{rr.SWING_FLOOR_BW:g} BW outside the runs reaching the swing's ends"
+    )
+    return out
+
+
 def emg_summary(rep: Replay, cyc: np.ndarray, cam: CamargoRef) -> dict[str, Any]:
     """Envelope-shape correlation and timing per channel against the trial's own EMG.
 
@@ -1131,6 +1152,7 @@ def analyse(env: Any, ro: Rollout, report: Report, cam: CamargoRef | None,
     )
     if out["metabolics"]["distance_m"] <= 0.5:
         report.missing("cot", b, "the root travelled <= 0.5 m: CoT undefined")
+    out["swing_contacts"] = swing_contact_summary(rep)
     cyc, src = gait_cycles(rep, cam, t0)
     out["gait_cycles"] = {"n": len(cyc), "source": src}
     if not len(cyc):
@@ -1507,6 +1529,13 @@ def markdown(rep: dict[str, Any]) -> str:
                      f"{_fmt(mb['gross_power_w_per_kg'], '.2f')} W/kg (lit. {LITERATURE['gross_power_w_per_kg']}), "
                      f"net vs standing {_fmt(mb['net_vs_standing_power_w_per_kg'], '.2f')} W/kg "
                      f"(standing {_fmt(mb['standing_muscle_power_w_per_kg'], '.2f')}; measured net {lit})")  # fmt: skip
+        sc = r.get("swing_contacts")
+        if sc:
+            lines.append("- swing contacts (> 5 % BW): " + "; ".join(
+                f"{s} {sc[s]['n_contacts']} in {sc[s]['n_swings']} swings "
+                f"({sc[s]['n_swings_with_contact']} with one), median peak "
+                f"{_fmt(sc[s]['peak_bw_median'], '.2f')} BW, swing time with force "
+                f"{_fmt(sc[s]['force_fraction'], '.1%')}" for s in "rl"))  # fmt: skip
         if "emg" in r:
             lines.append(f"- EMG mean r {_fmt(r['emg']['mean_r'], '.2f')}")
         if "grf" in r and "vertical" in r["grf"]:
