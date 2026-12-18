@@ -951,6 +951,10 @@ NAVICULAR = (0.075, 0.040, -0.011)
 PLANTAR_FASCIA = "lig_PF"
 """Stem of the plantar-fascia tendon added by the ligament pass."""
 
+SUSTENTACULUM_TENDON = "fhl"
+"""Muscle whose first calcaneal path site, in its groove under the sustentaculum tali,
+is the apex of the medial longitudinal arch angle (:attr:`ArchState.mla_angle`)."""
+
 
 @dataclass(frozen=True)
 class ArchState:
@@ -963,6 +967,10 @@ class ArchState:
         fascia_strain: Plantar-fascia strain (0 below slack).
         fascia_force: Plantar-fascia tension [N].
         ball_force: Floor reaction under the first metatarsal head [N].
+        mla_angle: Medial longitudinal arch angle [rad] as Welte et al. (2018) define
+            it, projected on the sagittal plane: at the sustentaculum tali between the
+            posterior heel and the first metatarsal head centre; it grows as the arch
+            flattens.
     """
 
     angle: float
@@ -971,6 +979,7 @@ class ArchState:
     fascia_strain: float
     fascia_force: float
     ball_force: float
+    mla_angle: float
 
 
 def _arch_points(model: mujoco.MjModel, side: str) -> dict[str, np.ndarray]:
@@ -988,10 +997,24 @@ def _arch_points(model: mujoco.MjModel, side: str) -> dict[str, np.ndarray]:
         return e - np.array([0.0, model.geom_size[gid, 0], 0.0])
 
     joint = model.body_pos[fore].copy()
+    tendon = model.tendon(f"{SUSTENTACULUM_TENDON}_{side}_tendon").id
+    sites = [
+        int(model.wrap_objid[w])
+        for w in range(
+            model.tendon_adr[tendon],
+            model.tendon_adr[tendon] + model.tendon_num[tendon],
+        )
+        if model.wrap_type[w] == mujoco.mjtWrap.mjWRAP_SITE
+    ]
+    sust = next(
+        model.site_pos[i].copy() for i in sites if model.site_bodyid[i] == calcn
+    )
     return {
         "heel": end(heel_geom, front=False),
         "ball_f": end(ball_geom, front=True),
         "nav_f": _right(NAVICULAR, side) - joint,
+        "mt1_f": metatarsal_head_spheres(model, side)["mt1"][0] - joint,
+        "sust": sust,
         "ankle": -model.body_pos[calcn].copy(),
         "joint": joint,
         "axis": model.jnt_axis[model.joint(midfoot_joint(side)).id].copy(),
@@ -1077,6 +1100,13 @@ def arch_state(
         n = np.array([-u[1], u[0], 0.0])
         return ball, nav, u, n
 
+    def mla(theta: float) -> float:
+        mt1 = pts["joint"] + _rot(pts["axis"], theta) @ pts["mt1_f"]
+        back, front = pts["heel"] - pts["sust"], mt1 - pts["sust"]
+        planar = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+        a, b = planar @ back, planar @ front
+        return float(np.arccos(a @ b / (np.linalg.norm(a) * np.linalg.norm(b))))
+
     def residual(theta: float) -> float:
         ball, _, u, n = geometry(theta)
         ball_force = (
@@ -1099,6 +1129,7 @@ def arch_state(
         fascia_strain=stretch / slack,
         fascia_force=kf * stretch,
         ball_force=float(ball_force),
+        mla_angle=mla(theta),
     )
 
 
