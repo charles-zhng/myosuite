@@ -206,8 +206,8 @@ def test_vdz_stance_feet_stand_on_the_belt(subject: int) -> None:
 SWING_XFAIL = {
     s: f"DEFECT: mid-swing lowest point of the {foot} at the belt (0 mm to rounding, L), "
     "reference > 0 mm (the belt carries no load in swing); the root refit's floor bound "
-    "holds the swing foot on the belt, and the toes rest on it where at zero MTP they "
-    "would lie below it (test_vdz_minimum_toe_clearance)"
+    "holds the swing foot on the belt, with the swing toes on the measured hallux "
+    "curve (test_vdz_minimum_toe_clearance)"
     for s, foot in (
         (4, "marker-placed foot"),
         (7, "whole foot"),
