@@ -19,9 +19,12 @@ moments from :mod:`~myosuite.biomechanics.joint_moment_curves` at the equilibriu
   arch structures; the dorsiflexed trials add the windlass.
 * Unloaded passive toe moment: the hallux-plus-lesser-toe curve of Wisdish, Rice &
   Farris 2025 (J Exp Biol 228:jeb249816, Fig. 3A,B; 9 adults seated, ankle neutral;
-  :func:`~myosuite.core.fullbody_v2.toe_passive.measured_moment`), band as in
-  ``test_fullbody_v2_toe_passive.py``. With a midfoot joint the windlass raises the
-  arch instead of stretching the fascia, so this moment depends on the arch's
+  :func:`~myosuite.core.fullbody_v2.toe_passive.measured_moment`). The paper gives no
+  SD of passive torque; the band shifts each toe group's curve by one SD of its slack
+  angle (hallux 22.64 +- 8.86, lesser toes 16.21 +- 11.39 deg, Table 1) toward earlier
+  and later onset (this work). It is checked at the curves' stored angles (slack
+  angles and figure points) and at 10-50 deg. With a midfoot joint the windlass raises
+  the arch instead of stretching the fascia, so this moment depends on the arch's
   resistance to rising.
 * Strength: the isolated aponeurosis fails at 1189 +- 244 N (Kitaoka et al. 1994, Foot
   Ankle Int 15:557, 12 cadaver feet, abstract); running loads the foot with about 2.5
@@ -50,8 +53,8 @@ WELTE_MLA_DEG = {"plantarflexed": (30.0, 2.85, 0.75), "dorsiflexed": (-30.0, 2.5
 """Toe (MTP) angle [deg, + plantarflexion] and the arch-angle opening from relaxed to 1 BW
 [deg]: mean and SD of Welte et al. 2018's slow and fast trials."""
 UNLOADED_DEG = (10.0, 20.0, 30.0, 40.0, 50.0)
-TOE_TOL_NM = 0.5
-"""Band of the unloaded toe moment (``test_fullbody_v2_toe_passive.TOL_NM``)."""
+SLACK_SD_BAND = 1.0
+"""Half-width of the unloaded toe-moment band, in slack-angle SDs."""
 FASCIA_FAILURE_N = 1189.0
 """Kitaoka et al. 1994: mean failure load of the plantar aponeurosis [N]."""
 RUNNING_BW = 2.5
@@ -94,14 +97,31 @@ def test_arch_flattens_as_measured_under_body_weight(toes: str) -> None:
     assert mean - sd <= opening <= mean + sd
 
 
+def _stored_angles() -> list[float]:
+    """Slack angles and figure points [deg] of both toe groups, inside the toe range."""
+    out = set(UNLOADED_DEG)
+    for c in tp.params()["curves"].values():
+        opt = c["theta_opt_deg"]["value"]
+        out.add(c["slack_angle_deg"]["value"])
+        out.update(opt * x for x, _ in c["points"]["value"])
+    return sorted(a for a in out if a <= amn.TOE_DORSIFLEXION_LIMIT_DEG)
+
+
 def test_unloaded_passive_toe_moment_inside_measured_band() -> None:
-    """Relaxed, unloaded foot, ankle neutral, arch at its equilibrium."""
+    """Relaxed, unloaded foot, ankle neutral, arch at its equilibrium: inside the
+    measured curve shifted by one slack-angle SD either way."""
     m = _model()
-    model = [_toe_moment(m, 0.0, a) for a in UNLOADED_DEG]
-    meas = tp.measured_moment(np.array(UNLOADED_DEG))
-    for a, x, y in zip(UNLOADED_DEG, model, meas, strict=True):
-        print(f"toe {a:g} deg: model {x:.2f}, measured {y:.2f} N m")
-    np.testing.assert_allclose(model, meas, atol=TOE_TOL_NM)
+    angles = np.array(_stored_angles())
+    model = np.array([_toe_moment(m, 0.0, a) for a in angles])
+    lo = tp.measured_moment(angles, SLACK_SD_BAND)
+    mid = tp.measured_moment(angles)
+    hi = tp.measured_moment(angles, -SLACK_SD_BAND)
+    for a, x, y0, y, y1 in zip(angles, model, lo, mid, hi, strict=True):
+        print(
+            f"toe {a:.2f} deg: model {x:.3f}, measured {y:.3f} [{y0:.3f}, {y1:.3f}] N m"
+        )
+    assert np.all(model >= lo - 1e-9)
+    assert np.all(model <= hi + 1e-9)
 
 
 def test_loaded_toes_resist_at_least_the_hallux_alone() -> None:
@@ -127,3 +147,16 @@ def test_arch_holds_running_load_below_fascia_failure(toe_deg: float) -> None:
     )
     assert lo < s.angle < hi
     assert s.fascia_force < FASCIA_FAILURE_N
+
+
+@pytest.mark.parametrize("excitation", ["zero", "random"])
+def test_midfoot_body_steps_stay_finite(excitation: str) -> None:
+    """0.5 s of the free midfoot body under constant excitation stays finite."""
+    m = _model()
+    d = mujoco.MjData(m)
+    rng = np.random.default_rng(0)
+    d.ctrl[:] = 0.0 if excitation == "zero" else rng.uniform(0.0, 1.0, m.nu)
+    mujoco.mj_forward(m, d)
+    for _ in range(int(0.5 / m.opt.timestep)):
+        mujoco.mj_step(m, d)
+    assert np.isfinite(d.qpos).all() and np.isfinite(d.qvel).all()

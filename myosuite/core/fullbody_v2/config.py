@@ -126,8 +126,8 @@ class FullbodyV2SpecConfig:
         fix_hands: P2.9, the hand pass (:mod:`~myosuite.core.fullbody_v2.anatomy_fingers`):
             side suffixes, goniometric joint ranges and hand self-collision; no
             effect while ``enable_fingers`` is off.
-        enable_midfoot: P2.10, Chopart midfoot joint. Its spring resists arch rise
-            and, with the plantar ligament, arch flattening, both fitted to in-vivo
+        enable_midfoot: P2.10, Chopart midfoot joint. A pull-only polynomial element
+            resists arch rise and the plantar ligament arch flattening, both fitted to in-vivo
             measurements (Wisdish et al. 2025's unloaded toe moment through the
             windlass, Welte et al. 2018's loaded arch angle;
             ``data/midfoot_params.json``); the plantar fascia keeps its cadaver
@@ -460,7 +460,7 @@ class FullbodyV2SpecConfig:
             raise ValueError(
                 "fix_toe_passive_moment refits the plantar fascia of enable_ligaments "
                 "for a rigid arch; it needs enable_ligaments=True and "
-                "enable_midfoot=False (the midfoot body's arch spring gives the "
+                "enable_midfoot=False (the midfoot body's arch-rise element gives the "
                 "measured unloaded toe moment with the fascia unchanged)"
             )
         if self.spine_thoracic and not self.enable_flexible_spine:
