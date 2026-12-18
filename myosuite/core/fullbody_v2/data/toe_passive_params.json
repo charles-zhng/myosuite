@@ -1,0 +1,58 @@
+{
+ "meta": {
+  "quantity": "passive toe (MTP) flexion moment of the unloaded foot against toe dorsiflexion, muscles relaxed",
+  "posture": "seated, knee flexed, ankle neutral; the model is fitted at ankle_angle 0 with the other joints at qpos0",
+  "lumping": "the model's one toe hinge carries all five toes, so its target is the hallux curve plus the lesser-toe curve",
+  "source": "Wisdish SJ, Rice HM, Farris DJ (2025) Torque-angle relationships of human toe flexor muscles highlight their capacity for propulsion in gait. J Exp Biol 228:jeb249816, doi:10.1242/jeb.249816 (open access, PMC11744321); 9 adults (6 men), 28 +- 5 years, 71 +- 11 kg, 174 +- 7 cm; hallux and lesser toes on separate plates, passive torque from the resting torque before each stimulus"
+ },
+ "slack_angle_deg": {
+  "value": 16.21,
+  "citation": "Wisdish et al. 2025, Table 1 (visit 1): lesser digits 16.21 +- 11.39 deg, hallux 22.64 +- 8.86 deg",
+  "status": "verified",
+  "note": "the lesser toes' slack angle: the angle at which the lumped joint's passive moment starts"
+ },
+ "curves": {
+  "hallux": {
+   "tmax_nm": {"value": 3.05, "citation": "Wisdish et al. 2025, abstract and Table 1 (HFT_PF, 3.05 +- 0.70 N m)", "status": "verified"},
+   "theta_opt_deg": {"value": 48.0, "citation": "Wisdish et al. 2025, abstract (48.0 +- 13.6 deg)", "status": "verified"},
+   "slack_angle_deg": {"value": 22.64, "citation": "Wisdish et al. 2025, Table 1", "status": "verified"},
+   "points": {
+    "value": [[0.8, 0.07], [1.0, 0.14], [1.2, 0.27], [1.4, 0.46]],
+    "citation": "Wisdish et al. 2025, Fig. 3A, red group-mean passive curve",
+    "status": "read off the figure",
+    "note": "(MTP angle / theta_opt, passive torque / Tmax); the curve starts at the slack angle"
+   }
+  },
+  "lesser": {
+   "tmax_nm": {"value": 3.19, "citation": "Wisdish et al. 2025, abstract and Table 1 (LDFT_PF, 3.19 +- 0.98 N m)", "status": "verified"},
+   "theta_opt_deg": {"value": 42.6, "citation": "Wisdish et al. 2025, abstract (42.6 +- 13.4 deg)", "status": "verified"},
+   "slack_angle_deg": {"value": 16.21, "citation": "Wisdish et al. 2025, Table 1", "status": "verified"},
+   "points": {
+    "value": [[0.8, 0.06], [1.0, 0.11], [1.2, 0.20], [1.4, 0.35]],
+    "citation": "Wisdish et al. 2025, Fig. 3B, red group-mean passive curve",
+    "status": "read off the figure",
+    "note": "(MTP angle / theta_opt, passive torque / Tmax); the curve starts at the slack angle"
+   }
+  }
+ },
+ "checks": {
+  "henry2020": {
+   "value": [54.1, 0.859],
+   "citation": "Henry JK, Kraszewski A, Volpert L, Cody E, Hillstrom H, Ellis SJ (2020) Foot Ankle Orthop 5(2):2473011420930000, doi:10.1177/2473011420930000, Table 2 (20 controls, seated, knees 90 deg)",
+   "status": "verified",
+   "note": "hallux alone: laxity angle 54.1 +- 16.2 deg at laxity torque 85.9 +- 35.1 N cm"
+  },
+  "heng2016": {
+   "value": 14.6,
+   "citation": "Heng ML, Chua YK, Pek HK, Krishnasamy P, Kong PW (2016) J Foot Ankle Res 9:41, doi:10.1186/s13047-016-0173-2, Table 1 (13 adults, supine, ankle held neutral)",
+   "status": "verified",
+   "note": "hallux alone: secant quasi-stiffness 14.9 +- 14.6 and 14.2 +- 8.5 N mm/deg (two sessions) over 3.2-47 deg"
+  }
+ },
+ "fit_angles_deg": {
+  "value": [16.21, 72.0, 1.0],
+  "citation": "this work",
+  "status": "estimated",
+  "note": "first, last and step angle of the fit; the last is the toe dorsiflexion limit (TOE_DORSIFLEXION_LIMIT_DEG); the figure points end at 67 deg (hallux) and 60 deg (lesser) and are extended linearly"
+ }
+}
