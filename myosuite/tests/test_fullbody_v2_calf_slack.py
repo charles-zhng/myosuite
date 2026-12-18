@@ -220,3 +220,18 @@ def test_native_muscles_shift_their_length_range() -> None:
     assert cs.slack_length(on, name) == pytest.approx(
         cs.posture_length(on, name), abs=1e-9
     )
+
+
+def test_each_side_reaches_the_posture_on_an_asymmetric_body() -> None:
+    """A body scaled on one side gets a shift per side, each to its own slack posture."""
+    from myosuite.core.fullbody_v2 import calf_slack as cs
+
+    cfg = dataclasses.replace(
+        _config("default+calf_slack"), scales={"femur_r": 1.1, "tibia_r": 1.1}
+    )
+    model = compile_spec(build_fullbody_v2_spec(cfg))
+    for side in cs.SIDES:
+        name = f"{cs.MUSCLE}_{side}"
+        assert cs.slack_length(model, name) == pytest.approx(
+            cs.posture_length(model, name), abs=1e-9
+        )
