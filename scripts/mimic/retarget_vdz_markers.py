@@ -1083,7 +1083,9 @@ def _carry(
         for n, x in points.items():
             b = bodies[n]
             i, j = src[0].body(b).id, dst[0].body(b).id
-            local = ds.xmat[i].reshape(3, 3).T @ (x[k] - ds.xpos[i]) / scales.get(b, 1.0)
+            local = (
+                ds.xmat[i].reshape(3, 3).T @ (x[k] - ds.xpos[i]) / scales.get(b, 1.0)
+            )
             out[n][k] = dd.xpos[j] + dd.xmat[j].reshape(3, 3) @ local
     return out
 
@@ -1157,7 +1159,9 @@ def on_default_body(
     }
     bodies = {lm.source: lm.body for lm in fit.calibration.lmap.landmarks}
     markers = _carry(fit.markers, bodies, (fit.model, fit.qpos), (m, q), scales)
-    return dataclasses.replace(fit, model=m, qpos=q, meta=meta, markers=markers, source=fit)
+    return dataclasses.replace(
+        fit, model=m, qpos=q, meta=meta, markers=markers, source=fit
+    )
 
 
 SEGMENT_POINTS: dict[str, tuple[str, ...]] = {
@@ -1716,7 +1720,9 @@ def belt_inverse_dynamics(
         if source is not None:
             foot = f"calcn_{side}"
             scale = {foot: float(meta["subject_body"]["segment_factors"]["foot"])}
-            c = _carry({"c": c}, {"c": foot}, (source.model, source.qpos), (m, qpos), scale)["c"]
+            c = _carry(
+                {"c": c}, {"c": foot}, (source.model, source.qpos), (m, qpos), scale
+            )["c"]
         load = f[:, 2] > vdz.CONTACT_N
         f[~load] = 0.0
         mom = np.cross(c, f)

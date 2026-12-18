@@ -189,18 +189,31 @@ BRAKING_XFAIL = {
         "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.1113 BW, outside "
         "the subject's per-stride belt range [-0.1056, -0.1003] BW"
     ),
-    (4, "r"): "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.130 BW, outside "
-    "the subject's per-stride belt range [-0.122, -0.065] BW" + TRANSFER.format("-0.103 BW"),
-    (4, "l"): "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.146 BW, outside "
-    "the subject's per-stride belt range [-0.107, -0.094] BW" + TRANSFER.format("-0.105 BW"),
-    (7, "l"): "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.090 BW, outside "
-    "the subject's per-stride belt range [-0.126, -0.100] BW" + TRANSFER.format("-0.120 BW"),
+    (
+        4,
+        "r",
+    ): "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.130 BW, outside "
+    "the subject's per-stride belt range [-0.122, -0.065] BW"
+    + TRANSFER.format("-0.103 BW"),
+    (
+        4,
+        "l",
+    ): "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.146 BW, outside "
+    "the subject's per-stride belt range [-0.107, -0.094] BW"
+    + TRANSFER.format("-0.105 BW"),
+    (
+        7,
+        "l",
+    ): "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.090 BW, outside "
+    "the subject's per-stride belt range [-0.126, -0.100] BW"
+    + TRANSFER.format("-0.120 BW"),
 }
 LATE_ANKLE = {(4, "r"): (-1.89, -1.56), (4, "l"): (-2.13, -1.54), (7, "r"): (-1.78, -1.49),
               (7, "l"): (-1.92, -1.63)}  # fmt: skip
 LATE_XFAIL = {
     k: f"DEFECT: clip ankle moment over 35-50 % of the cycle {a:.2f} N m/kg, below the "
-    "walking population's lowest subject mean -1.74 N m/kg" + TRANSFER.format(f"{b:.2f} N m/kg")
+    "walking population's lowest subject mean -1.74 N m/kg"
+    + TRANSFER.format(f"{b:.2f} N m/kg")
     for k, (a, b) in LATE_ANKLE.items()
 }
 COP_IN_FOOT = {(4, "r"): (0.898, 0.973), (4, "l"): (0.871, 0.968), (7, "r"): (0.863, 0.993),
@@ -211,11 +224,20 @@ COP_XFAIL = {
     for k, (a, b) in COP_IN_FOOT.items()
 }
 PLATE_XFAIL = {
-    (4, "r"): "DEFECT: mid-stance ankle moment 0.241 N m/kg below Visual3D's, bound 0.134 "
+    (
+        4,
+        "r",
+    ): "DEFECT: mid-stance ankle moment 0.241 N m/kg below Visual3D's, bound 0.134 "
     + TRANSFER.format("-0.043 N m/kg"),
-    (4, "l"): "DEFECT: mid-stance centre of pressure 30.8 mm behind the plate's, bound 23.4 "
+    (
+        4,
+        "l",
+    ): "DEFECT: mid-stance centre of pressure 30.8 mm behind the plate's, bound 23.4 "
     "mm; the subject-body fit is 38.5 mm behind and fails too",
-    (7, "l"): "DEFECT: mid-stance centre of pressure 36.1 mm behind the plate's, bound 23.4 "
+    (
+        7,
+        "l",
+    ): "DEFECT: mid-stance centre of pressure 36.1 mm behind the plate's, bound 23.4 "
     "mm" + TRANSFER.format("2.4 mm behind"),
 }
 

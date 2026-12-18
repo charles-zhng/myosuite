@@ -752,7 +752,11 @@ def markdown(rep: dict[str, Any]) -> str:
             if k in v else "n/a"
             for k, _ in cols
         ]  # fmt: skip
-        lines.append(f"| {g}{CLIP_FLAG if g in flagged else ''} | {n} | " + " | ".join(cells) + " |")
+        lines.append(
+            f"| {g}{CLIP_FLAG if g in flagged else ''} | {n} | "
+            + " | ".join(cells)
+            + " |"
+        )
     if bad:
         lines += ["", f"{INVALID.strip()} Own-trial Camargo value against a reference trial that fails the "
                   "centre-of-pressure check (see warnings): not a valid target. Groups: "
@@ -1077,7 +1081,9 @@ def main(argv: list[str] | None = None) -> int:
         check = clip_plate_check(model_for(r)[0], str(r["clip"]), args.refs)
         run["camargo_clip_consistent"] = None if check is None else check["consistent"]
         if check is not None:
-            run["camargo_clip_check"] = {k: v for k, v in check.items() if k != "curves"}
+            run["camargo_clip_check"] = {
+                k: v for k, v in check.items() if k != "curves"
+            }
         rep["runs"][name] = run
         curves["runs"][name] = {
             c: {"moment": v["moment"]["net"].mean(0), "power": v["power"].mean(0),
@@ -1093,7 +1099,11 @@ def main(argv: list[str] | None = None) -> int:
         }
     )
     rep["inconsistent_clip_groups"] = sorted(
-        {r["group"] for r in rep["runs"].values() if r["camargo_clip_consistent"] is False}
+        {
+            r["group"]
+            for r in rep["runs"].values()
+            if r["camargo_clip_consistent"] is False
+        }
     )
     rep["population_pushoff"] = population_pushoff_targets(refs)
     rep["population_late_swing"] = population_late_swing(refs)

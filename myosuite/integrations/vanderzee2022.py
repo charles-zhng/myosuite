@@ -355,7 +355,9 @@ def belt_events(
     return out
 
 
-def visual3d_moments(root: Path, subject: int, trial: int) -> dict[str, np.ndarray] | None:
+def visual3d_moments(
+    root: Path, subject: int, trial: int
+) -> dict[str, np.ndarray] | None:
     """The authors' Visual3D link-model moments of a trial (Level 3 export, read in memory).
 
     Returns:
@@ -452,7 +454,9 @@ def midstance_spread(
             raw = raw_trial(root, p, tr)
             for side in "rl":
                 ps = plate_stance(root, p, tr, side, raw)
-                r = cc.midstance_plate_check(ps, ps.time, ps.cop_ahead_m, ps.ankle_moment_nm_kg)
+                r = cc.midstance_plate_check(
+                    ps, ps.time, ps.cop_ahead_m, ps.ankle_moment_nm_kg
+                )
                 rec = per.setdefault(f"p{p}", {"cop_ahead_m": [], "ankle_nm_kg": []})
                 rec["cop_ahead_m"].append(r["plate_cop_ahead_m"])
                 rec["ankle_nm_kg"].append(r["plate_ankle_nm_kg"])
@@ -460,7 +464,11 @@ def midstance_spread(
     for key in ("cop_ahead_m", "ankle_nm_kg"):
         med = {p: float(np.nanmedian(v[key])) for p, v in per.items()}
         x = np.array([v for v in med.values() if np.isfinite(v)])
-        out[key] = {"mean": float(x.mean()), "sd": float(x.std(ddof=1)), "subjects": med}
+        out[key] = {
+            "mean": float(x.mean()),
+            "sd": float(x.std(ddof=1)),
+            "subjects": med,
+        }
     return out
 
 

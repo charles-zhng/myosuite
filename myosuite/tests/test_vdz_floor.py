@@ -183,7 +183,11 @@ SWING_XFAIL = {
     s: f"DEFECT: mid-swing lowest point of the {foot} at the belt (0 mm to rounding, L), "
     "reference > 0 mm (the belt carries no load in swing); the root refit's floor bound "
     "holds the swing foot on the belt"
-    for s, foot in ((4, "marker-placed foot"), (7, "whole foot"), (8, "marker-placed foot"))
+    for s, foot in (
+        (4, "marker-placed foot"),
+        (7, "whole foot"),
+        (8, "marker-placed foot"),
+    )
 }
 
 
