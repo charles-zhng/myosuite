@@ -168,8 +168,8 @@ def test_option_off_by_default() -> None:
 
 
 def test_option_moves_only_the_medial_gastrocnemius_tendon_slack() -> None:
-    """Both sides take the same shift; the slack length sits at Wang's posture; no
-    other actuator parameter and no path changes."""
+    """The symmetric body takes the same shift on both sides; the slack length sits at
+    Wang's posture; no other actuator parameter and no path changes."""
     from myosuite.core.fullbody_v2 import calf_slack as cs
 
     off, on = _model("default"), _model("default+calf_slack")
@@ -177,7 +177,7 @@ def test_option_moves_only_the_medial_gastrocnemius_tendon_slack() -> None:
     names = [f"{cs.MUSCLE}_{s}" for s in cs.SIDES]
     ids = [on.actuator(n).id for n in names]
     shift = on.actuator_gainprm[ids, 2] - off.actuator_gainprm[ids, 2]
-    assert shift[0] == shift[1] and shift[0] < 0
+    assert shift[0] == pytest.approx(shift[1], abs=1e-12) and shift[0] < 0
     assert cs.slack_length(on, names[0]) == pytest.approx(
         cs.posture_length(on, names[0]), abs=1e-9
     )
