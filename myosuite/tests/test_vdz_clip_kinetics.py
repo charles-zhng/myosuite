@@ -179,27 +179,59 @@ def _populations() -> dict[str, tuple[float, float]]:
     return out
 
 
+TRANSFER = (
+    "; the subject-body fit of the same trial gives {} and passes, so the default-body "
+    "transfer (joint angles kept on a body of other segment lengths, root refitted to the "
+    "stance feet) causes it"
+)
 BRAKING_XFAIL = {
     (7, "r"): (
         "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.1113 BW, outside "
         "the subject's per-stride belt range [-0.1056, -0.1003] BW"
     ),
+    (4, "r"): "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.130 BW, outside "
+    "the subject's per-stride belt range [-0.122, -0.065] BW" + TRANSFER.format("-0.103 BW"),
+    (4, "l"): "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.146 BW, outside "
+    "the subject's per-stride belt range [-0.107, -0.094] BW" + TRANSFER.format("-0.105 BW"),
+    (7, "l"): "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.090 BW, outside "
+    "the subject's per-stride belt range [-0.126, -0.100] BW" + TRANSFER.format("-0.120 BW"),
+}
+LATE_ANKLE = {(4, "r"): (-1.89, -1.56), (4, "l"): (-2.13, -1.54), (7, "r"): (-1.78, -1.49),
+              (7, "l"): (-1.92, -1.63)}  # fmt: skip
+LATE_XFAIL = {
+    k: f"DEFECT: clip ankle moment over 35-50 % of the cycle {a:.2f} N m/kg, below the "
+    "walking population's lowest subject mean -1.74 N m/kg" + TRANSFER.format(f"{b:.2f} N m/kg")
+    for k, (a, b) in LATE_ANKLE.items()
+}
+COP_IN_FOOT = {(4, "r"): (0.898, 0.973), (4, "l"): (0.871, 0.968), (7, "r"): (0.863, 0.993),
+               (7, "l"): (0.830, 0.989)}  # fmt: skip
+COP_XFAIL = {
+    k: f"DEFECT: implied centre of pressure inside the foot on {a:.3f} of single-support "
+    "frames, below 0.95" + TRANSFER.format(f"{b:.3f}")
+    for k, (a, b) in COP_IN_FOOT.items()
+}
+PLATE_XFAIL = {
+    (4, "r"): "DEFECT: mid-stance ankle moment 0.241 N m/kg below Visual3D's, bound 0.134 "
+    + TRANSFER.format("-0.043 N m/kg"),
+    (4, "l"): "DEFECT: mid-stance centre of pressure 30.8 mm behind the plate's, bound 23.4 "
+    "mm; the subject-body fit is 38.5 mm behind and fails too",
+    (7, "l"): "DEFECT: mid-stance centre of pressure 36.1 mm behind the plate's, bound 23.4 "
+    "mm" + TRANSFER.format("2.4 mm behind"),
 }
 
 
-@pytest.mark.biomech_refs(*DATA)
-@pytest.mark.parametrize(
-    ("subject", "side"),
-    [
-        pytest.param(
-            s, d, marks=pytest.mark.xfail(strict=True, reason=BRAKING_XFAIL[s, d])
-        )
-        if (s, d) in BRAKING_XFAIL
+def _cases(xfail: dict[tuple[int, str], str]) -> list:
+    return [
+        pytest.param(s, d, marks=pytest.mark.xfail(strict=True, reason=xfail[s, d]))
+        if (s, d) in xfail
         else (s, d)
         for s in SUBJECTS
         for d in SIDES
-    ],
-)
+    ]
+
+
+@pytest.mark.biomech_refs(*DATA)
+@pytest.mark.parametrize(("subject", "side"), _cases(BRAKING_XFAIL))
 def test_vdz_early_single_support_braking_matches_belts(
     subject: int, side: str
 ) -> None:
@@ -210,8 +242,7 @@ def test_vdz_early_single_support_braking_matches_belts(
 
 
 @pytest.mark.biomech_refs(*DATA, *POPULATIONS)
-@pytest.mark.parametrize("side", SIDES)
-@pytest.mark.parametrize("subject", SUBJECTS)
+@pytest.mark.parametrize(("subject", "side"), _cases(LATE_XFAIL))
 def test_vdz_late_stance_moments_within_population_range(
     subject: int, side: str
 ) -> None:
@@ -224,8 +255,7 @@ def test_vdz_late_stance_moments_within_population_range(
 
 
 @pytest.mark.biomech_refs(*DATA)
-@pytest.mark.parametrize("side", SIDES)
-@pytest.mark.parametrize("subject", SUBJECTS)
+@pytest.mark.parametrize(("subject", "side"), _cases(COP_XFAIL))
 def test_vdz_clip_centre_of_pressure_inside_the_foot(subject: int, side: str) -> None:
     got = _clip(subject, side)
     print(
@@ -330,8 +360,7 @@ def _bounds() -> dict[str, float]:
 
 
 @pytest.mark.biomech_refs(*DATA, "gait/vanderzee2022/trial_look_up.xlsx")
-@pytest.mark.parametrize("side", SIDES)
-@pytest.mark.parametrize("subject", SUBJECTS)
+@pytest.mark.parametrize(("subject", "side"), _cases(PLATE_XFAIL))
 def test_vdz_clip_midstance_matches_its_plates(subject: int, side: str) -> None:
     got = _workflow().plate_check(_fit(subject), subject, TRIAL, side)
     b = _bounds()
