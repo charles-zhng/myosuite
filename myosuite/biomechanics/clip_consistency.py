@@ -21,6 +21,12 @@ onto the master coordinate (:func:`~myosuite.biomechanics.joint_kinetics.coordin
 divided by body mass in the summaries (N m/kg; knee + flexion, ankle + dorsiflexion,
 hip + flexion and + adduction). Gait cycles run from one heel strike of the analysed leg
 to the next, sampled on 101 points.
+
+Against a force plate (:func:`midstance_plate_check`): over mid single support the
+implied centre of pressure relative to the stance ankle, and the implied ankle moment,
+must match the plate's and the dataset's inverse dynamics of the same strides. Both
+follow from whole-body motion and mass distribution alone, so a clip that misses them
+misplaces the body over the foot (for example a trunk leaning back in the source's IK).
 """
 
 from __future__ import annotations
@@ -28,6 +34,7 @@ from __future__ import annotations
 import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import mujoco
 import numpy as np
@@ -47,6 +54,11 @@ SUMMARY_COORDINATES: tuple[str, ...] = (
     "hip_flexion", "hip_adduction", "knee_angle", "ankle_angle",
 )  # fmt: skip
 """Stance-leg coordinates (without the side suffix) of :func:`clip_consistency`."""
+
+
+MIDSTANCE = (25.0, 60.0)
+"""Window of :func:`midstance_plate_check` (% of stance): single support in every
+source checked, before the heel rises."""
 
 
 def finite_difference_velocity(
@@ -315,6 +327,121 @@ def clip_consistency(
         out[key] = _cycle_mean(
             window_mean(phase_curves(np.where(ss, x / bw, np.nan), t, cycles), lo, hi)
         )
+    return out
+
+
+@dataclass(frozen=True)
+class PlateStance:
+    """One leg's stances measured on a force plate, on the plate's clock.
+
+    Attributes:
+        time: ``(S,)`` sample times [s].
+        cop_ahead_m: ``(S,)`` the plate's centre of pressure minus the stance ankle
+            centre along the walking direction [m]; NaN where the plate is unloaded.
+        single_support: ``(S,)`` booleans: the other foot carries no load.
+        stances: ``(K, 2)`` complete stances of the leg [s].
+        ankle_moment_nm_kg: ``(S,)`` the dataset's inverse-dynamics ankle moment
+            [N m/kg, + dorsiflexion]; NaN where it has none.
+    """
+
+    time: np.ndarray
+    cop_ahead_m: np.ndarray
+    single_support: np.ndarray
+    stances: np.ndarray
+    ankle_moment_nm_kg: np.ndarray
+
+
+def implied_cop_from_ankle(
+    model: mujoco.MjModel,
+    qpos: np.ndarray,
+    dt: float,
+    side: str = "r",
+    lowpass_hz: float | None = 6.0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Implied centre of pressure relative to the stance ankle, and the implied ankle moment.
+
+    Args:
+        model: Floating-base model with ``calcn_<side>`` and ``ankle_angle_<side>``.
+        qpos: ``(T, nq)`` clip positions.
+        dt: Frame period [s].
+        side: ``"r"`` or ``"l"``.
+        lowpass_hz: As in :func:`implied_ground_wrench`.
+
+    Returns:
+        ``(T,)`` centre of pressure minus the ``ankle_angle_<side>`` joint centre along
+        the walking direction [m], and ``(T,)`` net ankle moment when the whole implied
+        wrench acts on that foot [N m/kg, + dorsiflexion]; both mean something only in
+        single support of that leg.
+    """
+    q = np.asarray(qpos, dtype=float)
+    v = finite_difference_velocity(model, q, dt)
+    wr = implied_ground_wrench(model, q, v, dt, lowpass_hz)
+    fwd = np.r_[tc.walk_direction(model, q), 0.0]
+    cop = centre_of_pressure(wr.force, wr.moment)
+    j = model.joint(f"ankle_angle_{side}").id
+    d = mujoco.MjData(model)
+    ankle = np.zeros((len(q), 3))
+    for k in range(len(q)):
+        d.qpos[:] = q[k]
+        mujoco.mj_kinematics(model, d)
+        ankle[k] = d.xanchor[j]
+    tau, _ = single_support_moments(model, q, v, dt, f"calcn_{side}", lowpass_hz)
+    couplings = JointCouplings.from_model(model)
+    moment = coordinate_moment(model, couplings, q, tau, f"ankle_angle_{side}")
+    return (cop - ankle) @ fwd, moment / float(model.body_mass.sum())
+
+
+def midstance_plate_check(
+    plate: PlateStance,
+    clip_time: np.ndarray,
+    clip_cop_ahead_m: np.ndarray,
+    clip_ankle_nm_kg: np.ndarray,
+    window: tuple[float, float] = MIDSTANCE,
+) -> dict[str, Any]:
+    """A clip's implied mid-stance centre of pressure and ankle moment against its plate.
+
+    Every complete plate stance inside the clip is cut into 101 points; over *window*
+    (% of stance), on the points where the plate shows single support, the clip's and
+    the plate's values are averaged per stance.
+
+    Args:
+        plate: The measured stances (:class:`PlateStance`).
+        clip_time: ``(T,)`` clip frame times on the plate's clock [s].
+        clip_cop_ahead_m: ``(T,)`` from :func:`implied_cop_from_ankle`.
+        clip_ankle_nm_kg: ``(T,)`` from :func:`implied_cop_from_ankle`.
+        window: Phase window [% of stance].
+
+    Returns:
+        ``plate_cop_ahead_m``, ``clip_cop_ahead_m``, ``cop_offset_m`` (clip minus
+        plate), ``plate_ankle_nm_kg``, ``clip_ankle_nm_kg``, ``ankle_offset_nm_kg``
+        (means over stances), ``n_stances``, and the mean 101-point stance curves
+        ``curves`` (``plate_cop``, ``clip_cop``, ``plate_ankle``, ``clip_ankle``; NaN
+        outside single support).
+    """
+    t = np.asarray(clip_time, dtype=float)
+    st = np.asarray(plate.stances, dtype=float).reshape(-1, 2)
+    st = st[(st[:, 0] >= t[0]) & (st[:, 1] <= t[-1])]
+    single = phase_curves(plate.single_support.astype(float), plate.time, st) > 1 - 1e-9
+    curves = {
+        "plate_cop": phase_curves(plate.cop_ahead_m, plate.time, st),
+        "clip_cop": phase_curves(clip_cop_ahead_m, t, st),
+        "plate_ankle": phase_curves(plate.ankle_moment_nm_kg, plate.time, st),
+        "clip_ankle": phase_curves(clip_ankle_nm_kg, t, st),
+    }
+    curves = {k: np.where(single, c, np.nan) for k, c in curves.items()}
+    per = {k: window_mean(c, *window) for k, c in curves.items()}
+    out: dict[str, Any] = {
+        "plate_cop_ahead_m": _cycle_mean(per["plate_cop"]),
+        "clip_cop_ahead_m": _cycle_mean(per["clip_cop"]),
+        "cop_offset_m": _cycle_mean(per["clip_cop"] - per["plate_cop"]),
+        "plate_ankle_nm_kg": _cycle_mean(per["plate_ankle"]),
+        "clip_ankle_nm_kg": _cycle_mean(per["clip_ankle"]),
+        "ankle_offset_nm_kg": _cycle_mean(per["clip_ankle"] - per["plate_ankle"]),
+        "n_stances": len(st),
+    }
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        out["curves"] = {k: np.nanmean(c, axis=0) for k, c in curves.items()}
     return out
 
 

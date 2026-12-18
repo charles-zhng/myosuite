@@ -79,6 +79,10 @@ PF = jk.MOMENT_FEATURES["ankle_angle"][0]
 """Ankle plantarflexor moment peak."""
 INVALID = " †"
 """Suffix of own-trial Camargo values whose reference trial fails the CoP check."""
+PLATE_CHECK_SDS = 2.0
+"""Width of the plate check in between-subject SDs of the measured mid-stance values:
+a clip off its own plate by more than this sits outside the range that holds about
+95 % of healthy adults."""
 COP_OUTSIDE_WARN = 0.10
 """Fraction of loaded stance with the reference CoP outside the foot above which the
 Camargo trial's inverse dynamics are flagged. AB07: 0.02-0.08 (the CoP reaches the toes
@@ -423,6 +427,67 @@ def cop_check_failed(ref: dict[str, Any]) -> bool:
     """Whether a reference set's CoP check exceeds :data:`COP_OUTSIDE_WARN`."""
     cop = ref.get("cop_check")
     return bool(cop) and cop["fraction_outside"] > COP_OUTSIDE_WARN
+
+
+_BOUNDS: dict[str, dict[str, float]] = {}
+
+
+def plate_check_bounds(refs: Path) -> dict[str, float]:
+    """Largest clip-minus-plate offsets of the plate check, from measured spread.
+
+    :data:`PLATE_CHECK_SDS` times the between-subject SD of the van der Zee 2022
+    mid-stance centre of pressure ahead of the ankle and ankle moment at 1.25 m/s
+    (:func:`~myosuite.integrations.vanderzee2022.midstance_spread`; 9 subjects, the
+    instrumented treadmill's belts and markers), computed from the data at run time.
+
+    Returns:
+        ``cop_m`` and ``ankle_nm_kg``.
+    """
+    from myosuite.integrations import vanderzee2022  # noqa: PLC0415
+
+    key = str(refs)
+    if key not in _BOUNDS:
+        sp = vanderzee2022.midstance_spread(vanderzee2022.dataset_root(refs), 1.25)
+        _BOUNDS[key] = {
+            "cop_m": PLATE_CHECK_SDS * sp["cop_ahead_m"]["sd"],
+            "ankle_nm_kg": PLATE_CHECK_SDS * sp["ankle_nm_kg"]["sd"],
+        }
+    return _BOUNDS[key]
+
+
+def clip_plate_check(model: Any, clip: str, refs: Path) -> dict[str, Any] | None:
+    """A Camargo clip's implied mid-stance centre of pressure and ankle moment against its plates.
+
+    Args:
+        model: Body the clip is played on.
+        clip: Clip file (a Camargo refit; ``None`` is returned for any other).
+        refs: Reference-data root.
+
+    Returns:
+        :func:`~myosuite.biomechanics.clip_consistency.midstance_plate_check` of the
+        right leg, with ``bounds`` (:func:`plate_check_bounds`) and ``consistent``.
+    """
+    from myosuite.biomechanics import clip_consistency as cc  # noqa: PLC0415
+    from myosuite.biomechanics.retarget import read_refit_meta  # noqa: PLC0415
+    from myosuite.integrations import camargo2021  # noqa: PLC0415
+
+    meta = read_refit_meta(clip) or {}
+    if meta.get("dataset") != "camargo2021":
+        return None
+    subject, trial, _ = camargo_trial(clip)
+    root = camargo2021.dataset_root(refs)
+    plate = camargo2021.plate_stance(root / subject / trial, root, subject, SIDE)
+    with np.load(clip, allow_pickle=False) as z:
+        q, rate = z["qpos"].astype(float), float(z["frequency"])
+    cop, ankle = cc.implied_cop_from_ankle(model, q, 1.0 / rate, SIDE)
+    t = float(meta["header_time_frame0_s"]) + np.arange(len(q)) / rate
+    out = cc.midstance_plate_check(plate, t, cop, ankle)
+    b = out["bounds"] = plate_check_bounds(refs)
+    out["consistent"] = bool(
+        abs(out["cop_offset_m"]) <= b["cop_m"]
+        and abs(out["ankle_offset_nm_kg"]) <= b["ankle_nm_kg"]
+    )
+    return out
 
 
 def window_mean(curve: np.ndarray, window: tuple[float, float] = LATE_SWING) -> float:
