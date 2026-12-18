@@ -51,7 +51,9 @@ def params() -> dict:
     return json.loads(PARAMS_FILE.read_text())
 
 
-def measured_moment(dorsiflexion_deg: np.ndarray) -> np.ndarray:
+def measured_moment(
+    dorsiflexion_deg: np.ndarray, slack_shift_sd: float = 0.0
+) -> np.ndarray:
     """Measured passive toe moment [N m] of hallux plus lesser toes, ankle neutral.
 
     Each group's figure points (moment over Tmax at angle over its optimal angle) are
@@ -60,15 +62,16 @@ def measured_moment(dorsiflexion_deg: np.ndarray) -> np.ndarray:
 
     Args:
         dorsiflexion_deg: Toe dorsiflexion [deg], positive.
+        slack_shift_sd: Shift of each group's curve along the angle, in SDs of that
+            group's slack angle (positive = later onset).
     """
     th = np.asarray(dorsiflexion_deg, dtype=float)
     total = np.zeros_like(th)
     for c in params()["curves"].values():
         opt, tmax = c["theta_opt_deg"]["value"], c["tmax_nm"]["value"]
-        pts = np.array(
-            [[c["slack_angle_deg"]["value"] / opt, 0.0], *c["points"]["value"]]
-        )
-        x = th / opt
+        slack = c["slack_angle_deg"]
+        pts = np.array([[slack["value"] / opt, 0.0], *c["points"]["value"]])
+        x = (th - slack_shift_sd * slack["sd"]) / opt
         slope = (pts[-1, 1] - pts[-2, 1]) / (pts[-1, 0] - pts[-2, 0])
         y = np.interp(x, pts[:, 0], pts[:, 1], left=0.0)
         y = np.where(x > pts[-1, 0], pts[-1, 1] + slope * (x - pts[-1, 0]), y)
