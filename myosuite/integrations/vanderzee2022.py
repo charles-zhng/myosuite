@@ -379,6 +379,152 @@ def visual3d_moments(
     return {k: np.asarray(lv[k], dtype=float) for k in keys if k in lv}
 
 
+def carries_ground_reaction(
+    raw: RawTrial,
+    mass_kg: float,
+    moment: np.ndarray,
+    cycles: np.ndarray,
+    side: str = "r",
+    min_slope: float = 0.5,
+) -> np.ndarray:
+    """Whether each cycle's (or stance's) exported ankle moment follows its belt's ground reaction.
+
+    Three failures of the authors' export are rejected, each over the cycle's single
+    support of *side* (its belt loaded, the other one not):
+
+    - no single support (under 10 frames): a foot on both belts;
+    - the belt's centre of pressure behind the malleolus midpoint on average: it lies
+      under the stance foot, about 96 mm ahead of the malleoli at mid-stance (this
+      data set), so the ankle markers' labels are swapped, and Visual3D's model with
+      them;
+    - a least-squares slope of the exported moment on the quasi-static moment of the
+      belt's vertical force about the malleoli, ``-Fz d / m``, under *min_slope*: the
+      slope is about 1 when the export carries the force, about 0 for a stance
+      Visual3D computed without it (an ankle moment of about 0); an offset between
+      Visual3D's and the C3D centre of pressure moves only the intercept.
+
+    Args:
+        raw: The trial (:func:`raw_trial`).
+        mass_kg: Body mass.
+        moment: ``(T,)`` exported ankle moment of *side* [N m/kg, model sign] on the
+            marker clock.
+        cycles: ``(K, 2)`` cycle (or stance) start and end [s].
+        side: ``"r"`` or ``"l"``.
+        min_slope: Least slope of a valid cycle.
+
+    Returns:
+        ``(K,)`` validity.
+    """
+    k = BELT_SIDES.index("right" if side == "r" else "left")
+    tm = np.arange(min(len(moment), len(raw.markers))) / raw.marker_rate
+    i = np.minimum(np.round(tm * raw.force_rate).astype(int), len(raw.force) - 1)
+    fz = jk.lowpass(raw.force[:, :, 2], raw.force_rate, FORCE_LOWPASS_HZ)[i]
+    s = side.upper()
+    ankle = 0.5 * (raw.marker(f"{s}LML") + raw.marker(f"{s}MML"))[: len(tm), 0]
+    ahead = raw.cop[i, k, 0] - ankle
+    quasi = -fz[:, k] * ahead / mass_kg
+    single = (fz[:, k] > CONTACT_N) & (fz[:, 1 - k] <= CONTACT_N)
+    ok = np.zeros(len(cycles), bool)
+    for c, (t0, t1) in enumerate(cycles):
+        w = (
+            single
+            & (tm >= t0)
+            & (tm < t1)
+            & np.isfinite(quasi)
+            & np.isfinite(moment[: len(tm)])
+        )
+        if w.sum() < 10:
+            continue
+        x = quasi[w] - quasi[w].mean()
+        slope_ok = float(
+            x @ (moment[: len(tm)][w] - moment[: len(tm)][w].mean())
+        ) >= min_slope * float(x @ x)
+        ok[c] = slope_ok and float(ahead[w].mean()) > 0.0
+    return ok
+
+
+def export_cycles(
+    root: Path,
+    subject: int,
+    trial: int,
+    raw: RawTrial | None = None,
+    points: int = 101,
+    stride_s: tuple[float, float] = (0.6, 2.0),
+    stride_tol: float = 0.2,
+) -> jk.KineticCycles | None:
+    """Right-leg cycles of a whole trial from the authors' Visual3D export (Level 3).
+
+    The export's link-model angles, moments and powers (:data:`COLUMNS`) are cut at the
+    right belt's heel strikes (:func:`belt_events`, C3D clock) into every complete
+    cycle of *stride_s* duration, within *stride_tol* of the trial's median (a step onto
+    the other belt splits or merges the belt's cycles), whose stance carries its ground
+    reaction (:func:`carries_ground_reaction`).
+
+    Args:
+        root: Dataset root.
+        subject: Subject number.
+        trial: Trial number.
+        raw: The trial, if already read (:func:`raw_trial`).
+        points: Samples per cycle.
+        stride_s: Accepted cycle durations [s].
+        stride_tol: Accepted relative deviation from the median cycle duration.
+
+    Returns:
+        The cycles, or ``None`` if the export has no such trial.
+    """
+    import io  # noqa: PLC0415
+    import zipfile  # noqa: PLC0415
+
+    from scipy.io import loadmat  # noqa: PLC0415
+
+    keys = [
+        f"r_{stem}_{f}"
+        for stem in ("hip", "kne", "ank")
+        for f in ("angle", "moment", "power")
+    ]
+    with zipfile.ZipFile(Path(root) / LEVEL3_ZIP) as z:
+        tail = f"p{subject}export_T{trial:02d}.mat"
+        name = next((n for n in z.namelist() if n.endswith(tail)), None)
+        if name is None:
+            return None
+        lv = loadmat(io.BytesIO(z.read(name)), squeeze_me=True, variable_names=keys)
+    raw = raw_trial(root, subject, trial) if raw is None else raw
+    hs = belt_events(raw)["right_heel_strike"]
+    cyc = np.stack([hs[:-1], hs[1:]], 1) if len(hs) > 1 else np.zeros((0, 2))
+    dur = np.diff(cyc, axis=1)[:, 0]
+    n = len(np.asarray(lv["r_ank_moment"]))
+    cyc = cyc[
+        (dur >= stride_s[0])
+        & (dur <= stride_s[1])
+        & (cyc[:, 1] <= (n - 1) / raw.marker_rate)
+    ]
+    dur = np.diff(cyc, axis=1)[:, 0]
+    cyc = cyc[np.abs(dur / np.median(dur) - 1.0) <= stride_tol] if len(cyc) else cyc
+    ank = COLUMNS["ankle_angle"]
+    moment = ank[2] * np.asarray(lv["r_ank_moment"], dtype=float)[:, ank[1]]
+    cyc = cyc[
+        carries_ground_reaction(raw, subject_mass_height(root, subject)[0], moment, cyc)
+    ]
+    t = np.arange(n) / raw.marker_rate
+    out = {
+        k: np.full((len(cyc), points, len(COLUMNS)), np.nan)
+        for k in ("moment", "power", "angle")
+    }
+    for c, (stem, col, s) in enumerate(COLUMNS.values()):
+        for key in out:
+            x = np.asarray(lv[f"r_{stem}_{key}"], dtype=float)[:, col]
+            out[key][:, :, c] = jk.cycle_average(
+                (1.0 if key == "power" else s) * x, t, cyc, points
+            )[0]
+    return jk.KineticCycles(
+        source=f"vanderzee2022/p{subject} T{trial} (Visual3D export)", subject=np.array([f"p{subject}"] * len(cyc)),
+        coordinates=tuple(COLUMNS), **out, stride_s=np.diff(cyc, axis=1)[:, 0],
+        speed_m_s=np.full(len(cyc), float(trial_table(root)[trial][0])),
+        notes={"side": "r", "sign": "knee angle and moment negated (flexion positive)",
+               "cycles": "right belt heel strikes (belt_events) on the C3D clock"},
+    )  # fmt: skip
+
+
 def plate_stance(
     root: Path, subject: int, trial: int, side: str = "r", raw: RawTrial | None = None
 ) -> PlateStance:
@@ -387,7 +533,8 @@ def plate_stance(
     The ankle centre is the midpoint of the malleolus markers (Visual3D's ankle
     centre), the walking direction the model frame's x; stance and single support come
     from the belts' vertical force (:func:`belt_events`' rule). The ankle moment is
-    Visual3D's (:func:`visual3d_moments`; NaN without an export).
+    Visual3D's (:func:`visual3d_moments`; NaN without an export, and over a stance
+    computed without its ground reaction, :func:`carries_ground_reaction`).
 
     Args:
         root: Dataset root.
@@ -416,8 +563,19 @@ def plate_stance(
     v3d = visual3d_moments(root, subject, trial)
     moment = np.full(len(tf), np.nan)
     if v3d is not None:
-        x = v3d[f"{side}_ank_moment"][:, 0]
-        moment = np.interp(tf, np.arange(len(x)) / raw.marker_rate, x)
+        x = np.asarray(v3d[f"{side}_ank_moment"][:, 0], dtype=float)
+        stances = np.stack([tf[a[whole]], tf[b[whole]]], 1)
+        bad = ~carries_ground_reaction(
+            raw,
+            subject_mass_height(root, subject)[0],
+            COLUMNS["ankle_angle"][2] * x,
+            stances,
+            side,
+        )
+        tx = np.arange(len(x)) / raw.marker_rate
+        for t0, t1 in stances[bad]:
+            x = np.where((tx >= t0) & (tx <= t1), np.nan, x)
+        moment = np.interp(tf, tx, x)
     return PlateStance(
         time=tf,
         cop_ahead_m=raw.cop[:, k, 0] - np.interp(tf, tm, ankle[:, 0]),
