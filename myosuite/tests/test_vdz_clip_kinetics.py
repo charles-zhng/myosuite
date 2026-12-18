@@ -227,8 +227,8 @@ PLATE_XFAIL = {
     (
         4,
         "r",
-    ): "DEFECT: mid-stance ankle moment 0.241 N m/kg below Visual3D's, bound 0.134 "
-    + TRANSFER.format("-0.043 N m/kg"),
+    ): "DEFECT: mid-stance ankle moment 0.179 N m/kg below Visual3D's, bound 0.155 "
+    + TRANSFER.format("+0.015 N m/kg"),
     (
         4,
         "l",

@@ -62,6 +62,7 @@ import json
 import math
 import re
 import sys
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -315,12 +316,16 @@ def analyse_rollout(
 
 
 def load_references(
-    refs: Path, model_speed: float, trials: list[tuple[str, str, float]]
+    refs: Path,
+    model_speed: float,
+    trials: list[tuple[str, str, float]],
+    vdz_trials: list[tuple[int, int]] = (),
 ) -> dict[str, dict[str, Any]]:
     """Every reference set: cycles, whether bands are over strides or subjects, speed.
 
-    One Camargo set per trial in *trials* (named by :func:`camargo_key`), then the
-    population sets.
+    One Camargo set per trial in *trials* (named by :func:`camargo_key`), one van der
+    Zee set per trial in *vdz_trials* (:func:`vanderzee_key`; the whole trial's strides
+    of the authors' Visual3D export), then the population sets.
     """
     from myosuite.integrations import camargo2021, scherpereel2023, vanderzee2022  # noqa: PLC0415
 
@@ -334,10 +339,15 @@ def load_references(
             croot / subj / trial, subj, camargo2021.subject_mass(croot, subj), speed)  # fmt: skip
         cop = camargo2021.cop_outside_foot(croot / subj / trial, croot, subj, SIDE)
         out[key] = {"kc": cam, "unit": "stride", "cop_check": cop}
+    vroot = vanderzee2022.dataset_root(refs)
+    for trial in dict.fromkeys(vdz_trials):
+        kc = vanderzee2022.export_cycles(vroot, *trial)
+        if kc is None:
+            raise FileNotFoundError(f"no Visual3D export of {vanderzee_key(trial)}")
+        out[vanderzee_key(trial)] = {"kc": kc, "unit": "stride"}
     sch = scherpereel2023.read_task(
         scherpereel2023.dataset_root(refs), SCHERPEREEL_TASK
     )
-    vroot = vanderzee2022.dataset_root(refs)
     near = vanderzee2022.preferred_trials(vroot, model_speed)
     belt = vanderzee2022.preferred_trials(vroot, 1.25)
     out["scherpereel_1.2"] = {"kc": sch, "unit": "subject"}
@@ -413,10 +423,11 @@ def reference_summary(name: str, ref: dict[str, Any]) -> dict[str, Any]:
 def run_references(
     refs: dict[str, dict[str, Any]], key: str
 ) -> dict[str, dict[str, Any]]:
-    """The sets one rollout is scored against: its own Camargo trial as ``camargo_trial``,
-    then the population sets."""
-    return {"camargo_trial": refs[key],
-            **{k: v for k, v in refs.items() if not k.startswith("camargo_")}}  # fmt: skip
+    """The sets one rollout is scored against: its own trial (``camargo_trial`` for a
+    Camargo trial, ``vdz_trial`` for a van der Zee one), then the population sets."""
+    own = "vdz_trial" if key.startswith("vdz_") else "camargo_trial"
+    return {own: refs[key],
+            **{k: v for k, v in refs.items() if not k.startswith(("camargo_", "vdz_"))}}  # fmt: skip
 
 
 def reference_warnings(refs: dict[str, dict[str, Any]]) -> list[str]:
@@ -501,6 +512,266 @@ def clip_plate_check(model: Any, clip: str, refs: Path) -> dict[str, Any] | None
     return out
 
 
+def vanderzee_trial(clip: str) -> tuple[int, int] | None:
+    """``(subject, trial)`` numbers of a van der Zee 2022 clip (``None`` for any other clip)."""
+    from myosuite.biomechanics.retarget import read_refit_meta  # noqa: PLC0415
+
+    meta = read_refit_meta(clip) or {}
+    if meta.get("dataset") != "vanderzee2022":
+        return None
+    return int(str(meta["subject"]).lstrip("p")), int(str(meta["trial"]).lstrip("T"))
+
+
+def vanderzee_key(trial: tuple[int, int]) -> str:
+    """Reference-set name of a van der Zee trial (e.g. ``vdz_p4_T21``)."""
+    return f"vdz_p{trial[0]}_T{trial[1]}"
+
+
+def own_key(run: dict[str, Any]) -> str:
+    """Reference-set name of a scored run's own trial (Camargo or van der Zee)."""
+    return run["camargo_trial"] if "camargo_trial" in run else run["vdz_trial"]
+
+
+AXES = ("vertical", "fore_aft", "lateral")
+"""Ground-force axes of the same-trial comparison (up, walking direction, left)."""
+CONTACT_BW = 0.05
+"""Vertical ground force above which a model foot is loaded [body weights] (the rollout's events)."""
+STRIDE_S = (0.6, 2.0)
+"""Accepted gait-cycle durations [s]."""
+
+
+def _cycles_in(hs: np.ndarray, t0: float, t1: float) -> np.ndarray:
+    hs = np.asarray(hs, dtype=float)
+    c = np.stack([hs[:-1], hs[1:]], 1) if len(hs) > 1 else np.zeros((0, 2))
+    d = np.diff(c, axis=1)[:, 0]
+    return c[
+        (c[:, 0] >= t0) & (c[:, 1] <= t1) & (d >= STRIDE_S[0]) & (d <= STRIDE_S[1])
+    ]
+
+
+def _fit(model: np.ndarray, ref: np.ndarray) -> dict[str, float]:
+    """r, R² and RMSE of *model* against *ref* over their common finite samples."""
+    ok = np.isfinite(model) & np.isfinite(ref)
+    a, b = model[ok], ref[ok]
+    if len(a) < 3 or np.std(a) < 1e-12 or np.std(b) < 1e-12:
+        return {
+            "r": float("nan"),
+            "r2": float("nan"),
+            "rmse": float("nan"),
+            "n": int(ok.sum()),
+        }
+    return {"r": float(np.corrcoef(a, b)[0, 1]), "r2": float(1.0 - np.sum((a - b) ** 2) / np.sum((b - b.mean()) ** 2)),
+            "rmse": float(np.sqrt(np.mean((a - b) ** 2))), "n": int(ok.sum())}  # fmt: skip
+
+
+def _stance_fraction(hs: np.ndarray, to: np.ndarray, cycles: np.ndarray) -> float:
+    fr = []
+    for a, b in cycles:
+        off = to[(to > a) & (to < b)]
+        if len(off):
+            fr.append((off[0] - a) / (b - a))
+    return float(np.mean(fr)) if fr else float("nan")
+
+
+def foot_agreement(
+    model: dict[str, Any], plate: dict[str, Any], window: tuple[float, float]
+) -> dict[str, Any]:
+    """Same-trial ground force, centre of pressure and stance of both feet, model against plates.
+
+    Both inputs hold, on the trial's clock: ``t`` ``(T,)`` [s]; per side ``"r"``/``"l"``:
+    ``grf_bw`` ``(T, 3)`` (:data:`AXES`, body weights), ``cop_ahead_m`` ``(T,)`` (centre of
+    pressure minus the ankle centre along the walking direction, NaN unloaded),
+    ``single`` ``(T,)`` single support, ``heel_strike`` and ``toe_off`` times.
+
+    Args:
+        model: The rollout's signals.
+        plate: The trial's belts.
+        window: Trial-clock span compared [s].
+
+    Returns:
+        Per side: ``grf_cycle`` (per axis r, R², RMSE [BW] of the cycle-mean curves, each
+        cut at its own heel strikes), ``grf_trial_clock`` (the same per sample, the plate
+        read at the model's times), ``cop_ahead_ankle`` (r and RMSE [m] of the mean
+        single-support stance curves, their mean over
+        :data:`~myosuite.biomechanics.clip_consistency.MIDSTANCE` and its offset), ``stance_fraction``
+        (model, plate), the cycles used and the mean curves.
+    """
+    from myosuite.biomechanics import clip_consistency as cc  # noqa: PLC0415
+
+    t0, t1 = window
+    out: dict[str, Any] = {"window_s": [t0, t1]}
+    tm, tp = np.asarray(model["t"], float), np.asarray(plate["t"], float)
+    sel = (tm >= t0) & (tm <= t1)
+    for s in "rl":
+        m, p = model[s], plate[s]
+        cm, cp = (
+            _cycles_in(m["heel_strike"], t0, t1),
+            _cycles_in(p["heel_strike"], t0, t1),
+        )
+        rec: dict[str, Any] = {"n_cycles_model": len(cm), "n_cycles_plate": len(cp), "grf_cycle": {},
+                               "grf_trial_clock": {}, "curves": {}}  # fmt: skip
+        for i, ax in enumerate(AXES):
+            mc = (
+                cc.phase_curves(m["grf_bw"][:, i], tm, cm).mean(0)
+                if len(cm)
+                else np.full(101, np.nan)
+            )
+            pc = (
+                cc.phase_curves(p["grf_bw"][:, i], tp, cp).mean(0)
+                if len(cp)
+                else np.full(101, np.nan)
+            )
+            rec["grf_cycle"][ax] = _fit(mc, pc)
+            rec["curves"][f"grf_{ax}"] = {"model": mc, "plate": pc}
+            at = np.interp(tm[sel], tp, p["grf_bw"][:, i])
+            rec["grf_trial_clock"][ax] = _fit(m["grf_bw"][sel, i], at)
+        sm, sp = _stances_in(m, t0, t1), _stances_in(p, t0, t1)
+        curves = {}
+        for name, src, st, tt in (("model", m, sm, tm), ("plate", p, sp, tp)):
+            single = (
+                cc.phase_curves(np.asarray(src["single"], float), tt, st) > 1 - 1e-9
+            )
+            c = np.where(single, cc.phase_curves(src["cop_ahead_m"], tt, st), np.nan)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                curves[name] = np.nanmean(c, 0) if len(st) else np.full(101, np.nan)
+        mid = [
+            float(cc.window_mean(curves[k][None], *cc.MIDSTANCE)[0])
+            for k in ("model", "plate")
+        ]
+        rec["cop_ahead_ankle"] = {**_fit(curves["model"], curves["plate"]), "midstance_model_m": mid[0],
+                                  "midstance_plate_m": mid[1], "midstance_offset_m": mid[0] - mid[1],
+                                  "n_stances_model": len(sm), "n_stances_plate": len(sp)}  # fmt: skip
+        rec["curves"]["cop_ahead_ankle"] = curves
+        rec["stance_fraction"] = {
+            "model": _stance_fraction(m["heel_strike"], np.asarray(m["toe_off"]), cm),
+            "plate": _stance_fraction(p["heel_strike"], np.asarray(p["toe_off"]), cp),
+        }
+        out[s] = rec
+    return out
+
+
+def _stances_in(sig: dict[str, Any], t0: float, t1: float) -> np.ndarray:
+    hs, to = np.asarray(sig["heel_strike"], float), np.asarray(sig["toe_off"], float)
+    st = [(a, to[to > a][0]) for a in hs if (to > a).any()]
+    st = np.array(st, float).reshape(-1, 2)
+    return st[(st[:, 0] >= t0) & (st[:, 1] <= t1)]
+
+
+def plate_signals(refs: Path, trial: tuple[int, int]) -> dict[str, Any]:
+    """A van der Zee trial's belts in :func:`foot_agreement`'s layout (C3D clock, subject body weights)."""
+    from myosuite.integrations import vanderzee2022 as vdz  # noqa: PLC0415
+
+    root = vdz.dataset_root(refs)
+    raw = vdz.raw_trial(root, *trial)
+    bw = vdz.subject_mass_height(root, trial[0])[0] * 9.81
+    ev = vdz.belt_events(raw)
+    out: dict[str, Any] = {"t": np.arange(len(raw.force)) / raw.force_rate}
+    for s in "rl":
+        leg = "right" if s == "r" else "left"
+        k = vdz.BELT_SIDES.index(leg)
+        ps = vdz.plate_stance(root, *trial, s, raw)
+        out[s] = {"grf_bw": raw.force[:, k, [2, 0, 1]] / bw, "cop_ahead_m": ps.cop_ahead_m,
+                  "single": ps.single_support, "heel_strike": ev[f"{leg}_heel_strike"],
+                  "toe_off": ev[f"{leg}_toe_off"]}  # fmt: skip
+    return out
+
+
+def rollout_signals(r: dict[str, Any], model: Any) -> dict[str, Any]:
+    """A rollout's feet in :func:`foot_agreement`'s layout, on its clip's trial clock
+    (``header_time_frame0_s`` plus the reference time of each state)."""
+    import mujoco  # noqa: PLC0415
+
+    from myosuite.biomechanics.retarget import read_refit_meta  # noqa: PLC0415
+
+    meta = read_refit_meta(str(r["clip"])) or {}
+    t = float(meta["header_time_frame0_s"]) + np.asarray(r["ref_time"], float)
+    bw = float(r["body_mass_kg"]) * 9.81
+    fwd = np.r_[np.asarray(r["forward_axis"], float)[:2], 0.0]
+    fwd /= np.linalg.norm(fwd)
+    left = np.cross([0.0, 0.0, 1.0], fwd)
+    d = mujoco.MjData(model)
+    ankle = {s: np.zeros(len(t)) for s in "rl"}
+    joints = {s: model.joint(f"ankle_angle_{s}").id for s in "rl"}
+    for k, q in enumerate(np.asarray(r["qpos"], float)):
+        d.qpos[:] = q
+        mujoco.mj_kinematics(model, d)
+        for s in "rl":
+            ankle[s][k] = d.xanchor[joints[s]] @ fwd
+    fz = {s: np.asarray(r[f"grf_{s}"], float)[:, 2] / bw for s in "rl"}
+    t_roll = np.asarray(r["time"], float)
+    out: dict[str, Any] = {"t": t}
+    for s, o in (("r", "l"), ("l", "r")):
+        g = np.asarray(r[f"grf_{s}"], float) / bw
+        loaded = fz[s] > CONTACT_BW
+        cop = np.where(
+            loaded, np.asarray(r[f"cop_{s}"], float) @ fwd - ankle[s], np.nan
+        )
+        out[s] = {"grf_bw": np.stack([g[:, 2], g @ fwd, g @ left], 1), "cop_ahead_m": cop,
+                  "single": loaded & (fz[o] <= CONTACT_BW),
+                  "heel_strike": np.interp(np.asarray(r[f"heel_strike_{s}"], float), t_roll, t),
+                  "toe_off": np.interp(np.asarray(r[f"toe_off_{s}"], float), t_roll, t)}  # fmt: skip
+    return out
+
+
+def vdz_trial_signals(r: dict[str, Any], model: Any, trial: tuple[int, int], refs: Path,
+                      skip_s: float) -> dict[str, Any]:  # fmt: skip
+    """:func:`foot_agreement` of a rollout against its van der Zee trial's belts, from *skip_s* of the rollout."""
+    m = rollout_signals(r, model)
+    t_roll = np.asarray(r["time"], float)
+    start = float(np.interp(skip_s, t_roll, m["t"]))
+    return foot_agreement(m, plate_signals(refs, trial), (start, float(m["t"][-1])))
+
+
+def vdz_headline(sig: dict[str, Any]) -> dict[str, float]:
+    """Scalar same-trial measures of :func:`foot_agreement` for the group table (``vdz_trial:`` keys)."""
+    h: dict[str, float] = {}
+    for s in "rl":
+        rec = sig[s]
+        for ax in AXES:
+            for m in ("r", "r2", "rmse"):
+                h[f"vdz_trial:grf_{ax}_{s}:{m}"] = rec["grf_cycle"][ax][m]
+                h[f"vdz_trial:grf_{ax}_{s}:trial_clock_{m}"] = rec["grf_trial_clock"][
+                    ax
+                ][m]
+        cop = rec["cop_ahead_ankle"]
+        for m in (
+            "r",
+            "rmse",
+            "midstance_offset_m",
+            "midstance_model_m",
+            "midstance_plate_m",
+        ):
+            h[f"vdz_trial:cop_ahead_ankle_{s}:{m}"] = cop[m]
+        for k in ("model", "plate"):
+            h[f"vdz_trial:stance_fraction_{s}:{k}"] = rec["stance_fraction"][k]
+    return h
+
+
+def vdz_clip_plate_check(model: Any, clip: str, refs: Path) -> dict[str, Any] | None:
+    """:func:`clip_plate_check` of a van der Zee clip against its own trial's belts (right leg)."""
+    from myosuite.biomechanics import clip_consistency as cc  # noqa: PLC0415
+    from myosuite.biomechanics.retarget import read_refit_meta  # noqa: PLC0415
+    from myosuite.integrations import vanderzee2022 as vdz  # noqa: PLC0415
+
+    trial = vanderzee_trial(clip)
+    if trial is None:
+        return None
+    meta = read_refit_meta(clip)
+    plate = vdz.plate_stance(vdz.dataset_root(refs), *trial, SIDE)
+    with np.load(clip, allow_pickle=False) as z:
+        q, rate = z["qpos"].astype(float), float(z["frequency"])
+    cop, ankle = cc.implied_cop_from_ankle(model, q, 1.0 / rate, SIDE)
+    t = float(meta["header_time_frame0_s"]) + np.arange(len(q)) / rate
+    out = cc.midstance_plate_check(plate, t, cop, ankle)
+    b = out["bounds"] = plate_check_bounds(refs)
+    out["consistent"] = bool(
+        abs(out["cop_offset_m"]) <= b["cop_m"]
+        and abs(out["ankle_offset_nm_kg"]) <= b["ankle_nm_kg"]
+    )
+    return out
+
+
 def window_mean(curve: np.ndarray, window: tuple[float, float] = LATE_SWING) -> float:
     """Mean of a cycle curve over the samples whose phase lies in *window* (% of the cycle).
 
@@ -571,7 +842,7 @@ def population_pushoff_targets(refs: dict[str, dict[str, Any]]) -> dict[str, Any
 def score_run(a: dict[str, Any], refs: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """Every comparison of one analysed rollout (*refs* from :func:`run_references`)."""
     out: dict[str, Any] = {"vs": {}, "muscle": {}, "work": {}}
-    cam = refs["camargo_trial"]
+    cam = refs["camargo_trial"] if "camargo_trial" in refs else refs["vdz_trial"]
     near = next((n for n in refs if n.startswith("vanderzee_")), None)
     for name, ref in refs.items():
         res: dict[str, Any] = {}
@@ -655,8 +926,9 @@ def headline(run: dict[str, Any], a: dict[str, Any]) -> dict[str, float]:
         h[f"total_over_needed:{c}"] = mu.get("total_over_needed", float("nan"))
         h[f"total_over_needed_pop:{c}"] = next(
             (v for k, v in mu.items() if k.startswith("total_over_needed_")), float("nan"))  # fmt: skip
+    angles = run.get("angle_check_vs_camargo") or run["angle_check_vs_trial"]
     h["clip_phase_lag_pct"] = float(np.median(
-        [run["angle_check_vs_camargo"][c]["clip_lag_pct"] for c in jk.SAGITTAL]))  # fmt: skip
+        [angles[c]["clip_lag_pct"] for c in jk.SAGITTAL]))  # fmt: skip
     h["check:rms_net_minus_kinematic_sagittal"] = float(np.mean(
         [a["checks"][c]["rms_net_minus_kinematic_filtered"] for c in jk.SAGITTAL]))  # fmt: skip
     h["check:root_residual_force_bw"] = a["checks"]["root_residual"][
@@ -720,6 +992,8 @@ def markdown(rep: dict[str, Any]) -> str:
     agg = rep["groups"]
     vz = [k for k in rep["references"] if k.startswith("vanderzee_")]
     refs = ["camargo_trial", "scherpereel_1.2", *vz]
+    if any("vdz_trial" in r for r in rep["runs"].values()):
+        refs.insert(1, "vdz_trial")
     cols = [("camargo_trial:moment:r", "Camargo moment r"), ("camargo_trial:moment:rmse", "Camargo moment RMSE N m/kg"),
             ("camargo_trial:moment:in_band", "Camargo in-band"),
             ("scherpereel_1.2:moment:r", "Scherpereel r"), ("scherpereel_1.2:moment:in_band", "Scherp. in-band"),
@@ -764,8 +1038,10 @@ def markdown(rep: dict[str, Any]) -> str:
     if flagged:
         lines += ["", f"{CLIP_FLAG.strip()} Reference clip inconsistent with its plates in mid single support "
                   "(implied centre of pressure or ankle moment off the trial's beyond the measured spread; "
-                  "see camargo_clip_check): every score of the group follows a misplaced body. Groups: "
+                  "see camargo_clip_check or vdz_clip_check): every score of the group follows a "
+                  "misplaced body. Groups: "
                   + ", ".join(sorted(flagged)) + "."]  # fmt: skip
+    lines += vdz_markdown(rep)
     pop = rep.get("population_pushoff", {})
     lines += ["", "## Push-off per stride (each stride's own peak)", "",
               "| source | PF peak N m/kg | A2 W/kg | n |", "|---|---|---|---|"]  # fmt: skip
@@ -804,8 +1080,9 @@ def markdown(rep: dict[str, Any]) -> str:
         h, k = t["hip_extension_nm_kg"], t["knee_flexion_nm_kg"]
         lines.append(f"| {name} ({t['source']}) | {_f(h['mean'])} ({_f(h['min'])} to {_f(h['max'])}) | | "
                      f"{_f(k['mean'])} ({_f(k['min'])} to {_f(k['max'])}) | | {t['n_subjects']} subjects |")  # fmt: skip
-    lines += ["", "Camargo: each run against the trial its clip was fitted to (its subject's own "
-              "measurement): " + ", ".join(sorted({f"{r['group']}: {r['camargo_trial']}"
+    any_vdz = any("vdz_trial" in r for r in rep["runs"].values())
+    lines += ["", ("Own trial" if any_vdz else "Camargo") + ": each run against the trial its clip was fitted to (its subject's own "
+              "measurement): " + ", ".join(sorted({f"{r['group']}: {own_key(r)}"
                                                   for r in rep["runs"].values()})), ""]  # fmt: skip
     if rep.get("skipped"):
         lines += [
@@ -843,10 +1120,11 @@ def markdown(rep: dict[str, Any]) -> str:
     lines += ["## Runs", ""]
     for name, run in rep["runs"].items():
         lines += [
-            f"### {name} ({run['group']}, Camargo trial {run['camargo_trial']}"
+            f"### {name} ({run['group']}, "
+            + ("van der Zee" if "vdz_trial" in run else "Camargo") + f" trial {own_key(run)}"
             + ("" if run.get("camargo_trial_valid_target", True)
                else f"; fails the CoP check, camargo_trial rows not a valid target{INVALID}")
-            + ("" if run.get("camargo_clip_consistent") is not False
+            + ("" if False not in (run.get("camargo_clip_consistent"), run.get("vdz_clip_consistent"))
                else f"; reference clip inconsistent with its plates{CLIP_FLAG}")
             + ")",
             "",
@@ -870,6 +1148,41 @@ def markdown(rep: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def vdz_markdown(rep: dict[str, Any]) -> list[str]:
+    """The same-trial table of the groups scored against van der Zee trials (empty without any)."""
+    agg = rep["groups"]
+    groups = [g for g, v in agg.items() if "vdz_trial:moment:r" in v]
+    if not groups:
+        return []
+    cols = [("vdz_trial:moment:r", "moment r"), ("vdz_trial:moment:rmse", "moment RMSE N m/kg"),
+            ("vdz_trial:moment:in_band", "in-band"), ("clip_phase:vdz:moment:r", "r (clip phase)"),
+            *((f"vdz_trial:{c}:{m}", f"{c.split('_')[0]} {m}") for c in ("hip_flexion", "knee_angle", "ankle_angle")
+              for m in ("r", "rmse")),
+            *((f"vdz_trial:grf_{ax}_r:{m}", f"GRF {ax} R {m}") for ax in AXES for m in ("r", "r2")),
+            *((f"vdz_trial:grf_{ax}_l:{m}", f"GRF {ax} L {m}") for ax in AXES for m in ("r", "r2")),
+            ("vdz_trial:cop_ahead_ankle_r:rmse", "CoP-ankle R RMSE m"),
+            ("vdz_trial:cop_ahead_ankle_r:midstance_offset_m", "mid-stance CoP offset R m"),
+            ("vdz_trial:cop_ahead_ankle_l:midstance_offset_m", "mid-stance CoP offset L m"),
+            ("vdz_trial:stance_fraction_r:model", "stance frac R"),
+            ("vdz_trial:stance_fraction_r:plate", "stance frac R (plate)")]  # fmt: skip
+    lines = ["", "## Same trial (van der Zee 2022): Visual3D inverse dynamics, belts, stance", "",
+             "| group | n | " + " | ".join(c[1] for c in cols) + " |", "|---|---|" + "---|" * len(cols)]  # fmt: skip
+    for g in groups:
+        v = agg[g]
+        n = next(iter(v.values()))["n"]
+        cells = [
+            f"{_f(v[k]['mean'])} ± {_f(v[k]['sd'])}" if k in v else "n/a"
+            for k, _ in cols
+        ]
+        lines.append(f"| {g} | {n} | " + " | ".join(cells) + " |")
+    lines += ["", "Moments: mean over hip flexion, hip adduction, knee and ankle (per-joint columns: "
+              "sagittal, RMSE in N m/kg) against the trial's own strides "
+              "(Visual3D export). GRF: cycle-mean curves of each foot, model and belt each cut at their "
+              "own heel strikes, in body weights. CoP: single-support centre of pressure ahead of the "
+              "ankle centre through stance; mid-stance = 25-60 % of stance."]  # fmt: skip
+    return lines
+
+
 def figures(rep: dict[str, Any], curves: dict[str, Any], out: Path) -> None:
     """Group-mean moment and power curves over the reference bands; muscle split."""
     import matplotlib  # noqa: PLC0415
@@ -882,8 +1195,8 @@ def figures(rep: dict[str, Any], curves: dict[str, Any], out: Path) -> None:
     groups = list(dict.fromkeys(r["group"] for r in rep["runs"].values()))
     colors = plt.rcParams["axes.prop_cycle"].by_key()["color"]
     for ref in curves["refs"]:
-        shown = [g for g in groups if not ref.startswith("camargo_") or any(
-            r["group"] == g and r["camargo_trial"] == ref for r in rep["runs"].values())]  # fmt: skip
+        shown = [g for g in groups if not ref.startswith(("camargo_", "vdz_")) or any(
+            r["group"] == g and own_key(r) == ref for r in rep["runs"].values())]  # fmt: skip
         fig, axes = plt.subplots(2, 4, figsize=(15, 7), sharex=True)
         for col, coord in enumerate(HEADLINE):
             for row, kind in enumerate(("moment", "power")):
@@ -916,7 +1229,7 @@ def figures(rep: dict[str, Any], curves: dict[str, Any], out: Path) -> None:
     )
     for gi, g in enumerate(groups):
         runs = [n for n, r in rep["runs"].items() if r["group"] == g]
-        cam = curves["refs"][rep["runs"][runs[0]]["camargo_trial"]]
+        cam = curves["refs"][own_key(rep["runs"][runs[0]])]
         for col, coord in enumerate(HEADLINE):
             ax = axes[gi, col]
             for key, color, lab in (("muscle_pos", "tab:red", "muscle +"), ("muscle_neg", "tab:blue", "muscle -"),
@@ -926,7 +1239,16 @@ def figures(rep: dict[str, Any], curves: dict[str, Any], out: Path) -> None:
                 ax.plot(x, cs.mean(0), color=color, lw=1.0, label=lab)
             m = cam.get(f"{coord}/moment")
             if m is not None:
-                ax.plot(x, m["mean"], color="0.5", ls="--", lw=1.2, label="Camargo net")
+                ax.plot(
+                    x,
+                    m["mean"],
+                    color="0.5",
+                    ls="--",
+                    lw=1.2,
+                    label="Camargo net"
+                    if own_key(rep["runs"][runs[0]]).startswith("camargo_")
+                    else "own trial net",
+                )
             ax.axhline(0, color="0.6", lw=0.5)
             ax.set_title(f"{g}: {coord}", fontsize=8)
         axes[gi, 0].set_ylabel("N m/kg")
@@ -998,11 +1320,18 @@ def main(argv: list[str] | None = None) -> int:
     if not analysed:
         raise SystemExit("no rollout has a right gait cycle to score")
     groups = {k: v for k, v in groups.items() if k in analysed}
+    vdz = {
+        name: vanderzee_trial(str(r["clip"])) for name, (r, _, _) in analysed.items()
+    }
     trials = {
-        name: camargo_trial(str(r["clip"])) for name, (r, _, _) in analysed.items()
+        name: camargo_trial(str(r["clip"]))
+        for name, (r, _, _) in analysed.items()
+        if vdz[name] is None
     }
     speed = float(np.median([a["speed_m_s"] for _, a, _ in analysed.values()]))
-    refs = load_references(args.refs, speed, list(trials.values()))
+    refs = load_references(
+        args.refs, speed, list(trials.values()), [v for v in vdz.values() if v]
+    )
     rep: dict[str, Any] = {
         "settings": {"skip_s": args.skip_s, "lowpass_hz": args.lowpass_hz, "side": SIDE},
         "conventions": jk.__doc__, "references": {}, "runs": {}, "groups": {},
@@ -1028,15 +1357,17 @@ def main(argv: list[str] | None = None) -> int:
                     }
     heads = {}
     for name, (r, a, ac) in analysed.items():
-        key = camargo_key(trials[name])
+        is_vdz = vdz[name] is not None
+        key = vanderzee_key(vdz[name]) if is_vdz else camargo_key(trials[name])
         own = run_references(refs, key)
+        own_name = "vdz_trial" if is_vdz else "camargo_trial"
         run = score_run(a, own)
-        clip_run = score_run(ac, {"camargo_trial": own["camargo_trial"]})
+        clip_run = score_run(ac, {own_name: own[own_name]})
         run["clip_phase"] = {"vs": clip_run["vs"], "work_share": clip_run["work_share"],
                              "n_cycles": len(ac["cycles"])}  # fmt: skip
         run["group"] = groups[name]
-        run["camargo_trial"] = key
-        run["camargo_source"] = own["camargo_trial"]["kc"].source
+        run[own_name] = key
+        run["vdz_source" if is_vdz else "camargo_source"] = own[own_name]["kc"].source
         run["policy"] = str(r["policy"])
         run["env_model"] = str(r["env_model"])
         run["checks"] = a["checks"]
@@ -1044,26 +1375,31 @@ def main(argv: list[str] | None = None) -> int:
             k: a[k] for k in ("speed_m_s", "stride_s", "leg_length_m", "froude_speed")
         }
         run["gait"]["n_cycles"] = len(a["cycles"])
-        cam = own["camargo_trial"]["kc"]
-        run["angle_check_vs_camargo"] = {}
+        cam = own[own_name]["kc"]
+        angles = run[
+            "angle_check_vs_trial" if is_vdz else "angle_check_vs_camargo"
+        ] = {}
         for c in jk.LEG_COORDINATES:
+            if c not in cam.coordinates:
+                continue
             meas = np.nanmean(cam.channel("angle", c), 0)
             ra, ma = (
                 a["coords"][c]["ref_angle"].mean(0),
                 a["coords"][c]["angle"].mean(0),
             )
             lag, r_lag = ec.xcorr_lag(ra, meas)
-            run["angle_check_vs_camargo"][c] = {
+            angles[c] = {
                 "clip_r": ec.pearson(ra, meas), "clip_r_at_lag": r_lag, "clip_lag_pct": lag,
                 "model_r": ec.pearson(ma, meas),
                 "model_rmse_deg": float(np.sqrt(np.mean((ma - meas) ** 2))),
                 "clip_rmse_deg": float(np.sqrt(np.mean((ra - meas) ** 2)))}  # fmt: skip
         heads[name] = run["headline"] = headline(run, a)
-        cres = clip_run["vs"]["camargo_trial"]
+        cres = clip_run["vs"][own_name]
+        tag = "vdz" if is_vdz else "camargo"
         for kind in ("moment", "power"):
             ks = [f"{c}/{kind}" for c in HEADLINE if f"{c}/{kind}" in cres]
             for m in ("r", "rmse", "in_band"):
-                run["headline"][f"clip_phase:camargo:{kind}:{m}"] = float(
+                run["headline"][f"clip_phase:{tag}:{kind}:{m}"] = float(
                     np.nanmean([cres[k][m] for k in ks])
                 )
         run["headline"]["clip_phase:ankle_A2_peak_w_kg"] = jk.feature_value(
@@ -1071,19 +1407,35 @@ def main(argv: list[str] | None = None) -> int:
         each = per_stride_feature(ac["coords"]["ankle_angle"]["power"], A2)
         run["headline"]["clip_phase:ankle_A2_per_stride_w_kg"] = each["mean"]
         run["headline"]["clip_phase:ankle_A2_per_stride_sd_w_kg"] = each["sd"]
-        run["camargo_trial_valid_target"] = not cop_check_failed(own["camargo_trial"])
-        if not run["camargo_trial_valid_target"]:
-            run["camargo_invalid_keys"] = sorted(
-                k
-                for k in run["headline"]
-                if k.startswith(("camargo_trial:", "clip_phase:camargo"))
+        if is_vdz:
+            model = model_for(r)[0]
+            sig = vdz_trial_signals(r, model, vdz[name], args.refs, args.skip_s)
+            run["vdz_trial_signals"] = sig
+            run["headline"].update(vdz_headline(sig))
+            for c in ("hip_flexion", "knee_angle", "ankle_angle"):
+                for m in ("r", "rmse"):
+                    run["headline"][f"vdz_trial:{c}:{m}"] = run["vs"]["vdz_trial"][
+                        f"{c}/moment"
+                    ][m]
+            check = vdz_clip_plate_check(model, str(r["clip"]), args.refs)
+            run["vdz_clip_consistent"] = check["consistent"]
+            run["vdz_clip_check"] = {k: v for k, v in check.items() if k != "curves"}
+        else:
+            run["camargo_trial_valid_target"] = not cop_check_failed(own[own_name])
+            if not run["camargo_trial_valid_target"]:
+                run["camargo_invalid_keys"] = sorted(
+                    k
+                    for k in run["headline"]
+                    if k.startswith(("camargo_trial:", "clip_phase:camargo"))
+                )
+            check = clip_plate_check(model_for(r)[0], str(r["clip"]), args.refs)
+            run["camargo_clip_consistent"] = (
+                None if check is None else check["consistent"]
             )
-        check = clip_plate_check(model_for(r)[0], str(r["clip"]), args.refs)
-        run["camargo_clip_consistent"] = None if check is None else check["consistent"]
-        if check is not None:
-            run["camargo_clip_check"] = {
-                k: v for k, v in check.items() if k != "curves"
-            }
+            if check is not None:
+                run["camargo_clip_check"] = {
+                    k: v for k, v in check.items() if k != "curves"
+                }
         rep["runs"][name] = run
         curves["runs"][name] = {
             c: {"moment": v["moment"]["net"].mean(0), "power": v["power"].mean(0),
@@ -1095,14 +1447,14 @@ def main(argv: list[str] | None = None) -> int:
         {
             r["group"]
             for r in rep["runs"].values()
-            if not r["camargo_trial_valid_target"]
+            if r.get("camargo_trial_valid_target") is False
         }
     )
     rep["inconsistent_clip_groups"] = sorted(
         {
             r["group"]
             for r in rep["runs"].values()
-            if r["camargo_clip_consistent"] is False
+            if False in (r.get("camargo_clip_consistent"), r.get("vdz_clip_consistent"))
         }
     )
     rep["population_pushoff"] = population_pushoff_targets(refs)
