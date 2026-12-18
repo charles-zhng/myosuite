@@ -1,0 +1,82 @@
+# Copyright (c) MyoSuite Authors. All rights reserved.
+#
+# This source code is licensed under the Apache 2 license found in the
+# LICENSE file in the root directory of this source tree.
+"""Gait events from a foot's vertical ground force at the 50 Hz control rate.
+
+Signals mimic the saved rollouts of the subject-scaled walkers: 1.08 s strides with
+0.66 s of stance, and a single-step (0.02 s) ground hit of 0.4 body weights by the
+swing foot 0.12 s after toe-off, as seen in ``p4_T21`` (right foot).
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+
+import numpy as np
+import pytest
+
+from myosuite.biomechanics.rollout_record import gait_events
+
+pytestmark = pytest.mark.tier1
+
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "eval_fullbody_v2_biomech.py"
+DT = 0.02
+STRIDE_S = 1.08
+STANCE_S = 0.66
+BW = 560.0
+THRESHOLD = 0.05 * BW
+
+
+@pytest.fixture(scope="module")
+def ev() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("eval_fullbody_v2_biomech", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _k(x: float) -> int:
+    return int(round(x / DT))
+
+
+def walking_fz(
+    hits_after: tuple[int, ...] = (1, 4), end_s: float = 9.9
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, list[float]]:
+    """``(t, fz, heel_strikes, toe_offs, hit_times)`` of a 50 Hz walk (N)."""
+    t = np.arange(1, _k(end_s) + 1) * DT
+    fz = np.zeros_like(t)
+    hs = 0.40 + STRIDE_S * np.arange(9)
+    for a in hs:
+        i0, i1 = _k(a) - 1, _k(a + STANCE_S) - 1
+        ph = np.linspace(0.0, 1.0, i1 - i0)
+        fz[i0:i1] = BW * (0.8 + 0.3 * np.sin(2 * np.pi * ph))
+    to = hs + STANCE_S
+    hits = []
+    for k in hits_after:
+        i = _k(to[k] + 0.12) - 1
+        fz[i] = 0.4 * BW
+        hits.append(float(t[i]))
+    return t, fz, hs, to, hits
+
+
+def test_one_step_swing_contact_is_no_gait_event() -> None:
+    t, fz, hs, to, hits = walking_fz()
+    got_hs, got_to = gait_events(fz, t, THRESHOLD)
+    np.testing.assert_allclose(got_hs, hs, atol=1e-9, err_msg=f"swing hits at {hits}")
+    np.testing.assert_allclose(got_to, to, atol=1e-9)
+
+
+def test_eval_gait_cycles_span_whole_strides_despite_swing_contacts(
+    ev: ModuleType,
+) -> None:
+    t, fz, hs, _, _ = walking_fz()
+    grf = np.zeros((len(t), 3))
+    grf[:, 2] = fz
+    rep = SimpleNamespace(t=t, grf={"r": grf}, body_mass=BW / ev.G)
+    cyc, _ = ev.gait_cycles(rep, None, None)
+    np.testing.assert_allclose(cyc, np.stack([hs[:-1], hs[1:]], 1), atol=1e-9)
