@@ -21,6 +21,8 @@ from typing import Any
 import mujoco
 import numpy as np
 
+from myosuite.core.trajectory_contacts import clean_runs
+
 FORMAT_VERSION = 1
 """Version of the rollout file layout (bump on any incompatible change)."""
 
@@ -198,30 +200,33 @@ def gait_events(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Heel-strike and toe-off times of one foot from its vertical ground force.
 
-    A heel strike is a sample where ``fz`` rises above *threshold* after at least
-    *min_phase_s* below it; a toe off is a sample where it falls to or below *threshold*
-    after at least *min_phase_s* above it. The first sample is never an event.
+    Stance is ``fz`` above *threshold* with loaded runs shorter than *min_phase_s*
+    removed and then unloaded gaps shorter than *min_phase_s* filled
+    (:func:`~myosuite.core.trajectory_contacts.clean_runs`, as the reference trials'
+    belt events), so a brief ground hit in swing or a brief unloading in stance is
+    neither a heel strike nor a toe-off. A heel strike is the first sample of a stance,
+    a toe off the first sample of a swing; each counts only when the phases before and
+    after it both last at least *min_phase_s*. A phase cut off by the start or the end of
+    the record counts with its recorded part, so no event lies within *min_phase_s* of
+    either end.
 
     Args:
         fz: ``(T,)`` vertical ground force on the foot [N].
         t: ``(T,)`` sample times [s].
         threshold: Contact threshold [N].
-        min_phase_s: Minimum duration of the preceding phase [s].
+        min_phase_s: Shortest stance or swing [s].
 
     Returns:
         ``(heel_strikes, toe_offs)`` times [s].
     """
-    on = np.asarray(fz) > threshold
     dt = float(np.median(np.diff(t))) if len(t) > 1 else 1.0
     gap = max(1, int(round(min_phase_s / dt)))
-
-    def edges(state: np.ndarray) -> np.ndarray:
-        idx = np.flatnonzero(state[1:] & ~state[:-1]) + 1
-        return np.array(
-            [i for i in idx if i >= gap and not state[i - gap : i].any()], int
-        )
-
-    return t[edges(on)], t[edges(~on)]
+    on = clean_runs((np.asarray(fz) > threshold)[:, None], gap)[:, 0]
+    edge = np.flatnonzero(on[1:] != on[:-1]) + 1
+    long = np.diff(np.r_[0, edge, len(on)]) >= gap
+    keep = edge[long[:-1] & long[1:]]
+    rising = on[keep]
+    return t[keep[rising]], t[keep[~rising]]
 
 
 MUSCLE_CONSTANTS = (

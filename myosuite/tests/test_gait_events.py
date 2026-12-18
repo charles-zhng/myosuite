@@ -23,7 +23,8 @@ from myosuite.biomechanics.rollout_record import gait_events
 
 pytestmark = pytest.mark.tier1
 
-SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "eval_fullbody_v2_biomech.py"
+SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
+SCRIPT = SCRIPTS / "eval_fullbody_v2_biomech.py"
 DT = 0.02
 STRIDE_S = 1.08
 STANCE_S = 0.66
@@ -80,3 +81,28 @@ def test_eval_gait_cycles_span_whole_strides_despite_swing_contacts(
     rep = SimpleNamespace(t=t, grf={"r": grf}, body_mass=BW / ev.G)
     cyc, _ = ev.gait_cycles(rep, None, None)
     np.testing.assert_allclose(cyc, np.stack([hs[:-1], hs[1:]], 1), atol=1e-9)
+
+
+def test_brief_unloading_in_stance_is_no_gait_event() -> None:
+    t, fz, hs, to, _ = walking_fz(hits_after=())
+    fz[_k(hs[3] + 0.30) - 1] = 0.0
+    got_hs, got_to = gait_events(fz, t, THRESHOLD)
+    np.testing.assert_allclose(got_hs, hs, atol=1e-9)
+    np.testing.assert_allclose(got_to, to, atol=1e-9)
+
+
+def test_no_event_within_min_phase_of_the_record_ends() -> None:
+    t, fz, hs, to, _ = walking_fz(hits_after=())
+    # Record ends 0.06 s after the last toe off and 0.06 s after a heel strike.
+    end_swing = _k(to[-1] + 0.06)
+    got_hs, got_to = gait_events(fz[:end_swing], t[:end_swing], THRESHOLD)
+    np.testing.assert_allclose(got_to, to[:-1], atol=1e-9)
+    np.testing.assert_allclose(got_hs, hs, atol=1e-9)
+    end_stance = _k(hs[-1] + 0.06)
+    got_hs, got_to = gait_events(fz[:end_stance], t[:end_stance], THRESHOLD)
+    np.testing.assert_allclose(got_hs, hs[:-1], atol=1e-9)
+    np.testing.assert_allclose(got_to, to[:-1], atol=1e-9)
+    # A record starting 0.06 s before a heel strike has no event there.
+    start = _k(hs[2] - 0.06) - 1
+    got_hs, _ = gait_events(fz[start:], t[start:], THRESHOLD)
+    np.testing.assert_allclose(got_hs, hs[3:], atol=1e-9)

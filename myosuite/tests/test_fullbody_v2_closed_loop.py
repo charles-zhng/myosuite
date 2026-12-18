@@ -15,6 +15,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from myosuite.biomechanics.rollout_record import gait_events
+
 pytestmark = pytest.mark.tier2
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "eval_fullbody_v2_biomech.py"
@@ -111,7 +113,7 @@ def test_net_metabolic_power_is_against_standing(ev, clip: Path) -> None:
 def test_cycle_helpers(ev) -> None:
     t = np.arange(0, 5, 0.01)
     fz = np.where((t % 1.0) < 0.6, 800.0, 0.0)
-    hs = ev._heel_strikes(fz, t, 40.0)
+    hs = gait_events(fz, t, 40.0)[0]
     assert np.allclose(np.diff(hs), 1.0) and len(ev._cycles(hs)) == len(hs) - 1
     assert ev._r2(np.ones(5) + np.arange(5), np.ones(5) + np.arange(5)) == 1.0
     assert ev._fmt(None, ".2f") == "n/a" and ev._fmt(0.5, ".2f") == "0.50"

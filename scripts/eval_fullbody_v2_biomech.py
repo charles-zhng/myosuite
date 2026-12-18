@@ -674,16 +674,6 @@ def _peak_norm(x: np.ndarray) -> np.ndarray:
     return x / np.maximum(np.nanmax(np.abs(x), axis=0, keepdims=True), 1e-12)
 
 
-def _heel_strikes(fz: np.ndarray, t: np.ndarray, threshold: float) -> np.ndarray:
-    """Times where *fz* rises through *threshold* after >= 0.1 s unloaded."""
-    on = fz > threshold
-    idx = np.flatnonzero(on[1:] & ~on[:-1]) + 1
-    dt = float(np.median(np.diff(t))) if len(t) > 1 else 1.0
-    gap = max(1, int(round(0.1 / dt)))
-    keep = [i for i in idx if i >= gap and not on[i - gap : i].any()]
-    return t[keep]
-
-
 def _cycles(hs: np.ndarray, lo: float = 0.6, hi: float = 2.0) -> np.ndarray:
     c = np.stack([hs[:-1], hs[1:]], 1) if len(hs) > 1 else np.zeros((0, 2))
     return c[(c[:, 1] - c[:, 0] >= lo) & (c[:, 1] - c[:, 0] <= hi)]
@@ -896,11 +886,16 @@ def gait_cycles(
     rep: Replay, cam: CamargoRef | None, t0: float | None
 ) -> tuple[np.ndarray, str]:
     """Right-foot gait cycles of the rollout: from its contacts, else Camargo's events."""
+    from myosuite.biomechanics.rollout_record import gait_events  # noqa: PLC0415
+
     fz = rep.grf["r"][:, 2]
-    hs = _heel_strikes(np.abs(fz), rep.t, 0.05 * rep.body_mass * G)
+    hs = gait_events(np.abs(fz), rep.t, 0.05 * rep.body_mass * G)[0]
     cyc = _cycles(hs)
     if len(cyc):
-        return cyc, "model right-foot contacts (heel strike = vertical GRF > 5 % BW)"
+        return cyc, (
+            "model right-foot contacts (rollout_record.gait_events: vertical GRF > 5 % BW, "
+            "stance and swing >= 0.1 s)"
+        )
     if cam is not None and t0 is not None:
         hs = cam.hs_times - t0
         hs = hs[(hs >= rep.t[0]) & (hs <= rep.t[-1])]
@@ -1382,8 +1377,9 @@ def rollout_arrays(
     out["gait_cycles_r"] = _cycles(out["heel_strike_r"])
     out["gait_event_method"] = (
         "foot contact sensor (foot_touch_<body>_force, calcaneus + toes, ground on "
-        "foot) vertical force crossing 5 % body weight, after >= 0.1 s on the other "
-        "side of the threshold; heel strike = rising, toe off = falling crossing"
+        "foot) vertical force crossing 5 % body weight (rollout_record.gait_events): "
+        "stance and swing runs shorter than 0.1 s merged, an event only between two "
+        "phases of >= 0.1 s; heel strike = rising, toe off = falling crossing"
     )
     jrf = sorted(k for k in x if k.startswith("jrf_"))
     for k in jrf:
