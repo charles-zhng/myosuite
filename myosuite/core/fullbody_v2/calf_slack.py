@@ -19,10 +19,10 @@ into plantarflexion:
   Table 1; 20 men, 21 women) -22.1 +/- 7.4 and -21.6 +/- 6.1 deg.
 
 With ``fix_calf_slack`` the tendon slack length of both medial gastrocnemii is
-re-solved so that the right one reaches its slack length at Wang's posture
-(:data:`SLACK_POSTURE_DEG`); the left takes the same shift. Nothing else changes: the
-path, optimal fibre length, peak force, curves and the other muscles are untouched,
-and the same shift puts the knee-extended slack angle at -20.0 deg, close to the
+re-solved so that each reaches its slack length at Wang's posture
+(:data:`SLACK_POSTURE_DEG`); on a symmetric body both take the same shift. Nothing
+else changes: the path, optimal fibre length, peak force, curves and the other muscles
+are untouched, and the shift puts the knee-extended slack angle at -20.0 deg, close to the
 elastography means. Lateral gastrocnemius and soleus already reach slack within the
 measured ranges and are not changed.
 
@@ -38,7 +38,6 @@ import math
 from collections.abc import Mapping
 
 import mujoco
-import numpy as np
 
 from myosuite.core.fullbody_v2.config import FullbodyV2SpecConfig
 from myosuite.core.fullbody_v2.data.ligament_params import coupled_qpos
@@ -89,16 +88,17 @@ def slack_length(model: mujoco.MjModel, name: str) -> float:
     return float(lr[0] - rng[0] * l0 + l0)
 
 
-def slack_shift(model: mujoco.MjModel) -> float:
-    """Tendon slack change [m] that puts the right muscle's slack length at the posture."""
-    name = f"{MUSCLE}_r"
+def slack_shift(model: mujoco.MjModel, name: str) -> float:
+    """Tendon slack change [m] that puts actuator *name*'s slack length at the posture."""
     return posture_length(model, name) - slack_length(model, name)
 
 
 def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
-    """Re-solve both medial gastrocnemius tendon slack lengths from the slack angle.
+    """Re-solve each medial gastrocnemius tendon slack length from the slack angle.
 
-    Idempotent: a muscle already at its measured slack angle gets a zero shift.
+    Each side is shifted to its own slack posture, so a body scaled on one side keeps
+    the measured slack angle on both. Idempotent: a muscle already at its measured
+    slack angle gets a zero shift.
 
     Args:
         spec: Uncompiled spec after scaling and the muscle-model passes.
@@ -106,19 +106,11 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
 
     Returns:
         *spec*.
-
-    Raises:
-        ValueError: If the two sides have different slack lengths before the shift.
     """
     del cfg
     model = em.compile_spec(spec.copy())
-    right, left = (slack_length(model, f"{MUSCLE}_{s}") for s in SIDES)
-    if not np.isclose(right, left, rtol=0.0, atol=1e-9):
-        raise ValueError(
-            f"{MUSCLE}: left slack length {left} differs from right {right}"
-        )
-    dl = slack_shift(model)
-    return shift_slack(spec, {f"{MUSCLE}_{s}": dl for s in SIDES})
+    names = [f"{MUSCLE}_{s}" for s in SIDES]
+    return shift_slack(spec, {n: slack_shift(model, n) for n in names})
 
 
 __all__ = [
