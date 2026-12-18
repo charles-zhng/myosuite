@@ -1080,7 +1080,8 @@ def arch_state(
             isometric force, passive force included, also acts on the midfoot.
 
     Returns:
-        The equilibrium state.
+        The equilibrium state; at the joint limit the net moment pushes toward when
+        no equilibrium lies inside the range, as the joint limit would hold it.
     """
     from scipy.optimize import brentq  # noqa: PLC0415
 
@@ -1145,7 +1146,13 @@ def arch_state(
         return q_ground - k * theta + plantar - kf * stretch * dl + muscle_moment()
 
     lo, hi = model.jnt_range[jid]
-    theta = brentq(residual, lo, hi, xtol=1e-10)
+    r_lo, r_hi = residual(lo), residual(hi)
+    if r_lo < 0.0 and r_hi < 0.0:
+        theta = float(lo)
+    elif r_lo > 0.0 and r_hi > 0.0:
+        theta = float(hi)
+    else:
+        theta = brentq(residual, lo, hi, xtol=1e-10)
     ball, nav, u, n = geometry(theta)
     stretch, _ = fascia(theta)
     ball_force = load * ((pts["ankle"] - pts["heel"]) @ u) / ((ball - pts["heel"]) @ u)
