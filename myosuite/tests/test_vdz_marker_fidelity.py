@@ -7,7 +7,8 @@
 The 1.25 m/s preferred-walking trial (T21) of every subject the consistency check
 passes with upper-body markers (p3, p4, p7, p8) is fitted
 (``scripts/mimic/retarget_vdz_markers.py``) and compared with what the markers alone
-say:
+say. The markers are fitted on the subject's scaled body; these checks judge that fit
+(``TrialFit.source`` of the clip put on the default body):
 
 * hip centres: the fitted femur origins against the functional hip centres
   (SCoRE, Ehrig et al. 2006, from the thigh clusters' motion about the pelvis over the

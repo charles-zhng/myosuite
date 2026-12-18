@@ -31,11 +31,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from myosuite.biomechanics import joint_kinetics as jk
+
+if TYPE_CHECKING:
+    from myosuite.biomechanics.clip_consistency import PlateStance
 
 MARKER_HZ = 120.0
 FORCE_HZ = 1200.0
@@ -349,6 +352,123 @@ def belt_events(
         e = np.diff(st[:, s].astype(int))
         out[f"{side}_heel_strike"] = t[e == 1]
         out[f"{side}_toe_off"] = t[e == -1]
+    return out
+
+
+def visual3d_moments(
+    root: Path, subject: int, trial: int
+) -> dict[str, np.ndarray] | None:
+    """The authors' Visual3D link-model moments of a trial (Level 3 export, read in memory).
+
+    Returns:
+        ``{l,r}_{ank,kne,hip}_moment`` ``(T, 3)`` at the marker rate on the C3D clock
+        [N m/kg, column 0 sagittal], or ``None`` if the export has no such trial.
+    """
+    import io  # noqa: PLC0415
+    import zipfile  # noqa: PLC0415
+
+    from scipy.io import loadmat  # noqa: PLC0415
+
+    keys = [f"{s}_{j}_moment" for s in "lr" for j in ("ank", "kne", "hip")]
+    with zipfile.ZipFile(Path(root) / LEVEL3_ZIP) as z:
+        tail = f"p{subject}export_T{trial:02d}.mat"
+        name = next((n for n in z.namelist() if n.endswith(tail)), None)
+        if name is None:
+            return None
+        lv = loadmat(io.BytesIO(z.read(name)), squeeze_me=True, variable_names=keys)
+    return {k: np.asarray(lv[k], dtype=float) for k in keys if k in lv}
+
+
+def plate_stance(
+    root: Path, subject: int, trial: int, side: str = "r", raw: RawTrial | None = None
+) -> PlateStance:
+    """A trial's stances of one leg with its belt centre of pressure from the ankle.
+
+    The ankle centre is the midpoint of the malleolus markers (Visual3D's ankle
+    centre), the walking direction the model frame's x; stance and single support come
+    from the belts' vertical force (:func:`belt_events`' rule). The ankle moment is
+    Visual3D's (:func:`visual3d_moments`; NaN without an export).
+
+    Args:
+        root: Dataset root.
+        subject: Subject number.
+        trial: Trial number.
+        side: ``"r"`` or ``"l"``.
+        raw: The trial, if already read (:func:`raw_trial`).
+
+    Returns:
+        The stances, on the C3D clock.
+    """
+    from myosuite.biomechanics.clip_consistency import PlateStance  # noqa: PLC0415
+    from myosuite.core import trajectory_contacts as tc  # noqa: PLC0415
+
+    raw = raw_trial(root, subject, trial) if raw is None else raw
+    k = BELT_SIDES.index("right" if side == "r" else "left")
+    tf = np.arange(len(raw.force)) / raw.force_rate
+    tm = np.arange(len(raw.markers)) / raw.marker_rate
+    fz = jk.lowpass(raw.force[:, :, 2], raw.force_rate, FORCE_LOWPASS_HZ)
+    on = tc.clean_runs(fz > CONTACT_N, max(1, round(0.1 * raw.force_rate)))
+    s = side.upper()
+    ankle = 0.5 * (raw.marker(f"{s}LML") + raw.marker(f"{s}MML"))
+    edges = np.diff(np.r_[False, on[:, k], False].astype(int))
+    a, b = np.flatnonzero(edges == 1), np.flatnonzero(edges == -1) - 1
+    whole = (a > 0) & (b < len(tf) - 1)
+    v3d = visual3d_moments(root, subject, trial)
+    moment = np.full(len(tf), np.nan)
+    if v3d is not None:
+        x = v3d[f"{side}_ank_moment"][:, 0]
+        moment = np.interp(tf, np.arange(len(x)) / raw.marker_rate, x)
+    return PlateStance(
+        time=tf,
+        cop_ahead_m=raw.cop[:, k, 0] - np.interp(tf, tm, ankle[:, 0]),
+        single_support=on[:, k] & ~on[:, 1 - k],
+        stances=np.stack([tf[a[whole]], tf[b[whole]]], 1),
+        ankle_moment_nm_kg=moment,
+    )
+
+
+def midstance_spread(
+    root: Path, speed_m_s: float = 1.25, subjects: range | list[int] = range(1, 10)
+) -> dict[str, Any]:
+    """Between-subject spread of the measured mid-stance centre of pressure and ankle moment.
+
+    Per trial and leg, the mean over stances of the belt centre of pressure ahead of
+    the malleoli midpoint and of Visual3D's ankle moment over
+    :data:`~myosuite.biomechanics.clip_consistency.MIDSTANCE` in single support
+    (:func:`~myosuite.biomechanics.clip_consistency.midstance_plate_check` on the plate
+    alone); per subject the median over its preferred-walking trials at the speed
+    nearest *speed_m_s* and both legs.
+
+    Returns:
+        ``cop_ahead_m`` and ``ankle_nm_kg``: ``mean`` and ``sd`` (ddof 1) over subjects
+        and the ``subjects`` medians; ``n_subjects``; ``trials``.
+    """
+    from myosuite.biomechanics import clip_consistency as cc  # noqa: PLC0415
+
+    trials = preferred_trials(root, speed_m_s)
+    per: dict[str, dict[str, list[float]]] = {}
+    for p in subjects:
+        for tr in trials:
+            if not c3d_path(root, p, tr).is_file():
+                continue
+            raw = raw_trial(root, p, tr)
+            for side in "rl":
+                ps = plate_stance(root, p, tr, side, raw)
+                r = cc.midstance_plate_check(
+                    ps, ps.time, ps.cop_ahead_m, ps.ankle_moment_nm_kg
+                )
+                rec = per.setdefault(f"p{p}", {"cop_ahead_m": [], "ankle_nm_kg": []})
+                rec["cop_ahead_m"].append(r["plate_cop_ahead_m"])
+                rec["ankle_nm_kg"].append(r["plate_ankle_nm_kg"])
+    out: dict[str, Any] = {"n_subjects": len(per), "trials": trials}
+    for key in ("cop_ahead_m", "ankle_nm_kg"):
+        med = {p: float(np.nanmedian(v[key])) for p, v in per.items()}
+        x = np.array([v for v in med.values() if np.isfinite(v)])
+        out[key] = {
+            "mean": float(x.mean()),
+            "sd": float(x.std(ddof=1)),
+            "subjects": med,
+        }
     return out
 
 

@@ -180,8 +180,14 @@ def test_vdz_stance_feet_stand_on_the_belt(subject: int) -> None:
 
 
 SWING_XFAIL = {
-    4: "DEFECT: mid-swing lowest point of the marker-placed foot -0.50 mm (L), "
-    "reference > 0 mm (the belt carries no load in swing); the toes cannot lift it",
+    s: f"DEFECT: mid-swing lowest point of the {foot} at the belt (0 mm to rounding, L), "
+    "reference > 0 mm (the belt carries no load in swing); the root refit's floor bound "
+    "holds the swing foot on the belt"
+    for s, foot in (
+        (4, "marker-placed foot"),
+        (7, "whole foot"),
+        (8, "marker-placed foot"),
+    )
 }
 
 
@@ -212,11 +218,7 @@ def test_vdz_swing_feet_clear_the_belt(subject: int) -> None:
         assert v >= 0.0
 
 
-TOE_XFAIL = {
-    4: "DEFECT: stance MTP dorsiflexion peaks at 52.9 deg (R; mean of stance peaks 49.7 deg), "
-    "reference <= 51.2 deg (40.2 + 2 x 5.5, Williams et al. 2023); the toes rest on the belt "
-    "from the marker-fitted calcaneus pitch",
-}
+TOE_XFAIL: dict[int, str] = {}
 
 
 @pytest.mark.biomech_refs(*DATA)

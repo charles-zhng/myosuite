@@ -36,6 +36,15 @@ Method (conventions in :mod:`myosuite.biomechanics.joint_kinetics`):
   ``warnings``; its scores are still reported but marked: ``valid_target`` false on the
   reference, ``camargo_trial_valid_target`` false and ``camargo_invalid_keys`` on each run,
   ``invalid_camargo_groups``, and a :data:`INVALID` suffix in the Markdown table.
+* Reference clip against its plates: for a Camargo clip, the centre of pressure and
+  ankle moment its motion implies on the rollout's body over mid single support
+  against the trial's plate and inverse dynamics
+  (:func:`~myosuite.biomechanics.clip_consistency.midstance_plate_check`, right leg).
+  The clip is flagged when either differs by more than :data:`PLATE_CHECK_SDS`
+  between-subject SDs of the van der Zee 2022 measurement (:func:`plate_check_bounds`):
+  ``camargo_clip_consistent`` false and ``camargo_clip_check`` on each run,
+  ``inconsistent_clip_groups``, and a :data:`CLIP_FLAG` suffix on the group in the
+  Markdown table. A policy that tracks such a clip inherits its misplaced body.
 * Population push-off targets (``population_pushoff``): per-stride plantarflexor peak and
   A2 of each population set, mean and range over subjects, beside the model's per-stride
   values.
@@ -79,6 +88,12 @@ PF = jk.MOMENT_FEATURES["ankle_angle"][0]
 """Ankle plantarflexor moment peak."""
 INVALID = " †"
 """Suffix of own-trial Camargo values whose reference trial fails the CoP check."""
+CLIP_FLAG = " ‡"
+"""Suffix of groups whose reference clip fails the plate check."""
+PLATE_CHECK_SDS = 2.0
+"""Width of the plate check in between-subject SDs of the measured mid-stance values:
+a clip off its own plate by more than this sits outside the range that holds about
+95 % of healthy adults."""
 COP_OUTSIDE_WARN = 0.10
 """Fraction of loaded stance with the reference CoP outside the foot above which the
 Camargo trial's inverse dynamics are flagged. AB07: 0.02-0.08 (the CoP reaches the toes
@@ -425,6 +440,67 @@ def cop_check_failed(ref: dict[str, Any]) -> bool:
     return bool(cop) and cop["fraction_outside"] > COP_OUTSIDE_WARN
 
 
+_BOUNDS: dict[str, dict[str, float]] = {}
+
+
+def plate_check_bounds(refs: Path) -> dict[str, float]:
+    """Largest clip-minus-plate offsets of the plate check, from measured spread.
+
+    :data:`PLATE_CHECK_SDS` times the between-subject SD of the van der Zee 2022
+    mid-stance centre of pressure ahead of the ankle and ankle moment at 1.25 m/s
+    (:func:`~myosuite.integrations.vanderzee2022.midstance_spread`; 9 subjects, the
+    instrumented treadmill's belts and markers), computed from the data at run time.
+
+    Returns:
+        ``cop_m`` and ``ankle_nm_kg``.
+    """
+    from myosuite.integrations import vanderzee2022  # noqa: PLC0415
+
+    key = str(refs)
+    if key not in _BOUNDS:
+        sp = vanderzee2022.midstance_spread(vanderzee2022.dataset_root(refs), 1.25)
+        _BOUNDS[key] = {
+            "cop_m": PLATE_CHECK_SDS * sp["cop_ahead_m"]["sd"],
+            "ankle_nm_kg": PLATE_CHECK_SDS * sp["ankle_nm_kg"]["sd"],
+        }
+    return _BOUNDS[key]
+
+
+def clip_plate_check(model: Any, clip: str, refs: Path) -> dict[str, Any] | None:
+    """A Camargo clip's implied mid-stance centre of pressure and ankle moment against its plates.
+
+    Args:
+        model: Body the clip is played on.
+        clip: Clip file (a Camargo refit; ``None`` is returned for any other).
+        refs: Reference-data root.
+
+    Returns:
+        :func:`~myosuite.biomechanics.clip_consistency.midstance_plate_check` of the
+        right leg, with ``bounds`` (:func:`plate_check_bounds`) and ``consistent``.
+    """
+    from myosuite.biomechanics import clip_consistency as cc  # noqa: PLC0415
+    from myosuite.biomechanics.retarget import read_refit_meta  # noqa: PLC0415
+    from myosuite.integrations import camargo2021  # noqa: PLC0415
+
+    meta = read_refit_meta(clip) or {}
+    if meta.get("dataset") != "camargo2021":
+        return None
+    subject, trial, _ = camargo_trial(clip)
+    root = camargo2021.dataset_root(refs)
+    plate = camargo2021.plate_stance(root / subject / trial, root, subject, SIDE)
+    with np.load(clip, allow_pickle=False) as z:
+        q, rate = z["qpos"].astype(float), float(z["frequency"])
+    cop, ankle = cc.implied_cop_from_ankle(model, q, 1.0 / rate, SIDE)
+    t = float(meta["header_time_frame0_s"]) + np.arange(len(q)) / rate
+    out = cc.midstance_plate_check(plate, t, cop, ankle)
+    b = out["bounds"] = plate_check_bounds(refs)
+    out["consistent"] = bool(
+        abs(out["cop_offset_m"]) <= b["cop_m"]
+        and abs(out["ankle_offset_nm_kg"]) <= b["ankle_nm_kg"]
+    )
+    return out
+
+
 def window_mean(curve: np.ndarray, window: tuple[float, float] = LATE_SWING) -> float:
     """Mean of a cycle curve over the samples whose phase lies in *window* (% of the cycle).
 
@@ -667,6 +743,7 @@ def markdown(rep: dict[str, Any]) -> str:
     lines += ["| group | n | " + " | ".join(c[1] for c in cols) + " |",
               "|---|---|" + "---|" * len(cols)]  # fmt: skip
     bad = set(rep.get("invalid_camargo_groups", []))
+    flagged = set(rep.get("inconsistent_clip_groups", []))
     own = lambda k: k.startswith(("camargo_trial:", "clip_phase:camargo"))  # noqa: E731
     for g, v in agg.items():
         n = next(iter(v.values()))["n"]
@@ -675,11 +752,20 @@ def markdown(rep: dict[str, Any]) -> str:
             if k in v else "n/a"
             for k, _ in cols
         ]  # fmt: skip
-        lines.append(f"| {g} | {n} | " + " | ".join(cells) + " |")
+        lines.append(
+            f"| {g}{CLIP_FLAG if g in flagged else ''} | {n} | "
+            + " | ".join(cells)
+            + " |"
+        )
     if bad:
         lines += ["", f"{INVALID.strip()} Own-trial Camargo value against a reference trial that fails the "
                   "centre-of-pressure check (see warnings): not a valid target. Groups: "
                   + ", ".join(sorted(bad)) + "."]  # fmt: skip
+    if flagged:
+        lines += ["", f"{CLIP_FLAG.strip()} Reference clip inconsistent with its plates in mid single support "
+                  "(implied centre of pressure or ankle moment off the trial's beyond the measured spread; "
+                  "see camargo_clip_check): every score of the group follows a misplaced body. Groups: "
+                  + ", ".join(sorted(flagged)) + "."]  # fmt: skip
     pop = rep.get("population_pushoff", {})
     lines += ["", "## Push-off per stride (each stride's own peak)", "",
               "| source | PF peak N m/kg | A2 W/kg | n |", "|---|---|---|---|"]  # fmt: skip
@@ -760,6 +846,8 @@ def markdown(rep: dict[str, Any]) -> str:
             f"### {name} ({run['group']}, Camargo trial {run['camargo_trial']}"
             + ("" if run.get("camargo_trial_valid_target", True)
                else f"; fails the CoP check, camargo_trial rows not a valid target{INVALID}")
+            + ("" if run.get("camargo_clip_consistent") is not False
+               else f"; reference clip inconsistent with its plates{CLIP_FLAG}")
             + ")",
             "",
         ]  # fmt: skip
@@ -990,6 +1078,12 @@ def main(argv: list[str] | None = None) -> int:
                 for k in run["headline"]
                 if k.startswith(("camargo_trial:", "clip_phase:camargo"))
             )
+        check = clip_plate_check(model_for(r)[0], str(r["clip"]), args.refs)
+        run["camargo_clip_consistent"] = None if check is None else check["consistent"]
+        if check is not None:
+            run["camargo_clip_check"] = {
+                k: v for k, v in check.items() if k != "curves"
+            }
         rep["runs"][name] = run
         curves["runs"][name] = {
             c: {"moment": v["moment"]["net"].mean(0), "power": v["power"].mean(0),
@@ -1002,6 +1096,13 @@ def main(argv: list[str] | None = None) -> int:
             r["group"]
             for r in rep["runs"].values()
             if not r["camargo_trial_valid_target"]
+        }
+    )
+    rep["inconsistent_clip_groups"] = sorted(
+        {
+            r["group"]
+            for r in rep["runs"].values()
+            if r["camargo_clip_consistent"] is False
         }
     )
     rep["population_pushoff"] = population_pushoff_targets(refs)

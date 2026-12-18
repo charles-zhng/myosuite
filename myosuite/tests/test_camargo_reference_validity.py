@@ -144,6 +144,53 @@ def test_cop_outside_foot_counts_the_part_of_stance(tmp_path: Path) -> None:
     assert c["ahead_p95_m"] == pytest.approx(0.06, abs=1e-6)
 
 
+def _talus_model() -> str:
+    """:func:`_model` with left-foot markers on the same foot and a talus 5 cm ahead of and 8 cm above the heel."""
+    frame = "<orientation>0 0 0</orientation>"
+    talus = (
+        "<CustomJoint name='calcn_talus'><socket_parent_frame>calcn_off</socket_parent_frame>"
+        "<socket_child_frame>talus_off</socket_child_frame><frames>"
+        f"<PhysicalOffsetFrame name='calcn_off'><socket_parent>/bodyset/calcn_r</socket_parent>"
+        f"<translation>0.05 0.08 0</translation>{frame}</PhysicalOffsetFrame>"
+        f"<PhysicalOffsetFrame name='talus_off'><socket_parent>/bodyset/talus_r</socket_parent>"
+        f"<translation>0 0 0</translation>{frame}</PhysicalOffsetFrame>"
+        "</frames><SpatialTransform></SpatialTransform></CustomJoint>"
+    )
+    left = "".join(
+        f"<Marker name='L_{n}'><socket_parent_frame>/bodyset/calcn_r</socket_parent_frame>"
+        f"<location>{x} 0 0</location></Marker>"
+        for n, x in (("Heel", 0.0), ("Toe_Tip", 0.2))
+    )
+    return (
+        _model()
+        .replace("</objects></JointSet>", talus + "</objects></JointSet>")
+        .replace("</objects></MarkerSet>", left + "</objects></MarkerSet>")
+    )
+
+
+def test_plate_stance_measures_the_cop_from_the_posed_ankle(tmp_path: Path) -> None:
+    along = 0.15
+    root, trial = _trial(tmp_path, np.full(1001, along))
+    (root / "S1" / "osimxml" / "S1.osim").write_text(_talus_model())
+    fp = camargo2021.read_table(trial / "fp_data.csv")
+    tf = fp["Header"]
+    fp["Treadmill_R_vy"] = np.where((tf >= 0.2) & (tf <= 0.8), 700.0, 0.0)
+    fp["Treadmill_L_vy"] = np.where(tf >= 0.7, 700.0, 0.0)
+    _write(trial / "fp_data.csv", fp)
+    _write(
+        trial / "id_data.csv",
+        {"Header": tf, "ankle_angle_r_moment": np.full_like(tf, -35.0)},
+    )
+    ps = camargo2021.plate_stance(trial, root, "S1", "r")
+    np.testing.assert_allclose(ps.stances, [[0.2, 0.8]], atol=0.02)
+    on = (tf > 0.21) & (tf < 0.79)
+    np.testing.assert_allclose(ps.cop_ahead_m[on], along - 0.05, atol=1e-6)
+    assert np.isnan(ps.cop_ahead_m[tf < 0.19]).all()
+    assert ps.single_support[(tf > 0.3) & (tf < 0.6)].all()
+    assert not ps.single_support[(tf > 0.75) & (tf < 0.79)].any()
+    np.testing.assert_allclose(ps.ankle_moment_nm_kg, -0.5)
+
+
 def test_reference_warnings_flag_only_bad_trials() -> None:
     sjk = _scorer()
     good = {
@@ -258,3 +305,37 @@ def test_ab06_treadmill_cop_artefact(trial: str) -> None:
         )
         assert ab06["fraction_ahead"] > 0.4 and ab06["ahead_p95_m"] > 0.04
         assert ab07["fraction_outside"] < _scorer().COP_OUTSIDE_WARN
+
+
+def test_clip_plate_check_skips_clips_of_other_datasets(tmp_path: Path) -> None:
+    import json  # noqa: PLC0415
+
+    from myosuite.biomechanics.retarget import REFIT_META_KEY  # noqa: PLC0415
+
+    clip = tmp_path / "c.npz"
+    np.savez(clip, **{REFIT_META_KEY: json.dumps({"dataset": "kit2016"})})
+    assert _scorer().clip_plate_check(None, str(clip), tmp_path) is None
+
+
+def test_markdown_marks_groups_whose_clip_fails_the_plate_check() -> None:
+    sjk = _scorer()
+    ref = {
+        "source": "s",
+        "n_subjects": 9,
+        "n_cycles": 9,
+        "speed_m_s": 1.25,
+        "stride_s": 1.1,
+        "peaks": {},
+    }
+    run = {"camargo_trial": "camargo_AB07_1.25", "headline": {}, "vs": {}, "muscle": {}}
+    rep = {
+        "groups": {g: {"speed_m_s": {"mean": 1.2, "sd": 0.0, "n": 1}} for g in ("a", "b")},
+        "references": {"vanderzee_1.25": ref},
+        "runs": {"x": run | {"group": "a", "camargo_clip_consistent": False},
+                 "y": run | {"group": "b", "camargo_clip_consistent": True}},
+        "inconsistent_clip_groups": ["a"],
+    }  # fmt: skip
+    md = sjk.markdown(rep)
+    assert f"| a{sjk.CLIP_FLAG} | 1 |" in md
+    assert "| b | 1 |" in md
+    assert md.count("reference clip inconsistent with its plates") == 1

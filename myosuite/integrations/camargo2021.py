@@ -21,7 +21,8 @@ the ID moment times the IK coordinate velocity, both low-passed at the ID's 6 Hz
 
 The authors' scaled models can be posed by their IK (:func:`opensim_body_poses`,
 :func:`posed_markers`), which :func:`cop_outside_foot` uses to check a treadmill trial's
-centre of pressure against the foot. The published ID applies each belt's force at its
+centre of pressure against the foot, and :func:`plate_stance` gives it relative to the
+ankle for a clip's plate check. The published ID applies each belt's force at its
 CoP, so a misplaced CoP carries into the joint moments (AB06's treadmill CoP is ahead of
 the foot for most of stance; AB07's is not).
 """
@@ -40,6 +41,7 @@ from myosuite.biomechanics import joint_kinetics as jk
 from myosuite.biomechanics.measured_signals import Trace, body_weights, joint_power
 
 if TYPE_CHECKING:
+    from myosuite.biomechanics.clip_consistency import PlateStance
     from myosuite.biomechanics.contact_timing import ContactTiming
     from myosuite.core.fullbody_v2.subject_bodies import SubjectData
 
@@ -476,3 +478,78 @@ def cop_outside_foot(
         "n_loaded": n,
         "tolerance_m": float(tolerance_m),
     }
+
+
+STANCE_N = 50.0
+"""Belt vertical force (after :data:`BELT_LOWPASS_HZ`) above which a foot is in stance [N],
+as the clips' stance (``scripts/mimic/retarget_opensim_ik.py``)."""
+MIN_PHASE_S = 0.1
+"""Stance or swing runs shorter than this are merged [s]."""
+
+
+def plate_stance(trial: Path, root: Path, subject: str, side: str = "r") -> PlateStance:
+    """A treadmill trial's stances of one leg with its centre of pressure from the ankle.
+
+    The ankle centre is the talus origin of the authors' scaled model posed by their IK;
+    the walking direction is the median horizontal heel-to-toe-tip axis of both posed
+    feet. The centre of pressure is the belt's (``fp_data.csv``), counted where the
+    belt carries over :data:`COP_MIN_LOAD_BW`. Stance and single support come from
+    the belts' vertical force (:data:`STANCE_N`, runs under :data:`MIN_PHASE_S`
+    merged); the ankle moment is the authors' ID (``id_data.csv``) per subject kg.
+
+    Args:
+        trial: Treadmill trial folder.
+        root: Camargo dataset root.
+        subject: Subject id.
+        side: ``"r"`` or ``"l"``.
+
+    Returns:
+        The stances, on the trial's ``Header`` clock.
+    """
+    from myosuite.biomechanics.clip_consistency import PlateStance  # noqa: PLC0415
+    from myosuite.core.trajectory_contacts import clean_runs  # noqa: PLC0415
+
+    trial, root = Path(trial), Path(root)
+    (osim,) = sorted((root / subject / "osimxml").glob("*.osim"))
+    ik, fp = read_table(trial / "ik_data.csv"), read_table(trial / "fp_data.csv")
+    idd = read_table(trial / "id_data.csv")
+    tk, tf = ik["Header"], fp["Header"]
+    keep = (tf >= tk[0]) & (tf <= tk[-1])
+    tf = tf[keep]
+    q = ik_coordinates(ik)
+    names = tuple(f"{s}_{n}" for s in "RL" for n in ("Heel", "Toe_Tip"))
+    mk = posed_markers(osim, q, names)
+    axes = []
+    for s in "RL":
+        u = mk[f"{s}_Toe_Tip"] - mk[f"{s}_Heel"]
+        u[:, 1] = 0.0
+        axes.append(u / np.linalg.norm(u, axis=1, keepdims=True))
+    w = np.median(np.concatenate(axes), axis=0)
+    w[1] = 0.0
+    w /= np.linalg.norm(w)
+    talus = opensim_body_poses(osim, q)[f"talus_{side}"][0]
+    ankle = np.stack([np.interp(tf, tk, talus[:, i]) for i in range(3)], 1)
+    mass = subject_mass(root, subject)
+    rate = 1.0 / float(np.median(np.diff(tf)))
+    load = {
+        s: jk.lowpass(fp[f"Treadmill_{s.upper()}_vy"][keep], rate, BELT_LOWPASS_HZ)
+        for s in "lr"
+    }
+    on = clean_runs(
+        np.stack([load[s] > STANCE_N for s in "lr"], 1), round(MIN_PHASE_S * rate)
+    )
+    k = "lr".index(side)
+    edges = np.diff(np.r_[False, on[:, k], False].astype(int))
+    a, b = np.flatnonzero(edges == 1), np.flatnonzero(edges == -1) - 1
+    whole = (a > 0) & (b < len(tf) - 1)
+    pre = f"Treadmill_{side.upper()}"
+    cop = np.stack([fp[f"{pre}_p{x}"][keep] for x in "xyz"], 1)
+    loaded = fp[f"{pre}_vy"][keep] > COP_MIN_LOAD_BW * mass * 9.81
+    moment = idd[f"ankle_angle_{side}_moment"] / mass
+    return PlateStance(
+        time=tf,
+        cop_ahead_m=np.where(loaded, (cop - ankle) @ w, np.nan),
+        single_support=on[:, k] & ~on[:, 1 - k],
+        stances=np.stack([tf[a[whole]], tf[b[whole]]], 1),
+        ankle_moment_nm_kg=np.interp(tf, idd["Header"], moment),
+    )
