@@ -186,27 +186,21 @@ TRANSFER = (
 )
 BRAKING_XFAIL = {
     (7, "r"): (
-        "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.1113 BW, outside "
+        "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.0902 BW, outside "
         "the subject's per-stride belt range [-0.1056, -0.1003] BW"
     ),
     (
         4,
         "r",
-    ): "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.130 BW, outside "
+    ): "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.139 BW, outside "
     "the subject's per-stride belt range [-0.122, -0.065] BW"
     + TRANSFER.format("-0.103 BW"),
     (
         4,
         "l",
-    ): "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.146 BW, outside "
+    ): "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.157 BW, outside "
     "the subject's per-stride belt range [-0.107, -0.094] BW"
-    + TRANSFER.format("-0.105 BW"),
-    (
-        7,
-        "l",
-    ): "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.090 BW, outside "
-    "the subject's per-stride belt range [-0.126, -0.100] BW"
-    + TRANSFER.format("-0.120 BW"),
+    + TRANSFER.format("-0.106 BW"),
 }
 LATE_ANKLE = {(4, "r"): (-1.89, -1.56), (4, "l"): (-2.13, -1.54), (7, "r"): (-1.78, -1.49),
               (7, "l"): (-1.92, -1.63)}  # fmt: skip

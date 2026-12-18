@@ -113,7 +113,7 @@ def _case(clip: str) -> object:
             strict=True,
             reason=f"DEFECT: implied mid-stance CoP {c:+d} mm ahead of the ankle against the "
             f"plate's {p:+d} mm (offset {c - p:+d}, bound 23 mm); ankle moment {ca:+.2f} against "
-            f"the ID's {pa:+.2f} N m/kg (bound 0.13); {DIAGNOSIS}",
+            f"the ID's {pa:+.2f} N m/kg (bound 0.155); {DIAGNOSIS}",
         ),
     )
 
