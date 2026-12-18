@@ -150,6 +150,13 @@ class FullbodyV2SpecConfig:
             ``fix_forefoot_contacts`` the sole capsules end at the plantar plate
             (:data:`~myosuite.core.fullbody_v2.anatomy_midfoot_neck.PLANTAR_PLATE_LENGTH`);
             on by default since 2026-12-16.
+        fix_toe_passive_moment: The plantar-fascia strand refitted so that the
+            unloaded foot's passive toe (MTP) moment at ankle neutral is the measured
+            hallux-plus-lesser-toe moment (Wisdish et al. 2025): slack up to 16 deg
+            of toe dorsiflexion, 1.1 N m at 50 deg, instead of taut at 0 deg with
+            the isolated aponeurosis' stiffness, which gives 4.6 N m at 20 deg
+            (:mod:`~myosuite.core.fullbody_v2.toe_passive`; needs
+            ``enable_ligaments``, not with ``enable_midfoot``); opt-in.
         fix_toe_flexor_strength: Peak forces of the long toe flexors (``fhl``,
             ``fdl``) set from their measured cross-section relative to the
             triceps surae (:mod:`~myosuite.core.fullbody_v2.toe_flexors`),
@@ -354,6 +361,7 @@ class FullbodyV2SpecConfig:
     fix_windlass_pulley: bool = True
     fix_forefoot_contacts: bool = True
     fix_toe_axis: bool = True
+    fix_toe_passive_moment: bool = False
     fix_toe_flexor_strength: bool = False
     fix_trunk_pcsa: bool = False
     enable_foot_intrinsics: bool = True
@@ -438,6 +446,14 @@ class FullbodyV2SpecConfig:
             raise ValueError(
                 "fix_windlass_pulley wraps the plantar fascia of enable_ligaments; "
                 "turn both off or keep enable_ligaments=True"
+            )
+        if self.fix_toe_passive_moment and (
+            self.enable_midfoot or not self.enable_ligaments
+        ):
+            raise ValueError(
+                "fix_toe_passive_moment refits the plantar fascia of enable_ligaments "
+                "on the toe joint alone; it needs enable_ligaments=True and "
+                "enable_midfoot=False"
             )
         if self.spine_thoracic and not self.enable_flexible_spine:
             raise ValueError("spine_thoracic needs enable_flexible_spine=True")

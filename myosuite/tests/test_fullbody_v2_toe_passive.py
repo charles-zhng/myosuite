@@ -50,7 +50,9 @@ def _model(**fields: bool) -> mujoco.MjModel:
     return compile_spec(build_fullbody_v2_spec(FullbodyV2SpecConfig(**fields)))
 
 
-def passive_toe_moment(model: mujoco.MjModel, dorsiflexion_deg: list[float]) -> np.ndarray:
+def passive_toe_moment(
+    model: mujoco.MjModel, dorsiflexion_deg: list[float]
+) -> np.ndarray:
     """Passive moment [N m] resisting toe dorsiflexion, ankle neutral, gravity excluded."""
     from myosuite.biomechanics import joint_moment_curves as jc
 
@@ -58,11 +60,73 @@ def passive_toe_moment(model: mujoco.MjModel, dorsiflexion_deg: list[float]) -> 
     return jc.condition_torque(model, cond, [-d for d in dorsiflexion_deg])
 
 
-def test_unloaded_passive_toe_moment_inside_measured_band() -> None:
-    """At 10-50 deg of toe dorsiflexion the default body's passive toe moment is within
+DEFAULT_DEFECT = pytest.mark.xfail(
+    strict=True,
+    reason="g138: the plantar fascia, taut at 0 deg with the isolated aponeurosis' "
+    "stiffness on a rigid arch, gives 2.53 / 4.61 / 6.09 / 7.41 / 9.14 N m at 10-50 deg "
+    "against the measured 0.00 / 0.03 / 0.17 / 0.54 / 1.08 N m (fix_toe_passive_moment)",
+)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        pytest.param({}, id="default", marks=DEFAULT_DEFECT),
+        pytest.param({"fix_toe_passive_moment": True}, id="fix_toe_passive_moment"),
+    ],
+)
+def test_unloaded_passive_toe_moment_inside_measured_band(fields: dict) -> None:
+    """At 10-50 deg of toe dorsiflexion the body's passive toe moment is within
     :data:`TOL_NM` of the measured all-toe moment."""
     angles = list(ALL_TOES_NM)
-    model = passive_toe_moment(_model(), angles)
+    model = passive_toe_moment(_model(**fields), angles)
     for deg, m in zip(angles, model, strict=True):
-        print(f"toe dorsiflexion {deg:g} deg: model {m:.2f}, measured {ALL_TOES_NM[deg]:.2f} N m")
+        print(
+            f"toe dorsiflexion {deg:g} deg: model {m:.2f}, measured {ALL_TOES_NM[deg]:.2f} N m"
+        )
     np.testing.assert_allclose(model, list(ALL_TOES_NM.values()), atol=TOL_NM)
+
+
+def test_refitted_toes_resist_at_least_the_hallux_alone() -> None:
+    """With ``fix_toe_passive_moment`` the five toes resist at least what the hallux
+    alone does at Henry et al.'s laxity angle (54.1 deg: 0.86 - 0.35 N m)."""
+    (m,) = passive_toe_moment(_model(fix_toe_passive_moment=True), [54.1])
+    assert m >= 0.859 - 0.351, m
+
+
+def test_option_is_off_by_default_and_needs_the_fascia_on_the_toes() -> None:
+    assert not FullbodyV2SpecConfig().fix_toe_passive_moment
+    with pytest.raises(ValueError, match="enable_midfoot"):
+        FullbodyV2SpecConfig(fix_toe_passive_moment=True, enable_midfoot=True)
+    with pytest.raises(ValueError, match="enable_ligaments"):
+        FullbodyV2SpecConfig(
+            fix_toe_passive_moment=True,
+            enable_ligaments=False,
+            fix_windlass_pulley=False,
+        )
+
+
+def test_option_changes_only_the_fascia_strands() -> None:
+    """Same joints, bodies, geoms and every other tendon; only ``lig_PF`` differs."""
+    off, on = _model(), _model(fix_toe_passive_moment=True)
+    for f in (
+        "jnt_range",
+        "jnt_stiffness",
+        "dof_damping",
+        "body_mass",
+        "geom_size",
+        "actuator_gainprm",
+        "actuator_biasprm",
+    ):
+        np.testing.assert_array_equal(getattr(off, f), getattr(on, f), err_msg=f)
+    pf = {on.tendon(f"lig_PF_{s}").id for s in ("r", "l")}
+    other = [t for t in range(on.ntendon) if t not in pf]
+    for f in (
+        "tendon_stiffness",
+        "tendon_stiffnesspoly",
+        "tendon_lengthspring",
+        "tendon_damping",
+    ):
+        np.testing.assert_array_equal(
+            getattr(off, f)[other], getattr(on, f)[other], err_msg=f
+        )
