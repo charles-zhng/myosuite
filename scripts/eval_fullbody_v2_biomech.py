@@ -36,6 +36,9 @@ through ``mj_forward`` on the CPU model, so both backends are scored by the same
   per gait cycle and divided by the peak of that mean (per subject and channel); the
   model side is the mean activation of the mapped muscles (:data:`EMG_MAP`), averaged
   per gait cycle and divided by its own peak: correlation r and RMSE of the shapes;
+* swing contacts (each foot): ground contacts of the swing foot (vertical GRF over 5 %
+  BW between a toe off and the next heel strike): count per swing, peak (BW), duration,
+  time in the swing, and the share of swing time with any force (``swing_contacts``);
 * GRF (right foot): vertical, anterior-posterior and medio-lateral in body weights,
   gait-cycle normalised, R^2 and RMSE against Camargo's right treadmill belt;
 * CoP progression along the stance foot (cm, treadmill belt motion added back), free
@@ -674,16 +677,6 @@ def _peak_norm(x: np.ndarray) -> np.ndarray:
     return x / np.maximum(np.nanmax(np.abs(x), axis=0, keepdims=True), 1e-12)
 
 
-def _heel_strikes(fz: np.ndarray, t: np.ndarray, threshold: float) -> np.ndarray:
-    """Times where *fz* rises through *threshold* after >= 0.1 s unloaded."""
-    on = fz > threshold
-    idx = np.flatnonzero(on[1:] & ~on[:-1]) + 1
-    dt = float(np.median(np.diff(t))) if len(t) > 1 else 1.0
-    gap = max(1, int(round(0.1 / dt)))
-    keep = [i for i in idx if i >= gap and not on[i - gap : i].any()]
-    return t[keep]
-
-
 def _cycles(hs: np.ndarray, lo: float = 0.6, hi: float = 2.0) -> np.ndarray:
     c = np.stack([hs[:-1], hs[1:]], 1) if len(hs) > 1 else np.zeros((0, 2))
     return c[(c[:, 1] - c[:, 0] >= lo) & (c[:, 1] - c[:, 0] <= hi)]
@@ -896,11 +889,16 @@ def gait_cycles(
     rep: Replay, cam: CamargoRef | None, t0: float | None
 ) -> tuple[np.ndarray, str]:
     """Right-foot gait cycles of the rollout: from its contacts, else Camargo's events."""
+    from myosuite.biomechanics.rollout_record import gait_events  # noqa: PLC0415
+
     fz = rep.grf["r"][:, 2]
-    hs = _heel_strikes(np.abs(fz), rep.t, 0.05 * rep.body_mass * G)
+    hs = gait_events(np.abs(fz), rep.t, 0.05 * rep.body_mass * G)[0]
     cyc = _cycles(hs)
     if len(cyc):
-        return cyc, "model right-foot contacts (heel strike = vertical GRF > 5 % BW)"
+        return cyc, (
+            "model right-foot contacts (rollout_record.gait_events: vertical GRF > 5 % BW, "
+            "stance and swing >= 0.1 s)"
+        )
     if cam is not None and t0 is not None:
         hs = cam.hs_times - t0
         hs = hs[(hs >= rep.t[0]) & (hs <= rep.t[-1])]
@@ -908,6 +906,24 @@ def gait_cycles(
         if len(cyc):
             return cyc, "Camargo right heel strikes mapped through the clip's t0"
     return np.zeros((0, 2)), "none"
+
+
+def swing_contact_summary(rep: Replay) -> dict[str, Any]:
+    """Ground contacts of each swing foot (:func:`~myosuite.biomechanics.rollout_record.swing_contacts`)."""
+    from myosuite.biomechanics import rollout_record as rr  # noqa: PLC0415
+
+    bw = rep.body_mass * G
+    out: dict[str, Any] = {}
+    for s in "rl":
+        fz = np.abs(rep.grf[s][:, 2])
+        hs, to = rr.gait_events(fz, rep.t, 0.05 * bw)
+        out[s] = rr.swing_contacts(fz, rep.t, hs, to, bw)
+    out["definition"] = (
+        "swing = toe off to the next heel strike (rollout_record.gait_events); contact = "
+        "vertical GRF > 5 % BW in swing; force_fraction = swing samples > "
+        f"{rr.SWING_FLOOR_BW:g} BW outside the runs reaching the swing's ends"
+    )
+    return out
 
 
 def emg_summary(rep: Replay, cyc: np.ndarray, cam: CamargoRef) -> dict[str, Any]:
@@ -1136,6 +1152,7 @@ def analyse(env: Any, ro: Rollout, report: Report, cam: CamargoRef | None,
     )
     if out["metabolics"]["distance_m"] <= 0.5:
         report.missing("cot", b, "the root travelled <= 0.5 m: CoT undefined")
+    out["swing_contacts"] = swing_contact_summary(rep)
     cyc, src = gait_cycles(rep, cam, t0)
     out["gait_cycles"] = {"n": len(cyc), "source": src}
     if not len(cyc):
@@ -1382,8 +1399,9 @@ def rollout_arrays(
     out["gait_cycles_r"] = _cycles(out["heel_strike_r"])
     out["gait_event_method"] = (
         "foot contact sensor (foot_touch_<body>_force, calcaneus + toes, ground on "
-        "foot) vertical force crossing 5 % body weight, after >= 0.1 s on the other "
-        "side of the threshold; heel strike = rising, toe off = falling crossing"
+        "foot) vertical force crossing 5 % body weight (rollout_record.gait_events): "
+        "stance and swing runs shorter than 0.1 s merged, an event only between two "
+        "phases of >= 0.1 s; heel strike = rising, toe off = falling crossing"
     )
     jrf = sorted(k for k in x if k.startswith("jrf_"))
     for k in jrf:
@@ -1511,6 +1529,13 @@ def markdown(rep: dict[str, Any]) -> str:
                      f"{_fmt(mb['gross_power_w_per_kg'], '.2f')} W/kg (lit. {LITERATURE['gross_power_w_per_kg']}), "
                      f"net vs standing {_fmt(mb['net_vs_standing_power_w_per_kg'], '.2f')} W/kg "
                      f"(standing {_fmt(mb['standing_muscle_power_w_per_kg'], '.2f')}; measured net {lit})")  # fmt: skip
+        sc = r.get("swing_contacts")
+        if sc:
+            lines.append("- swing contacts (> 5 % BW): " + "; ".join(
+                f"{s} {sc[s]['n_contacts']} in {sc[s]['n_swings']} swings "
+                f"({sc[s]['n_swings_with_contact']} with one), median peak "
+                f"{_fmt(sc[s]['peak_bw_median'], '.2f')} BW, swing time with force "
+                f"{_fmt(sc[s]['force_fraction'], '.1%')}" for s in "rl"))  # fmt: skip
         if "emg" in r:
             lines.append(f"- EMG mean r {_fmt(r['emg']['mean_r'], '.2f')}")
         if "grf" in r and "vertical" in r["grf"]:

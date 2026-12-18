@@ -21,6 +21,8 @@ from typing import Any
 import mujoco
 import numpy as np
 
+from myosuite.core.trajectory_contacts import clean_runs
+
 FORMAT_VERSION = 1
 """Version of the rollout file layout (bump on any incompatible change)."""
 
@@ -198,30 +200,118 @@ def gait_events(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Heel-strike and toe-off times of one foot from its vertical ground force.
 
-    A heel strike is a sample where ``fz`` rises above *threshold* after at least
-    *min_phase_s* below it; a toe off is a sample where it falls to or below *threshold*
-    after at least *min_phase_s* above it. The first sample is never an event.
+    Stance is ``fz`` above *threshold* with loaded runs shorter than *min_phase_s*
+    removed and then unloaded gaps shorter than *min_phase_s* filled
+    (:func:`~myosuite.core.trajectory_contacts.clean_runs`, as the reference trials'
+    belt events), so a brief ground hit in swing or a brief unloading in stance is
+    neither a heel strike nor a toe-off. A heel strike is the first sample of a stance,
+    a toe off the first sample of a swing; each counts only when the phases before and
+    after it both last at least *min_phase_s*. A phase cut off by the start or the end of
+    the record counts with its recorded part, so no event lies within *min_phase_s* of
+    either end.
 
     Args:
         fz: ``(T,)`` vertical ground force on the foot [N].
         t: ``(T,)`` sample times [s].
         threshold: Contact threshold [N].
-        min_phase_s: Minimum duration of the preceding phase [s].
+        min_phase_s: Shortest stance or swing [s].
 
     Returns:
         ``(heel_strikes, toe_offs)`` times [s].
     """
-    on = np.asarray(fz) > threshold
     dt = float(np.median(np.diff(t))) if len(t) > 1 else 1.0
     gap = max(1, int(round(min_phase_s / dt)))
+    on = clean_runs((np.asarray(fz) > threshold)[:, None], gap)[:, 0]
+    edge = np.flatnonzero(on[1:] != on[:-1]) + 1
+    long = np.diff(np.r_[0, edge, len(on)]) >= gap
+    keep = edge[long[:-1] & long[1:]]
+    rising = on[keep]
+    return t[keep[rising]], t[keep[~rising]]
 
-    def edges(state: np.ndarray) -> np.ndarray:
-        idx = np.flatnonzero(state[1:] & ~state[:-1]) + 1
-        return np.array(
-            [i for i in idx if i >= gap and not state[i - gap : i].any()], int
-        )
 
-    return t[edges(on)], t[edges(~on)]
+SWING_FLOOR_BW = 0.01
+"""Vertical force [body weights] above which a swing foot touches the ground. A
+simulated foot off the ground carries exactly zero force; the smallest loaded sample
+of the subject-scaled walking rollouts is 0.015 BW."""
+
+
+def swing_contacts(
+    fz: np.ndarray,
+    t: np.ndarray,
+    heel_strikes: np.ndarray,
+    toe_offs: np.ndarray,
+    body_weight: float,
+    threshold_bw: float = 0.05,
+    floor_bw: float = SWING_FLOOR_BW,
+) -> dict[str, Any]:
+    """Ground contacts of one foot during its swing phases.
+
+    A swing runs from a toe off to the next heel strike (samples ``toe_off <= t <
+    heel_strike``; only swings with both ends recorded). A contact is a run of swing
+    samples with ``fz`` above *threshold_bw*. ``force_fraction`` is the share of swing
+    samples with ``fz`` above *floor_bw*, leaving out the force runs that reach either
+    end of the swing (the unloading after toe off and the loading before heel strike).
+
+    Args:
+        fz: ``(T,)`` vertical ground force on the foot [N].
+        t: ``(T,)`` sample times [s].
+        heel_strikes: Heel-strike times of the foot [s] (:func:`gait_events`).
+        toe_offs: Toe-off times of the foot [s].
+        body_weight: Body weight [N].
+        threshold_bw: Contact threshold [body weights] (that of the gait events).
+        floor_bw: Force floor of ``force_fraction`` [body weights].
+
+    Returns:
+        ``n_swings``, ``n_swings_with_contact``, ``n_contacts``, ``contacts_per_swing``,
+        ``peak_bw_median`` (NaN without contacts), ``force_fraction`` and ``contacts``:
+        per contact ``swing`` (index), ``swing_start_s``, ``swing_end_s``, ``time_s``
+        (first sample), ``peak_time_s``, ``peak_bw``, ``duration_s`` and ``swing_pct``
+        (first sample, % of the swing from toe off).
+    """
+    fz, t = np.abs(np.asarray(fz, float)), np.asarray(t, float)
+    hs, to = np.asarray(heel_strikes, float), np.asarray(toe_offs, float)
+    dt = float(np.median(np.diff(t))) if len(t) > 1 else 1.0
+    swings = [(a, hs[hs > a][0]) for a in to if (hs > a).any()]
+    swings = [(a, b) for a, b in swings if not ((to > a) & (to < b)).any()]
+    contacts: list[dict[str, float]] = []
+    hit, forced, total = 0, 0, 0
+    for k, (a, b) in enumerate(swings):
+        idx = np.flatnonzero((t >= a - 1e-9) & (t < b - 1e-9))
+        if not len(idx):
+            continue
+        total += len(idx)
+        for mask, floor in ((fz[idx] > threshold_bw * body_weight, False),
+                            (fz[idx] > floor_bw * body_weight, True)):  # fmt: skip
+            v = np.r_[False, mask, False].astype(int)
+            runs = zip(
+                np.flatnonzero(np.diff(v) == 1), np.flatnonzero(np.diff(v) == -1)
+            )
+            for i, j in runs:
+                if floor:
+                    if i > 0 and j < len(idx):
+                        forced += j - i
+                    continue
+                seg = idx[i:j]
+                p = seg[np.argmax(fz[seg])]
+                contacts.append({
+                    "swing": k, "swing_start_s": float(a), "swing_end_s": float(b),
+                    "time_s": float(t[seg[0]]), "peak_time_s": float(t[p]),
+                    "peak_bw": float(fz[p] / body_weight), "duration_s": len(seg) * dt,
+                    "swing_pct": float(100.0 * (t[seg[0]] - a) / (b - a)),
+                })  # fmt: skip
+        hit += any(c["swing"] == k for c in contacts)
+    n = len(swings)
+    return {
+        "n_swings": n,
+        "n_swings_with_contact": hit,
+        "n_contacts": len(contacts),
+        "contacts_per_swing": len(contacts) / n if n else float("nan"),
+        "peak_bw_median": float(np.median([c["peak_bw"] for c in contacts]))
+        if contacts
+        else float("nan"),
+        "force_fraction": forced / total if total else float("nan"),
+        "contacts": contacts,
+    }
 
 
 MUSCLE_CONSTANTS = (
