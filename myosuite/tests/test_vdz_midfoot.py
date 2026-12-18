@@ -65,7 +65,10 @@ def test_metatarsal_landmarks_move_to_the_forefoot() -> None:
                 _world(rigid, bodies["rigid"][n], off["rigid"][n]),
                 atol=1e-9,
             )
-        soles = {k: vdz.sole_landmarks(side, k_m) for k, k_m in (("rigid", rigid), ("mid", mid))}
+        soles = {
+            k: vdz.sole_landmarks(side, k_m)
+            for k, k_m in (("rigid", rigid), ("mid", mid))
+        }
         assert soles["mid"][f"{s}MT5_SOLE"].body == f"forefoot_{side}"
         for n, rule in soles["mid"].items():
             r_rule = soles["rigid"][n]

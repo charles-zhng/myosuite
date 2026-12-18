@@ -99,7 +99,9 @@ def _midfoot_muscles(m) -> list[str]:  # noqa: ANN001
                             d.moment_rowadr, d.moment_colind)  # fmt: skip
     dofs = [m.jnt_dofadr[m.joint(f"{j}_{s}").id]
             for j in ("midfoot_angle", "mtp_angle") for s in "rl"]  # fmt: skip
-    return [m.actuator(a).name for a in range(m.nu) if np.abs(moment[a, dofs]).max() > 1e-6]
+    return [
+        m.actuator(a).name for a in range(m.nu) if np.abs(moment[a, dofs]).max() > 1e-6
+    ]
 
 
 def test_midfoot_body_stands_on_its_forefoot() -> None:
@@ -111,7 +113,9 @@ def test_midfoot_body_stands_on_its_forefoot() -> None:
     Iiboshi 1987, Foot Ankle 7:262, 107 feet)."""
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
 
-    m = compiled_body(resolve_model(V2_MODEL, FullbodyV2SpecConfig(enable_midfoot=True)))
+    m = compiled_body(
+        resolve_model(V2_MODEL, FullbodyV2SpecConfig(enable_midfoot=True))
+    )
     s = standing_muscle_power(m)
     bw = float(m.body_mass.sum()) * 9.81
     assert s["residual_n"] < 0.01 * bw

@@ -482,7 +482,9 @@ def test_subject_body_on_the_midfoot_body():
     the subject's. A record derived on the rigid foot is refused on the midfoot body
     (its operating-range refit was checked on another geometry)."""
     mid = FullbodyV2SpecConfig(enable_midfoot=True)
-    data = SubjectData(subject="X01", height=1.6, mass=65.0, segment_lengths={"leg": 0.78})
+    data = SubjectData(
+        subject="X01", height=1.6, mass=65.0, segment_lengths={"leg": 0.78}
+    )
     body = subject_body(data, base=mid, check=False)
     assert body.base == {"enable_midfoot": True}
     ref = compile_spec(build_fullbody_v2_spec(mid))
@@ -501,7 +503,9 @@ def test_subject_body_on_the_midfoot_body():
         assert len(geoms) == 3
         for g in geoms:
             name = ref.geom(g).name
-            np.testing.assert_allclose(m.geom(name).size, f * ref.geom(g).size, rtol=1e-9)
+            np.testing.assert_allclose(
+                m.geom(name).size, f * ref.geom(g).size, rtol=1e-9
+            )
             np.testing.assert_allclose(m.geom(name).pos, f * ref.geom(g).pos, rtol=1e-9)
     with pytest.raises(ValueError, match="enable_midfoot"):
         subject_body(data, check=False).config(mid)
