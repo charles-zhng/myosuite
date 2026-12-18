@@ -29,8 +29,9 @@ the belts' vertical force (``scripts/mimic/retarget_vdz_markers.py``).
     height enters it.
   - while the foot is flat and loaded (10-40 % of stance) its lowest point lies
     within the soft-start depth of the belt.
-  - minimum toe clearance (the whole foot's lowest point over 30-75 % of swing, mean
-    over strides) is at least :data:`MTC_MIN_M`.
+  - minimum toe clearance, floor-free: the toe tip's lowest height over 30-75 % of
+    swing less its own median height while the foot is flat and loaded (10-40 % of
+    the preceding stance), mean over strides, is at least :data:`MTC_MIN_M`.
 """
 
 from __future__ import annotations
@@ -318,7 +319,41 @@ LOADED_XFAIL = {
     7: "L -8.5, R -6.1",
     8: "L -5.7, R -6.5",
 }
-MTC_XFAIL = {3: "L 0.0, R 9.0", 4: "L 0.0, R 0.0", 7: "L 0.0, R 0.0", 8: "L 1.1, R 0.0"}
+def _toe_tip(m: mujoco.MjModel, side: str) -> tuple[int, np.ndarray]:
+    """``(toes body, body-frame point)``: the lowest point under the distal end of the toes' foremost collision geom at ``qpos0``."""
+    from myosuite.core import trajectory_contacts as tc  # noqa: PLC0415
+
+    d = mujoco.MjData(m)
+    mujoco.mj_kinematics(m, d)
+    b = m.body(f"toes_{side}").id
+    best = None
+    for g in np.flatnonzero(
+        (m.geom_bodyid == b) & (m.geom_contype.astype(bool) | m.geom_conaffinity.astype(bool))
+    ):
+        rot = d.geom_xmat[g].reshape(3, 3)
+        for end in (-1.0, 1.0):
+            p = d.geom_xpos[g] + rot @ np.array([0.0, 0.0, end * m.geom_size[g][1]])
+            low = d.geom_xpos[g] + rot @ tc.lowest_point(m, d, g)
+            p = np.array([p[0], p[1], low[2]])
+            if best is None or p[0] > best[0]:
+                best = p
+    return b, d.xmat[b].reshape(3, 3).T @ (best - d.xpos[b])
+
+
+def _toe_tip_heights(f: Any) -> np.ndarray:
+    """``(T, 2)`` world height of each foot's toe tip (:func:`_toe_tip`) [m]."""
+    tips = [_toe_tip(f.model, side) for side in "lr"]
+    d = mujoco.MjData(f.model)
+    out = np.empty((len(f.qpos), 2))
+    for t, q in enumerate(f.qpos):
+        d.qpos[:] = q
+        mujoco.mj_kinematics(f.model, d)
+        for s, (b, off) in enumerate(tips):
+            out[t, s] = (d.xpos[b] + d.xmat[b].reshape(3, 3) @ off)[2]
+    return out
+
+
+MTC_XFAIL = {3: "L -4.8, R -3.2", 7: "L 6.4, R -2.5", 8: "L -4.5, R -3.0"}
 
 
 @pytest.mark.biomech_refs(*DATA)
@@ -401,27 +436,28 @@ def test_vdz_loaded_flat_foot_on_the_belt(subject: int) -> None:
             s,
             marks=pytest.mark.xfail(
                 strict=True,
-                reason=f"DEFECT: minimum toe clearance {MTC_XFAIL[s]} mm, reference "
-                ">= 4.9 mm (12.9 mm, Winter 1992; 15.0 +- 4.0 mm, Killeen 2017): the "
-                "toes rest on the belt, and at zero MTP they would lie below it, as a "
-                "rigid sole point 60-80 mm ahead of the 5TH marker does on the markers "
-                "alone; the swing MTP angle is not measured (no toe marker)",
-            ),
+                reason=f"DEFECT: minimum toe-tip clearance {MTC_XFAIL[s]} mm above "
+                "its loaded flat-foot height, reference >= 4.9 mm (12.9 mm, Winter "
+                "1992; 15.0 +- 4.0 mm, Killeen 2017): the swing toes are held at the "
+                "least dorsiflexion that keeps them out of the belt",
+            )
+            if s in MTC_XFAIL
+            else (),
         )
         for s in SUBJECTS
     ],
 )
 def test_vdz_minimum_toe_clearance(subject: int) -> None:
-    """Subject body: minimum toe clearance in swing reaches the measured walking minimum."""
-    from myosuite.core import trajectory_contacts as tc  # noqa: PLC0415
-
+    """Subject body: toe-tip clearance in swing, above its own loaded flat-foot height, reaches the measured minimum."""
     f = _subject_fit(subject)
-    h = tc.foot_contacts(f.model, f.qpos)[0]
+    h = _toe_tip_heights(f)
     mtc = [
         float(np.mean([h[_window(sw, *MTC_SWING), s].min()
-                       for _, sw in _strides(f.stance[:, s])]))
+                       - np.median(h[_window(st, *LOADED_STANCE), s])
+                       for st, sw in _strides(f.stance[:, s])]))
         for s in range(2)
     ]  # fmt: skip
-    print(subject, "minimum toe clearance mm (L, R)", [1e3 * v for v in mtc])
+    print(subject, "minimum toe-tip clearance above loaded flat stance mm (L, R)",
+          [1e3 * v for v in mtc])  # fmt: skip
     for v in mtc:
         assert v >= MTC_MIN_M
