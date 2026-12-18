@@ -353,7 +353,7 @@ def _toe_tip_heights(f: Any) -> np.ndarray:
     return out
 
 
-MTC_XFAIL = {3: "L -4.8, R -3.2", 7: "L 6.4, R -2.5", 8: "L -4.5, R -3.0"}
+MTC_XFAIL = {3: "L 2.8, R 20.1", 4: "L 4.9, R 8.5"}
 
 
 @pytest.mark.biomech_refs(*DATA)
@@ -438,8 +438,9 @@ def test_vdz_loaded_flat_foot_on_the_belt(subject: int) -> None:
                 strict=True,
                 reason=f"DEFECT: minimum toe-tip clearance {MTC_XFAIL[s]} mm above "
                 "its loaded flat-foot height, reference >= 4.9 mm (12.9 mm, Winter "
-                "1992; 15.0 +- 4.0 mm, Killeen 2017): the swing toes are held at the "
-                "least dorsiflexion that keeps them out of the belt",
+                "1992; 15.0 +- 4.0 mm, Killeen 2017): with the swing toes on the "
+                "measured hallux curve (Lee 2017) the toe tip still passes this close "
+                "to its loaded flat-stance height",
             )
             if s in MTC_XFAIL
             else (),

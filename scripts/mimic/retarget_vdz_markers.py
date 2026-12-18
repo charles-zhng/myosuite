@@ -27,9 +27,10 @@ The walking trial's markers (gaps up to :data:`MAX_GAP_S` filled, low-passed at
 ``--lowpass-hz``) are fitted frame by frame on the free root and every independent
 joint (trunk on all three axes, shoulders and elbows), the pelvis and acromion
 markers weighted :data:`MARKER_WEIGHTS`. The MTP joint carries no marker: it is held
-at zero by the fit. The belt speed, measured from the flat stance feet's markers,
-times time is added along the walking direction, and stance and gait events of both
-legs come from the belts' vertical force. The clip is lowered by the belt's height
+at zero by the fit, then set to a measured hallux curve from toe-off through the
+loading response (:func:`swing_toe_angles`). The belt speed, measured from the flat
+stance feet's markers, times time is added along the walking direction, and stance
+and gait events of both legs come from the belts' vertical force. The clip is lowered by the belt's height
 under the midstance feet (:func:`belt_floor`), and the MTP is then dorsiflexed only as
 far as keeps the toes out of the belt
 (:func:`~myosuite.core.trajectory_contacts.rest_toes`), as in the OpenSim clips. The root is
@@ -539,6 +540,77 @@ def floor_height(m: mujoco.MjModel, qpos: np.ndarray) -> float:
     return float(tc.foot_contacts(m, np.asarray(qpos)[None])[0][0].mean())
 
 
+HALLUX_CURVE_DEG = (
+    (0, 7.5), (5, 2.0), (10, -4.0), (15, -8.5), (20, -9.5), (25, -9.5), (30, -9.5),
+    (35, -9.0), (40, -8.0), (45, -4.0), (50, 6.0), (55, 21.0), (58, 28.0), (60, 29.5),
+    (62, 28.5), (65, 24.0), (70, 16.0), (75, 12.0), (80, 10.5), (85, 10.5), (90, 11.0),
+    (95, 10.5), (100, 8.5),
+)
+"""Hallux dorsiflexion relative to the forefoot over the gait cycle [% cycle, deg]:
+mean of 50 barefoot young women at 1.24 m/s (Lee et al. 2017, J Foot Ankle Res 10:30,
+Fig. 3a, young group), read off the figure to about +-1.5 deg."""
+HALLUX_TOE_OFF_PCT = 59.1
+"""Stance share of that cycle [%] (Lee et al. 2017, young group)."""
+HALLUX_FLAT_PCT = (15.0, 40.0)
+"""Part of that cycle with the foot flat and loaded; the hallux angle there is the
+model's zero (toes flat on a flat foot)."""
+
+
+def swing_toe_angles(
+    m: mujoco.MjModel, stance: np.ndarray, rested: np.ndarray
+) -> np.ndarray:
+    """``(T, 2)`` toe-hinge ``qpos`` (left, right) of the measured hallux curve, 0 elsewhere.
+
+    The curve (:data:`HALLUX_CURVE_DEG`, less its flat-foot mean, floored at 0) is laid
+    on each foot's belt events: toe-off to heel strike on its swing part, and from heel
+    strike on over its loading part until it returns to flat. Swing runs cut by the clip
+    take the mean length of the complete ones. Each swing starts at the toes' angle in
+    the last stance frame of *rested* and reaches the curve, linearly, where the curve
+    ends its fall from the toe-off peak (its first minimum after the peak).
+
+    Args:
+        m: Model with the toe hinges.
+        stance: ``(T, 2)`` belt stance of the left and right foot.
+        rested: ``(T, 2)`` toe-hinge ``qpos`` of the contact rule alone
+            (:func:`~myosuite.core.trajectory_contacts.rest_toes`).
+    """
+    from myosuite.core import trajectory_contacts as tc  # noqa: PLC0415
+
+    pct, deg = np.array(HALLUX_CURVE_DEG, float).T
+    flat = (pct >= HALLUX_FLAT_PCT[0]) & (pct <= HALLUX_FLAT_PCT[1])
+    rel = np.radians(np.maximum(deg - deg[flat].mean(), 0.0))
+    back = pct[pct <= HALLUX_TOE_OFF_PCT][np.argmax(rel[pct <= HALLUX_TOE_OFF_PCT] <= 0.0)]
+    peak = int(np.argmax(rel))
+    join = pct[peak + int(np.argmax(np.diff(rel[peak:]) >= 0.0))]
+    rel_off = np.interp(HALLUX_TOE_OFF_PCT, pct, rel)
+    out = np.zeros((len(stance), 2))
+    for s, (j, adr, _, _, up, _) in enumerate(tc._toe_hinges(m, tc.FOOT_BODIES)):
+        v = np.r_[True, stance[:, s], True].astype(int)
+        off = np.flatnonzero(np.diff(v) == -1)
+        on = np.flatnonzero(np.diff(v) == 1)
+        runs = [(a, b) for a, b in zip(off, on, strict=True) if b > a]
+        whole = [b - a for a, b in runs if a > 0 and b < len(stance)]
+        n_sw = float(np.mean(whole)) if whole else 0.0
+        st_runs = [(b, a2) for (_, b), (a2, _) in zip(runs[:-1], runs[1:], strict=True)]
+        n_st = float(np.mean([a2 - b for b, a2 in st_runs])) if st_runs else n_sw
+        ang = np.zeros(len(stance))
+        for a, b in runs:
+            t0 = a if a > 0 else b - n_sw
+            t1 = b if b < len(stance) else a + n_sw
+            t = np.arange(a, b)
+            ph = HALLUX_TOE_OFF_PCT + (100.0 - HALLUX_TOE_OFF_PCT) * (t - t0) / (t1 - t0)
+            ang[t] = np.interp(ph, pct, rel)
+            if a > 0:
+                w = np.clip((join - ph) / (join - HALLUX_TOE_OFF_PCT), 0.0, 1.0)
+                ang[t] = np.maximum(ang[t] + w * (up * rested[a - 1, s] - rel_off), 0.0)
+            if b < len(stance):
+                t = np.arange(b, min(len(stance), b + int(np.ceil(back / HALLUX_TOE_OFF_PCT * n_st))))
+                ang[t] = np.interp((t - b) / n_st * HALLUX_TOE_OFF_PCT, pct, rel)
+        lo, hi = m.jnt_range[j] if m.jnt_limited[j] else (-np.pi, np.pi)
+        out[:, s] = np.clip(up * ang, lo, hi)
+    return out
+
+
 MIDSTANCE = (0.2, 0.8)
 """Part of each belt stance in which the foot rests on the belt (fractions)."""
 
@@ -970,8 +1042,11 @@ def fit_details(
     fz = jk.lowpass(raw.force[:, :, 2], raw.force_rate, STANCE_LOWPASS_HZ)
     load = np.stack([np.interp(start + t, tf, fz[:, k]) for k in range(2)], 1)
     stance = tc.clean_runs(load > vdz.CONTACT_N, max(1, round(rt.MIN_PHASE_S * rate)))
+    toe_adr = [m.jnt_qposadr[m.joint(f"mtp_angle_{side}").id] for side in "lr"]
     floor = belt_floor(m, tc.rest_toes(m, qpos, None)[0], stance)
     qpos[:, r + 2] -= floor
+    rested = tc.rest_toes(m, qpos, 0.0)[0][:, toe_adr]
+    qpos[:, toe_adr] = swing_toe_angles(m, stance, rested)
     held, toes = tc.rest_toes(m, qpos, 0.0)
     contact_before = tc.contact_kinematics(m, held, stance, dt)
     correction = None
@@ -1030,8 +1105,10 @@ def fit_details(
             "markers": {lm.source: lm.body for lm in cal.lmap.landmarks},
             "marker_lowpass_hz": lowpass_hz,
             "gaps_filled_up_to_s": MAX_GAP_S,
-            "mtp": "no marker: held at 0 in the IK, dorsiflexed only as far as keeps "
-            "the toes out of the belt (residuals.toes)",
+            "mtp": "no marker: held at 0 in the IK, then the measured hallux curve "
+            "(Lee et al. 2017) from toe-off through the loading response "
+            "(swing_toe_angles), dorsiflexed further only as far as keeps the toes out "
+            "of the belt (residuals.toes)",
             "lab_to_model": vdz.LAB_TO_MODEL.tolist(),
         },
         "residuals": {
@@ -1095,7 +1172,8 @@ def on_default_body(
 ) -> TrialFit:
     """A subject-body fit put on the unscaled default body.
 
-    The joint angles (MTP back at the fit's zero) and the timing are kept; the root
+    The joint angles (MTP back at the measured swing curve, :func:`swing_toe_angles`)
+    and the timing are kept; the root
     translation is refitted so that the lowest point of each stance foot stays still
     on the floor, weighted by the belt's share of the load, and the toes rest on it
     (:func:`~myosuite.core.trajectory_contacts.fit_root_and_toes`), as for the Camargo
@@ -1127,8 +1205,8 @@ def on_default_body(
     dt = 1.0 / float(fit.meta["frequency"])
     r = ModelInfo(m).root_qadr
     q = fit.qpos.copy()
-    for side in "lr":
-        q[:, m.jnt_qposadr[m.joint(f"mtp_angle_{side}").id]] = 0.0
+    adr = [m.jnt_qposadr[m.joint(f"mtp_angle_{side}").id] for side in "lr"]
+    q[:, adr] = swing_toe_angles(m, fit.stance, fit.qpos[:, adr])
     q, toes = tc.fit_root_and_toes(m, q, support, r, dt)
     shift = np.linalg.norm(q[:, r : r + 3] - fit.qpos[:, r : r + 3], axis=1)
     t = np.arange(len(q)) * dt
