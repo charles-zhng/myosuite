@@ -28,9 +28,10 @@ Mortensen et al. (2018)'s HYOID 1.2 neck (:mod:`~myosuite.core.fullbody_v2.data.
   ``vertebra_inertia``); the cervical mesh is split among the vertebrae.
 
 Midfoot (``enable_midfoot``). A sagittal Chopart hinge splits the foot into rearfoot
-and forefoot (``forefoot_<side>``). Its spring resists arch rise, and a pull-only
-fixed tendon (:func:`plantar_ligament`) adds the plantar ligaments' stiffness while
-the arch flattens; both are fitted to in-vivo measurements
+and forefoot (``forefoot_<side>``). The hinge has no spring of its own: a pull-only
+fixed tendon with non-negative polynomial stiffness (:func:`rise_ligament`) resists
+arch rise, and another (:func:`plantar_ligament`) the arch's flattening; both are
+fitted to in-vivo measurements
 (:mod:`~myosuite.core.fullbody_v2.data.midfoot_params`). :func:`arch_state` solves
 the quasi-static arch on a flat floor.
 
@@ -728,8 +729,16 @@ _MIRROR = np.array([1.0, 1.0, -1.0])
 
 
 PLANTAR_LIGAMENT = "lig_midfoot_plantar"
-"""Stem of the pull-only fixed tendon ``L = -midfoot_angle`` that adds
-:attr:`MidfootParams.plantar_stiffness` while the arch flattens."""
+"""Stem of the pull-only fixed tendon ``L = -midfoot_angle`` with
+:attr:`MidfootParams.plantar_stiffness`, taut while the arch flattens."""
+RISE_LIGAMENT = "lig_midfoot_dorsal"
+"""Stem of the pull-only fixed tendon ``L = midfoot_angle`` with the polynomial
+:attr:`MidfootParams.rise_stiffness`, taut while the arch rises."""
+
+
+def rise_ligament(side: str) -> str:
+    """Name of the midfoot arch-rise tendon on *side*."""
+    return f"{RISE_LIGAMENT}_{side}"
 
 
 def plantar_ligament(side: str) -> str:
@@ -881,7 +890,7 @@ def _apply_midfoot_side(
     )
     hinge.range = list(p.values("range"))
     hinge.limited = mujoco.mjtLimited.mjLIMITED_TRUE
-    hinge.stiffness = [float(p.stiffness.value), 0.0, 0.0]
+    hinge.stiffness = [0.0, 0.0, 0.0]
     hinge.springref = 0.0
     hinge.damping = [float(p.damping.value), 0.0, 0.0]
     hinge.armature = float(spec.joint(f"mtp_angle_{side}").armature)
@@ -889,6 +898,10 @@ def _apply_midfoot_side(
     plantar.wrap_joint(midfoot_joint(side), -1.0)
     plantar.stiffness = [float(p.plantar_stiffness.value), 0.0, 0.0]
     plantar.springlength = [-2.0 * np.pi, 0.0]
+    rise = spec.add_tendon(name=rise_ligament(side))
+    rise.wrap_joint(midfoot_joint(side), 1.0)
+    rise.stiffness = [float(c.value) for c in p.rise_stiffness]
+    rise.springlength = [-2.0 * np.pi, float(p.rise_engage.value)]
 
     toes = spec.body(f"toes_{side}")
     toes_pos = model.body(f"toes_{side}").pos - joint
@@ -1065,9 +1078,10 @@ def arch_state(
     (anterior end of ``forefoot_col1``) rest on a flat floor; the rearfoot
     pitches so both touch it. The floor reaction under the ball follows from the
     moment balance about the heel, and the midfoot hinge balances its moment
-    about the joint against the joint spring and the plantar-fascia tendon (the
-    model's own tendon length and moment arm at ``mtp``) and the plantar ligament
-    (:func:`plantar_ligament`) once the arch flattens. The toes carry no load.
+    about the joint against the plantar-fascia tendon (the model's own tendon length
+    and moment arm at ``mtp``), the rise element (:func:`rise_ligament`) once the
+    arch rises and the plantar ligament (:func:`plantar_ligament`) once it
+    flattens. The toes carry no load.
 
     Args:
         model: Compiled model with the midfoot pass.
@@ -1075,15 +1089,17 @@ def arch_state(
         side: Foot.
         mtp: MTP angle [rad] (negative = toe dorsiflexion, the windlass).
         stiffness: Linear midfoot spring [N m/rad] in both directions, replacing the
-            model's joint spring and plantar ligament; default the model's.
+            model's joint spring, rise element and plantar ligament; default the
+            model's.
         muscles: Native MuJoCo muscles (actuator name -> activation) whose
             isometric force, passive force included, also acts on the midfoot.
 
     Returns:
-        The equilibrium state; at the joint limit the net moment pushes toward when
-        no equilibrium lies inside the range, as the joint limit would hold it.
+        The first equilibrium reached from the neutral arch (midfoot angle 0) in the
+        direction the net moment turns it, so a slack range of the arch springs
+        resolves to its end nearest neutral; the joint limit when there is none
+        in the range, as the limit would hold the arch there.
     """
-    from scipy.optimize import brentq  # noqa: PLC0415
 
     pts = _arch_points(model, side)
     jid = model.joint(midfoot_joint(side)).id
@@ -1091,6 +1107,13 @@ def arch_state(
     lig = model.tendon(plantar_ligament(side)).id
     k_plantar = 0.0 if stiffness is not None else float(model.tendon_stiffness[lig])
     engage = float(model.tendon_lengthspring[lig, 1])
+    rid = model.tendon(rise_ligament(side)).id
+    rise_poly = (
+        np.zeros(3)
+        if stiffness is not None
+        else np.r_[model.tendon_stiffness[rid], model.tendon_stiffnesspoly[rid]]
+    )
+    rise_engage = float(model.tendon_lengthspring[rid, 1])
     tendon = model.tendon(f"{PLANTAR_FASCIA}_{side}").id
     slack = float(model.tendon_lengthspring[tendon, 1])
     kf = float(model.tendon_stiffness[tendon])
@@ -1143,16 +1166,25 @@ def arch_state(
         q_ground = ball_force * float(n @ lever)
         stretch, dl = fascia(theta)
         plantar = k_plantar * max(-theta - engage, 0.0)
-        return q_ground - k * theta + plantar - kf * stretch * dl + muscle_moment()
+        x = max(theta - rise_engage, 0.0)
+        rise = rise_poly @ np.array([x, x**2, x**3])
+        return (
+            q_ground - k * theta + plantar - rise - kf * stretch * dl + muscle_moment()
+        )
 
     lo, hi = model.jnt_range[jid]
-    r_lo, r_hi = residual(lo), residual(hi)
-    if r_lo < 0.0 and r_hi < 0.0:
-        theta = float(lo)
-    elif r_lo > 0.0 and r_hi > 0.0:
-        theta = float(hi)
+    sign = np.sign(residual(0.0))
+    end = float(hi if sign > 0 else lo)
+    if sign == 0.0:
+        theta = 0.0
+    elif np.sign(residual(end)) == sign:
+        theta = end
     else:
-        theta = brentq(residual, lo, hi, xtol=1e-10)
+        near, far = 0.0, end
+        while abs(far - near) > 1e-10:
+            mid = 0.5 * (near + far)
+            near, far = (mid, far) if np.sign(residual(mid)) == sign else (near, mid)
+        theta = far
     ball, nav, u, n = geometry(theta)
     stretch, _ = fascia(theta)
     ball_force = load * ((pts["ankle"] - pts["heel"]) @ u) / ((ball - pts["heel"]) @ u)

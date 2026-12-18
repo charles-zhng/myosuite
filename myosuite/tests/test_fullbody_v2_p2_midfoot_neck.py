@@ -75,7 +75,8 @@ def test_params_are_cited() -> None:
         *p.joint_pos,
         *p.axis,
         *p.range,
-        p.stiffness,
+        *p.rise_stiffness,
+        p.rise_engage,
         p.plantar_stiffness,
         p.damping,
     ):
@@ -151,31 +152,39 @@ def test_extrinsic_muscles_cross_the_midfoot(midfoot: mujoco.MjModel) -> None:
         assert arm(m) == pytest.approx(0.0, abs=1e-12), m
 
 
-def test_plantar_ligament_resists_only_flattening() -> None:
-    """The midfoot spring is the joint's in both directions plus the plantar ligament
-    while the arch flattens (negative midfoot angle); the arch's measured response is
-    in ``test_fullbody_v2_midfoot_arch.py``."""
+def test_arch_springs_are_one_sided() -> None:
+    """The hinge has no spring of its own: the dorsal element (non-negative polynomial)
+    resists only arch rise past its engagement angle and the plantar ligament only
+    flattening; the arch's measured response is in ``test_fullbody_v2_midfoot_arch.py``."""
     m = build_fullbody_v2_spec(MIDFOOT).compile()
     p = load_midfoot_params()
+    a, b, c = (float(x.value) for x in p.rise_stiffness)
+    kp, engage = float(p.plantar_stiffness.value), float(p.rise_engage.value)
+    assert min(a, b, c, engage) >= 0.0
     d = mujoco.MjData(m)
     for s in amn.SIDES:
         j = m.joint(amn.midfoot_joint(s))
+        rise = m.tendon(amn.rise_ligament(s)).id
         lig = m.tendon(amn.plantar_ligament(s)).id
-        kp = float(p.plantar_stiffness.value)
-        assert m.jnt_stiffness[j.id] == pytest.approx(float(p.stiffness.value))
-        assert m.tendon_stiffness[lig] == pytest.approx(kp)
-        for theta in (-0.1, -0.02, 0.02, 0.1):
+        assert m.jnt_stiffness[j.id] == 0.0
+        saved = (
+            m.tendon_stiffness[[rise, lig]].copy(),
+            m.tendon_stiffnesspoly[rise].copy(),
+        )
+        for theta in (-0.1, -0.02, 0.02, 0.1, 0.25):
             qfrc = []
-            for k in (kp, 0.0):
-                m.tendon_stiffness[lig] = k
+            for on in (True, False):
+                m.tendon_stiffness[[rise, lig]] = saved[0] if on else 0.0
+                m.tendon_stiffnesspoly[rise] = saved[1] if on else 0.0
                 d.qpos[:] = m.qpos0
                 d.qpos[j.qposadr[0]] = theta
                 mujoco.mj_fwdPosition(m, d)
                 mujoco.mj_fwdVelocity(m, d)
                 qfrc.append(float(d.qfrc_passive[j.dofadr[0]]))
-            m.tendon_stiffness[lig] = kp
+            assert d.ten_length[rise] == pytest.approx(theta)
             assert d.ten_length[lig] == pytest.approx(-theta)
-            expected = kp * -theta if theta < 0 else 0.0
+            x = max(theta - engage, 0.0)
+            expected = kp * max(-theta, 0.0) - (a * x + b * x**2 + c * x**3)
             assert qfrc[0] - qfrc[1] == pytest.approx(expected, abs=1e-9)
 
 
