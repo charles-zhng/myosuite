@@ -32,12 +32,15 @@ class MidfootParams:
         axis: Hinge axis in ``calcn_r`` (unit); positive rotation turns the
             forefoot into plantarflexion, adduction and inversion.
         range: ``(low, high)`` [rad].
-        stiffness: Joint spring [N m/rad] (the plantar ligaments and intrinsic
-            tissue other than the plantar fascia).
+        stiffness: Joint spring [N m/rad] in both directions (the tissue other than
+            the plantar fascia that resists arch rise).
         damping: [N m s/rad].
         medial_split_x: ``calcn_r`` x [m] beyond which a point with ``z < 0``
             belongs to the forefoot (talonavicular line).
         lateral_split_x: The same for ``z >= 0`` (calcaneocuboid line).
+        plantar_stiffness: Spring [N m/rad] added to ``stiffness`` when the arch
+            flattens (negative midfoot angle): the plantar ligaments, which are slack
+            while the arch rises.
         meta: The ``meta`` block.
     """
 
@@ -48,6 +51,7 @@ class MidfootParams:
     damping: Cited
     medial_split_x: Cited
     lateral_split_x: Cited
+    plantar_stiffness: Cited
     meta: Mapping
 
     def values(self, key: str) -> tuple[float, ...]:
@@ -73,5 +77,6 @@ def load_midfoot_params() -> MidfootParams:
         damping=Cited(**raw["damping"]),
         medial_split_x=Cited(**raw["medial_split_x"]),
         lateral_split_x=Cited(**raw["lateral_split_x"]),
+        plantar_stiffness=Cited(**raw["plantar_stiffness"]),
         meta=raw.get("meta", {}),
     )

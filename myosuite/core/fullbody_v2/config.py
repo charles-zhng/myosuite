@@ -126,7 +126,13 @@ class FullbodyV2SpecConfig:
         fix_hands: P2.9, the hand pass (:mod:`~myosuite.core.fullbody_v2.anatomy_fingers`):
             side suffixes, goniometric joint ranges and hand self-collision; no
             effect while ``enable_fingers`` is off.
-        enable_midfoot: P2.10, Chopart midfoot joint.
+        enable_midfoot: P2.10, Chopart midfoot joint. Its spring resists arch rise
+            and, with the plantar ligament, arch flattening, both fitted to in-vivo
+            measurements (Wisdish et al. 2025's unloaded toe moment through the
+            windlass, Welte et al. 2018's loaded arch angle;
+            ``data/midfoot_params.json``); the plantar fascia keeps its cadaver
+            stiffness and is taut at 0 deg. Not with ``fix_toe_passive_moment``,
+            the rigid-arch alternative.
         fix_toe_range: Toe (MTP) dorsiflexion limit at the measured passive
             range instead of -30 deg; on by default
             (:data:`~myosuite.core.fullbody_v2.anatomy_midfoot_neck.TOE_DORSIFLEXION_LIMIT_DEG`).
@@ -156,7 +162,8 @@ class FullbodyV2SpecConfig:
             of toe dorsiflexion, 1.1 N m at 50 deg, instead of taut at 0 deg with
             the isolated aponeurosis' stiffness, which gives 4.6 N m at 20 deg
             (:mod:`~myosuite.core.fullbody_v2.toe_passive`; needs
-            ``enable_ligaments``, not with ``enable_midfoot``); opt-in.
+            ``enable_ligaments``, not with ``enable_midfoot``, whose arch already
+            gives the measured unloaded toe moment with the fascia unchanged); opt-in.
         fix_toe_flexor_strength: Peak forces of the long toe flexors (``fhl``,
             ``fdl``) set from their measured cross-section relative to the
             triceps surae (:mod:`~myosuite.core.fullbody_v2.toe_flexors`),
@@ -452,8 +459,9 @@ class FullbodyV2SpecConfig:
         ):
             raise ValueError(
                 "fix_toe_passive_moment refits the plantar fascia of enable_ligaments "
-                "on the toe joint alone; it needs enable_ligaments=True and "
-                "enable_midfoot=False"
+                "for a rigid arch; it needs enable_ligaments=True and "
+                "enable_midfoot=False (the midfoot body's arch spring gives the "
+                "measured unloaded toe moment with the fascia unchanged)"
             )
         if self.spine_thoracic and not self.enable_flexible_spine:
             raise ValueError("spine_thoracic needs enable_flexible_spine=True")

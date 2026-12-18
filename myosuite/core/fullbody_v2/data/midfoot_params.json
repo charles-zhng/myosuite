@@ -1,7 +1,7 @@
 {
  "meta": {
   "frame": "calcn_r of myo_sim myofullbody 0.3.0 (Rajagopal 2016 / gait2392 foot); left foot mirrors z",
-  "papers_read_as_abstract_only": "Maharaj 2022, Lundgren 2008 (numbers via Nester 2009 review), Ker 1987 (numbers via Venkadesan 2017 digitisation), Huang 1993, Kitaoka 1994"
+  "papers_read_as_abstract_only": "Maharaj 2022, Lundgren 2008 (numbers via Nester 2009 review), Huang 1993, Kitaoka 1994; Ker 1987 not opened (paywalled)"
  },
  "joint_pos": [
   {
@@ -58,10 +58,10 @@
   }
  ],
  "stiffness": {
-  "value": 140.6,
-  "citation": "Ker RF et al. (1987) Nature 325:147 (intact-foot stiffness 481 N/mm, digitised by Venkadesan M et al. 2017, arXiv:1705.10371 Table 2; Ker read as abstract only)",
+  "value": 22.73,
+  "citation": "Wisdish SJ, Rice HM, Farris DJ (2025) J Exp Biol 228:jeb249816, Fig. 3A,B (hallux plus lesser-toe passive moment, 9 adults seated, ankle neutral; toe_passive_params.json)",
   "status": "estimated",
-  "note": "calibrated with arch_state (quasi-static two-segment arch, Slurm job w4b_archstat2) so the model foot, plantar fascia included, has Ker 1987 intact secant stiffness 481 N/mm at 1 body weight (826.6 N). Then: navicular drop 1.7 mm at 1 BW and fascia strain 1.0%; fascia-removed stiffness 136 N/mm (Ker: 369 N/mm), so the fascia strand (Kitaoka 1994, 203.7 N/mm, slack at neutral) takes about 72% of the arch stiffness instead of the 23-25% of Ker 1987 and Huang 1993. Welte 2018 navicular drop under 1 BW (4.8-10.5 mm) cannot be reached by this spring: the fascia alone limits the sagittal arch to 2.7 mm (in vivo navicular drop also includes subtalar eversion and heel-pad compression)"
+  "note": "fitted (least squares, arch_state at no load, toe moment from joint_moment_curves at the equilibrium arch) so the unloaded foot's passive toe moment at 10-50 deg dorsiflexion is the measured one: the windlass raises the arch against this spring, which stands for the tissue that resists arch rise (dorsal ligaments). Model 0.19 / 0.34 / 0.46 / 0.58 / 0.75 N m against 0.00 / 0.04 / 0.25 / 0.55 / 1.11 N m (residuals +0.19 / +0.30 / +0.21 / +0.03 / -0.36). Replaces 140.6 N m/rad, which matched Ker et al. 1987's cadaver stiffness (481 N/mm, digitised by Venkadesan et al. 2017) with navicular drop as the displacement; Ker's displacement is that of the load point (Venkadesan: heel clamped, ball displaced) under running-sized loads, so that calibration compared different quantities"
  },
  "damping": {
   "value": 0.5,
@@ -80,5 +80,11 @@
   "citation": "this work; myo_sim r_foot mesh",
   "status": "estimated",
   "note": "calcaneocuboid line on the lateral column (z >= 0); the 5th-metatarsal base (peroneus brevis insertion, x 0.068) falls distal, the peroneal trochlea (x 0.047) proximal"
+ },
+ "plantar_stiffness": {
+  "value": 331.18,
+  "citation": "Welte L, Kelly LA, Lichtwark GA, Rainbow MJ (2018) J R Soc Interface 15:20180270, Table 2 (9 adults, 80 +- 12 kg; load through the knee from relaxed to 1 BW; skin markers)",
+  "status": "estimated",
+  "note": "fitted so that with the toes plantarflexed 30 deg (fascia slack) the medial longitudinal arch angle (posterior heel, sustentaculum tali, first metatarsal head; ArchState.mla_angle) opens by 2.85 deg from no load to 1 BW, the mean of Welte's slow and fast trials (2.8 +- 0.7, 2.9 +- 0.8 deg); residual < 1e-5 deg. Total flattening spring 353.9 N m/rad. Pull-only: the plantar ligaments (long and short plantar, spring ligament; next to the fascia the main restraints against flattening, Huang et al. 1993, Foot Ankle 14:353, abstract) run below the joint and are slack while the arch rises. Held out: the toes-dorsiflexed trials (2.5 +- 0.8, 2.6 +- 1.0 deg; model 2.73 deg)"
  }
 }

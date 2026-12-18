@@ -27,6 +27,13 @@ Mortensen et al. (2018)'s HYOID 1.2 neck (:mod:`~myosuite.core.fullbody_v2.data.
   body mass is unchanged (records ``skull_mass``, ``neck_mass_budget``,
   ``vertebra_inertia``); the cervical mesh is split among the vertebrae.
 
+Midfoot (``enable_midfoot``). A sagittal Chopart hinge splits the foot into rearfoot
+and forefoot (``forefoot_<side>``). Its spring resists arch rise, and a pull-only
+fixed tendon (:func:`plantar_ligament`) adds the plantar ligaments' stiffness while
+the arch flattens; both are fitted to in-vivo measurements
+(:mod:`~myosuite.core.fullbody_v2.data.midfoot_params`). :func:`arch_state` solves
+the quasi-static arch on a flat floor.
+
 Forefoot corrections (``fix_toe_axis``, ``fix_toe_range``, ``fix_windlass_pulley``,
 ``fix_forefoot_contacts``), opt-in:
 
@@ -720,6 +727,16 @@ SPLIT_ELLIPSOID = "foot_col4"
 _MIRROR = np.array([1.0, 1.0, -1.0])
 
 
+PLANTAR_LIGAMENT = "lig_midfoot_plantar"
+"""Stem of the pull-only fixed tendon ``L = -midfoot_angle`` that adds
+:attr:`MidfootParams.plantar_stiffness` while the arch flattens."""
+
+
+def plantar_ligament(side: str) -> str:
+    """Name of the midfoot plantar-ligament tendon on *side*."""
+    return f"{PLANTAR_LIGAMENT}_{side}"
+
+
 def forefoot_body(side: str) -> str:
     """Forefoot body name on *side*."""
     return f"{FOREFOOT}_{side}"
@@ -868,6 +885,10 @@ def _apply_midfoot_side(
     hinge.springref = 0.0
     hinge.damping = [float(p.damping.value), 0.0, 0.0]
     hinge.armature = float(spec.joint(f"mtp_angle_{side}").armature)
+    plantar = spec.add_tendon(name=plantar_ligament(side))
+    plantar.wrap_joint(midfoot_joint(side), -1.0)
+    plantar.stiffness = [float(p.plantar_stiffness.value), 0.0, 0.0]
+    plantar.springlength = [-2.0 * np.pi, 0.0]
 
     toes = spec.body(f"toes_{side}")
     toes_pos = model.body(f"toes_{side}").pos - joint
@@ -1045,14 +1066,16 @@ def arch_state(
     pitches so both touch it. The floor reaction under the ball follows from the
     moment balance about the heel, and the midfoot hinge balances its moment
     about the joint against the joint spring and the plantar-fascia tendon (the
-    model's own tendon length and moment arm at ``mtp``). The toes carry no load.
+    model's own tendon length and moment arm at ``mtp``) and the plantar ligament
+    (:func:`plantar_ligament`) once the arch flattens. The toes carry no load.
 
     Args:
         model: Compiled model with the midfoot pass.
         load: Vertical load through the ankle [N].
         side: Foot.
         mtp: MTP angle [rad] (negative = toe dorsiflexion, the windlass).
-        stiffness: Midfoot spring [N m/rad]; default the model's.
+        stiffness: Linear midfoot spring [N m/rad] in both directions, replacing the
+            model's joint spring and plantar ligament; default the model's.
         muscles: Native MuJoCo muscles (actuator name -> activation) whose
             isometric force, passive force included, also acts on the midfoot.
 
@@ -1064,6 +1087,9 @@ def arch_state(
     pts = _arch_points(model, side)
     jid = model.joint(midfoot_joint(side)).id
     k = float(model.jnt_stiffness[jid]) if stiffness is None else stiffness
+    lig = model.tendon(plantar_ligament(side)).id
+    k_plantar = 0.0 if stiffness is not None else float(model.tendon_stiffness[lig])
+    engage = float(model.tendon_lengthspring[lig, 1])
     tendon = model.tendon(f"{PLANTAR_FASCIA}_{side}").id
     slack = float(model.tendon_lengthspring[tendon, 1])
     kf = float(model.tendon_stiffness[tendon])
@@ -1115,7 +1141,8 @@ def arch_state(
         lever = np.cross(pts["axis"], ball - pts["joint"])
         q_ground = ball_force * float(n @ lever)
         stretch, dl = fascia(theta)
-        return q_ground - k * theta - kf * stretch * dl + muscle_moment()
+        plantar = k_plantar * max(-theta - engage, 0.0)
+        return q_ground - k * theta + plantar - kf * stretch * dl + muscle_moment()
 
     lo, hi = model.jnt_range[jid]
     theta = brentq(residual, lo, hi, xtol=1e-10)
