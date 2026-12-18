@@ -83,3 +83,42 @@ def test_net_vs_standing_is_walking_minus_standing() -> None:
         "net_vs_standing_power_w_per_kg"
         not in ms.rollout_energetics(r, 0.0)["umberger2010"]
     )
+
+
+def _midfoot_muscles(m) -> list[str]:  # noqa: ANN001
+    """Muscles with a moment about a midfoot or MTP joint in the standing posture."""
+    import mujoco  # noqa: PLC0415
+
+    from myosuite.biomechanics.standing_energetics import standing_posture  # noqa: PLC0415
+
+    d = mujoco.MjData(m)
+    d.qpos[:] = standing_posture(m)
+    mujoco.mj_forward(m, d)
+    moment = np.zeros((m.nu, m.nv))
+    mujoco.mju_sparse2dense(moment, d.actuator_moment, d.moment_rownnz,
+                            d.moment_rowadr, d.moment_colind)  # fmt: skip
+    dofs = [m.jnt_dofadr[m.joint(f"{j}_{s}").id]
+            for j in ("midfoot_angle", "mtp_angle") for s in "rl"]  # fmt: skip
+    return [m.actuator(a).name for a in range(m.nu) if np.abs(moment[a, dofs]).max() > 1e-6]
+
+
+def test_midfoot_body_stands_on_its_forefoot() -> None:
+    """The midfoot body (``enable_midfoot``) holds quiet standing as the default body does
+    (residual below 1 % of body weight, the body weight on the feet), with each foot's
+    forefoot and toes bearing load and no muscle that crosses the arch or the toes held at
+    full activation: in quiet standing the forefoot carries about 28 % and the toes about
+    4 % of the load, with little intrinsic foot muscle activity (Cavanagh, Rodgers &
+    Iiboshi 1987, Foot Ankle 7:262, 107 feet)."""
+    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
+
+    m = compiled_body(resolve_model(V2_MODEL, FullbodyV2SpecConfig(enable_midfoot=True)))
+    s = standing_muscle_power(m)
+    bw = float(m.body_mass.sum()) * 9.81
+    assert s["residual_n"] < 0.01 * bw
+    f = s["ground_force_bw"]
+    assert sum(f.values()) == pytest.approx(1.0, abs=1e-3)
+    for side in "rl":
+        assert f[f"forefoot_{side}"] + f[f"toes_{side}"] > 0.0
+    acts = s["activations"]
+    saturated = {n: acts[n] for n in _midfoot_muscles(m) if acts[n] > 0.99}
+    assert not saturated, saturated
