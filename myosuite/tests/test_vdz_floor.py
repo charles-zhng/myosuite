@@ -319,6 +319,8 @@ LOADED_XFAIL = {
     7: "L -8.5, R -6.1",
     8: "L -5.7, R -6.5",
 }
+
+
 def _toe_tip(m: mujoco.MjModel, side: str) -> tuple[int, np.ndarray]:
     """``(toes body, body-frame point)``: the lowest point under the distal end of the toes' foremost collision geom at ``qpos0``."""
     from myosuite.core import trajectory_contacts as tc  # noqa: PLC0415
@@ -328,7 +330,8 @@ def _toe_tip(m: mujoco.MjModel, side: str) -> tuple[int, np.ndarray]:
     b = m.body(f"toes_{side}").id
     best = None
     for g in np.flatnonzero(
-        (m.geom_bodyid == b) & (m.geom_contype.astype(bool) | m.geom_conaffinity.astype(bool))
+        (m.geom_bodyid == b)
+        & (m.geom_contype.astype(bool) | m.geom_conaffinity.astype(bool))
     ):
         rot = d.geom_xmat[g].reshape(3, 3)
         for end in (-1.0, 1.0):

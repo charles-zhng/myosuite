@@ -541,10 +541,29 @@ def floor_height(m: mujoco.MjModel, qpos: np.ndarray) -> float:
 
 
 HALLUX_CURVE_DEG = (
-    (0, 7.5), (5, 2.0), (10, -4.0), (15, -8.5), (20, -9.5), (25, -9.5), (30, -9.5),
-    (35, -9.0), (40, -8.0), (45, -4.0), (50, 6.0), (55, 21.0), (58, 28.0), (60, 29.5),
-    (62, 28.5), (65, 24.0), (70, 16.0), (75, 12.0), (80, 10.5), (85, 10.5), (90, 11.0),
-    (95, 10.5), (100, 8.5),
+    (0, 7.5),
+    (5, 2.0),
+    (10, -4.0),
+    (15, -8.5),
+    (20, -9.5),
+    (25, -9.5),
+    (30, -9.5),
+    (35, -9.0),
+    (40, -8.0),
+    (45, -4.0),
+    (50, 6.0),
+    (55, 21.0),
+    (58, 28.0),
+    (60, 29.5),
+    (62, 28.5),
+    (65, 24.0),
+    (70, 16.0),
+    (75, 12.0),
+    (80, 10.5),
+    (85, 10.5),
+    (90, 11.0),
+    (95, 10.5),
+    (100, 8.5),
 )
 """Hallux dorsiflexion relative to the forefoot over the gait cycle [% cycle, deg]:
 mean of 50 barefoot young women at 1.24 m/s (Lee et al. 2017, J Foot Ankle Res 10:30,
@@ -579,7 +598,9 @@ def swing_toe_angles(
     pct, deg = np.array(HALLUX_CURVE_DEG, float).T
     flat = (pct >= HALLUX_FLAT_PCT[0]) & (pct <= HALLUX_FLAT_PCT[1])
     rel = np.radians(np.maximum(deg - deg[flat].mean(), 0.0))
-    back = pct[pct <= HALLUX_TOE_OFF_PCT][np.argmax(rel[pct <= HALLUX_TOE_OFF_PCT] <= 0.0)]
+    back = pct[pct <= HALLUX_TOE_OFF_PCT][
+        np.argmax(rel[pct <= HALLUX_TOE_OFF_PCT] <= 0.0)
+    ]
     peak = int(np.argmax(rel))
     join = pct[peak + int(np.argmax(np.diff(rel[peak:]) >= 0.0))]
     rel_off = np.interp(HALLUX_TOE_OFF_PCT, pct, rel)
@@ -598,13 +619,20 @@ def swing_toe_angles(
             t0 = a if a > 0 else b - n_sw
             t1 = b if b < len(stance) else a + n_sw
             t = np.arange(a, b)
-            ph = HALLUX_TOE_OFF_PCT + (100.0 - HALLUX_TOE_OFF_PCT) * (t - t0) / (t1 - t0)
+            ph = HALLUX_TOE_OFF_PCT + (100.0 - HALLUX_TOE_OFF_PCT) * (t - t0) / (
+                t1 - t0
+            )
             ang[t] = np.interp(ph, pct, rel)
             if a > 0:
                 w = np.clip((join - ph) / (join - HALLUX_TOE_OFF_PCT), 0.0, 1.0)
                 ang[t] = np.maximum(ang[t] + w * (up * rested[a - 1, s] - rel_off), 0.0)
             if b < len(stance):
-                t = np.arange(b, min(len(stance), b + int(np.ceil(back / HALLUX_TOE_OFF_PCT * n_st))))
+                t = np.arange(
+                    b,
+                    min(
+                        len(stance), b + int(np.ceil(back / HALLUX_TOE_OFF_PCT * n_st))
+                    ),
+                )
                 ang[t] = np.interp((t - b) / n_st * HALLUX_TOE_OFF_PCT, pct, rel)
         lo, hi = m.jnt_range[j] if m.jnt_limited[j] else (-np.pi, np.pi)
         out[:, s] = np.clip(up * ang, lo, hi)
