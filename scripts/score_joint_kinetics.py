@@ -36,6 +36,15 @@ Method (conventions in :mod:`myosuite.biomechanics.joint_kinetics`):
   ``warnings``; its scores are still reported but marked: ``valid_target`` false on the
   reference, ``camargo_trial_valid_target`` false and ``camargo_invalid_keys`` on each run,
   ``invalid_camargo_groups``, and a :data:`INVALID` suffix in the Markdown table.
+* Reference clip against its plates: for a Camargo clip, the centre of pressure and
+  ankle moment its motion implies on the rollout's body over mid single support
+  against the trial's plate and inverse dynamics
+  (:func:`~myosuite.biomechanics.clip_consistency.midstance_plate_check`, right leg).
+  The clip is flagged when either differs by more than :data:`PLATE_CHECK_SDS`
+  between-subject SDs of the van der Zee 2022 measurement (:func:`plate_check_bounds`):
+  ``camargo_clip_consistent`` false and ``camargo_clip_check`` on each run,
+  ``inconsistent_clip_groups``, and a :data:`CLIP_FLAG` suffix on the group in the
+  Markdown table. A policy that tracks such a clip inherits its misplaced body.
 * Population push-off targets (``population_pushoff``): per-stride plantarflexor peak and
   A2 of each population set, mean and range over subjects, beside the model's per-stride
   values.
@@ -79,6 +88,8 @@ PF = jk.MOMENT_FEATURES["ankle_angle"][0]
 """Ankle plantarflexor moment peak."""
 INVALID = " †"
 """Suffix of own-trial Camargo values whose reference trial fails the CoP check."""
+CLIP_FLAG = " ‡"
+"""Suffix of groups whose reference clip fails the plate check."""
 PLATE_CHECK_SDS = 2.0
 """Width of the plate check in between-subject SDs of the measured mid-stance values:
 a clip off its own plate by more than this sits outside the range that holds about
@@ -732,6 +743,7 @@ def markdown(rep: dict[str, Any]) -> str:
     lines += ["| group | n | " + " | ".join(c[1] for c in cols) + " |",
               "|---|---|" + "---|" * len(cols)]  # fmt: skip
     bad = set(rep.get("invalid_camargo_groups", []))
+    flagged = set(rep.get("inconsistent_clip_groups", []))
     own = lambda k: k.startswith(("camargo_trial:", "clip_phase:camargo"))  # noqa: E731
     for g, v in agg.items():
         n = next(iter(v.values()))["n"]
@@ -740,11 +752,16 @@ def markdown(rep: dict[str, Any]) -> str:
             if k in v else "n/a"
             for k, _ in cols
         ]  # fmt: skip
-        lines.append(f"| {g} | {n} | " + " | ".join(cells) + " |")
+        lines.append(f"| {g}{CLIP_FLAG if g in flagged else ''} | {n} | " + " | ".join(cells) + " |")
     if bad:
         lines += ["", f"{INVALID.strip()} Own-trial Camargo value against a reference trial that fails the "
                   "centre-of-pressure check (see warnings): not a valid target. Groups: "
                   + ", ".join(sorted(bad)) + "."]  # fmt: skip
+    if flagged:
+        lines += ["", f"{CLIP_FLAG.strip()} Reference clip inconsistent with its plates in mid single support "
+                  "(implied centre of pressure or ankle moment off the trial's beyond the measured spread; "
+                  "see camargo_clip_check): every score of the group follows a misplaced body. Groups: "
+                  + ", ".join(sorted(flagged)) + "."]  # fmt: skip
     pop = rep.get("population_pushoff", {})
     lines += ["", "## Push-off per stride (each stride's own peak)", "",
               "| source | PF peak N m/kg | A2 W/kg | n |", "|---|---|---|---|"]  # fmt: skip
@@ -825,6 +842,8 @@ def markdown(rep: dict[str, Any]) -> str:
             f"### {name} ({run['group']}, Camargo trial {run['camargo_trial']}"
             + ("" if run.get("camargo_trial_valid_target", True)
                else f"; fails the CoP check, camargo_trial rows not a valid target{INVALID}")
+            + ("" if run.get("camargo_clip_consistent") is not False
+               else f"; reference clip inconsistent with its plates{CLIP_FLAG}")
             + ")",
             "",
         ]  # fmt: skip
@@ -1055,6 +1074,10 @@ def main(argv: list[str] | None = None) -> int:
                 for k in run["headline"]
                 if k.startswith(("camargo_trial:", "clip_phase:camargo"))
             )
+        check = clip_plate_check(model_for(r)[0], str(r["clip"]), args.refs)
+        run["camargo_clip_consistent"] = None if check is None else check["consistent"]
+        if check is not None:
+            run["camargo_clip_check"] = {k: v for k, v in check.items() if k != "curves"}
         rep["runs"][name] = run
         curves["runs"][name] = {
             c: {"moment": v["moment"]["net"].mean(0), "power": v["power"].mean(0),
@@ -1068,6 +1091,9 @@ def main(argv: list[str] | None = None) -> int:
             for r in rep["runs"].values()
             if not r["camargo_trial_valid_target"]
         }
+    )
+    rep["inconsistent_clip_groups"] = sorted(
+        {r["group"] for r in rep["runs"].values() if r["camargo_clip_consistent"] is False}
     )
     rep["population_pushoff"] = population_pushoff_targets(refs)
     rep["population_late_swing"] = population_late_swing(refs)

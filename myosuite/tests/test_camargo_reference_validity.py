@@ -329,3 +329,30 @@ def test_markdown_marks_groups_whose_clip_fails_the_plate_check() -> None:
     assert f"| a{sjk.CLIP_FLAG} | 1 |" in md
     assert "| b | 1 |" in md
     assert md.count("reference clip inconsistent with its plates") == 1
+
+
+def test_clip_plate_check_skips_clips_of_other_datasets(tmp_path: Path) -> None:
+    import json  # noqa: PLC0415
+
+    from myosuite.biomechanics.retarget import REFIT_META_KEY  # noqa: PLC0415
+
+    clip = tmp_path / "c.npz"
+    np.savez(clip, **{REFIT_META_KEY: json.dumps({"dataset": "kit2016"})})
+    assert _scorer().clip_plate_check(None, str(clip), tmp_path) is None
+
+
+def test_markdown_marks_groups_whose_clip_fails_the_plate_check() -> None:
+    sjk = _scorer()
+    ref = {"source": "s", "n_subjects": 9, "n_cycles": 9, "speed_m_s": 1.25, "stride_s": 1.1, "peaks": {}}
+    run = {"camargo_trial": "camargo_AB07_1.25", "headline": {}, "vs": {}, "muscle": {}}
+    rep = {
+        "groups": {g: {"speed_m_s": {"mean": 1.2, "sd": 0.0, "n": 1}} for g in ("a", "b")},
+        "references": {"vanderzee_1.25": ref},
+        "runs": {"x": run | {"group": "a", "camargo_clip_consistent": False},
+                 "y": run | {"group": "b", "camargo_clip_consistent": True}},
+        "inconsistent_clip_groups": ["a"],
+    }  # fmt: skip
+    md = sjk.markdown(rep)
+    assert f"| a{sjk.CLIP_FLAG} | 1 |" in md
+    assert "| b | 1 |" in md
+    assert md.count("reference clip inconsistent with its plates") == 1
