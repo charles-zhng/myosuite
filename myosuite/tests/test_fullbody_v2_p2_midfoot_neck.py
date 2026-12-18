@@ -31,9 +31,6 @@ NECK_SOURCE_CLAVICLE = FullbodyV2SpecConfig(enable_neck=True, fix_clavicle_lengt
 """The source neck model's clavicle: with ``fix_clavicle_length`` the clavicular and
 scapular origins move with the lengthened bone (moment arms up to 6.6 mm off)."""
 
-KER_INTACT = 481.0
-"""Intact-foot arch stiffness [N/mm] (Ker et al. 1987, via Venkadesan 2017)."""
-
 
 @pytest.fixture(scope="module")
 def base() -> mujoco.MjModel:
@@ -74,7 +71,14 @@ def test_toggles_default_off_and_pass_not_run(base: mujoco.MjModel) -> None:
 
 def test_params_are_cited() -> None:
     p = load_midfoot_params()
-    for c in (*p.joint_pos, *p.axis, *p.range, p.stiffness, p.damping):
+    for c in (
+        *p.joint_pos,
+        *p.axis,
+        *p.range,
+        p.stiffness,
+        p.plantar_stiffness,
+        p.damping,
+    ):
         assert c.citation and c.status in lp.STATUSES
     for c in npar.load_neck_data().records.values():
         assert c.citation and c.status in lp.STATUSES
@@ -147,14 +151,32 @@ def test_extrinsic_muscles_cross_the_midfoot(midfoot: mujoco.MjModel) -> None:
         assert arm(m) == pytest.approx(0.0, abs=1e-12), m
 
 
-def test_arch_stiffness_is_calibrated(midfoot: mujoco.MjModel) -> None:
-    bw = midfoot.body_mass.sum() * 9.81
-    s0 = amn.arch_state(midfoot, 0.0, stiffness=1.0)
-    s1 = amn.arch_state(midfoot, bw)
-    drop = s0.navicular_height - s1.navicular_height
-    assert s1.angle < 0
-    assert bw / (drop * 1e3) == pytest.approx(KER_INTACT, rel=0.02)
-    assert 0 < s1.fascia_force < 1189.0  # Kitaoka 1994 failure load
+def test_plantar_ligament_resists_only_flattening() -> None:
+    """The midfoot spring is the joint's in both directions plus the plantar ligament
+    while the arch flattens (negative midfoot angle); the arch's measured response is
+    in ``test_fullbody_v2_midfoot_arch.py``."""
+    m = build_fullbody_v2_spec(MIDFOOT).compile()
+    p = load_midfoot_params()
+    d = mujoco.MjData(m)
+    for s in amn.SIDES:
+        j = m.joint(amn.midfoot_joint(s))
+        lig = m.tendon(amn.plantar_ligament(s)).id
+        kp = float(p.plantar_stiffness.value)
+        assert m.jnt_stiffness[j.id] == pytest.approx(float(p.stiffness.value))
+        assert m.tendon_stiffness[lig] == pytest.approx(kp)
+        for theta in (-0.1, -0.02, 0.02, 0.1):
+            qfrc = []
+            for k in (kp, 0.0):
+                m.tendon_stiffness[lig] = k
+                d.qpos[:] = m.qpos0
+                d.qpos[j.qposadr[0]] = theta
+                mujoco.mj_fwdPosition(m, d)
+                mujoco.mj_fwdVelocity(m, d)
+                qfrc.append(float(d.qfrc_passive[j.dofadr[0]]))
+            m.tendon_stiffness[lig] = kp
+            assert d.ten_length[lig] == pytest.approx(-theta)
+            expected = kp * -theta if theta < 0 else 0.0
+            assert qfrc[0] - qfrc[1] == pytest.approx(expected, abs=1e-9)
 
 
 def test_windlass_raises_the_arch(midfoot: mujoco.MjModel) -> None:

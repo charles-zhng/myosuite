@@ -27,6 +27,13 @@ Mortensen et al. (2018)'s HYOID 1.2 neck (:mod:`~myosuite.core.fullbody_v2.data.
   body mass is unchanged (records ``skull_mass``, ``neck_mass_budget``,
   ``vertebra_inertia``); the cervical mesh is split among the vertebrae.
 
+Midfoot (``enable_midfoot``). A sagittal Chopart hinge splits the foot into rearfoot
+and forefoot (``forefoot_<side>``). Its spring resists arch rise, and a pull-only
+fixed tendon (:func:`plantar_ligament`) adds the plantar ligaments' stiffness while
+the arch flattens; both are fitted to in-vivo measurements
+(:mod:`~myosuite.core.fullbody_v2.data.midfoot_params`). :func:`arch_state` solves
+the quasi-static arch on a flat floor.
+
 Forefoot corrections (``fix_toe_axis``, ``fix_toe_range``, ``fix_windlass_pulley``,
 ``fix_forefoot_contacts``), opt-in:
 
@@ -720,6 +727,16 @@ SPLIT_ELLIPSOID = "foot_col4"
 _MIRROR = np.array([1.0, 1.0, -1.0])
 
 
+PLANTAR_LIGAMENT = "lig_midfoot_plantar"
+"""Stem of the pull-only fixed tendon ``L = -midfoot_angle`` that adds
+:attr:`MidfootParams.plantar_stiffness` while the arch flattens."""
+
+
+def plantar_ligament(side: str) -> str:
+    """Name of the midfoot plantar-ligament tendon on *side*."""
+    return f"{PLANTAR_LIGAMENT}_{side}"
+
+
 def forefoot_body(side: str) -> str:
     """Forefoot body name on *side*."""
     return f"{FOREFOOT}_{side}"
@@ -868,6 +885,10 @@ def _apply_midfoot_side(
     hinge.springref = 0.0
     hinge.damping = [float(p.damping.value), 0.0, 0.0]
     hinge.armature = float(spec.joint(f"mtp_angle_{side}").armature)
+    plantar = spec.add_tendon(name=plantar_ligament(side))
+    plantar.wrap_joint(midfoot_joint(side), -1.0)
+    plantar.stiffness = [float(p.plantar_stiffness.value), 0.0, 0.0]
+    plantar.springlength = [-2.0 * np.pi, 0.0]
 
     toes = spec.body(f"toes_{side}")
     toes_pos = model.body(f"toes_{side}").pos - joint
@@ -951,6 +972,10 @@ NAVICULAR = (0.075, 0.040, -0.011)
 PLANTAR_FASCIA = "lig_PF"
 """Stem of the plantar-fascia tendon added by the ligament pass."""
 
+SUSTENTACULUM_TENDON = "fhl"
+"""Muscle whose first calcaneal path site, in its groove under the sustentaculum tali,
+is the apex of the medial longitudinal arch angle (:attr:`ArchState.mla_angle`)."""
+
 
 @dataclass(frozen=True)
 class ArchState:
@@ -963,6 +988,10 @@ class ArchState:
         fascia_strain: Plantar-fascia strain (0 below slack).
         fascia_force: Plantar-fascia tension [N].
         ball_force: Floor reaction under the first metatarsal head [N].
+        mla_angle: Medial longitudinal arch angle [rad] as Welte et al. (2018) define
+            it, projected on the sagittal plane: at the sustentaculum tali between the
+            posterior heel and the first metatarsal head centre; it grows as the arch
+            flattens.
     """
 
     angle: float
@@ -971,6 +1000,7 @@ class ArchState:
     fascia_strain: float
     fascia_force: float
     ball_force: float
+    mla_angle: float
 
 
 def _arch_points(model: mujoco.MjModel, side: str) -> dict[str, np.ndarray]:
@@ -988,10 +1018,24 @@ def _arch_points(model: mujoco.MjModel, side: str) -> dict[str, np.ndarray]:
         return e - np.array([0.0, model.geom_size[gid, 0], 0.0])
 
     joint = model.body_pos[fore].copy()
+    tendon = model.tendon(f"{SUSTENTACULUM_TENDON}_{side}_tendon").id
+    sites = [
+        int(model.wrap_objid[w])
+        for w in range(
+            model.tendon_adr[tendon],
+            model.tendon_adr[tendon] + model.tendon_num[tendon],
+        )
+        if model.wrap_type[w] == mujoco.mjtWrap.mjWRAP_SITE
+    ]
+    sust = next(
+        model.site_pos[i].copy() for i in sites if model.site_bodyid[i] == calcn
+    )
     return {
         "heel": end(heel_geom, front=False),
         "ball_f": end(ball_geom, front=True),
         "nav_f": _right(NAVICULAR, side) - joint,
+        "mt1_f": metatarsal_head_spheres(model, side)["mt1"][0] - joint,
+        "sust": sust,
         "ankle": -model.body_pos[calcn].copy(),
         "joint": joint,
         "axis": model.jnt_axis[model.joint(midfoot_joint(side)).id].copy(),
@@ -1022,25 +1066,31 @@ def arch_state(
     pitches so both touch it. The floor reaction under the ball follows from the
     moment balance about the heel, and the midfoot hinge balances its moment
     about the joint against the joint spring and the plantar-fascia tendon (the
-    model's own tendon length and moment arm at ``mtp``). The toes carry no load.
+    model's own tendon length and moment arm at ``mtp``) and the plantar ligament
+    (:func:`plantar_ligament`) once the arch flattens. The toes carry no load.
 
     Args:
         model: Compiled model with the midfoot pass.
         load: Vertical load through the ankle [N].
         side: Foot.
         mtp: MTP angle [rad] (negative = toe dorsiflexion, the windlass).
-        stiffness: Midfoot spring [N m/rad]; default the model's.
+        stiffness: Linear midfoot spring [N m/rad] in both directions, replacing the
+            model's joint spring and plantar ligament; default the model's.
         muscles: Native MuJoCo muscles (actuator name -> activation) whose
             isometric force, passive force included, also acts on the midfoot.
 
     Returns:
-        The equilibrium state.
+        The equilibrium state; at the joint limit the net moment pushes toward when
+        no equilibrium lies inside the range, as the joint limit would hold it.
     """
     from scipy.optimize import brentq  # noqa: PLC0415
 
     pts = _arch_points(model, side)
     jid = model.joint(midfoot_joint(side)).id
     k = float(model.jnt_stiffness[jid]) if stiffness is None else stiffness
+    lig = model.tendon(plantar_ligament(side)).id
+    k_plantar = 0.0 if stiffness is not None else float(model.tendon_stiffness[lig])
+    engage = float(model.tendon_lengthspring[lig, 1])
     tendon = model.tendon(f"{PLANTAR_FASCIA}_{side}").id
     slack = float(model.tendon_lengthspring[tendon, 1])
     kf = float(model.tendon_stiffness[tendon])
@@ -1077,6 +1127,13 @@ def arch_state(
         n = np.array([-u[1], u[0], 0.0])
         return ball, nav, u, n
 
+    def mla(theta: float) -> float:
+        mt1 = pts["joint"] + _rot(pts["axis"], theta) @ pts["mt1_f"]
+        back, front = pts["heel"] - pts["sust"], mt1 - pts["sust"]
+        planar = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+        a, b = planar @ back, planar @ front
+        return float(np.arccos(a @ b / (np.linalg.norm(a) * np.linalg.norm(b))))
+
     def residual(theta: float) -> float:
         ball, _, u, n = geometry(theta)
         ball_force = (
@@ -1085,10 +1142,17 @@ def arch_state(
         lever = np.cross(pts["axis"], ball - pts["joint"])
         q_ground = ball_force * float(n @ lever)
         stretch, dl = fascia(theta)
-        return q_ground - k * theta - kf * stretch * dl + muscle_moment()
+        plantar = k_plantar * max(-theta - engage, 0.0)
+        return q_ground - k * theta + plantar - kf * stretch * dl + muscle_moment()
 
     lo, hi = model.jnt_range[jid]
-    theta = brentq(residual, lo, hi, xtol=1e-10)
+    r_lo, r_hi = residual(lo), residual(hi)
+    if r_lo < 0.0 and r_hi < 0.0:
+        theta = float(lo)
+    elif r_lo > 0.0 and r_hi > 0.0:
+        theta = float(hi)
+    else:
+        theta = brentq(residual, lo, hi, xtol=1e-10)
     ball, nav, u, n = geometry(theta)
     stretch, _ = fascia(theta)
     ball_force = load * ((pts["ankle"] - pts["heel"]) @ u) / ((ball - pts["heel"]) @ u)
@@ -1099,6 +1163,7 @@ def arch_state(
         fascia_strain=stretch / slack,
         fascia_force=kf * stretch,
         ball_force=float(ball_force),
+        mla_angle=mla(theta),
     )
 
 
