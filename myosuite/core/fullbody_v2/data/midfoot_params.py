@@ -32,22 +32,27 @@ class MidfootParams:
         axis: Hinge axis in ``calcn_r`` (unit); positive rotation turns the
             forefoot into plantarflexion, adduction and inversion.
         range: ``(low, high)`` [rad].
-        stiffness: Joint spring [N m/rad] in both directions (the tissue other than
-            the plantar fascia that resists arch rise).
+        rise_stiffness: Coefficients ``(a, b, c)`` [N m/rad, N m/rad^2, N m/rad^3]
+            of the moment ``a x + b x^2 + c x^3`` resisting arch rise, ``x`` the
+            midfoot angle past :attr:`rise_engage`; the hinge has no spring of its
+            own.
+        rise_engage: Midfoot angle [rad] at which the arch-rise element becomes
+            taut.
         damping: [N m s/rad].
         medial_split_x: ``calcn_r`` x [m] beyond which a point with ``z < 0``
             belongs to the forefoot (talonavicular line).
         lateral_split_x: The same for ``z >= 0`` (calcaneocuboid line).
-        plantar_stiffness: Spring [N m/rad] added to ``stiffness`` when the arch
-            flattens (negative midfoot angle): the plantar ligaments, which are slack
-            while the arch rises.
+        plantar_stiffness: Spring [N m/rad] resisting arch flattening (negative
+            midfoot angle): the plantar ligaments, which are slack while the arch
+            rises.
         meta: The ``meta`` block.
     """
 
     joint_pos: tuple[Cited, Cited, Cited]
     axis: tuple[Cited, Cited, Cited]
     range: tuple[Cited, Cited]
-    stiffness: Cited
+    rise_stiffness: tuple[Cited, Cited, Cited]
+    rise_engage: Cited
     damping: Cited
     medial_split_x: Cited
     lateral_split_x: Cited
@@ -73,7 +78,8 @@ def load_midfoot_params() -> MidfootParams:
         joint_pos=vec3("joint_pos"),
         axis=vec3("axis"),
         range=(lo, hi),
-        stiffness=Cited(**raw["stiffness"]),
+        rise_stiffness=vec3("rise_stiffness"),
+        rise_engage=Cited(**raw["rise_engage"]),
         damping=Cited(**raw["damping"]),
         medial_split_x=Cited(**raw["medial_split_x"]),
         lateral_split_x=Cited(**raw["lateral_split_x"]),

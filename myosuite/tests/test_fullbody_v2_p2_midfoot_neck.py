@@ -76,6 +76,7 @@ def test_params_are_cited() -> None:
         *p.axis,
         *p.range,
         *p.rise_stiffness,
+        p.rise_engage,
         p.plantar_stiffness,
         p.damping,
     ):
@@ -153,13 +154,13 @@ def test_extrinsic_muscles_cross_the_midfoot(midfoot: mujoco.MjModel) -> None:
 
 def test_arch_springs_are_one_sided() -> None:
     """The hinge has no spring of its own: the dorsal element (non-negative polynomial)
-    resists only arch rise (positive midfoot angle) and the plantar ligament only
+    resists only arch rise past its engagement angle and the plantar ligament only
     flattening; the arch's measured response is in ``test_fullbody_v2_midfoot_arch.py``."""
     m = build_fullbody_v2_spec(MIDFOOT).compile()
     p = load_midfoot_params()
     a, b, c = (float(x.value) for x in p.rise_stiffness)
-    kp = float(p.plantar_stiffness.value)
-    assert min(a, b, c) >= 0.0
+    kp, engage = float(p.plantar_stiffness.value), float(p.rise_engage.value)
+    assert min(a, b, c, engage) >= 0.0
     d = mujoco.MjData(m)
     for s in amn.SIDES:
         j = m.joint(amn.midfoot_joint(s))
@@ -182,7 +183,7 @@ def test_arch_springs_are_one_sided() -> None:
                 qfrc.append(float(d.qfrc_passive[j.dofadr[0]]))
             assert d.ten_length[rise] == pytest.approx(theta)
             assert d.ten_length[lig] == pytest.approx(-theta)
-            x = max(theta, 0.0)
+            x = max(theta - engage, 0.0)
             expected = kp * max(-theta, 0.0) - (a * x + b * x**2 + c * x**3)
             assert qfrc[0] - qfrc[1] == pytest.approx(expected, abs=1e-9)
 
