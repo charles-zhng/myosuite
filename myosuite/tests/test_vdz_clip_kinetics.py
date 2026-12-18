@@ -7,9 +7,10 @@
 The clips are fitted (``scripts/mimic/retarget_vdz_markers.py``) to the 1.25 m/s
 preferred-walking trial (T21) of two subjects with upper-body markers (p4 and p7: their
 thigh and shank clusters and acromion span keep the standing trial's distances within
-5 mm in T21, so the standing calibration holds), on each
-subject's scaled default ``myofullbody_v2`` body, the trunk and arms fitted to
-their markers. Played as kinematics, a clip implies one ground wrench per frame; in
+5 mm in T21, so the standing calibration holds) on each
+subject's scaled body, the trunk and arms fitted to their markers, and put on the
+default ``myofullbody_v2`` body (joint angles kept, root refitted to the stance feet;
+``on_default_body``). Played as kinematics, a clip implies one ground wrench per frame; in
 single support it acts on the stance foot (:mod:`myosuite.biomechanics.clip_consistency`).
 For each subject and leg:
 
@@ -25,8 +26,8 @@ For each subject and leg:
   markers do: each slip statistic of the clip's lowest foot point
   (:func:`~myosuite.core.trajectory_contacts.contact_kinematics`: stance and
   midstance median speed, mean forward speed) must not exceed the same statistic of
-  the same material points on the same frames carried rigidly by the foot markers
-  alone (CAL, 5TH and the malleoli midpoint,
+  the same material points of the subject-body fit on the same frames carried
+  rigidly by the foot markers alone (CAL, 5TH and the malleoli midpoint,
   :func:`~myosuite.biomechanics.marker_ik.cluster_poses`). The markers are what the
   clip is fitted to, so their own motion on the belt (skin motion, the cluster's
   rigid-body error, the belt speed) is the least slip the fit can be asked for;
@@ -34,7 +35,12 @@ For each subject and leg:
   along the lab's lateral axis, Visual3D's centre and component; along the hinge axis
   about the hinge, that moment of the foot is the clip's ankle torque less armature;
 * the marker residuals must stay within 20 mm RMS and 40 mm at the 99th percentile
-  (OpenSim's IK guideline: RMS under 2 cm, maximum 2-4 cm).
+  (OpenSim's IK guideline: RMS under 2 cm, maximum 2-4 cm);
+* over 25-60 % of each belt stance, in single support, the implied centre of pressure
+  ahead of the ankle and the implied ankle moment must match the belt's (ahead of the
+  malleoli midpoint) and Visual3D's within two between-subject SDs of those measured
+  values at 1.25 m/s (``plate_check_bounds`` of ``scripts/score_joint_kinetics.py``,
+  as ``test_camargo_clip_plates.py``).
 """
 
 from __future__ import annotations
@@ -114,7 +120,7 @@ def _marker_slip(subject: int) -> dict[str, float]:
     from myosuite.biomechanics import marker_ik as mik  # noqa: PLC0415
     from myosuite.core import trajectory_contacts as tc  # noqa: PLC0415
 
-    f = _fit(subject)
+    f = _fit(subject).source or _fit(subject)
     m, q, stance = f.model, f.qpos, f.stance
     dt = 1.0 / float(f.meta["frequency"])
     coll = m.geom_contype.astype(bool) | m.geom_conaffinity.astype(bool)
@@ -288,7 +294,9 @@ def test_vdz_ankle_moment_compared_about_the_malleoli(subject: int) -> None:
 
     f = _fit(subject)
     m, q = f.model, f.qpos
-    rep = _workflow().belt_inverse_dynamics(m, q, f.meta, subject, TRIAL, f.markers)
+    rep = _workflow().belt_inverse_dynamics(
+        m, q, f.meta, subject, TRIAL, f.markers, f.source
+    )
     for side in SIDES:
         ank = rep[side]["ank"]
         print(subject, side, {k: v for k, v in ank.items() if "35_50" in k})
@@ -311,3 +319,23 @@ def test_vdz_ankle_moment_compared_about_the_malleoli(subject: int) -> None:
     inner = slice(2, -2)
     err = np.sqrt(np.mean((foot[inner] - want[inner]) ** 2))
     assert err < 0.05 * np.sqrt(np.mean(want[inner] ** 2))
+
+
+@functools.lru_cache(maxsize=1)
+def _bounds() -> dict[str, float]:
+    from myosuite.core.fullbody_v2.reference_data import biomech_refs_root  # noqa: PLC0415
+
+    sjk = _module("score_joint_kinetics", ROOT / "scripts" / "score_joint_kinetics.py")
+    return sjk.plate_check_bounds(biomech_refs_root())
+
+
+@pytest.mark.biomech_refs(*DATA, "gait/vanderzee2022/trial_look_up.xlsx")
+@pytest.mark.parametrize("side", SIDES)
+@pytest.mark.parametrize("subject", SUBJECTS)
+def test_vdz_clip_midstance_matches_its_plates(subject: int, side: str) -> None:
+    got = _workflow().plate_check(_fit(subject), subject, TRIAL, side)
+    b = _bounds()
+    print(subject, side, {k: v for k, v in got.items() if k != "curves"}, b)
+    assert got["n_stances"] >= 5
+    assert abs(got["cop_offset_m"]) <= b["cop_m"], "centre of pressure"
+    assert abs(got["ankle_offset_nm_kg"]) <= b["ankle_nm_kg"], "ankle"

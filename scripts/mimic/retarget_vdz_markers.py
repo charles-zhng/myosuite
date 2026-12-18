@@ -36,6 +36,14 @@ far as keeps the toes out of the belt
 not refitted to the contacts unless ``--contact-fit``; its correction is then reported
 against the marker error.
 
+The markers belong to the subject's body, so they are fitted on the subject body; the
+clip is then put on the unscaled default body (:func:`on_default_body`), the body the
+training clips are for, as the Camargo clips are: the subject's joint angles and timing
+are kept and the root translation is refitted to the stance feet
+(:func:`~myosuite.core.trajectory_contacts.fit_root_and_toes`), so the stride and the
+walking speed follow the default body's leg length. ``--subject-scaled`` keeps the clip
+on the subject body.
+
 The clip covers whole right-leg gait cycles of ``--duration`` seconds starting at the
 first right heel strike after ``--skip`` seconds, at the marker rate (120 Hz). It is
 written with :func:`~myosuite.biomechanics.retarget.save_refit`, with its subject-body
@@ -841,6 +849,8 @@ class TrialFit:
         markers: ``marker -> (T, 3)`` fitted (filtered) marker tracks in the clip's
             frame (belt speed added like the root) [m].
         hip_centres: The functional hip centres (:func:`subject_hip_centres`).
+        source: For a clip put on the default body (:func:`on_default_body`), the
+            subject-body fit it came from; ``None`` for a fit on the subject body.
     """
 
     model: mujoco.MjModel
@@ -850,6 +860,7 @@ class TrialFit:
     calibration: Any
     markers: dict[str, np.ndarray]
     hip_centres: dict[str, Any]
+    source: TrialFit | None = None
 
 
 def fit_trial(
@@ -871,6 +882,7 @@ def fit_details(
     lowpass_hz: float | None = 6.0,
     belt_speed: float | None = None,
     contact_fit: bool = False,
+    subject_scaled: bool = False,
 ) -> TrialFit:
     """Fit one trial; writes nothing but the cached subject records.
 
@@ -885,6 +897,8 @@ def fit_details(
         belt_speed: Belt speed [m/s]; ``None``: measured from the stance feet
             (:func:`~myosuite.integrations.vanderzee2022.belt_speed`).
         contact_fit: Refit the root translation to the stance feet afterwards.
+        subject_scaled: Keep the clip on the subject body instead of putting it on
+            the default body (:func:`on_default_body`).
     """
     from myosuite.biomechanics import joint_kinetics as jk  # noqa: PLC0415
     from myosuite.biomechanics import marker_ik as mik  # noqa: PLC0415
@@ -1040,7 +1054,110 @@ def fit_details(
         n: v[a : b + 1] + np.outer(speed * t, [1.0, 0.0, 0.0]) - [0.0, 0.0, floor]
         for n, v in tracks.items()
     }
-    return TrialFit(m, qpos, meta, stance, cal, clip_tracks, hjc)
+    fit = TrialFit(m, qpos, meta, stance, cal, clip_tracks, hjc)
+    if subject_scaled:
+        return fit
+    scales = sbody.config(base_config(body)).scales
+    return on_default_body(fit, tc.support_share(stance, load), scales, body)
+
+
+def _carry(
+    points: dict[str, np.ndarray],
+    bodies: dict[str, str],
+    src: tuple[mujoco.MjModel, np.ndarray],
+    dst: tuple[mujoco.MjModel, np.ndarray],
+    scales: dict[str, float],
+) -> dict[str, np.ndarray]:
+    """Point tracks moved with their bodies from one posed model to another.
+
+    Each point keeps its position in its body's frame, divided by that body's factor
+    of the source over the destination (*scales*: ``body -> factor`` of the source,
+    the destination unscaled).
+    """
+    out = {n: np.empty_like(x) for n, x in points.items()}
+    ds, dd = mujoco.MjData(src[0]), mujoco.MjData(dst[0])
+    for k in range(len(src[1])):
+        ds.qpos[:], dd.qpos[:] = src[1][k], dst[1][k]
+        mujoco.mj_kinematics(src[0], ds)
+        mujoco.mj_kinematics(dst[0], dd)
+        for n, x in points.items():
+            b = bodies[n]
+            i, j = src[0].body(b).id, dst[0].body(b).id
+            local = ds.xmat[i].reshape(3, 3).T @ (x[k] - ds.xpos[i]) / scales.get(b, 1.0)
+            out[n][k] = dd.xpos[j] + dd.xmat[j].reshape(3, 3) @ local
+    return out
+
+
+def on_default_body(
+    fit: TrialFit, support: np.ndarray, scales: dict[str, float], body: str = BODY
+) -> TrialFit:
+    """A subject-body fit put on the unscaled default body.
+
+    The joint angles (MTP back at the fit's zero) and the timing are kept; the root
+    translation is refitted so that the lowest point of each stance foot stays still
+    on the floor, weighted by the belt's share of the load, and the toes rest on it
+    (:func:`~myosuite.core.trajectory_contacts.fit_root_and_toes`), as for the Camargo
+    clips. The markers are carried with their bodies (:func:`_carry`), so the
+    malleoli midpoint stays the default body's. The marker residuals and the standing
+    calibration in the metadata are the subject-body fit's.
+
+    Args:
+        fit: The fit on the subject body.
+        support: ``(T, 2)`` support shares (:func:`~myosuite.core.trajectory_contacts.support_share`).
+        scales: ``body -> factor`` of the subject body.
+        body: Base body (supermimic ``BODIES`` name).
+
+    Returns:
+        The clip on the default body, with *fit* as its ``source``.
+    """
+    from myosuite.core import trajectory_contacts as tc  # noqa: PLC0415
+    from myosuite.envs.myo.tasks.mimic.tracking.models import (  # noqa: PLC0415
+        ModelInfo,
+        compiled_body,
+        kinematic_fingerprint,
+        model_cfg,
+        model_version,
+        resolve_model,
+    )
+
+    name = resolve_model("myofullbody_v2", base_config(body))
+    m = compiled_body(name)
+    dt = 1.0 / float(fit.meta["frequency"])
+    r = ModelInfo(m).root_qadr
+    q = fit.qpos.copy()
+    for side in "lr":
+        q[:, m.jnt_qposadr[m.joint(f"mtp_angle_{side}").id]] = 0.0
+    q, toes = tc.fit_root_and_toes(m, q, support, r, dt)
+    shift = np.linalg.norm(q[:, r : r + 3] - fit.qpos[:, r : r + 3], axis=1)
+    t = np.arange(len(q)) * dt
+    speed = float(np.linalg.norm(q[-1, r : r + 2] - q[0, r : r + 2]) / t[-1])
+    src = fit.meta["residuals"]
+    keep = ("marker_error", "static_error_mm", "static_pose_deg", "pelvis",
+            "ik_iterations_max", "lab_root_drift_mps")  # fmt: skip
+    meta = dict(fit.meta)
+    meta |= {
+        "model": model_cfg(name).clip_family,
+        "model_variant": name,
+        "model_version": model_version(name),
+        "model_fingerprint": kinematic_fingerprint(name),
+        "body_transfer": "fitted on the subject body (subject_body); joint angles and "
+        "timing kept on the default body, root translation refitted to the stance "
+        "feet and toes rested on the floor (fit_root_and_toes)",
+        "residuals": {
+            **{k: src[k] for k in keep},
+            "toes": toes,
+            "root_shift_from_subject_fit_mm": {
+                "median": float(np.median(shift) * 1e3),
+                "max": float(shift.max() * 1e3),
+            },
+            "root_speed_mps_fitted": speed,
+            "subject_body_fit": src,
+            **tc.contact_kinematics(m, q, fit.stance, dt),
+        },
+    }
+    bodies = {lm.source: lm.body for lm in fit.calibration.lmap.landmarks}
+    markers = _carry(fit.markers, bodies, (fit.model, fit.qpos), (m, q), scales)
+    return dataclasses.replace(fit, model=m, qpos=q, meta=meta, markers=markers, source=fit)
 
 
 SEGMENT_POINTS: dict[str, tuple[str, ...]] = {
@@ -1195,11 +1312,14 @@ def marker_fidelity(fit: TrialFit) -> dict[str, Any]:
     ASIS midpoint over the right cycle: peak-to-peak [m] and the cycle percentage
     of the most forward point, mean curve); torso pitch from the markers (hip-centre
     midpoint to acromion midpoint, against vertical) and its fitted twin, range per
-    right cycle [deg]; marker residual RMS by region [mm].
+    right cycle [deg]; marker residual RMS by region [mm]. A clip put on the default
+    body is judged by the subject-body fit it came from (``fit.source``): the markers
+    belong to that body.
     """
     from myosuite.biomechanics import clip_consistency as cc  # noqa: PLC0415
     from myosuite.biomechanics import marker_ik as mik  # noqa: PLC0415
 
+    fit = fit.source or fit
     m, q, meta, cal = fit.model, fit.qpos, fit.meta, fit.calibration
     dt = 1.0 / float(meta["frequency"])
     t = np.arange(len(q)) * dt
@@ -1536,6 +1656,7 @@ def belt_inverse_dynamics(
     subject: int,
     trial: int,
     markers: dict[str, np.ndarray],
+    source: TrialFit | None = None,
 ) -> dict[str, Any]:
     """Inverse dynamics of a clip with each belt's measured force at its measured centre of pressure.
 
@@ -1549,7 +1670,9 @@ def belt_inverse_dynamics(
     lab's lateral axis; the ankle's ``malleoli_*`` entries compare the clip's moment
     on the foot about that point (*markers*, the clip-frame tracks of
     :class:`TrialFit`; :func:`~myosuite.biomechanics.joint_kinetics.proximal_moment`)
-    along the same axis.
+    along the same axis. For a clip put on the default body (*source*: the subject-body
+    fit), each centre of pressure keeps its place under the subject's calcaneus,
+    carried onto the default body's (:func:`_carry`, divided by the foot's factor).
 
     Returns:
         ``residual_force_bw_rms`` (free joint, fore-aft / lateral / vertical) and per
@@ -1590,6 +1713,10 @@ def belt_inverse_dynamics(
         tz = np.interp(t, tf, raw.free_moment[:, k])
         c[:, 0] += speed * t
         c[:, 2] -= floor  # the clip frame is the lab lowered by the floor height
+        if source is not None:
+            foot = f"calcn_{side}"
+            scale = {foot: float(meta["subject_body"]["segment_factors"]["foot"])}
+            c = _carry({"c": c}, {"c": foot}, (source.model, source.qpos), (m, qpos), scale)["c"]
         load = f[:, 2] > vdz.CONTACT_N
         f[~load] = 0.0
         mom = np.cross(c, f)
@@ -1666,6 +1793,26 @@ def belt_inverse_dynamics(
     return out
 
 
+def plate_check(fit: TrialFit, subject: int, trial: int, side: str) -> dict[str, Any]:
+    """The clip's implied mid-stance centre of pressure and ankle moment against its belt.
+
+    :func:`~myosuite.biomechanics.clip_consistency.midstance_plate_check` of one leg:
+    the belt centre of pressure ahead of the malleoli midpoint and Visual3D's ankle
+    moment (:func:`~myosuite.integrations.vanderzee2022.plate_stance`) against the
+    clip's, on the trial's clock.
+    """
+    from myosuite.biomechanics import clip_consistency as cc  # noqa: PLC0415
+    from myosuite.core.fullbody_v2.reference_data import biomech_refs_root  # noqa: PLC0415
+    from myosuite.integrations import vanderzee2022 as vdz  # noqa: PLC0415
+
+    root = vdz.dataset_root(biomech_refs_root())
+    plate = vdz.plate_stance(root, subject, trial, side)
+    rate = float(fit.meta["frequency"])
+    cop, ankle = cc.implied_cop_from_ankle(fit.model, fit.qpos, 1.0 / rate, side)
+    t = float(fit.meta["header_time_frame0_s"]) + np.arange(len(fit.qpos)) / rate
+    return cc.midstance_plate_check(plate, t, cop, ankle)
+
+
 def trial_report(fit: TrialFit, subject: int, trial: int) -> dict[str, Any]:
     """Everything the clip tables need: clip-implied and belt kinetics, inverse dynamics, marker fidelity."""
     m, q, meta, st = fit.model, fit.qpos, fit.meta, fit.stance
@@ -1686,8 +1833,13 @@ def trial_report(fit: TrialFit, subject: int, trial: int) -> dict[str, Any]:
             k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in belt.items()
         }
     rep["inverse_dynamics"] = belt_inverse_dynamics(
-        m, q, meta, subject, trial, fit.markers
+        m, q, meta, subject, trial, fit.markers, fit.source
     )
+    rep["plate_check"] = {s: plate_check(fit, subject, trial, s) for s in "rl"}
+    if fit.source is not None:
+        rep["plate_check_subject_body"] = {
+            s: plate_check(fit.source, subject, trial, s) for s in "rl"
+        }
     rep["fidelity"] = marker_fidelity(fit)
     return rep
 
@@ -1704,6 +1856,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--duration", type=float, default=10.0)
     p.add_argument("--lowpass-hz", type=float, default=6.0)
     p.add_argument("--contact-fit", action="store_true")
+    p.add_argument(
+        "--subject-scaled", action="store_true",
+        help="keep the clip on the subject body (default: put it on the default body)",
+    )  # fmt: skip
     p.add_argument("--pelvis-marker-weight", type=float, default=MARKER_WEIGHTS["SACR"])
     p.add_argument("--out-dir", type=Path, required=True)
     p.add_argument(
@@ -1715,6 +1871,7 @@ def main(argv: list[str] | None = None) -> int:
     fit = fit_details(
         args.subject, args.trial, args.out_dir, body=args.body, skip=args.skip,
         duration=args.duration, lowpass_hz=args.lowpass_hz, contact_fit=args.contact_fit,
+        subject_scaled=args.subject_scaled,
     )  # fmt: skip
     m, qpos, meta, stance = fit.model, fit.qpos, fit.meta, fit.stance
     tag = "_contact" if args.contact_fit else ""
@@ -1724,7 +1881,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.report:
         rep = trial_report(fit, args.subject, args.trial)
         out.with_suffix(".report.json").write_text(
-            json.dumps(rep, indent=1, default=float)
+            json.dumps(rep, indent=1, default=lambda x: np.asarray(x, float).tolist())
         )
     print(json.dumps({"out": str(out), **meta["residuals"]}, default=str))
     return 0
