@@ -30,6 +30,7 @@ Body = Literal[
     "myofullbody_v2_elastic_toe",
     "myofullbody_v2_calf_calibrated",
     "myofullbody_v2_midfoot",
+    "myofullbody_v2_midfoot_heel_pad",
 ]
 BODIES: tuple[str, ...] = Body.__args__
 """Bodies the method trains on: myo_sim's ``myofullbody`` (``myoMimic-v0``) and the ``myofullbody_v2`` family
@@ -41,7 +42,9 @@ triceps-surae tendons (``COMPLIANT_TRICEPS_SURAE``), ``rigid`` with the leg refi
 (``ref_male_wide_rigid``, ``ref_male_wide_elastic``: strength, tendon slack, shortening speed and, elastic only,
 the passive curve), and the elastic one with soleus and gastrocnemius strength refitted to plantarflexion strength
 across knee angle (``ref_male_calf_elastic``); ``_midfoot`` is the default v2 with the midfoot (Chopart) joint
-(``enable_midfoot``: the arch bends under load, the forefoot is its own body); ``_elastic_toe`` is the elastic body with the measured toe
+(``enable_midfoot``: the arch bends under load, the forefoot is its own body), ``_midfoot_heel_pad`` that body with the
+calcaneal sole capsules compressing like the measured heel pad (``enable_heel_pad``: contact parameters only, so the
+midfoot body's clips and subject records); ``_elastic_toe`` is the elastic body with the measured toe
 dorsiflexion limit and the plantar-fascia windlass pulley (``fix_toe_range``, ``fix_windlass_pulley``). The default
 v2 is the calf body's geometry with those and the anatomy fixes (capsules, deep hip rotators, foot intrinsics, forefoot
 contacts, gastrocnemius wrap, lumbar range and thoracic spine, trunk and erector paths, segment inertias, wrist range
@@ -113,11 +116,13 @@ def _base_task(body: str) -> tuple[str, str, Any]:
             model,
             dataclasses.replace(cfg, fix_toe_range=True, fix_windlass_pulley=True),
         )
-    if body == "myofullbody_v2_midfoot":
+    if body in ("myofullbody_v2_midfoot", "myofullbody_v2_midfoot_heel_pad"):
         return (
             MIMIC_V2_ENV_ID,
             "myofullbody_v2",
-            FullbodyV2SpecConfig(enable_midfoot=True),
+            FullbodyV2SpecConfig(
+                enable_midfoot=True, enable_heel_pad=body.endswith("_heel_pad")
+            ),
         )
     if body in DEFAULT_ANATOMY_CALIBRATIONS:
         return (
