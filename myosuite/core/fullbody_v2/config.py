@@ -279,6 +279,11 @@ class FullbodyV2SpecConfig:
         jrf_sensor_groups: Sensor groups of P2.12: ``"joint_loads"`` (force and
             torque at the hip, knee, ankle, shoulder, L5-S1, L4-L5) and
             ``"plantar"`` (regional and whole-foot contact sensors).
+        enable_heel_pad: The calcaneal sole capsules compress like the measured
+            heel pad (16.9 mm thick unloaded, 7.8 mm compression at standing load,
+            10.5 mm at 1.1 BW) instead of 2.5 mm under one body weight; contact
+            parameters only, so the clips are kept
+            (:mod:`~myosuite.core.fullbody_v2.heel_pad`; default off).
         enable_flex_pads: P3.13, deformable pads
             (:mod:`~myosuite.core.fullbody_v2.flex_pads`, experimental; needs
             ``integrator="discrete"``).
@@ -398,6 +403,7 @@ class FullbodyV2SpecConfig:
     enable_jrf_sensors: bool = False
     jrf_sensor_groups: tuple[str, ...] = ("joint_loads", "plantar")
 
+    enable_heel_pad: bool = False
     enable_flex_pads: bool = False
     flex_pad_regions: tuple[str, ...] = ("heel", "fingertip")
     flex_heel_counts: tuple[int, int, int] = (3, 3, 2)
@@ -497,6 +503,13 @@ class FullbodyV2SpecConfig:
             raise ValueError(
                 "fix_lumbar_range is the coupled alternative to enable_flexible_spine; "
                 "set one of them"
+            )
+        if self.enable_heel_pad and (
+            self.enable_flex_pads or not self.enable_elliptic_contacts
+        ):
+            raise ValueError(
+                "enable_heel_pad sets the contact parameters of enable_elliptic_contacts "
+                "and is not combined with enable_flex_pads"
             )
         if set(self.flex_pad_regions) - {"heel", "fingertip"}:
             raise ValueError(f"Unknown flex_pad_regions {self.flex_pad_regions}")
