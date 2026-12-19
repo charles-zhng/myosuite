@@ -32,10 +32,10 @@ SUBJECTS = ("p4", "p7")
 REPO = Path(__file__).resolve().parents[3]
 
 
-def _script(name: str) -> ModuleType:
+def _script(name: str, folder: Path = REPO / "scripts") -> ModuleType:
     if name in sys.modules:
         return sys.modules[name]
-    spec = importlib.util.spec_from_file_location(name, REPO / "scripts" / f"{name}.py")
+    spec = importlib.util.spec_from_file_location(name, folder / f"{name}.py")
     mod = importlib.util.module_from_spec(spec)
     sys.modules[name] = mod
     spec.loader.exec_module(mod)
@@ -219,9 +219,7 @@ def test_evaluation_simulates_the_heel_pad_body(
     from tests.test_runner import TINY
 
     _, rec, root = subject
-    spec = importlib.util.spec_from_file_location("body_clips", REPO / "training" / "supermimic" / "scripts" / "body_clips.py")
-    bc = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(bc)
+    bc = _script("body_clips", REPO / "training" / "supermimic" / "scripts")
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         bc.main(bc.Args(body=HEEL, root=str(root / "clips"), out=str(tmp_path / "clips.txt"), subject=str(rec)))
