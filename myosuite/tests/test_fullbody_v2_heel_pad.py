@@ -216,7 +216,9 @@ def test_heel_pad_keeps_the_loaded_bone_height_of_the_default_body() -> None:
     """With half the body weight on the foot the calcaneus sits within the standing
     measurement's SD (9.1 +- 2.4 mm) above the floor, as on the default body."""
     for fields in ({}, HEEL_PAD):
-        got = unloaded_thickness_mm(**fields) - compression_mm(STANDING_HEEL_BW, **fields)
+        got = unloaded_thickness_mm(**fields) - compression_mm(
+            STANDING_HEEL_BW, **fields
+        )
         assert abs(got - 9.1) <= 2.4, (fields, got)
 
 
