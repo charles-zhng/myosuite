@@ -24,6 +24,14 @@ al. 1987, Foot Ankle 7:262); residuals -0.01, +0.03, -0.02 mm. Held out, the
 model compresses 10.5 mm at 1.1 BW. The margin puts the calcaneus 16.9 mm above
 the floor at the first force: Matsumoto's unloaded thickness minus the 10.16 mm
 from the lowest posterior calcaneus vertex to the capsules' lower surface.
+
+Without ``enable_midfoot`` the two capsules run from the heel to the plantar plate
+behind the metatarsal heads, and their front ends carry the same law: the first
+metatarsal head is then 20.3 mm instead of 14.6 mm above the floor at the first
+force (15.2 mm of unloaded tissue under the second head; Cavanagh 1999, J Biomech
+32:623, 5 adults). With one body weight on the flat foot the bone heights are
+those of the default body within 0.2 mm. On the midfoot body the calcaneal
+capsules end at the Chopart joint, so only the heel changes.
 """
 
 from __future__ import annotations
@@ -59,4 +67,6 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
         geom = spec.geom(name)
         if geom is None:
             raise ValueError(f"heel_pad: geom {name!r} not found")
+        geom.solimp = list(SOLIMP)
+        geom.margin = MARGIN
     return spec
