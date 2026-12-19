@@ -146,7 +146,11 @@ def test_cpu_env_steps_on_the_subject_heel_pad_body(
     envs = {}
     for body in (HEEL, MIDFOOT):
         env_id, model, cfg = body_task(body, str(rec))
-        task = {"preset": "fullbody_v2_activation", "overrides": {"motion.clips": clip}, "body": cfg}
+        task = {
+            "preset": "fullbody_v2_activation",
+            "overrides": {"motion.clips": clip},
+            "body": cfg,
+        }
         envs[body] = make_env(EnvConfig(env_id, model=model, task_kwargs=task))
     heel, mid = envs[HEEL], envs[MIDFOOT]
     assert heel.observation_space.shape == mid.observation_space.shape
@@ -222,7 +226,14 @@ def test_evaluation_simulates_the_heel_pad_body(
     bc = _script("body_clips", REPO / "training" / "supermimic" / "scripts")
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        bc.main(bc.Args(body=HEEL, root=str(root / "clips"), out=str(tmp_path / "clips.txt"), subject=str(rec)))
+        bc.main(
+            bc.Args(
+                body=HEEL,
+                root=str(root / "clips"),
+                out=str(tmp_path / "clips.txt"),
+                subject=str(rec),
+            )
+        )
     bargs = json.loads(out.getvalue())["biomech_args"]
     assert json.loads(bargs[bargs.index("--body-json") + 1])["enable_heel_pad"] is True
     clip = (tmp_path / "clips.txt").read_text().split()[0]
@@ -253,7 +264,11 @@ def test_evaluation_simulates_the_heel_pad_body(
              "--save-rollout", str(tmp_path / "rollout.npz")])  # fmt: skip
     assert len(built) == 1 and has_heel_pad(*built[0])
     report = json.loads((tmp_path / "biomech.json").read_text())
-    assert report["config"]["env_model"] == report["config"]["trained_model"] == loaded["model"]
+    assert (
+        report["config"]["env_model"]
+        == report["config"]["trained_model"]
+        == loaded["model"]
+    )
     r = load_rollout(tmp_path / "rollout_cpu.npz")
     m, _ = _script("score_joint_kinetics").model_for(r)
     assert has_heel_pad(*heel_contacts(m))
