@@ -95,6 +95,7 @@ PASSES: tuple[PassEntry, ...] = (
             "fix_forefoot_contacts",
         ),
     ),
+    PassEntry("heel_pad", ("enable_heel_pad",)),
     PassEntry("anatomy_spine", ("enable_flexible_spine", "fix_lumbar_range")),
     PassEntry("thoracic_spine", ("enable_thoracic_spine",)),
     PassEntry("leg_inertia", ("enable_leg_inertia",)),
