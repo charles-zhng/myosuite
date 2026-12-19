@@ -259,3 +259,10 @@ def test_heel_pad_keeps_the_kinematic_fingerprint() -> None:
     assert kinematic_fingerprint(
         fullbody_v2_model(FullbodyV2SpecConfig(**HEEL_PAD))
     ) == kinematic_fingerprint(fullbody_v2_model(FullbodyV2SpecConfig()))
+
+
+def test_heel_pad_keeps_subject_bodies() -> None:
+    """Contact parameters only: subject bodies derived on the default body scale it."""
+    from myosuite.core.fullbody_v2.subject_bodies import geometry_fields
+
+    assert geometry_fields(FullbodyV2SpecConfig(**HEEL_PAD)) == {}
