@@ -405,6 +405,7 @@ def fit_markers(
     markers: Mapping[str, np.ndarray],
     seed: np.ndarray,
     config: RefitConfig | None = None,
+    posture: np.ndarray | None = None,
 ) -> MarkerFit:
     """Fit a marker trajectory frame by frame with :class:`LandmarkIK`.
 
@@ -415,6 +416,8 @@ def fit_markers(
         seed: Start pose of the first frame (e.g. the static pose moved to the
             first frame's pelvis).
         config: Solver options.
+        posture: ``(T, P)`` per-frame values of the map's posture priors
+            (``None``: the map's fixed values).
 
     Returns:
         The fit.
@@ -424,7 +427,7 @@ def fit_markers(
     if np.isnan(pos).any():
         raise ValueError("fill or drop missing marker samples before fitting")
     ik = LandmarkIK(model, lmap, config)
-    q, iters = ik.fit(pos, np.zeros((len(pos), 0, 4)), seed)
+    q, iters = ik.fit(pos, np.zeros((len(pos), 0, 4)), seed, posture)
     err = np.stack(
         [
             np.linalg.norm(ik.landmarks(qq) - p, axis=1)

@@ -44,7 +44,8 @@ class TrackState:
         body_ang_vel: ``(..., B, 3)`` angular velocity (world).
         act: ``(..., M)`` muscle activations.
         excitation: ``(..., M)`` the last action (the commanded excitation).
-        touch: ``(..., 4)`` normal ground force on the heels and toes (N).
+        touch: ``(..., F)`` normal ground force on the foot bodies, the right foot's
+            then the left's (heel and toe; heel, forefoot and toe on the midfoot body) (N).
         muscle_length: ``(..., M)`` optional.
         muscle_velocity: ``(..., M)`` optional.
         muscle_force: ``(..., M)`` optional.
@@ -81,8 +82,8 @@ class TrackRef:
         site_rpos: ``(..., B-1, 3)`` see :func:`relative_sites`.
         site_rangles: ``(..., B-1, 3)``.
         site_rvel: ``(..., B-1, 6)``.
-        foot_contact: ``(..., 2)`` stance (1) or swing (0) of the two feet whose heel and
-            toe forces are consecutive pairs of ``TrackState.touch``, from the clip's
+        foot_contact: ``(..., 2)`` stance (1) or swing (0) of the two feet, whose body
+            forces are the two halves of ``TrackState.touch``, from the clip's
             measured gait events; -1 where the clip has none.
     """
 
@@ -349,7 +350,7 @@ def _contact(
     """Each foot loaded when the clip's measured gait events put it in stance, unloaded in
     swing; feet without events score 0 error."""
     t = s.touch
-    load = t[..., 0::2] + t[..., 1::2]
+    load = t.reshape(*t.shape[:-1], 2, -1).sum(-1)
     err = xp.where(
         r.foot_contact >= 0,
         r.foot_contact - xp.tanh(load / CONTACT_FORCE_N),

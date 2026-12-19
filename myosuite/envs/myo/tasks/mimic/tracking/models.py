@@ -49,7 +49,8 @@ class MimicModelCfg:
         name: Model name (``EnvConfig.model``).
         build_spec: ``build_spec(self_collisions) -> MjSpec`` of the body alone.
         tracked_bodies: The 17 tracked bodies, the one welded to the root first.
-        foot_bodies: Heel and toe bodies of the touch observation.
+        foot_bodies: Foot bodies of the touch observation, each foot's together
+            (heel and toe; heel, forefoot and toe on the midfoot body).
         muscle_tendon_expr: Regexes of the muscle tendons (mjlab's actuator targets).
         clip_model: Model name the clips are fitted under (``""``: *name*). Bodies
             of one family share it; the kinematic fingerprint tells them apart.
@@ -143,6 +144,9 @@ _TRACKED_BODIES = (
             "toes_r",
 )  # fmt: skip
 _FOOT_BODIES = ("calcn_r", "toes_r", "calcn_l", "toes_l")
+_MIDFOOT_FOOT_BODIES = (
+    "calcn_r", "forefoot_r", "toes_r", "calcn_l", "forefoot_l", "toes_l",
+)  # fmt: skip
 _MUSCLE_TENDONS = (r".*_tendon(_l|_left)?",)
 
 MODELS: dict[str, MimicModelCfg] = {
@@ -290,7 +294,7 @@ def fullbody_v2_model(body: Any = None) -> str:
             name=name,
             build_spec=functools.partial(_fullbody_v2_spec, body),
             tracked_bodies=_TRACKED_BODIES,
-            foot_bodies=_FOOT_BODIES,
+            foot_bodies=_MIDFOOT_FOOT_BODIES if body.enable_midfoot else _FOOT_BODIES,
             muscle_tendon_expr=_MUSCLE_TENDONS,
             clip_model=V2_MODEL,
             smplh_map=DEFAULT_MODEL,

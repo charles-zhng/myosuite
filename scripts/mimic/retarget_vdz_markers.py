@@ -28,7 +28,12 @@ The walking trial's markers (gaps up to :data:`MAX_GAP_S` filled, low-passed at
 joint (trunk on all three axes, shoulders and elbows), the pelvis and acromion
 markers weighted :data:`MARKER_WEIGHTS`. The MTP joint carries no marker: it is held
 at zero by the fit, then set to a measured hallux curve from toe-off through the
-loading response (:func:`swing_toe_angles`). The belt speed, measured from the flat
+loading response (:func:`swing_toe_angles`). On a body with the midfoot joint
+(``enable_midfoot``) the fifth-metatarsal marker sits on the forefoot, but the two foot
+markers do not set the arch: its angle is prescribed (:data:`ARCH_WEIGHT`) at the
+quasi-static equilibrium of the model's arch under the trial's measured belt force on
+that foot and the clip's toe angle (:func:`arch_angles`), and in the standing
+calibration under half the body weight (:func:`standing_arch`). The belt speed, measured from the flat
 stance feet's markers, times time is added along the walking direction, and stance
 and gait events of both legs come from the belts' vertical force. The clip is lowered by the belt's height
 under the midstance feet (:func:`belt_floor`), and the MTP is then dorsiflexed only as
@@ -358,7 +363,7 @@ def leg_landmark_ratio(m: mujoco.MjModel) -> float:
     mujoco.mj_kinematics(m, d)
     names = tuple(f"{s}{n}" for s in "LR" for n in ("LEP", "MEP", "LML", "MML"))
     off = vdz.anatomical_offsets(m, names)
-    bodies = vdz.marker_bodies(names)
+    bodies = vdz.marker_bodies(names, m)
 
     def world(n: str) -> np.ndarray:
         b = m.body(bodies[n]).id
@@ -519,11 +524,11 @@ def flat_foot_points(
     d = mujoco.MjData(m)
     mujoco.mj_kinematics(m, d)
     anat = vdz.anatomical_offsets(m, labels)
-    bodies = vdz.marker_bodies(labels)
+    bodies = vdz.marker_bodies(labels, m)
     out = {}
     for k, side in enumerate("lr"):
         pts = [(n, r.body, mik.mesh_landmark(m, r), SOLE_WEIGHT, None)
-               for n, r in vdz.sole_landmarks(side).items()]  # fmt: skip
+               for n, r in vdz.sole_landmarks(side, m).items()]  # fmt: skip
         pts += [(f"{n}_FLAT", bodies[n], anat[n], 1.0, n)
                 for n in (f"{side.upper()}{f}" for f in FOOT_MARKERS) if n in anat]  # fmt: skip
         for n, body, off, w, mk in pts:
@@ -605,7 +610,7 @@ def swing_toe_angles(
     join = pct[peak + int(np.argmax(np.diff(rel[peak:]) >= 0.0))]
     rel_off = np.interp(HALLUX_TOE_OFF_PCT, pct, rel)
     out = np.zeros((len(stance), 2))
-    for s, (j, adr, _, _, up, _) in enumerate(tc._toe_hinges(m, tc.FOOT_BODIES)):
+    for s, (j, adr, _, _, up, _) in enumerate(tc._toe_hinges(m, tc.foot_bodies(m))):
         v = np.r_[True, stance[:, s], True].astype(int)
         off = np.flatnonzero(np.diff(v) == -1)
         on = np.flatnonzero(np.diff(v) == 1)
@@ -636,6 +641,161 @@ def swing_toe_angles(
                 ang[t] = np.interp((t - b) / n_st * HALLUX_TOE_OFF_PCT, pct, rel)
         lo, hi = m.jnt_range[j] if m.jnt_limited[j] else (-np.pi, np.pi)
         out[:, s] = np.clip(up * ang, lo, hi)
+    return out
+
+
+ARCH_WEIGHT = 1.0
+"""Weight of the midfoot-angle posture prior of the IK [m/rad]: the angle is set by
+:func:`arch_angles`, not by the markers (1 deg off costs as much as 17 mm of marker
+error, against 0.2 m/rad for the unmarked MTP)."""
+ARCH_LOAD_BW = (*np.arange(0.0, 2.0, 0.1), *np.arange(2.0, 7.01, 0.5))
+"""Loads of the :class:`ArchTable` grid [body weights at the ankle; about a quarter of
+it lies under the metatarsal heads, so 7 covers push-off with all of it there]."""
+ARCH_MTP_STEP_DEG = 5.0
+"""MTP spacing of the :class:`ArchTable` grid [deg], over the joint's range."""
+ARCH_ITERS = 3
+"""Passes of toe placement and midfoot angle (each sets the other)."""
+
+
+@dataclasses.dataclass(frozen=True)
+class ArchTable:
+    """Quasi-static midfoot angle of one foot against the load under the metatarsal
+    heads and the toe angle (:func:`~myosuite.core.fullbody_v2.anatomy_midfoot_neck.arch_state`).
+
+    Attributes:
+        mtp: ``(J,)`` MTP angles of the grid [rad].
+        ball: ``(I, J)`` floor reaction under the first metatarsal head [N].
+        angle: ``(I, J)`` midfoot angle [rad].
+        heel_m: Posterior heel point behind the malleoli midpoint, foot flat [m].
+        span_m: Heel point to first metatarsal head, foot flat [m].
+    """
+
+    mtp: np.ndarray
+    ball: np.ndarray
+    angle: np.ndarray
+    heel_m: float
+    span_m: float
+
+    def __call__(self, ball: np.ndarray, mtp: np.ndarray) -> np.ndarray:
+        """Midfoot angle [rad] at metatarsal-head loads *ball* [N] and MTP angles [rad]."""
+        ball, mtp = np.asarray(ball, float), np.asarray(mtp, float)
+        cols = np.stack([np.interp(ball, self.ball[:, j], self.angle[:, j])
+                         for j in range(len(self.mtp))], -1)  # fmt: skip
+        x = np.clip(mtp, self.mtp[0], self.mtp[-1])
+        j = np.clip(np.searchsorted(self.mtp, x) - 1, 0, len(self.mtp) - 2)
+        w = (x - self.mtp[j]) / (self.mtp[j + 1] - self.mtp[j])
+        lo = np.take_along_axis(cols, j[..., None], -1)[..., 0]
+        hi = np.take_along_axis(cols, (j + 1)[..., None], -1)[..., 0]
+        return (1.0 - w) * lo + w * hi
+
+    def ball_load(self, fz: np.ndarray, cop_ahead: np.ndarray) -> np.ndarray:
+        """Load under the metatarsal heads [N] of a vertical belt force *fz* [N] whose
+        centre of pressure lies *cop_ahead* [m] ahead of the malleoli midpoint: the
+        lever rule between heel and metatarsal heads (all of it ahead of the heads,
+        none behind the heel); without a centre of pressure (NaN) the force acts at
+        the ankle, as in quiet standing."""
+        c = np.where(np.isfinite(cop_ahead), cop_ahead, 0.0)
+        share = np.clip((self.heel_m + c) / self.span_m, 0.0, 1.0)
+        return np.maximum(fz, 0.0) * share
+
+
+def midfoot_joints(m: mujoco.MjModel) -> list[str]:
+    """The midfoot joints (left, right) of a body with ``enable_midfoot``, else ``[]``."""
+    from myosuite.core.fullbody_v2 import anatomy_midfoot_neck as amn  # noqa: PLC0415
+
+    names = [amn.midfoot_joint(s) for s in "lr"]
+    if mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, names[0]) < 0:
+        return []
+    return names
+
+
+def arch_table(m: mujoco.MjModel, side: str) -> ArchTable:
+    """:class:`ArchTable` of one foot of a midfoot body, from the built model's own arch
+    (``arch_state``: joint spring, plantar ligament and plantar fascia, no muscles)."""
+    from myosuite.core.fullbody_v2 import anatomy_midfoot_neck as amn  # noqa: PLC0415
+    from myosuite.integrations import vanderzee2022 as vdz  # noqa: PLC0415
+
+    bw = float(m.body_mass.sum()) * 9.81
+    j = m.joint(f"mtp_angle_{side}").id
+    lo, hi = m.jnt_range[j]
+    step = np.radians(ARCH_MTP_STEP_DEG)
+    mtp = np.r_[np.arange(lo, hi, step), hi]
+    ball = np.zeros((len(ARCH_LOAD_BW), len(mtp)))
+    angle = np.zeros_like(ball)
+    for i, f in enumerate(ARCH_LOAD_BW):
+        for k, a in enumerate(mtp):
+            st = amn.arch_state(m, f * bw, side=side, mtp=float(a))
+            ball[i, k], angle[i, k] = st.ball_force, st.angle
+    d = mujoco.MjData(m)
+    mujoco.mj_kinematics(m, d)
+
+    def bottom(geom: str, front: bool) -> np.ndarray:
+        g = m.geom(geom).id
+        axis = d.geom_xmat[g].reshape(3, 3)[:, 2] * m.geom_size[g, 1]
+        ends = d.geom_xpos[g] + np.stack([-axis, axis])
+        return ends[np.argmax(ends[:, 0])] if front else ends[np.argmin(ends[:, 0])]
+
+    heel = bottom(f"foot_col1_{side}", False)
+    ballp = bottom(amn.forefoot_geom("foot_col1", side), True)
+    u = ballp - heel
+    u[2] = 0.0
+    u /= np.linalg.norm(u)
+    S = side.upper()
+    off = vdz.anatomical_offsets(m, (f"{S}LML", f"{S}MML"))
+    tib = m.body(f"tibia_{side}").id
+    ankle = np.mean([d.xpos[tib] + d.xmat[tib].reshape(3, 3) @ off[n] for n in off], 0)
+    return ArchTable(
+        mtp, ball, angle, float((ankle - heel) @ u), float((ballp - heel) @ u)
+    )
+
+
+def standing_arch(m: mujoco.MjModel) -> tuple[tuple[str, float, float], ...]:
+    """Midfoot priors of the standing calibration: each arch at its quasi-static angle
+    under half the body weight at the ankle, toes flat (the standing trials' belt
+    forces are zeroed with their unloaded baseline, so the load is not measured)."""
+    from myosuite.core.fullbody_v2 import anatomy_midfoot_neck as amn  # noqa: PLC0415
+
+    joints = midfoot_joints(m)
+    if not joints:
+        return ()
+    bw = float(m.body_mass.sum()) * 9.81
+    return tuple((j, float(amn.arch_state(m, 0.5 * bw, side=s).angle), ARCH_WEIGHT)
+                 for j, s in zip(joints, "lr", strict=True))  # fmt: skip
+
+
+def arch_angles(
+    tables: list[ArchTable], fz: np.ndarray, cop_ahead: np.ndarray, mtp: np.ndarray
+) -> np.ndarray:
+    """``(T, 2)`` midfoot angles (left, right) [rad]: each arch at its quasi-static
+    equilibrium under the trial's measured load on that foot.
+
+    Args:
+        tables: :func:`arch_table` of the left and right foot.
+        fz: ``(T, 2)`` vertical belt force under each foot [N] (0 in swing: the arch
+            then rests at its unloaded equilibrium with the toes' windlass).
+        cop_ahead: ``(T, 2)`` belt centre of pressure ahead of the malleoli midpoint
+            [m] (NaN where the belt is unloaded).
+        mtp: ``(T, 2)`` MTP angles of the clip [rad].
+    """
+    return np.stack([tb(tb.ball_load(fz[:, s], cop_ahead[:, s]), mtp[:, s])
+                     for s, tb in enumerate(tables)], 1)  # fmt: skip
+
+
+def belt_cop_ahead(raw: Any, times: np.ndarray) -> np.ndarray:
+    """``(T, 2)`` belt centre of pressure (left, right) ahead of the foot's malleoli
+    midpoint along the walking direction [m] at *times* [s, C3D clock] (NaN unloaded)."""
+    from myosuite.integrations import vanderzee2022 as vdz  # noqa: PLC0415
+
+    tf = np.arange(len(raw.force)) / raw.force_rate
+    tm = np.arange(len(raw.markers)) / raw.marker_rate
+    out = np.full((len(times), 2), np.nan)
+    for s, side in enumerate(("left", "right")):
+        k = vdz.BELT_SIDES.index(side)
+        S = side[0].upper()
+        ankle = 0.5 * (raw.marker(f"{S}LML") + raw.marker(f"{S}MML"))
+        ahead = raw.cop[:, k, 0] - np.interp(tf, tm, ankle[:, 0])
+        near = np.clip(np.searchsorted(tf, times), 0, len(tf) - 1)
+        out[:, s] = ahead[near]
     return out
 
 
@@ -791,7 +951,7 @@ def calibrate(
 
     markers = [
         Landmark(n, ACROMION_BODY if n[1:] == "AC" and ACROMION_BODY else b)
-        for n, b in vdz.marker_bodies(tuple(static)).items()
+        for n, b in vdz.marker_bodies(tuple(static), m).items()
     ]
     anat = vdz.anatomical_offsets(m, tuple(static))
     for n in (*PELVIS_CLUSTER, *(f"{s}{k}" for s in "LR" for k in ("AC", "EP", "WR"))):
@@ -809,9 +969,8 @@ def calibrate(
     for p in feet.values():
         anat.pop(p.marker, None)
     d = mujoco.MjData(m)
-    cal = mik.calibrate_markers(
-        m, static, markers, anat, extra, posture=vdz.STATIC_POSTURE
-    )
+    posture = (*vdz.STATIC_POSTURE, *standing_arch(m))
+    cal = mik.calibrate_markers(m, static, markers, anat, extra, posture=posture)
     floor = 0.0
     for _ in range(FLOOR_ITERS):
         d.qpos[:] = cal.qpos
@@ -822,7 +981,7 @@ def calibrate(
             lm = Landmark(n, p.body, pos=tuple(map(float, p.offset)), weight=p.weight)
             foot.append((lm, np.array([xy[0], xy[1], floor + p.rise])))
         cal = mik.calibrate_markers(
-            m, static, markers, anat, extra + foot, posture=vdz.STATIC_POSTURE
+            m, static, markers, anat, extra + foot, posture=posture
         )
         d.qpos[:] = cal.qpos
         mujoco.mj_kinematics(m, d)
@@ -1050,10 +1209,25 @@ def fit_details(
     if lowpass_hz:
         pos = jk.lowpass(pos, rate, lowpass_hz)
     tracks = {n: pos[:, i] for i, n in enumerate(names)}
+    tf = np.arange(len(raw.force)) / raw.force_rate
+    fz = jk.lowpass(raw.force[:, :, 2], raw.force_rate, STANCE_LOWPASS_HZ)
+    joints = midfoot_joints(m)
+    posture = None
+    if joints:
+        tables = [arch_table(m, side) for side in "lr"]
+        fit_t = (f0 + np.arange(len(pos))) / rate
+        fit_load = np.stack([np.interp(fit_t, tf, fz[:, k]) for k in range(2)], 1)
+        theta = arch_angles(tables, fit_load, belt_cop_ahead(raw, fit_t),
+                            np.zeros((len(pos), 2)))  # fmt: skip
+        prior = [j for j, _, _ in cal.lmap.posture]
+        posture = np.tile([v for _, v, _ in cal.lmap.posture], (len(pos), 1))
+        for k, j in enumerate(joints):
+            posture[:, prior.index(j)] = theta[:, k]
     seed = _seed(m, cal.qpos, {n: v[0] for n, v in tracks.items()})
     ik_first = mik.fit_markers(m, cal.lmap, {n: v[:1] for n, v in tracks.items()}, seed,
-                               RefitConfig(max_iters=300, step_tol=1e-9))  # fmt: skip
-    fit = mik.fit_markers(m, cal.lmap, tracks, ik_first.qpos[0])
+                               RefitConfig(max_iters=300, step_tol=1e-9),
+                               None if posture is None else posture[:1])  # fmt: skip
+    fit = mik.fit_markers(m, cal.lmap, tracks, ik_first.qpos[0], posture=posture)
     a, b = round(start * rate) - f0, round(end * rate) - f0
     start, end = (f0 + a) / rate, (f0 + b) / rate
     qpos = fit.qpos[a : b + 1].copy()
@@ -1066,16 +1240,27 @@ def fit_details(
     lab_speed = float((qpos[-1, r] - qpos[0, r]) / (t[-1] - t[0]))
     qpos[:, r] += speed * t
 
-    tf = np.arange(len(raw.force)) / raw.force_rate
-    fz = jk.lowpass(raw.force[:, :, 2], raw.force_rate, STANCE_LOWPASS_HZ)
     load = np.stack([np.interp(start + t, tf, fz[:, k]) for k in range(2)], 1)
     stance = tc.clean_runs(load > vdz.CONTACT_N, max(1, round(rt.MIN_PHASE_S * rate)))
     toe_adr = [m.jnt_qposadr[m.joint(f"mtp_angle_{side}").id] for side in "lr"]
-    floor = belt_floor(m, tc.rest_toes(m, qpos, None)[0], stance)
-    qpos[:, r + 2] -= floor
-    rested = tc.rest_toes(m, qpos, 0.0)[0][:, toe_adr]
-    qpos[:, toe_adr] = swing_toe_angles(m, stance, rested)
-    held, toes = tc.rest_toes(m, qpos, 0.0)
+    arch_adr = [m.jnt_qposadr[m.joint(j).id] for j in joints]
+    cop = belt_cop_ahead(raw, start + t) if joints else None
+    source = qpos.copy()
+    arch: dict[str, Any] | None = None
+    for _ in range(ARCH_ITERS if joints else 1):
+        qpos = source.copy()
+        floor = belt_floor(m, tc.rest_toes(m, qpos, None)[0], stance)
+        qpos[:, r + 2] -= floor
+        rested = tc.rest_toes(m, qpos, 0.0)[0][:, toe_adr]
+        qpos[:, toe_adr] = swing_toe_angles(m, stance, rested)
+        held, toes = tc.rest_toes(m, qpos, 0.0)
+        if joints:
+            new = arch_angles(tables, load, cop, held[:, toe_adr])
+            change = np.degrees(np.abs(new - held[:, arch_adr]).max())
+            source[:, arch_adr] = new
+            arch = {"last_change_deg": float(change),
+                    "ik_prior_error_deg": float(np.degrees(np.abs(
+                        fit.qpos[a : b + 1][:, arch_adr] - theta[a : b + 1]).max()))}  # fmt: skip
     contact_before = tc.contact_kinematics(m, held, stance, dt)
     correction = None
     if not contact_fit:
@@ -1093,6 +1278,19 @@ def fit_details(
         return float(
             np.linalg.norm(q[-1, r : r + 2] - q[0, r : r + 2]) / (t[-1] - t[0])
         )
+
+    if joints:
+        # the arch moved after the IK: the marker error of the final clip
+        from myosuite.biomechanics.retarget import LandmarkIK  # noqa: PLC0415
+
+        lik = LandmarkIK(m, cal.lmap)
+        shift = np.outer(speed * t, [1.0, 0.0, 0.0]) - [0.0, 0.0, floor]
+        e = np.stack([np.linalg.norm(lik.landmarks(qq) - (pos[a + k] + shift[k]), axis=1)
+                      for k, qq in enumerate(qpos)])  # fmt: skip
+        err = dataclasses.replace(err, qpos=qpos, error_m=e)
+        arch |= {f"{p}_deg_{s}": float(np.degrees(f(qpos[:, adr])))
+                 for s, adr in zip("lr", arch_adr, strict=True)
+                 for p, f in (("min", np.min), ("max", np.max))}  # fmt: skip
 
     src = vdz.c3d_path(root, subject, trial)
     ev = {k: [round(float(v - start), 4) for v in e if start - 1e-9 <= v <= end + 1e-9]
@@ -1137,6 +1335,17 @@ def fit_details(
             "(Lee et al. 2017) from toe-off through the loading response "
             "(swing_toe_angles), dorsiflexed further only as far as keeps the toes out "
             "of the belt (residuals.toes)",
+            **(
+                {
+                    "midfoot": "the arch at its quasi-static equilibrium (arch_state) under "
+                    "the trial's belt force on that foot, shared between heel and "
+                    "metatarsal heads by the belt centre of pressure, at the clip's MTP "
+                    "angle; prescribed in the IK (ARCH_WEIGHT), then set again with the "
+                    "final toes (residuals.arch)"
+                }
+                if joints
+                else {}
+            ),
             "lab_to_model": vdz.LAB_TO_MODEL.tolist(),
         },
         "residuals": {
@@ -1146,6 +1355,7 @@ def fit_details(
             "pelvis": pelvis_report(m, cal, static, hjc),
             "ik_iterations_max": int(err.iterations.max()),
             "toes": toes,
+            **({"arch": arch} if joints else {}),
             "lab_root_drift_mps": lab_speed,
             "root_speed_mps_fitted": clip_speed(qpos),
             "contact_fit": correction,
@@ -1254,6 +1464,7 @@ def on_default_body(
         "residuals": {
             **{k: src[k] for k in keep},
             "toes": toes,
+            **({"arch": src["arch"]} if "arch" in src else {}),
             "root_shift_from_subject_fit_mm": {
                 "median": float(np.median(shift) * 1e3),
                 "max": float(shift.max() * 1e3),
@@ -1544,9 +1755,12 @@ LATE_SS = (35.0, 50.0)
 def foot_extent(
     m: mujoco.MjModel, d: mujoco.MjData, side: str, fwd: np.ndarray
 ) -> tuple[float, float]:
-    """Rear and front edge along *fwd* of a posed foot's contact geoms (calcaneus and toes) [m]."""
+    """Rear and front edge along *fwd* of a posed foot's contact geoms
+    (:func:`~myosuite.core.trajectory_contacts.foot_bodies`) [m]."""
+    from myosuite.core import trajectory_contacts as tc  # noqa: PLC0415
+
     lo, hi = np.inf, -np.inf
-    for b in (f"calcn_{side}", f"toes_{side}"):
+    for b in tc.foot_bodies(m)["lr".index(side)]:
         bid = m.body(b).id
         for g in np.flatnonzero(m.geom_bodyid == bid):
             if not (m.geom_contype[g] or m.geom_conaffinity[g]):

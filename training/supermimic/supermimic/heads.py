@@ -6,7 +6,7 @@
 
 The state tuple is ``S = (p, R, v, w, q, qd, act, touch)``: root position, canonical root rotation
 matrix, world linear and angular velocity of the root link frame, the independent joint positions and
-velocities, the muscle activations and the four foot touch values. :class:`TrackingHeads` turns it into the
+velocities, the muscle activations and the foot touch values (one per foot body of the touch sensor). :class:`TrackingHeads` turns it into the
 task's :class:`~myosuite.terms.mimic_track.TrackState` with this method's differentiable kinematics and muscle
 geometry, and :func:`analytic` maps each term of the task's env cfg (through its ``func.pure``) to the task's
 pure function on that state, so the simulator and imagination score one MDP.
@@ -41,9 +41,6 @@ from .kinematics import SkeletonKinematics
 from .muscle_geometry import MuscleGeometry
 
 BODY_STATE_DIM_EXTRA = 3 + 4 + 3 + 3  # p, quat, v, w (+ q, qd)
-NUM_TOUCH = (
-    4  # right heel, right toes, left heel, left toes (MyoFullBody's foot touch sensors)
-)
 
 
 @dataclass

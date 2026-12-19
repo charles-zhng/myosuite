@@ -815,15 +815,36 @@ STATIC_POSTURE: tuple[tuple[str, float, float], ...] = tuple(
 carry no marker; subtalar and forearm rotation are weakly set by the markers."""
 
 
-def sole_landmarks(side: str) -> dict[str, Any]:
-    """Plantar bone landmarks of one side: the lowest calcaneus and fifth-metatarsal-head vertices."""
+def metatarsal_body(side: str, model: Any = None) -> str:
+    """Body that carries the metatarsals of one side: ``forefoot_<side>`` on a body with
+    the midfoot joint (``enable_midfoot`` splits the foot at the Chopart line), else
+    ``calcn_<side>``.
+
+    Args:
+        side: ``l`` or ``r``.
+        model: Compiled model (``None``: the rigid foot).
+    """
+    import mujoco  # noqa: PLC0415
+
+    fore = f"forefoot_{side}"
+    if (
+        model is not None
+        and mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, fore) >= 0
+    ):
+        return fore
+    return f"calcn_{side}"
+
+
+def sole_landmarks(side: str, model: Any = None) -> dict[str, Any]:
+    """Plantar bone landmarks of one side: the lowest calcaneus and fifth-metatarsal-head
+    vertices (the latter on :func:`metatarsal_body` of *model*)."""
     from myosuite.biomechanics.marker_ik import MeshLandmark as L  # noqa: PLC0415
 
     s, sg = side.upper(), 1.0 if side == "l" else -1.0
     return {
         f"{s}HEEL_SOLE": L(f"calcn_{side}", (0.0, 0.0, -1.0), (0, -0.03, 0.04)),
         f"{s}MT5_SOLE": L(
-            f"calcn_{side}",
+            metatarsal_body(side, model),
             (0.0, 0.0, -1.0),
             (0, -0.03, 0.0),
             (1, sg),
@@ -849,19 +870,23 @@ def pelvis_frame(
     return o, np.stack([x, y, np.cross(x, y)], axis=1)
 
 
-def marker_bodies(labels: tuple[str, ...]) -> dict[str, str]:
-    """``marker -> body`` for the labels of :data:`MARKER_BODIES` present in *labels*."""
+def marker_bodies(labels: tuple[str, ...], model: Any = None) -> dict[str, str]:
+    """``marker -> body`` for the labels of :data:`MARKER_BODIES` present in *labels*; the
+    fifth-metatarsal marker on :func:`metatarsal_body` of *model*."""
     out = {}
     for pattern, body in MARKER_BODIES.items():
         for s, side in (("L", "l"), ("R", "r")):
             name = pattern.format(s=s)
             if name in labels:
                 out[name] = body.format(side=side)
+                if pattern == "{s}5TH":
+                    out[name] = metatarsal_body(side, model)
     return out
 
 
-def _mesh_landmarks(side: str) -> dict[str, Any]:
-    """Bony-landmark rules of one side (``l``/``r``) at ``qpos0`` (x forward, y left, z up)."""
+def _mesh_landmarks(side: str, model: Any = None) -> dict[str, Any]:
+    """Bony-landmark rules of one side (``l``/``r``) at ``qpos0`` (x forward, y left, z up);
+    the fifth metatarsal on :func:`metatarsal_body` of *model*."""
     from myosuite.biomechanics.marker_ik import MeshLandmark as L  # noqa: PLC0415
 
     s, sg = side.upper(), 1.0 if side == "l" else -1.0
@@ -876,7 +901,9 @@ def _mesh_landmarks(side: str) -> dict[str, Any]:
         f"{s}LML": L(f"tibia_{side}", lat, (2, -0.05, 0.04), ref=f"talus_{side}"),
         f"{s}MML": L(f"tibia_{side}", med, (2, -0.05, 0.04), ref=f"talus_{side}"),
         f"{s}CAL": L(f"calcn_{side}", (-1.0, 0.0, 0.0)),
-        f"{s}5TH": L(f"calcn_{side}", lat, (0, -0.06, 0.0), ref=f"toes_{side}"),
+        f"{s}5TH": L(
+            metatarsal_body(side, model), lat, (0, -0.06, 0.0), ref=f"toes_{side}"
+        ),
         f"{s}AC": L(f"scapula_{side}", (0.0, 0.5 * sg, 1.0), None, (1, sg)),
         f"{s}EP": L(f"humerus_{side}", lat, (2, -0.04, 0.04), ref=f"ulna_{side}"),
         f"{s}WR": L(f"radius_{side}", (0.0, 0.0, -1.0)),
@@ -894,7 +921,7 @@ def anatomical_offsets(model: Any, labels: tuple[str, ...]) -> dict[str, np.ndar
     """
     from myosuite.biomechanics.marker_ik import mesh_landmark  # noqa: PLC0415
 
-    rules = _mesh_landmarks("l") | _mesh_landmarks("r")
+    rules = _mesh_landmarks("l", model) | _mesh_landmarks("r", model)
     pts = {k: mesh_landmark(model, r) for k, r in rules.items()}
     pts["LASI"], pts["RASI"] = pts.pop("LASI"), pts.pop("RASI")
     pts["SACR"] = 0.5 * (pts.pop("LPSI") + pts.pop("RPSI"))

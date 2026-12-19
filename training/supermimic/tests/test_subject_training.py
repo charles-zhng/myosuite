@@ -22,13 +22,14 @@ pytest.importorskip("mjlab")
 
 pytestmark = pytest.mark.tier2
 
-BODY = "myofullbody_v2"
+BODIES = {"myofullbody_v2": {}, "myofullbody_v2_midfoot": {"enable_midfoot": True}}
+"""Each body and the geometry fields its subject records are derived on."""
 
 
-@pytest.fixture(scope="module")
-def subject(tmp_path_factory: Any) -> tuple[Path, Path]:
-    """A synthetic subject record (legs 10 % longer, trunk 5 % shorter, 80 kg) and a folder holding two clips fitted
-    to that subject's body and one fitted to the unscaled body."""
+@pytest.fixture(scope="module", params=list(BODIES))
+def subject(request: Any, tmp_path_factory: Any) -> tuple[str, Path, Path]:
+    """A body, a synthetic subject record on it (legs 10 % longer, trunk 5 % shorter, 80 kg) and a folder holding
+    two clips fitted to that subject's body and one fitted to the unscaled body."""
     from supermimic.env import body_task
 
     from myosuite.core.fullbody_v2.subject_bodies import (
@@ -43,25 +44,26 @@ def subject(tmp_path_factory: Any) -> tuple[Path, Path]:
     )
     from myosuite.envs.myo.tasks.mimic.tracking.motion import write_synthetic_clip
 
+    body = request.param
     d = tmp_path_factory.mktemp("subject")
     factors = dict.fromkeys(SEGMENTS, 1.0) | {"thigh": 1.1, "shank": 1.1, "trunk": 0.95}
     rec = write_record(
         SubjectBody(subject="X01", dataset="synthetic", tier="segment_lengths", segment_factors=factors,
-                    total_mass=80.0, strength_scale=80.0 / REFERENCE_MASS_KG),
-        d / "X01_myofullbody_v2.json",
+                    total_mass=80.0, strength_scale=80.0 / REFERENCE_MASS_KG, base=BODIES[body]),
+        d / f"X01_{body}.json",
     )  # fmt: skip
     clips = d / "clips"
     clips.mkdir()
     for path, record in (("X01_a.npz", rec), ("X01_b.npz", rec), ("default.npz", "")):
-        model = resolve_model(*body_task(BODY, str(record))[1:])
+        model = resolve_model(*body_task(body, str(record))[1:])
         write_synthetic_clip(
             clips / path, compiled_body(model), 6.0, 1.0, 0.05, 0, model_name=model
         )
-    return rec, clips
+    return body, rec, clips
 
 
 def test_subject_clips_are_found_by_the_subject_fingerprint(
-    subject: tuple[Path, Path],
+    subject: tuple[str, Path, Path],
 ) -> None:
     from supermimic.env import body_of_model, body_task, fitted_clips, subject_of_model
 
@@ -70,17 +72,19 @@ def test_subject_clips_are_found_by_the_subject_fingerprint(
         resolve_model,
     )
 
-    rec, clips = subject
-    found = fitted_clips(BODY, clips, str(rec))
+    body, rec, clips = subject
+    found = fitted_clips(body, clips, str(rec))
     assert [Path(p).name for p in found] == ["X01_a.npz", "X01_b.npz"]
-    assert [Path(p).name for p in fitted_clips(BODY, clips)] == ["default.npz"]
-    model = resolve_model(*body_task(BODY, str(rec))[1:])
-    assert kinematic_fingerprint(model) != kinematic_fingerprint(resolve_model(BODY))
-    assert body_of_model(model) == BODY and subject_of_model(model) == str(rec)
+    assert [Path(p).name for p in fitted_clips(body, clips)] == ["default.npz"]
+    model = resolve_model(*body_task(body, str(rec))[1:])
+    assert kinematic_fingerprint(model) != kinematic_fingerprint(
+        resolve_model(*body_task(body)[1:])
+    )
+    assert body_of_model(model) == body and subject_of_model(model) == str(rec)
 
 
 def test_walking_recipe_trains_and_evaluates_on_a_subject_body(
-    subject: tuple[Path, Path], tmp_path: Path
+    subject: tuple[str, Path, Path], tmp_path: Path
 ) -> None:
     from supermimic.config import fast_runner_cfg
     from supermimic.env import TaskEnvCfg, body_task, fitted_clips, make_task_env
@@ -88,17 +92,18 @@ def test_walking_recipe_trains_and_evaluates_on_a_subject_body(
     from supermimic.train import TrainArgs, train
 
     from myosuite.envs.myo.tasks.mimic.tracking.models import (
+        MODELS,
         compiled_body,
         kinematic_fingerprint,
         resolve_model,
     )
 
-    rec, clips = subject
+    body, rec, clips = subject
     listed = tmp_path / "clips.txt"
-    listed.write_text("\n".join(fitted_clips(BODY, clips, str(rec))) + "\n")
-    env_cfg = TaskEnvCfg(body=BODY, subject=str(rec), preset="fullbody_v2_activation", motor_noise=1.0,
+    listed.write_text("\n".join(fitted_clips(body, clips, str(rec))) + "\n")
+    env_cfg = TaskEnvCfg(body=body, subject=str(rec), preset="fullbody_v2_activation", motor_noise=1.0,
                          motion_file=str(listed), num_envs=2)  # fmt: skip
-    model = resolve_model(*body_task(BODY, str(rec))[1:])
+    model = resolve_model(*body_task(body, str(rec))[1:])
     env = make_task_env(env_cfg, "cpu", seed=0)
     u = env.unwrapped
     m = compiled_body(model)
@@ -108,6 +113,19 @@ def test_walking_recipe_trains_and_evaluates_on_a_subject_body(
         float(m.body_mass.sum()), rel=1e-9
     )
     assert float(m.body_mass.sum()) == pytest.approx(80.0, rel=1e-6)
+    om = u.observation_manager
+    dims = dict(
+        zip(
+            om._group_obs_term_names["policy"],
+            om._group_obs_term_dim["policy"],
+            strict=True,
+        )
+    )
+    assert (
+        dims["touch"]
+        == (len(MODELS[model].foot_bodies),)
+        == (6 if BODIES[body] else 4,)
+    )
     assert (
         kinematic_fingerprint(model)
         == json_meta(clips / "X01_a.npz")["model_fingerprint"]
@@ -126,11 +144,45 @@ def test_walking_recipe_trains_and_evaluates_on_a_subject_body(
     )
     last = run / "model_000002.pt"
     settings = checkpoint_settings(str(last))
-    assert settings["subject"] == str(rec) and settings["body"] == BODY
+    assert settings["subject"] == str(rec) and settings["body"] == body
     ev_env, runner = build(str(listed), "cpu", settings=settings)
     runner.load(str(last), load_cfg={"actor": True})
     res = evaluate(ev_env, runner)
     assert len(res["per_clip"]) == 2 and math.isfinite(res["norm_return"])
+
+
+def test_cpu_env_steps_on_a_subject_body(subject: tuple[str, Path, Path]) -> None:
+    """The CPU env of the walking preset runs the subject body on its own clip; the touch observation has one
+    normal force per foot body."""
+    from supermimic.env import body_task
+
+    from myosuite import make_env
+    from myosuite.core.config import EnvConfig
+    from myosuite.envs.myo.tasks.mimic.tracking.models import MODELS, resolve_model
+
+    body, rec, clips = subject
+    env_id, model, cfg = body_task(body, str(rec))
+    task = {
+        "preset": "fullbody_v2_activation",
+        "overrides": {"motion.clips": str(clips / "X01_a.npz")},
+        "body": cfg,
+    }
+    env = make_env(EnvConfig(env_id, model=model, task_kwargs=task))
+    u = env.unwrapped
+    assert (
+        u.obs_dims["touch"]
+        == len(MODELS[resolve_model(model, cfg)].foot_bodies)
+        == (6 if BODIES[body] else 4)
+    )
+    obs, _ = env.reset(seed=0)
+    for _ in range(5):
+        obs, rew, *_ = env.step(np.full(env.action_space.shape, 0.1, np.float32))
+    assert (
+        obs.shape == env.observation_space.shape
+        and np.isfinite(obs).all()
+        and np.isfinite(rew)
+    )
+    env.close()
 
 
 def json_meta(path: Path) -> dict[str, Any]:

@@ -50,7 +50,6 @@ from supermimic.networks import (
 )
 from supermimic.optim import MuonAdam, gated_step
 from supermimic.heads import (
-    NUM_TOUCH,
     _goal,
     StepCtx,
     analytic,
@@ -245,6 +244,7 @@ class SuperMimicRunner:
         self.env, self.device, self.log_dir = env, device, log_dir
         self.uenv = u = env.unwrapped
         self.cmd = TaskView(u, cfg.command_name, cfg.fiber_substeps, cfg.fiber_newton)
+        self.num_touch = len(self.cmd.touch_sensor.cfg.primary.pattern)
         self.fiber = (
             self.cmd.fiber
         )  # an elastic body's fiber dynamics (None for other bodies)
@@ -365,7 +365,7 @@ class SuperMimicRunner:
 
     def _build_networks(self):
         c, dev = self.cfg, self.device
-        self.wm = WorldModel(self.nq, self.nm, NUM_TOUCH, c.wm_hidden, structured=c.wm_structured, dt=self.uenv.step_dt,
+        self.wm = WorldModel(self.nq, self.nm, self.num_touch, c.wm_hidden, structured=c.wm_structured, dt=self.uenv.step_dt,
                              substeps=self.uenv.cfg.decimation, fiber_dim=2 * self.nf).to(dev)  # fmt: skip
         self.pi = Policy(self.obs_policy.dim, self.obs_goal.dim, self.nm, c.enc_hidden, c.dec_hidden, c.latent_dim,
                          c.init_excitation, action_map=ActionMap(self.nm)).to(dev)  # fmt: skip
@@ -822,7 +822,7 @@ class SuperMimicRunner:
             u.num_envs,
             self.heads.body_state_dim,
             self.nm,
-            NUM_TOUCH,
+            self.num_touch,
             self.device,
             self.nf,
             applied=self.noise_std > 0,

@@ -24,7 +24,7 @@ import mujoco
 import numpy as np
 
 FOOT_BODIES = (("calcn_l", "toes_l"), ("calcn_r", "toes_r"))
-"""Bodies whose collision geoms form the left and right foot."""
+"""Bodies whose collision geoms form the left and right foot (rigid foot)."""
 
 SLIP_SD = 0.01
 """Stance slip (m/s) weighed equal to :data:`ACCEL_SD` of root correction."""
@@ -35,6 +35,18 @@ ACCEL_SD = 1.0
 PENETRATION_MM = 2.0
 """Stance-foot penetration (mm) left to the contact fit; deeper, and any swing-foot
 penetration, lifts the root locally."""
+
+
+def foot_bodies(m: mujoco.MjModel) -> tuple[tuple[str, ...], ...]:
+    """Bodies whose collision geoms form the left and right foot of *m*, toes last.
+
+    :data:`FOOT_BODIES`, with the ``forefoot_<side>`` body of the midfoot joint
+    (``FullbodyV2SpecConfig.enable_midfoot``) between calcaneus and toes where the
+    model has it.
+    """
+    if mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "forefoot_l") < 0:
+        return FOOT_BODIES
+    return tuple((c, f"forefoot_{c[-1]}", t) for c, t in FOOT_BODIES)
 
 
 def root_qpos_address(m: mujoco.MjModel) -> int:
@@ -179,7 +191,7 @@ def lowest_point(m: mujoco.MjModel, d: mujoco.MjData, g: int) -> np.ndarray:
 def foot_contacts(
     m: mujoco.MjModel,
     qpos: np.ndarray,
-    bodies: tuple[tuple[str, ...], ...] = FOOT_BODIES,
+    bodies: tuple[tuple[str, ...], ...] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Height and motion of each foot's lowest material point.
 
@@ -187,7 +199,7 @@ def foot_contacts(
         m: Model with the *bodies*.
         qpos: ``(T, nq)`` trajectory.
         bodies: Bodies of the left and right foot whose collision geoms count
-            (default :data:`FOOT_BODIES`; e.g. only the calcanei for the part of
+            (default :func:`foot_bodies`; e.g. only the calcanei for the part of
             the foot the foot markers place).
 
     Returns:
@@ -197,6 +209,7 @@ def foot_contacts(
         over the floor without sliding has zero displacement.
     """
     d = mujoco.MjData(m)
+    bodies = foot_bodies(m) if bodies is None else bodies
     sides = [[m.body(b).id for b in side] for side in bodies]
     geoms = [
         [g for g in range(m.ngeom) if m.geom_bodyid[g] in side
@@ -362,7 +375,7 @@ def fit_root_to_contacts(
     (a raised cosine over 0.1 s).
 
     Args:
-        m: Model with the :data:`FOOT_BODIES`.
+        m: Model with the feet of :func:`foot_bodies`.
         qpos: ``(T, nq)`` trajectory.
         support: ``(T, 2)`` support shares (:func:`support_share`); at least one
             frame must have a foot in stance.
@@ -462,7 +475,7 @@ def rest_toes(
     m: mujoco.MjModel,
     qpos: np.ndarray,
     floor: float | None = 0.0,
-    bodies: tuple[tuple[str, ...], ...] = FOOT_BODIES,
+    bodies: tuple[tuple[str, ...], ...] | None = None,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Dorsiflex each toe hinge just enough that the toes stay out of the floor.
 
@@ -481,7 +494,8 @@ def rest_toes(
         qpos: ``(T, nq)`` trajectory.
         floor: Floor height (m); ``None`` holds the toes only at the level of the rest
             of the foot (before the floor is known).
-        bodies: Bodies of the left and right foot, toes last.
+        bodies: Bodies of the left and right foot, toes last (default
+            :func:`foot_bodies`).
 
     Returns:
         The trajectory with the toe hinges set, and per hinge the largest dorsiflexion
@@ -491,6 +505,7 @@ def rest_toes(
     out = np.array(qpos, float)
     d = mujoco.MjData(m)
     info: dict[str, Any] = {}
+    bodies = foot_bodies(m) if bodies is None else bodies
     for j, adr, toe_g, foot_g, up, flat in _toe_hinges(m, bodies):
         lo, hi = m.jnt_range[j] if m.jnt_limited[j] else (-np.pi, np.pi)
         end = float(hi if up > 0 else lo)
@@ -554,7 +569,7 @@ def fit_root_and_toes(
     each time from the source's angles.
 
     Args:
-        m: Model with the :data:`FOOT_BODIES`.
+        m: Model with the feet of :func:`foot_bodies`.
         qpos: ``(T, nq)`` trajectory, toe hinges at the source's angles.
         support: ``(T, 2)`` support shares (:func:`support_share`).
         root_qadr: ``qpos`` address of the free-joint root.
@@ -565,7 +580,7 @@ def fit_root_and_toes(
         The trajectory and :func:`rest_toes`' report of the last pass, with the largest
         change of a toe angle (deg) in that pass.
     """
-    adr = [h[1] for h in _toe_hinges(m, FOOT_BODIES)]
+    adr = [h[1] for h in _toe_hinges(m, foot_bodies(m))]
     source = np.array(qpos, float)[:, adr]
     q, _ = rest_toes(m, qpos, None)
     prev = q[:, adr]

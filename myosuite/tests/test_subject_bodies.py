@@ -474,6 +474,43 @@ def test_subject_body_on_the_calf_elastic_body():
     assert cfg.passive_strain_shifts == calf.passive_strain_shifts
 
 
+def test_subject_body_on_the_midfoot_body():
+    """A subject body derived on the midfoot body (``enable_midfoot``) scales the
+    forefoot with the foot: the forefoot body sits at the foot factor times its place
+    in the calcaneus, the toes at that factor times theirs in the forefoot, and the
+    forefoot's contact capsules take the factor in every dimension. The body's mass is
+    the subject's. A record derived on the rigid foot is refused on the midfoot body
+    (its operating-range refit was checked on another geometry)."""
+    mid = FullbodyV2SpecConfig(enable_midfoot=True)
+    data = SubjectData(
+        subject="X01", height=1.6, mass=65.0, segment_lengths={"leg": 0.78}
+    )
+    body = subject_body(data, base=mid, check=False)
+    assert body.base == {"enable_midfoot": True}
+    ref = compile_spec(build_fullbody_v2_spec(mid))
+    m = compile_spec(build_fullbody_v2_spec(body.config(mid)))
+    f = body.segment_factors["foot"]
+    assert f != pytest.approx(1.0)
+    assert m.body_mass.sum() == pytest.approx(65.0)
+    for side in "rl":
+        for b in (f"forefoot_{side}", f"toes_{side}"):
+            np.testing.assert_allclose(
+                m.body(b).pos, f * ref.body(b).pos, rtol=1e-9, atol=1e-12
+            )
+        geoms = [g for g in range(ref.ngeom)
+                 if ref.geom_bodyid[g] == ref.body(f"forefoot_{side}").id
+                 and (ref.geom_contype[g] or ref.geom_conaffinity[g])]  # fmt: skip
+        assert len(geoms) == 3
+        for g in geoms:
+            name = ref.geom(g).name
+            np.testing.assert_allclose(
+                m.geom(name).size, f * ref.geom(g).size, rtol=1e-9
+            )
+            np.testing.assert_allclose(m.geom(name).pos, f * ref.geom(g).pos, rtol=1e-9)
+    with pytest.raises(ValueError, match="enable_midfoot"):
+        subject_body(data, check=False).config(mid)
+
+
 READERS = [
     pytest.param(d, s, t, marks=pytest.mark.biomech_refs(f"gait/{d}"))
     for d, s, t in (

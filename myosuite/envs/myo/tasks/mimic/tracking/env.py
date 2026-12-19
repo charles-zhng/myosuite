@@ -35,24 +35,31 @@ from .sampling import ResetSampler
 
 
 def policy_dims(
-    policy: tuple[str, ...], info: ModelInfo, num_tracked: int
+    policy: tuple[str, ...], info: ModelInfo, num_tracked: int, num_touch: int
 ) -> dict[str, int]:
-    """Size of every body-state term in *policy* (``mimic_track.OBSERVATIONS`` names)."""
+    """Size of every body-state term in *policy* (``mimic_track.OBSERVATIONS`` names).
+
+    Args:
+        policy: The policy terms.
+        info: The body.
+        num_tracked: Tracked bodies.
+        num_touch: Foot bodies of the touch observation.
+    """
     n_j, n_m, n_s = len(info.joint_ids), info.num_muscles, num_tracked - 1
     sizes = {
         "root_pos": 5, "joint_pos": n_j, "root_vel": 6, "joint_vel": n_j,
         "muscle_length": n_m, "muscle_velocity": n_m, "muscle_force": n_m,
-        "muscle_excitation": n_m, "muscle_activation": n_m, "touch": 4,
+        "muscle_excitation": n_m, "muscle_activation": n_m, "touch": num_touch,
         "site_rpos": 3 * n_s, "site_rangles": 3 * n_s, "site_rvel": 6 * n_s,
     }  # fmt: skip
     return {name: sizes[name] for name in policy}
 
 
 def observation_dims(
-    task: MimicTaskCfg, info: ModelInfo, num_tracked: int
+    task: MimicTaskCfg, info: ModelInfo, num_tracked: int, num_touch: int
 ) -> dict[str, int]:
     """Size of every policy term and of the goal."""
-    dims = policy_dims(task.obs.policy, info, num_tracked)
+    dims = policy_dims(task.obs.policy, info, num_tracked, num_touch)
     n_s = num_tracked - 1
     dims["goal"] = 3 * n_s + (task.obs.goal_frames - 1) * (9 + 3 * n_s) + 1
     return dims
@@ -265,7 +272,9 @@ class MimicEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
                 "noise", noise_stage(lambda: motor), noise_reset_stage(lambda: motor)
             )
         self._goal_stride = max(1, round(self.task.obs.goal_spacing_s / self._ctrl_dt))
-        self.obs_dims = observation_dims(self.task, self.info, len(self._tracked))
+        self.obs_dims = observation_dims(
+            self.task, self.info, len(self._tracked), len(self._touch_adr)
+        )
         self.obs_groups = {"policy": tuple(self.task.obs.policy), "goal": ("goal",)}
         self.obs_keys = [*self.task.obs.policy, "goal"]
         self.action_space = gym.spaces.Box(0.0, 1.0, (m.nu,), dtype=np.float32)

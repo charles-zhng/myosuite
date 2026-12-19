@@ -29,6 +29,7 @@ Body = Literal[
     "myofullbody_v2_calf_elastic",
     "myofullbody_v2_elastic_toe",
     "myofullbody_v2_calf_calibrated",
+    "myofullbody_v2_midfoot",
 ]
 BODIES: tuple[str, ...] = Body.__args__
 """Bodies the method trains on: myo_sim's ``myofullbody`` (``myoMimic-v0``) and the ``myofullbody_v2`` family
@@ -39,7 +40,8 @@ unmodified body with its own calibration (``ref_male_native_rigid``), the elasti
 triceps-surae tendons (``COMPLIANT_TRICEPS_SURAE``), ``rigid`` with the leg refitted to joint-moment data
 (``ref_male_wide_rigid``, ``ref_male_wide_elastic``: strength, tendon slack, shortening speed and, elastic only,
 the passive curve), and the elastic one with soleus and gastrocnemius strength refitted to plantarflexion strength
-across knee angle (``ref_male_calf_elastic``); ``_elastic_toe`` is the elastic body with the measured toe
+across knee angle (``ref_male_calf_elastic``); ``_midfoot`` is the default v2 with the midfoot (Chopart) joint
+(``enable_midfoot``: the arch bends under load, the forefoot is its own body); ``_elastic_toe`` is the elastic body with the measured toe
 dorsiflexion limit and the plantar-fascia windlass pulley (``fix_toe_range``, ``fix_windlass_pulley``). The default
 v2 is the calf body's geometry with those and the anatomy fixes (capsules, deep hip rotators, foot intrinsics, forefoot
 contacts, gastrocnemius wrap, lumbar range and thoracic spine, trunk and erector paths, segment inertias, wrist range
@@ -110,6 +112,12 @@ def _base_task(body: str) -> tuple[str, str, Any]:
             env_id,
             model,
             dataclasses.replace(cfg, fix_toe_range=True, fix_windlass_pulley=True),
+        )
+    if body == "myofullbody_v2_midfoot":
+        return (
+            MIMIC_V2_ENV_ID,
+            "myofullbody_v2",
+            FullbodyV2SpecConfig(enable_midfoot=True),
         )
     if body in DEFAULT_ANATOMY_CALIBRATIONS:
         return (

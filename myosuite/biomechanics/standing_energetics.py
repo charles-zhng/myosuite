@@ -19,6 +19,10 @@ gravity:
   origin) and forefoot (``toes`` origin) of each foot. Horizontal ground forces are left
   out: they are near zero in quiet standing, and between points at different heights
   they would let the ground supply ankle moments as a shear couple;
+- a foot with the midfoot joint (``enable_midfoot``) also stands on its toe pads, and
+  its forefoot point acts on the forefoot; the midfoot angle is an unknown, the
+  equilibrium of the arch's passive elements under the load (:func:`compliant_joints`).
+  With the rigid foot's two points the loaded arch could only be held by muscles;
 - equilibrium: ``qfrc_bias = qfrc_passive - moment^T T(a) + J_c^T lambda + J_f^T f``
   with ``qvel = 0``, ``T(a)`` each muscle's isometric tendon tension
   (:func:`~myosuite.physics.elastic_muscle.isometric_state` for elastic muscles, MuJoCo's
@@ -45,7 +49,15 @@ import numpy as np
 from myosuite.biomechanics import metabolics as mb
 
 FOOT_POINTS = (("calcn", "heel"), ("toes", "forefoot"))
-"""Bodies (``_r`` / ``_l``) whose origins carry the ground forces, and their labels."""
+"""Bodies (``_r`` / ``_l``) whose origins carry the ground forces of a rigid foot, and
+their labels."""
+MIDFOOT_POINTS = ("heel", "forefoot", "toes")
+"""Ground points of a foot with the midfoot joint (:func:`_ground_points`)."""
+MIDFOOT_JOINT = "midfoot_angle"
+"""Stem of the midfoot joints (``anatomy_midfoot_neck.MIDFOOT_JOINT``)."""
+COMPLIANT_ROUNDS = 20
+COMPLIANT_TOL = 1e-5
+"""Most re-linearisations, and the largest compliant-joint step [rad] that ends them."""
 
 ANKLE_ANGLES_DEG = (0.0,)
 """Ankle angles tried for the standing posture [deg, dorsiflexion positive]."""
@@ -103,11 +115,8 @@ def standing_posture(model: mujoco.MjModel, ankle_deg: float = 0.0) -> np.ndarra
     return q
 
 
-def _solve(model: mujoco.MjModel, index: Any, qpos: np.ndarray,
-           relinearisations: int) -> dict[str, Any]:  # fmt: skip
-    """Linear-program static optimisation at one posture."""
-    from scipy.optimize import linprog  # noqa: PLC0415
-
+def _forward(model: mujoco.MjModel, qpos: np.ndarray) -> mujoco.MjData:
+    """Data at *qpos* (dense Jacobians, elastic fibres at their isometric length)."""
     from myosuite.physics import elastic_muscle as em  # noqa: PLC0415
 
     jac = model.opt.jacobian
@@ -121,55 +130,165 @@ def _solve(model: mujoco.MjModel, index: Any, qpos: np.ndarray,
             mujoco.mj_forward(model, d)
     finally:
         model.opt.jacobian = jac
+    return d
+
+
+def _has_midfoot(model: mujoco.MjModel) -> bool:
+    return mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "midfoot_angle_r") >= 0
+
+
+def compliant_joints(model: mujoco.MjModel) -> list[int]:
+    """Joints whose angle the solve leaves to their passive equilibrium: the midfoot
+    joints (``midfoot_angle_<side>``) where the model has them, else none."""
+    if not _has_midfoot(model):
+        return []
+    return [model.joint(f"{MIDFOOT_JOINT}_{s}").id for s in "rl"]
+
+
+def _toe_pad(model: mujoco.MjModel, d: mujoco.MjData, side: str) -> np.ndarray:
+    """Lowest point of the most distal colliding toe geom (the toe pads)."""
+    from myosuite.core import trajectory_contacts as tc  # noqa: PLC0415
+
+    b = model.body(f"toes_{side}").id
+    geoms = [g for g in np.flatnonzero(model.geom_bodyid == b)
+             if model.geom_contype[g] or model.geom_conaffinity[g]]  # fmt: skip
+    g = max(geoms, key=lambda k: float(model.geom_pos[k][0]))
+    return d.geom_xpos[g] + d.geom_xmat[g].reshape(3, 3) @ tc.lowest_point(model, d, g)
+
+
+def _ground_points(
+    model: mujoco.MjModel, d: mujoco.MjData
+) -> list[tuple[str, int, np.ndarray]]:
+    """``(label, body, world point)`` of each vertical ground force.
+
+    Rigid foot: the :data:`FOOT_POINTS` body origins. Midfoot body
+    (:data:`MIDFOOT_POINTS`): the heel (``calcn`` origin), the metatarsal heads (the
+    MTP axis point at the ``toes`` origin, on the forefoot) and the toe pads, so that
+    the loaded forefoot bends the arch and the toes press on the floor."""
+    out = []
+    for side in "rl":
+        if not _has_midfoot(model):
+            for body, label in FOOT_POINTS:
+                b = model.body(f"{body}_{side}").id
+                out.append((f"{label}_{side}", b, d.xpos[b].copy()))
+            continue
+        toes = model.body(f"toes_{side}").id
+        heel = model.body(f"calcn_{side}").id
+        points = {"heel": (heel, d.xpos[heel].copy()),
+                  "forefoot": (model.body(f"forefoot_{side}").id, d.xpos[toes].copy()),
+                  "toes": (toes, _toe_pad(model, d, side))}  # fmt: skip
+        for label in MIDFOOT_POINTS:
+            b, x = points[label]
+            out.append((f"{label}_{side}", b, x))
+    return out
+
+
+def _linear_system(
+    model: mujoco.MjModel, index: Any, qpos: np.ndarray
+) -> dict[str, Any]:
+    """Equilibrium terms at *qpos*: ``b = qfrc_bias - qfrc_passive - R t_0`` with the
+    muscle map ``R``, zero-activation tension ``t_0``, constraint and ground-force
+    Jacobians (forces in body weights)."""
+    d = _forward(model, qpos)
     ids = np.asarray(index.actuator_ids)
-    nv, M = model.nv, len(ids)
+    nv = model.nv
     weight = mujoco.mj_getTotalmass(model) * float(np.linalg.norm(model.opt.gravity))
     moment = np.zeros((model.nu, nv))
     mujoco.mju_sparse2dense(moment, d.actuator_moment, d.moment_rownnz,
                             d.moment_rowadr, d.moment_colind)  # fmt: skip
     R = -moment[ids].T  # generalized force per unit tension
-    rhs = d.qfrc_bias - d.qfrc_passive
     efc_type = np.asarray(d.efc_type[: d.nefc])
     keep = ~np.isin(efc_type, _SKIPPED)
-    Jc = np.asarray(d.efc_J[: d.nefc * nv]).reshape(d.nefc, nv)[keep]
+    Jc = np.asarray(d.efc_J[: d.nefc * nv]).reshape(d.nefc, nv)[keep] * weight
     signed = np.isin(efc_type[keep], _SIGNED)
     cols, labels = [], []
-    for side in "rl":
-        for body, label in FOOT_POINTS:
-            jp = np.zeros((3, nv))
-            mujoco.mj_jacBody(model, d, jp, None, model.body(f"{body}_{side}").id)
-            cols.append(jp[2:].T)
-            labels.append(f"{label}_{side}")
-    Jf = np.concatenate(cols, 1) * weight  # forces in body weights
-    n_c, n_f = Jc.shape[0], Jf.shape[1]
-    Jc = Jc * weight
-    n_a = M
-    n = n_a + n_c + n_f
-    bounds = ([(0.0, 1.0)] * n_a + [(None if s else 0.0, None) for s in signed]
-              + [(0.0, None)] * n_f)  # fmt: skip
-    cost = np.zeros(n)
-    cost[:n_a] = np.asarray(index.params.mass)
+    for label, body, point in _ground_points(model, d):
+        jp = np.zeros((3, nv))
+        mujoco.mj_jac(model, d, jp, None, point, body)
+        cols.append(jp[2:].T)
+        labels.append(label)
+    t_0, _ = _muscle_tension(model, d, index, np.zeros(len(ids)))
+    rhs = d.qfrc_bias - d.qfrc_passive
+    return {"d": d, "R": R, "Jc": Jc, "signed": signed, "Jf": np.concatenate(cols, 1) * weight,
+            "labels": labels, "t_0": t_0, "rhs": rhs, "b": rhs - R @ t_0}  # fmt: skip
+
+
+def _passive_slope(
+    model: mujoco.MjModel, index: Any, qpos: np.ndarray, joints: list[int],
+    step: float = 1e-4,
+) -> np.ndarray:  # fmt: skip
+    """``(nv, len(joints))`` central difference of ``b`` over each joint's angle."""
+    cols = []
+    for j in joints:
+        adr = model.jnt_qposadr[j]
+        q_hi, q_lo = qpos.copy(), qpos.copy()
+        q_hi[adr] += step
+        q_lo[adr] -= step
+        b_hi = _linear_system(model, index, q_hi)["b"]
+        b_lo = _linear_system(model, index, q_lo)["b"]
+        cols.append((b_hi - b_lo) / (2 * step))
+    return np.stack(cols, 1) if cols else np.zeros((model.nv, 0))
+
+
+def _solve(model: mujoco.MjModel, index: Any, qpos: np.ndarray,
+           relinearisations: int) -> dict[str, Any]:  # fmt: skip
+    """Linear-program static optimisation at one posture.
+
+    The :func:`compliant_joints` are unknowns too: their angle change enters linearised
+    (:func:`_passive_slope`) and the posture is moved to the solution at each
+    re-linearisation, so they end at the equilibrium of their passive elements, muscles
+    and ground forces. The ground points stay where the posture puts them (an arch
+    change of a degree moves the metatarsal heads about a millimetre off the floor)."""
+    from scipy.optimize import linprog  # noqa: PLC0415
+
+    q = np.array(qpos, float)
+    joints = compliant_joints(model)
+    adr = model.jnt_qposadr[joints] if joints else np.zeros(0, int)
+    lo, hi = model.jnt_range[joints].T if joints else (np.zeros(0), np.zeros(0))
+    M = len(index.actuator_ids)
     act = np.full(M, 0.05)
     res = None
-    t_0, _ = _muscle_tension(model, d, index, np.zeros(M))
-    for _ in range(relinearisations):
+    sys_ = _linear_system(model, index, q)
+    rounds = relinearisations if not joints else max(relinearisations, COMPLIANT_ROUNDS)
+    for k in range(rounds):
+        if joints and k:
+            sys_ = _linear_system(model, index, q)
+        G = _passive_slope(model, index, q, joints)
+        n_a, n_c, n_f, n_q = M, sys_["Jc"].shape[0], sys_["Jf"].shape[1], len(joints)
+        bounds = ([(0.0, 1.0)] * n_a + [(None if s else 0.0, None) for s in sys_["signed"]]
+                  + [(0.0, None)] * n_f
+                  + [(float(lo[i] - q[adr[i]]), float(hi[i] - q[adr[i]])) for i in range(n_q)])  # fmt: skip
+        cost = np.zeros(n_a + n_c + n_f + n_q)
+        cost[:n_a] = np.asarray(index.params.mass)
         a_lin = np.maximum(act, 0.02)  # secant through a = 0
-        t_a, _ = _muscle_tension(model, d, index, a_lin)
-        gain = np.maximum((t_a - t_0) / a_lin, 0.0)
-        A = np.concatenate([R * gain, Jc.T, Jf], 1)
-        res = linprog(cost, A_eq=A, b_eq=rhs - R @ t_0, bounds=bounds, method="highs")
+        t_a, _ = _muscle_tension(model, sys_["d"], index, a_lin)
+        gain = np.maximum((t_a - sys_["t_0"]) / a_lin, 0.0)
+        A = np.concatenate([sys_["R"] * gain, sys_["Jc"].T, sys_["Jf"], -G], 1)
+        res = linprog(cost, A_eq=A, b_eq=sys_["b"], bounds=bounds, method="highs")
         if res.status != 0:
             return {"success": False, "message": str(res.message)}
         act = np.clip(res.x[:n_a], 0.0, 1.0)
-    t_fin, state = _muscle_tension(model, d, index, act)
-    lam = res.x[n_a:]
-    resid = rhs - R @ t_fin - np.concatenate([Jc.T, Jf], 1) @ lam
-    f = res.x[n_a + n_c :]
-    return {
+        dq = res.x[n_a + n_c + n_f :]
+        q[adr] += dq
+        if joints and k + 1 >= relinearisations and np.abs(dq).max() < COMPLIANT_TOL:
+            break
+    if joints:
+        sys_ = _linear_system(model, index, q)
+    n_a, n_c = M, sys_["Jc"].shape[0]
+    t_fin, state = _muscle_tension(model, sys_["d"], index, act)
+    lam = res.x[n_a : n_a + n_c + sys_["Jf"].shape[1]]
+    resid = (sys_["rhs"] - sys_["R"] @ t_fin
+             - np.concatenate([sys_["Jc"].T, sys_["Jf"]], 1) @ lam)  # fmt: skip
+    f = res.x[n_a + n_c : n_a + n_c + sys_["Jf"].shape[1]]
+    out = {
         "success": True, "message": str(res.message), "state": state, "act": act,
         "residual_n": float(np.abs(resid).max()),
-        "ground_force_bw": {lb: float(f[k]) for k, lb in enumerate(labels)},
+        "ground_force_bw": {lb: float(f[k]) for k, lb in enumerate(sys_["labels"])},
     }  # fmt: skip
+    if joints:
+        out["compliant_deg"] = {model.joint(j).name: float(np.degrees(q[a]))
+                                for j, a in zip(joints, adr, strict=True)}  # fmt: skip
+    return out
 
 
 def standing_muscle_power(
@@ -192,8 +311,10 @@ def standing_muscle_power(
         ``ankle_deg`` of that posture, ``by_ankle_deg`` (Umberger W/kg of every feasible
         posture), ``floor_w_per_kg`` (the heat-rate floor alone), ``muscle_mass_kg``,
         ``residual_n`` (max equilibrium residual over the dofs, N or N m),
-        ``mean_activation``, ``max_activation``, ``top_muscles`` (the ten most active)
-        and ``ground_force_bw`` (vertical) per foot point.
+        ``mean_activation``, ``max_activation``, ``top_muscles`` (the ten most active),
+        ``activations`` (every muscle)
+        ``ground_force_bw`` (vertical) per foot point and ``compliant_deg``, the
+        angle each :func:`compliant_joints` joint settles at.
 
     Raises:
         RuntimeError: If no scanned posture can be held.
@@ -232,13 +353,17 @@ def standing_muscle_power(
         "residual_n": best["residual_n"], "mean_activation": float(act.mean()),
         "max_activation": float(act.max()),
         "top_muscles": {names[i]: float(act[i]) for i in top},
+        "activations": {n: float(a) for n, a in zip(names, act, strict=True)},
         "ground_force_bw": best["ground_force_bw"],
+        "compliant_deg": best.get("compliant_deg", {}),
     }  # fmt: skip
 
 
 __all__ = [
     "ANKLE_ANGLES_DEG",
     "FOOT_POINTS",
+    "MIDFOOT_POINTS",
+    "compliant_joints",
     "standing_muscle_power",
     "standing_posture",
 ]
