@@ -234,7 +234,10 @@ class Mirror:
         return x[..., self.muscle_perm]
 
     def touch(self, t: torch.Tensor) -> torch.Tensor:
-        return t[..., self.touch_perm]
+        """Foot touch values; a joint-limit cost after them sums over both sides and stays."""
+        n = len(self.touch_perm)
+        feet = t[..., self.touch_perm]
+        return feet if t.shape[-1] == n else torch.cat((feet, t[..., n:]), -1)
 
 
 def _random_rotations(B: int, gen: torch.Generator, device: str) -> torch.Tensor:

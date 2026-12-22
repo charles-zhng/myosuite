@@ -143,7 +143,10 @@ from the muscle force law on the state, an elastic body's from its fiber state. 
 within 1e-4 relative on the rigid-tendon bodies but `myofullbody_v2_native`, 1.2e-2 there, 3.4e-3 on the elastic
 one). Under `fullbody_v2` the evaluation's normalized return includes the penalties. `fullbody_v2_activation` is
 `fullbody_v2` with the wasted-torque weight at 0 (the activation penalty only), an ablation of the co-contraction
-penalty with the same observations, actions and failure rule. `fullbody_v2_contact` is `fullbody_v2` plus the
+penalty with the same observations, actions and failure rule. `fullbody_v2_activation_limit` also charges the torque
+that joint limits carry (`EffortCfg.limit_torque`, `myosuite.terms.joint_limits`); the world model predicts this cost
+as one more output next to the foot touch (`tests/test_limit_torque.py`), because the limits are too stiff to compute
+it from predicted joint angles. `fullbody_v2_contact` is `fullbody_v2` plus the
 task's `contact` reward component: each foot loaded when the clip's measured gait events (the Camargo clips' belt
 force) put it in stance and unloaded in its swing; the method scores it on the world model's touch forces
 (`tests/test_contact.py`). Clips without events (KIT) score it 1. `fullbody_v2_metabolic` charges the muscles'

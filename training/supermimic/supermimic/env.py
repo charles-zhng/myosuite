@@ -260,7 +260,7 @@ class TaskEnvCfg:
     """A subject-body record (JSON, ``scripts/fullbody_v2/make_subject_body.py``): *body* scaled to that subject."""
     preset: str = "supermimic"
     """The task preset (``fullbody_v2`` adds the effort and co-contraction penalties, ``fullbody_v2_activation`` the
-    effort penalty only, ``fullbody_v2_contact`` the penalties and the measured foot-contact term,
+    effort penalty only, ``fullbody_v2_activation_limit`` that and the joint-limit torque, ``fullbody_v2_contact`` the penalties and the measured foot-contact term,
     ``fullbody_v2_metabolic`` the metabolic power and a small activation cost)."""
     motion_file: str = "kit_train"
     """A clip, a directory of clips, a ``.txt`` clip list or ``"kit_train"`` (myoMimic-v0's default: MuscleMimic's 972

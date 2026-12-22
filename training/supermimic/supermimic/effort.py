@@ -219,6 +219,41 @@ def _wasted_torque(
     return ctx.cache["wasted_torque"]
 
 
+_LIMIT_SCALE = 1e3
+"""The state carries the joint-limit cost (a mean squared activation, 0.001-0.1 on a limit) in thousandths, so that the
+world model's touch normalizer, whose standard deviation has a floor of 0.01, resolves it."""
+
+
+def limit_torque_of_env(env: Any) -> Callable[[], torch.Tensor] | None:
+    """The env's joint-limit cost of the simulator's state in thousandths, ``() -> (N,)`` (``None`` without that
+    reward term).
+
+    Raises:
+        NotImplementedError: If the env has more than one such term.
+    """
+    from myosuite.envs.myo.backends.mjlab.tasks import mdp  # noqa: PLC0415
+
+    cfgs = [
+        tc
+        for tc in env.reward_manager._term_cfgs
+        if isinstance(tc.func, mdp.limit_torque)
+    ]
+    if not cfgs:
+        return None
+    if len(cfgs) > 1:
+        raise NotImplementedError("more than one limit-torque reward term")
+    return lambda: _LIMIT_SCALE * cfgs[0].func(env, **cfgs[0].params)
+
+
+def _limit_torque(h: Any, ctx: Any, entity_name: str) -> torch.Tensor:
+    """Joint-limit cost of the state: the simulator's, or in imagination the world model's prediction of it."""
+    del entity_name
+    n = h.num_touch
+    if n is None or ctx.S[7].shape[-1] != n + 1:
+        raise ValueError("the state carries no joint-limit cost")
+    return ctx.S[7][..., n] / _LIMIT_SCALE
+
+
 def analytic_effort(func: Any) -> Callable[..., torch.Tensor] | None:
     """The implementation ``fn(heads, ctx, **params)`` of an effort reward term of the env cfg (``None`` if ``func``
     is not one)."""
@@ -231,4 +266,6 @@ def analytic_effort(func: Any) -> Callable[..., torch.Tensor] | None:
         return _wasted_torque
     if isinstance(func, mdp.metabolic_power):
         return _metabolic
+    if isinstance(func, mdp.limit_torque):
+        return _limit_torque
     return None
