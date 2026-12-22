@@ -8,7 +8,7 @@ The command holds each env's commanded heading and speed, writes the reset pose 
 shares the body state of a step with the terms. Its ``obs_state()`` / ``transition()``
 match :class:`~..mimic_tracking.commands.MotionCommand`'s, so the tracking task's
 ``track_obs`` and ``muscle_effort`` terms run on it unchanged. Rewards and the fall rule
-call the CPU env's pure terms (``base_reward``).
+call the CPU env's pure terms (``base_reward``, ``locomotion``).
 """
 
 from __future__ import annotations
@@ -17,7 +17,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+import mujoco
 import torch
+import warp as wp
 from mjlab.managers.command_manager import CommandTerm, CommandTermCfg
 
 from myosuite.envs.myo.backends.mjlab.mjlab_env_base import (
@@ -29,12 +31,19 @@ from myosuite.envs.myo.backends.mjlab.tasks.mimic_tracking.commands import (
     EntityTrackState,
 )
 from myosuite.envs.myo.tasks.mimic.directional.config import DirectionalTaskCfg
-from myosuite.physics.quat import get_quat_ops, yaw_quat
+from myosuite.envs.myo.tasks.mimic.directional.env import angle_shares, start_poses
+from myosuite.physics.quat import get_quat_ops, quat_yaw, yaw_quat
 from myosuite.terms import mimic_track as mt
 from myosuite.terms.base_reward import (
     heading_reward,
     root_uprightness,
     upright_posture_reward,
+)
+from myosuite.terms.locomotion import (
+    banded_tracking,
+    com_velocity,
+    facing,
+    joint_limit_torque,
 )
 
 if TYPE_CHECKING:
@@ -55,7 +64,20 @@ class VelocityCommand(CommandTerm):
         c = cfg.task.command
         self.heading = torch.zeros(n, device=dev)
         self.speed = torch.full((n,), float(c.speed_range[0]), device=dev)
-        self._stand = torch.tensor(cfg.stand_qpos, dtype=torch.float32, device=dev)
+        r = cfg.task.reset
+        poses = start_poses(
+            cfg.model, r.pose_noise, r.num_poses, cfg.task.self_collisions
+        )
+        self._poses = torch.tensor(poses, dtype=torch.float32, device=dev)
+        self.rest_yaw = float(quat_yaw(torch, torch.tensor(cfg.stand_qpos[3:7])))
+        self.robot = self.body_state.robot
+        mj = env.sim.mj_model
+        ids = self.robot.indexing.body_ids.cpu().numpy()
+        self._mass = torch.tensor(mj.body_mass[ids], dtype=torch.float32, device=dev)
+        shares = angle_shares(self.body_state.info.m)
+        prefix = f"{cfg.entity_name}/"
+        names = [mj.joint(j).name.removeprefix(prefix) for j in range(mj.njnt)]
+        self._share = torch.tensor([shares.get(n, 0.0) for n in names], device=dev)
         self._nv = int(self.body_state.info.m.nv)
         self._resample_steps = c.resample_steps(env.step_dt)
         self._cache: dict[str, tuple[int, Any]] = {}
@@ -106,11 +128,14 @@ class VelocityCommand(CommandTerm):
     def _write_reset_state(self, ids: torch.Tensor) -> None:
         r, n = self.task.reset, len(ids)
         noise = r.yaw_noise * (2.0 * torch.rand(n, device=self.device) - 1.0)
-        q = self._stand.repeat(n, 1)
+        q = self._poses[torch.randint(len(self._poses), (n,), device=self.device)]
         q[:, 3:7] = get_quat_ops(torch).mul_quat(
             yaw_quat(torch, self.heading[ids] + noise), q[:, 3:7]
         )
         qd = torch.zeros(n, self._nv, device=self.device)
+        lo, hi = r.initial_speed
+        share = lo + (hi - lo) * torch.rand(n, 1, device=self.device)
+        qd[:, :2] = share * self.command[ids]
         write_cpu_state(self._env, self.cfg.entity_name, ids, q, qd)
         # accepted: no entity.data API for muscle activation
         self._env.sim.data.act[ids[:, None], self.body_state.act_adr] = (
@@ -136,6 +161,29 @@ class VelocityCommand(CommandTerm):
     def transition(self) -> tuple[mt.TrackState, mt.TrackFeatures]:
         """The post-step state (shared by rewards and terminations; needs sync_forward)."""
         return self._cached("transition", self._pair)
+
+    def planar_velocity(self) -> torch.Tensor:
+        """CPU ``planar_velocity``: the velocity the reward scores, ``(N, 2)``."""
+        d = self.robot.data
+        if self.task.reward.speed_of == "root":
+            return d.root_link_lin_vel_w[:, :2]
+        return com_velocity(torch, self._mass, d.body_com_lin_vel_w)[:, :2]
+
+    def limit_torque(self) -> torch.Tensor:
+        """CPU ``limit_torque``: the summed joint-limit torque in N m, ``(N,)``."""
+        # accepted: no entity.data API for the constraint rows
+        d = self._env.sim.wp_data
+        kind = wp.to_torch(d.efc.type)
+        rows = torch.arange(kind.shape[1], device=self.device)
+        return joint_limit_torque(
+            torch,
+            kind,
+            wp.to_torch(d.efc.id).long(),
+            wp.to_torch(d.efc.force),
+            rows < wp.to_torch(d.nefc)[:, None],
+            int(mujoco.mjtConstraint.mjCNSTR_LIMIT_JOINT),
+            self._share,
+        )
 
 
 @dataclass(kw_only=True)
@@ -177,11 +225,21 @@ def _heading(
     )
 
 
-def velocity_tracking(
-    env: ManagerBasedRlEnv, command_name: str, entity_name: str, fall_height: float
-) -> torch.Tensor:
-    """CPU ``r_velocity``: ``exp(-|v_cmd - v_root|^2)`` of the planar root velocity."""
-    return _heading(env, command_name, entity_name, fall_height)["heading_tracking"]
+def velocity_tracking(env: ManagerBasedRlEnv, command_name: str) -> torch.Tensor:
+    """CPU ``r_velocity``: the banded kernel of the planar velocity error."""
+    c = _cmd(env, command_name)
+    tolerance = c.task.reward.speed_tolerance
+    return banded_tracking(torch, c.planar_velocity(), c.command, tolerance)
+
+
+def alive(env: ManagerBasedRlEnv) -> torch.Tensor:
+    """1 at every step."""
+    return torch.ones(env.num_envs, device=env.device)
+
+
+def limit_torque(env: ManagerBasedRlEnv, command_name: str) -> torch.Tensor:
+    """CPU ``limit_torque``: the summed joint-limit torque in N m."""
+    return _cmd(env, command_name).limit_torque()
 
 
 def _uprightness(env: ManagerBasedRlEnv, command_name: str) -> torch.Tensor:
@@ -205,10 +263,15 @@ def fallen(
     entity_name: str,
     fall_height: float,
     min_upright: float,
+    min_facing: float,
 ) -> torch.Tensor:
-    """CPU ``done``: the root below the fall height or tilted past ``min_upright``."""
+    """CPU ``done``: the root below the fall height, tilted past ``min_upright`` or
+    turned past ``min_facing`` off the commanded heading."""
+    c = _cmd(env, command_name)
     low = _heading(env, command_name, entity_name, fall_height)["done"]
-    return low | (_uprightness(env, command_name) < min_upright)
+    tilted = _uprightness(env, command_name) < min_upright
+    front = facing(torch, c.transition()[0].root_quat, c.rest_yaw, c.heading)
+    return low | tilted | (front < min_facing)
 
 
 def on_target(

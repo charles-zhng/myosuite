@@ -14,6 +14,8 @@ its body-state terms, followed by the ``command`` group.
 
 from __future__ import annotations
 
+import dataclasses
+
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.managers.metrics_manager import MetricsTermCfg
 from mjlab.managers.observation_manager import ObservationGroupCfg, ObservationTermCfg
@@ -87,19 +89,32 @@ def make_directional_env_cfg(env_id: str, play: bool = False) -> ManagerBasedRlE
     rc = task.reward
     rewards = {  # mjlab multiplies the weights by the step dt
         "velocity": RewardTermCfg(
-            func=mdp.velocity_tracking, weight=rc.velocity / rc.ref_dt, params=heading
-        ),
-        "upright": RewardTermCfg(
-            func=mdp.upright, weight=rc.upright / rc.ref_dt, params=body
+            func=mdp.velocity_tracking, weight=rc.velocity / rc.ref_dt, params=cmd
         ),
         **effort_rewards(task.effort, rc.ref_dt, COMMAND),
     }
+    if rc.upright > 0:
+        rewards["upright"] = RewardTermCfg(
+            func=mdp.upright, weight=rc.upright / rc.ref_dt, params=body
+        )
+    if rc.alive > 0:
+        rewards["alive"] = RewardTermCfg(
+            func=mdp.alive, weight=rc.alive / rc.ref_dt, params={}
+        )
+    if rc.limit_torque > 0:
+        rewards["limit_torque"] = RewardTermCfg(
+            func=mdp.limit_torque, weight=-rc.limit_torque / rc.ref_dt, params=cmd
+        )
     terminations = {
         base_mdp.SYNC_TERM: TerminationTermCfg(func=base_mdp.sync_forward),
         "time_out": TerminationTermCfg(func=base_mdp.time_out, time_out=True),
         "fallen": TerminationTermCfg(
             func=mdp.fallen,
-            params={**heading, "min_upright": task.failure.min_upright},
+            params={
+                **heading,
+                "min_upright": task.failure.min_upright,
+                "min_facing": task.failure.min_facing,
+            },
         ),
     }
     metrics = {
@@ -107,6 +122,12 @@ def make_directional_env_cfg(env_id: str, play: bool = False) -> ManagerBasedRlE
     }
     # excitations clipped to [0, 1], as DirectionalEnv.step
     action = ref.action_cfg(cpu, ENTITY, action_range=(0.0, 1.0), muscle_sigmoid=False)
+    if task.motor_noise.enabled:
+        if action.motor_noise.enabled:
+            raise ValueError(
+                "motor noise from both the task (motor_noise) and a MotorNoiseWrapper"
+            )
+        action = dataclasses.replace(action, motor_noise=task.motor_noise)
     return ManagerBasedRlEnvCfg(
         scene=body_scene_cfg(
             model, task.self_collisions, cpu, num_envs=1 if play else 1024
