@@ -250,6 +250,25 @@ def _add_ligaments(spec: mujoco.MjSpec) -> None:
 # -------------------------------------------------------------------- analysis
 
 
+def ligament_qfrc(model: mujoco.MjModel, data: mujoco.MjData) -> np.ndarray:
+    """Generalized force ``(nv,)`` of the taut ligaments at the tendon lengths in *data*.
+
+    Args:
+        model: Compiled model.
+        data: Data after the tendon stage of the position pass (``mj_tendon``).
+    """
+    out = np.zeros(model.nv)
+    for t in ligament_tendon_ids(model):
+        x = data.ten_length[t] - model.tendon_lengthspring[t, 1]
+        if x > 0:
+            coef = np.r_[model.tendon_stiffness[t], model.tendon_stiffnesspoly[t]]
+            force = float(coef @ (x ** np.arange(1, 4)))
+            adr, nnz = model.ten_J_rowadr[t], model.ten_J_rownnz[t]
+            cols = model.ten_J_colind[adr : adr + nnz]
+            out[cols] -= force * data.ten_J[adr : adr + nnz]
+    return out
+
+
 def passive_moment(
     model: mujoco.MjModel,
     data: mujoco.MjData,
@@ -284,16 +303,7 @@ def passive_moment(
         data.qpos[:] = q
         mujoco.mj_forward(model, data)
         muscle = float(jac @ data.qfrc_actuator)
-        lig = np.zeros(model.nv)
-        for t in ligament_tendon_ids(model):
-            x = data.ten_length[t] - model.tendon_lengthspring[t, 1]
-            if x > 0:
-                coef = np.r_[model.tendon_stiffness[t], model.tendon_stiffnesspoly[t]]
-                force = float(coef @ (x ** np.arange(1, 4)))
-                adr, nnz = model.ten_J_rowadr[t], model.ten_J_rownnz[t]
-                cols = model.ten_J_colind[adr : adr + nnz]
-                lig[cols] -= force * data.ten_J[adr : adr + nnz]
-        ligament = float(jac @ lig)
+        ligament = float(jac @ ligament_qfrc(model, data))
         spring = float(jac @ data.qfrc_spring) - ligament
         data.qacc[:] = 0.0
         mujoco.mj_inverse(model, data)
