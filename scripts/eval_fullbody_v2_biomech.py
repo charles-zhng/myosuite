@@ -553,7 +553,8 @@ def replay(env: Any, ro: Rollout, record: bool = False) -> Replay:
     """Write every recorded state into the CPU env, ``mj_forward`` and collect.
 
     With *record*, also the per-step ``--save-rollout`` quantities (``Replay.extra``);
-    they only read the state, so every other output is unchanged.
+    they only read the state, so every other output is unchanged. An env without a
+    reference motion (``myoFullBodyDirectionalV2-v0``) has no tracking errors.
     """
     from myosuite.biomechanics.metabolics import mujoco_muscle_inputs  # noqa: PLC0415
     from myosuite.envs.myo.tasks.mimic.tracking.metrics import (  # noqa: PLC0415
@@ -568,12 +569,13 @@ def replay(env: Any, ro: Rollout, record: bool = False) -> Replay:
 
     u = env.unwrapped
     m, d, info = u.model, u.data, u.info
-    fr = u.motion.frames
+    motion = getattr(u, "motion", None)
     cols = np.asarray(info.indep_cols)
     index = MomentArmIndex.from_model(m)
     has_plantar = _sensor(m, d, "plantar_foot_r") is not None
     has_jrf = _sensor(m, d, "jrf_knee_r_force") is not None
-    feet = {"r": ("calcn_r", "toes_r"), "l": ("calcn_l", "toes_l")}
+    soles = u._model_cfg.foot_bodies  # heel first, with the forefoot on a midfoot body
+    feet = {s: tuple(b for b in soles if b.endswith(f"_{s}")) for s in "rl"}
     out: dict[str, list] = {}
 
     def add(k: str, v: Any) -> None:
@@ -593,13 +595,14 @@ def replay(env: Any, ro: Rollout, record: bool = False) -> Replay:
             ro.qpos[k], ro.qvel[k], ro.act[k], ro.ctrl[k],
         )  # fmt: skip
         mujoco.mj_forward(m, d)
-        f = int(ro.frame[k])
-        u._f = f
-        s = u.track_state()
-        e = tracking_errors(np, s, mt.features(np, s), u.motion.ref(f),
-                            fr["body_pos"][f], fr["body_lin_vel"][f], cols)  # fmt: skip
-        for name, v in e.items():
-            add("err_" + name, v)
+        if motion is not None:
+            f = int(ro.frame[k])
+            u._f = f
+            s, fr = u.track_state(), motion.frames
+            e = tracking_errors(np, s, mt.features(np, s), motion.ref(f),
+                                fr["body_pos"][f], fr["body_lin_vel"][f], cols)  # fmt: skip
+            for name, v in e.items():
+                add("err_" + name, v)
         add("act", d.act[info.act_adr])
         acc = CpuEnvAccessor(m, d, u._ctrl_dt)
         add(
@@ -858,6 +861,9 @@ class Report:
 
 
 def _forward_axis(rep: Replay, env: Any) -> np.ndarray:
+    if not hasattr(env.unwrapped, "motion"):  # the commanded direction
+        u = env.unwrapped
+        return np.array([math.cos(u.heading), math.sin(u.heading), 0.0])
     q = env.unwrapped.motion.frames["reset_qpos"]
     adr = env.unwrapped.info.root_qadr
     v = q[-1, adr : adr + 2] - q[0, adr : adr + 2]
@@ -1325,12 +1331,16 @@ def rollout_arrays(
 
     u = env.unwrapped
     m, info, x = u.model, u.info, rep.extra
-    fr = u.motion.frames
     f = ro.frame.astype(int)
-    ref_q = fr["reset_qpos"][f].astype(float)
-    ref_v = fr["reset_qvel"][f].astype(float)
-    ref_q[:, info.joint_qadr] = fr["joint_pos"][f]
-    ref_v[:, info.joint_dadr] = fr["joint_vel"][f]
+    reference: dict[str, Any] = {}
+    if hasattr(u, "motion"):
+        fr = u.motion.frames
+        ref_q = fr["reset_qpos"][f].astype(float)
+        ref_v = fr["reset_qvel"][f].astype(float)
+        ref_q[:, info.joint_qadr] = fr["joint_pos"][f]
+        ref_v[:, info.joint_dadr] = fr["joint_vel"][f]
+        reference = {"ref_frame": f, "ref_time": f * ro.dt,
+                     "ref_qpos": ref_q, "ref_qvel": ref_v}  # fmt: skip
     qn, vn = rr.joint_coordinate_names(m)
     ms = [s[0] for s in rep.metabolic_state]
     params = rep.metabolic_state[0][1]
@@ -1363,9 +1373,9 @@ def rollout_arrays(
         "ctrl_dt": ro.dt, "sample_rate_hz": 1.0 / ro.dt, "terminated": ro.terminated,
         "body_mass_kg": rep.body_mass, "leg_length_m": rr.leg_length(m, "r"),
         "gravity": np.array(m.opt.gravity), "forward_axis": _forward_axis(rep, env),
-        "time": rep.t, "ref_frame": f, "ref_time": f * ro.dt,
+        "time": rep.t, **reference,
         "qpos_names": np.array(qn), "qpos": ro.qpos, "dof_names": np.array(vn),
-        "qvel": ro.qvel, "qacc": x["qacc"], "ref_qpos": ref_q, "ref_qvel": ref_v,
+        "qvel": ro.qvel, "qacc": x["qacc"],
         "muscle_names": np.array(rep.names), "excitation": ro.ctrl,
         "activation": rep.activation,
         "mtu_length": x["actuator_length"], "mtu_velocity": x["actuator_velocity"],
@@ -1406,10 +1416,12 @@ def rollout_arrays(
     jrf = sorted(k for k in x if k.startswith("jrf_"))
     for k in jrf:
         out[k] = x[k]
-    out["absent"] = np.array(
-        [] if jrf else ["jrf_*: no joint-load sensors (run with --measure-sensors)"],
-        dtype=str,
+    absent = (
+        [] if jrf else ["jrf_*: no joint-load sensors (run with --measure-sensors)"]
     )
+    if not reference:
+        absent.append("ref_*: the task has no reference motion")
+    out["absent"] = np.array(absent, dtype=str)
     return out
 
 
