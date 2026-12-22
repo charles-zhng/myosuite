@@ -30,7 +30,7 @@ class Agent:
     def __init__(self, cfg: TD3Config, n_obs: int, n_act: int, device: str) -> None:
         self.cfg, self.device = cfg, device
         self.norm = RunningNorm(n_obs).to(device)
-        self.actor = Actor(n_obs, n_act, cfg.actor_hidden).to(device)
+        self.actor = Actor(n_obs, n_act, cfg.actor_hidden, cfg.init_action).to(device)
         self.critic = TwinCritic(
             n_obs, n_act, cfg.critic_hidden, cfg.num_atoms, cfg.v_min, cfg.v_max
         ).to(device)

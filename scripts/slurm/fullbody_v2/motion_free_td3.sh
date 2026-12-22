@@ -35,10 +35,12 @@ nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 echo "== START $(date '+%F %T') $(git log -1 --format=%h) $RUN n=$NUM_ENVS seed=$SEED $*"
 # gamma: the 3.3 s horizon of 0.99 at Wang et al.'s 30 Hz, at 50 Hz. The largest step
 # reward, 0.22, over 1 - gamma is 36.7; v_min keeps their -1/3 of v_max.
+# init-action: every muscle starts at excitation 0.1. At their 0.5 this body pushes into its
+# joint limits (381 N m on average), so each step costs reward and an early fall pays.
 python -u -m myosuite_td3.train myoFullBodyDirectionalV2-v0 --out "$RUN" \
     --num-envs "$NUM_ENVS" --ctrl-dt 0.02 \
     --task-kwargs "{\"preset\": \"$PRESET\", \"body\": $BODY_JSON}" \
-    --td3.gamma 0.994 --td3.v-min -12 --td3.v-max 37 --td3.seed "$SEED" "$@" &
+    --td3.gamma 0.994 --td3.v-min -12 --td3.v-max 37 --td3.init-action -0.8 --td3.seed "$SEED" "$@" &
 PID=$!
 trap 'kill -USR1 $PID' USR1 TERM
 wait $PID

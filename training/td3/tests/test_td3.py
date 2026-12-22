@@ -218,6 +218,12 @@ def test_a_smaller_policy_step_can_be_set_on_resume(tmp_path) -> None:
     assert r.agent.critic_opt.param_groups[0]["lr"] > 1e-5
 
 
+def test_the_untrained_policy_outputs_the_initial_action(tmp_path) -> None:
+    cfg = dataclasses.replace(CFG, init_action=-0.8)
+    act = Runner(SpeedEnv(), cfg, tmp_path).agent.act(torch.randn(5, 2))
+    np.testing.assert_allclose(act, -0.8, atol=1e-6)
+
+
 def test_config_rejects_bad_values() -> None:
     for bad in (
         {"v_min": 1.0, "v_max": 1.0},

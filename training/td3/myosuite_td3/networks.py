@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import math
+
 import torch
 import torch.nn.functional as F
 from torch import nn
@@ -20,14 +22,19 @@ def _mlp(n_in: int, hidden: int) -> list[nn.Module]:
 
 
 class Actor(nn.Module):
-    """Deterministic policy: normalised observations to actions in [-1, 1]."""
+    """Deterministic policy: normalised observations to actions in [-1, 1].
 
-    def __init__(self, n_obs: int, n_act: int, hidden: int) -> None:
+    The untrained policy outputs *init_action* everywhere.
+    """
+
+    def __init__(
+        self, n_obs: int, n_act: int, hidden: int, init_action: float = 0.0
+    ) -> None:
         super().__init__()
         self.body = nn.Sequential(*_mlp(n_obs, hidden))
         self.head = nn.Linear(hidden // 4, n_act)
         nn.init.zeros_(self.head.weight)
-        nn.init.zeros_(self.head.bias)
+        nn.init.constant_(self.head.bias, math.atanh(init_action))
 
     def forward(self, obs: torch.Tensor) -> torch.Tensor:
         """Actions of normalised observations."""

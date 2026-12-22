@@ -45,6 +45,9 @@ class TD3Config:
     std_max: float = 0.4
     """Range of the exploration noise SD, drawn per env and episode (actions in [-1, 1])."""
 
+    init_action: float = 0.0
+    """Action of the untrained policy, in (-1, 1). With excitations, 0 is half of the
+    maximum in every muscle and -0.8 is 0.1."""
     actor_hidden: int = 512
     critic_hidden: int = 768
     actor_lr: float = 3e-4
@@ -79,6 +82,8 @@ class TD3Config:
                 raise ValueError(f"{name} must be at least 1")
         if not self.v_min < self.v_max:
             raise ValueError("v_min must be below v_max")
+        if not -1 < self.init_action < 1:
+            raise ValueError("init_action must lie inside (-1, 1)")
         if not 0 <= self.std_min <= self.std_max:
             raise ValueError("need 0 <= std_min <= std_max")
 
