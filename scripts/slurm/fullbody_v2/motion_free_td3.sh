@@ -26,7 +26,9 @@ VENV=${MYOSUITE_VENV:-${MYOSUITE_ROOT:?set MYOSUITE_VENV or MYOSUITE_ROOT}/.venv
 cd "$REPO"
 source "$VENV/bin/activate" && command -v python >/dev/null || { echo "EXIT rc=1 cannot activate $VENV"; exit 1; }
 CACHE=$BASE/tmp/motion_free_${SLURM_JOB_ID:-local}
-export PYTHONPATH=$REPO:$REPO/training/td3 MUJOCO_GL=egl TMPDIR=$CACHE/tmp
+# A caller's PYTHONPATH may hold copies of large packages on a faster file system.
+export PYTHONPATH=$REPO:$REPO/training/td3${PYTHONPATH:+:$PYTHONPATH}
+export MUJOCO_GL=egl TMPDIR=$CACHE/tmp
 export WARP_CACHE_PATH=$CACHE/warp TORCHINDUCTOR_CACHE_DIR=$CACHE/inductor
 mkdir -p "$RUN" "$TMPDIR" "$WARP_CACHE_PATH" "$TORCHINDUCTOR_CACHE_DIR"
 BODY_JSON=${BODY_JSON:-'{"enable_midfoot": true, "enable_heel_pad": true}'}
