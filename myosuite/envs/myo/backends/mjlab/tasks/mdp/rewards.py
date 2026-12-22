@@ -9,7 +9,9 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Any
 
+import mujoco
 import torch
+import warp as wp
 from mjlab.managers.manager_base import ManagerTermBase
 
 from myosuite.envs.myo.backends.mjlab.mjlab_env_base import MjlabEnvAccessor
@@ -18,6 +20,7 @@ from myosuite.terms.cocontraction import (
     WastedTorqueCfg,
     wasted_torque_reward,
 )
+from myosuite.terms.joint_limits import activation_prices, joint_limit_torque
 from myosuite.terms.metabolic_effort import MetabolicIndex, metabolic_power_from_data
 
 if TYPE_CHECKING:
@@ -108,4 +111,44 @@ class metabolic_power(ManagerTermBase):  # noqa: N801  (mjlab term style)
         d = env.sim.data
         return metabolic_power_from_data(
             torch, self._index, d.actuator_length, d.actuator_velocity, d.act, d.ctrl
+        )
+
+
+class limit_torque(ManagerTermBase):  # noqa: N801  (mjlab term style)
+    """Joint-limit torque priced as mean squared muscle activation, shape ``(N,)``.
+
+    The mjlab half of the CPU envs' ``effort_limit_torque``
+    (:mod:`myosuite.terms.joint_limits`). Reads the constraint rows, so the task needs
+    ``mdp.sync_forward`` as its first termination term.
+
+    Params:
+        entity_name: Scene entity of the body.
+    """
+
+    def __init__(self, cfg: Any, env: ManagerBasedRlEnv) -> None:
+        weight = float(getattr(cfg, "weight", 0.0))
+        if not math.isfinite(weight) or weight > 0:
+            raise ValueError(
+                "Limit torque reward weight must be finite and non-positive."
+            )
+        super().__init__(env)
+        prices = activation_prices(
+            env.sim.mj_model, name_prefix=f"{cfg.params['entity_name']}/"
+        )
+        self._prices = torch.as_tensor(prices, dtype=torch.float32, device=env.device)
+
+    def __call__(self, env: ManagerBasedRlEnv, entity_name: str) -> torch.Tensor:
+        del entity_name
+        # accepted: no entity.data API for the constraint rows
+        d = env.sim.wp_data
+        kind = wp.to_torch(d.efc.type)
+        rows = torch.arange(kind.shape[1], device=kind.device)
+        return joint_limit_torque(
+            torch,
+            kind,
+            wp.to_torch(d.efc.id).long(),
+            wp.to_torch(d.efc.force),
+            rows < wp.to_torch(d.nefc)[:, None],
+            int(mujoco.mjtConstraint.mjCNSTR_LIMIT_JOINT),
+            self._prices,
         )

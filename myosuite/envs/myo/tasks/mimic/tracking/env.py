@@ -144,6 +144,15 @@ def effort_metabolic_index(m: mujoco.MjModel, effort: EffortCfg) -> Any:
     )
 
 
+def effort_limit_prices(m: mujoco.MjModel, effort: EffortCfg) -> np.ndarray | None:
+    """The price per N m of each joint's limit torque (``None`` without that cost)."""
+    if not effort.limit_torque > 0:
+        return None
+    from myosuite.terms.joint_limits import activation_prices  # noqa: PLC0415
+
+    return activation_prices(m)
+
+
 def effort_metrics(
     m: mujoco.MjModel,
     d: mujoco.MjData,
@@ -152,15 +161,23 @@ def effort_metrics(
     weights: Mapping[str, float],
     moment_index: Any,
     metabolic_index: Any = None,
+    limit_prices: np.ndarray | None = None,
 ) -> dict[str, float]:
     """The effort metrics an :class:`~.config.EffortCfg` penalises.
 
     ``activation`` (mean squared activation) if it has a weight in *weights*,
-    ``wasted_torque`` (N·m/kg) if *moment_index* is given and ``metabolic`` (the
+    ``wasted_torque`` (N·m/kg) if *moment_index* is given, ``metabolic`` (the
     muscles' metabolic power, W/kg, :mod:`myosuite.terms.metabolic_effort`) if
-    *metabolic_index* is given.
+    *metabolic_index* is given and ``limit_torque`` (the joint-limit torque as mean
+    squared activation, :mod:`myosuite.terms.joint_limits`) if *limit_prices* are given.
     """
     out = {}
+    if limit_prices is not None:
+        from myosuite.terms.joint_limits import (  # noqa: PLC0415
+            limit_torque_from_data,
+        )
+
+        out["limit_torque"] = limit_torque_from_data(d, limit_prices)
     if metabolic_index is not None:
         from myosuite.terms.metabolic_effort import (  # noqa: PLC0415
             metabolic_power_from_data,
@@ -261,6 +278,7 @@ class MimicEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
         )
         self._moment_index = effort_moment_index(self.model, self.task.effort)
         self._metabolic_index = effort_metabolic_index(self.model, self.task.effort)
+        self._limit_prices = effort_limit_prices(self.model, self.task.effort)
         motor = self.task.noise.motor
         if motor.enabled:
             from myosuite.envs.muscle_stages import (  # noqa: PLC0415
@@ -369,8 +387,8 @@ class MimicEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
 
     def effort_terms(self) -> dict[str, float]:
         """The current state's effort metrics that the task penalises (``task.effort``):
-        ``activation`` (mean squared activation), ``wasted_torque`` (N·m/kg) and
-        ``metabolic`` (W/kg)."""
+        ``activation`` (mean squared activation), ``wasted_torque`` (N·m/kg),
+        ``metabolic`` (W/kg) and ``limit_torque`` (as mean squared activation)."""
         return effort_metrics(
             self.model,
             self.data,
@@ -379,6 +397,7 @@ class MimicEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
             self._effort_weights,
             self._moment_index,
             self._metabolic_index,
+            self._limit_prices,
         )
 
     def get_reward_dict(self, obs_dict: dict[str, np.ndarray]) -> dict[str, Any]:

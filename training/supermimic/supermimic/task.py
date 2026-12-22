@@ -23,7 +23,7 @@ from myosuite.envs.myo.tasks.mimic.tracking.models import model_cfg
 from myosuite.physics.elastic_muscle import has_elastic_muscles
 
 from .activation import MuscleActivation
-from .effort import metabolic_of_env, wasted_torque_of_env
+from .effort import limit_torque_of_env, metabolic_of_env, wasted_torque_of_env
 from .fiber import FiberDynamics
 from .heads import MUSCLE_OBSERVATIONS, StepCtx, TrackingHeads
 from .kinematics import SkeletonKinematics
@@ -76,7 +76,10 @@ class TaskView:
             self.fiber,
             wasted_torque_of_env(env, m, dev, self.fiber),
             metabolic_of_env(env, m, dev),
+            num_touch=len(cmd.touch_sensor.cfg.primary.pattern),
         )
+        self.limit_torque = limit_torque_of_env(env)
+        """The env's joint-limit cost (``None`` without one): the last value of ``S[7]``."""
         self.motor_noise = task.noise.motor
         """The task's motor noise (``MotorNoiseCfg``), which the method applies wherever it steps the muscles."""
         self.observes_muscles = any(
@@ -128,7 +131,8 @@ class TaskView:
 
     def read_state(self, fresh_touch: bool = False) -> tuple:
         """``S = (p, R, v, w, q, qd, act, touch)`` straight from qpos/qvel/act and the foot contact sensor, and the
-        fiber lengths ``fib`` of the compliant muscles last for an elastic body.
+        fiber lengths ``fib`` of the compliant muscles last for an elastic body. ``touch`` ends with the joint-limit
+        cost if the task has one (the constraint forces must be fresh, as after ``forward``).
 
         Args:
             fresh_touch: Read the sensor itself, not its per-step cache (the collector steps the simulator
@@ -142,6 +146,8 @@ class TaskView:
         sensor = self.cmd.touch_sensor
         force = sensor._compute_data().force if fresh_touch else sensor.data.force
         touch = force[..., 2].abs().reshape(self._env.num_envs, -1)
+        if self.limit_torque is not None:
+            touch = torch.cat((touch, self.limit_torque().unsqueeze(-1)), -1)
         S = (p, Rb @ self.kin.R_off, root_v[:, :3], w, d.qpos[:, self._q_adr], d.qvel[:, self._v_adr],
              d.act[:, self._act_adr], touch)  # fmt: skip
         return S if self.fiber is None else S + (d.act[:, self._fib_adr],)
