@@ -20,6 +20,7 @@ In flexion with the knee straight the hamstrings dominate. Marshall & Siegler 20
 Disord 15:223) measured the gravity-corrected torque of the passive straight leg raise in 45 men of
 84.2 kg (the reference person's mass; pelvis and lumbar spine fixed, ankle 90 deg): slope over 20-50
 deg 0.47 (SD 0.15) N m/deg, peak 43.6 (23.6) N m at 79.4 (17.8) deg.
+``fix_hip_extensor_passive`` is fitted to Silder's hip moments only.
 """
 
 from __future__ import annotations
@@ -54,11 +55,13 @@ def riener1999_hip(hip: float, knee: float) -> float:
 
 
 def _config(body: str = "default", capsule: bool = True):  # noqa: ANN202
-    """The default body (the calf elastic toe body) or :meth:`rigid`, with or without the capsule."""
+    """The default body, :meth:`rigid` or the default with ``fix_hip_extensor_passive``
+    (``default+extensors``), with or without the capsule."""
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig
 
     make = FullbodyV2SpecConfig.rigid if body == "rigid" else FullbodyV2SpecConfig
-    return make(enable_hip_capsule=capsule)
+    options = {"fix_hip_extensor_passive": True} if "+" in body else {}
+    return make(enable_hip_capsule=capsule, **options)
 
 
 @cache
@@ -96,7 +99,7 @@ def test_hip_capsule_reproduces_van_arkel(body: str) -> None:
         assert added[-3:] == pytest.approx([0.0, 0.0, 0.0], abs=1e-9)
 
 
-def _check(hips: tuple[float, ...]) -> None:
+def _check(hips: tuple[float, ...], body: str = "default") -> None:
     from myosuite.biomechanics import joint_moment_curves as jc
     from myosuite.biomechanics import joint_moment_refs as jr
 
@@ -107,7 +110,7 @@ def _check(hips: tuple[float, ...]) -> None:
         if p.joint == "hip_flexion" and p.posture_deg == posture
     }
     cond = jc.Condition.make("passive", "hip_flexion", posture)
-    for hip, m in zip(hips, jc.condition_torque(_model(), cond, hips), strict=True):
+    for hip, m in zip(hips, jc.condition_torque(_model(body), cond, hips), strict=True):
         s, r = silder[hip], riener1999_hip(hip, KNEE_DEG)
         print(f"hip {hip:g}: model {m:.2f}, Silder {s:.2f}, Riener {r:.2f} N m")
         assert min(s, r) - TOL_NM <= m <= max(s, r) + TOL_NM, (hip, m, s, r)
@@ -115,10 +118,9 @@ def _check(hips: tuple[float, ...]) -> None:
 
 @pytest.mark.xfail(
     strict=True,
-    reason="g69: with the hip capsule the passive hip moment at knee 15 deg is 16.4 N m at 15 deg "
-    "extension (9.0 without) against 19.0 (Riener) to 34.4 (Silder, scaled), and 10.6 at 10 deg "
-    "(7.2) against 14.8-22.3; the uniarticular flexor muscles give 4.7 N m at hip 0 against 8.8 "
-    "and 9.5",
+    reason="g146: with the hip capsule the passive hip moment at knee 15 deg is 10.4 N m at 15 deg "
+    "extension (3.0 without) against 19.0 (Riener) to 34.4 (Silder, scaled); the muscles give 0.8 "
+    "N m at hip 0 against 8.8 and 9.5",
 )
 @pytest.mark.biomech_refs(SILDER)
 def test_passive_hip_moment_in_extension() -> None:
@@ -126,29 +128,88 @@ def test_passive_hip_moment_in_extension() -> None:
     _check(EXTENSION_DEG)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="g69: passive hip moment at knee 15 deg is -9.3 N m at 45 deg flexion against -3.4 "
-    "(Silder, scaled) and -2.5 (Riener), and -23.9 at 60 deg against -9.1 and -8.8; semimembranosus "
-    "and the gluteus maximus give about 70 % of it",
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(
+            "default",
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="g146: passive hip moment at knee 15 deg is -27.1 N m at 45 deg flexion "
+                "against -3.4 (Silder, scaled) and -2.5 (Riener), and -54.4 at 60 deg against -9.1 "
+                "and -8.8; the hamstrings and the gluteus maximus give over 90 % of it",
+            ),
+        ),
+        pytest.param(
+            "default+extensors",
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="g146: with fix_hip_extensor_passive -13.3 N m at 45 deg against -3.4 and "
+                "-2.5, and -20.4 at 60 deg against -9.1 and -8.8",
+            ),
+        ),
+    ],
 )
 @pytest.mark.biomech_refs(SILDER)
-def test_passive_hip_moment_in_flexion() -> None:
+def test_passive_hip_moment_in_flexion(body: str) -> None:
     """Hip 45-60 deg flexion, knee 15 deg: inside both sources' range."""
-    _check(FLEXION_DEG)
+    _check(FLEXION_DEG, body)
 
 
 SLR_SLOPE = (0.47, 0.15)
 """Marshall & Siegler 2014, men: slope over 20-50 deg of hip flexion [N m/deg], mean and SD."""
+SLR_PEAK = (43.6, 23.6)
+SLR_PEAK_DEG = 79.4
+"""Their peak torque [N m], mean and SD, and the mean angle where it was reached."""
 
 
-def test_straight_leg_raise_stiffness() -> None:
-    """Slope of the passive hip moment over 20-50 deg of flexion, knee straight, within 2 SD."""
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(
+            "default",
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="g146: straight leg raise 1.49 N m/deg over 20-50 deg and 104 N m at 79 deg "
+                "against 0.47 +- 0.15 and 43.6 +- 23.6 (Marshall & Siegler 2014, 45 men); fixed by "
+                "fix_hip_extensor_passive",
+            ),
+        ),
+        "default+extensors",
+    ],
+)
+def test_straight_leg_raise(body: str) -> None:
+    """Knee straight: slope over 20-50 deg and moment at the mean end of range within 2 SD.
+
+    The data were not used to fit ``fix_hip_extensor_passive``.
+    """
     from myosuite.biomechanics import joint_moment_curves as jc
 
     cond = jc.Condition.make("passive", "hip_flexion", {"knee_angle": 0.0})
     hips = np.arange(20.0, 51.0, 5.0)
-    slope = -float(np.polyfit(hips, jc.condition_torque(_model(), cond, hips), 1)[0])
-    mean, sd = SLR_SLOPE
-    print(f"model {slope:.2f}, measured {mean} +- {sd} N m/deg")
-    assert abs(slope - mean) <= 2 * sd
+    slope = -np.polyfit(hips, jc.condition_torque(_model(body), cond, hips), 1)[0]
+    peak = -jc.condition_torque(_model(body), cond, [SLR_PEAK_DEG])[0]
+    print(f"{body}: {slope:.2f} N m/deg, {peak:.1f} N m at {SLR_PEAK_DEG} deg")
+    assert abs(slope - SLR_SLOPE[0]) <= 2 * SLR_SLOPE[1]
+    assert abs(peak - SLR_PEAK[0]) <= 2 * SLR_PEAK[1]
+
+
+def test_extensor_option_changes_only_the_passive_strain() -> None:
+    """Off by default; on, only the passive strain of the six hip extensors per side moves."""
+    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig
+    from myosuite.core.fullbody_v2 import hip_extensor_passive as hep
+    from myosuite.physics import elastic_muscle as em
+
+    assert not FullbodyV2SpecConfig().fix_hip_extensor_passive
+    assert not FullbodyV2SpecConfig.rigid().fix_hip_extensor_passive
+    with pytest.raises(ValueError, match="fix_hip_extensor_passive"):
+        FullbodyV2SpecConfig.rigid(fix_hip_extensor_passive=True)
+    off, on = _model(), _model("default+extensors")
+    ids = [on.actuator(f"{m}_{s}").id for m in hep.MUSCLES for s in hep.SIDES]
+    slot = em.GAINPRM_LAYOUT.index("passive_fiber_strain")
+    np.testing.assert_allclose(on.actuator_gainprm[ids, slot], hep.PASSIVE_STRAIN)
+    gain = on.actuator_gainprm.copy()
+    gain[ids, slot] = off.actuator_gainprm[ids, slot]
+    np.testing.assert_array_equal(gain, off.actuator_gainprm)
+    for f in ("actuator_biasprm", "actuator_dynprm", "actuator_lengthrange"):
+        np.testing.assert_array_equal(getattr(off, f), getattr(on, f), f)
