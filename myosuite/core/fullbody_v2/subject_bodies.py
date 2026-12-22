@@ -80,7 +80,7 @@ _NOT_GEOMETRY = frozenset({
     "njmax", "nconmax", "disable_eulerdamp", "elastic_tendon_strain",
     "enable_opensim_leg_architecture", "tendon_slack_shifts", "max_velocity_factors",
     "passive_strain_shifts", "enable_leg_inertia", "fix_toe_passive_moment",
-    "enable_heel_pad",
+    "enable_heel_pad", "fix_hip_capsule", "fix_hip_extensor_passive",
     *_SUBJECT_FIELDS,
 })  # fmt: skip
 
