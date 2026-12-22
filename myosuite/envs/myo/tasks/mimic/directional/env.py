@@ -20,6 +20,7 @@ from myosuite.envs.gymnasium_env import CpuEnvAccessor, MyoGymnasiumEnv
 from myosuite.envs.muscle_stages import CtrlStageHost
 from myosuite.envs.myo.tasks.mimic.tracking.env import (
     body_indices,
+    effort_limit_prices,
     effort_metabolic_index,
     effort_metrics,
     effort_moment_index,
@@ -160,6 +161,7 @@ class DirectionalEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
         )
         self._moment_index = effort_moment_index(m, self.task.effort)
         self._metabolic_index = effort_metabolic_index(m, self.task.effort)
+        self._limit_prices = effort_limit_prices(m, self.task.effort)
         self._resample_steps = self.task.command.resample_steps(self._ctrl_dt)
         self.obs_dims = {
             **policy_dims(
@@ -222,6 +224,7 @@ class DirectionalEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
             self._effort_weights,
             self._moment_index,
             self._metabolic_index,
+            self._limit_prices,
         )
         w = self._step_weights
         reward = (

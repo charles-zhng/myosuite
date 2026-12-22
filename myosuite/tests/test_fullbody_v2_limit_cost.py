@@ -30,7 +30,17 @@ from myosuite.physics.joint_coupling import JointCouplings, project_joint_coupli
 
 pytestmark = pytest.mark.tier2
 
-PRESET = "fullbody_v2_activation"
+PRESETS = (
+    "fullbody_v2_activation_limit",
+    pytest.param(
+        "fullbody_v2_activation",
+        marks=pytest.mark.xfail(
+            strict=True,
+            raises=AssertionError,
+            reason="no limit cost: 2.3 N m on the stop save 0.8e-4 reward per step",
+        ),
+    ),
+)
 STOP, LUMBAR = "T7_T8_FE", "flex_extension"
 TRUNK = (LUMBAR, "lat_bending", "axial_rotation", STOP, "T7_T8_LB", "T7_T8_AR")
 CLIP_FLEXION = np.radians(-5.5)
@@ -137,9 +147,9 @@ class Standing:
         }
 
 
-@pytest.fixture()
-def standing(clip: str) -> Iterator[Any]:
-    s = Standing(clip, PRESET)
+@pytest.fixture(params=PRESETS)
+def standing(clip: str, request: pytest.FixtureRequest) -> Iterator[Any]:
+    s = Standing(clip, request.param)
     yield s
     s.env.close()
 

@@ -190,6 +190,12 @@ def effort_rewards(
             weight=-effort.metabolic / ref_dt,
             params={"body_mass": effort.body_mass, "energy": effort.metabolic_model},
         )
+    if effort.limit_torque > 0:
+        rewards["effort_limit_torque"] = RewardTermCfg(
+            func=base_mdp.limit_torque,
+            weight=-effort.limit_torque / ref_dt,
+            params={"entity_name": ENTITY},
+        )
     return rewards
 
 
