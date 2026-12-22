@@ -15,6 +15,11 @@
 At knee 15 deg (Silder's hip slice) both give a steep flexion moment in extension (19.0 and
 34.4 N m at 15 deg) and agree within 1 N m at 45-60 deg of flexion, so both ends gate. Each
 check takes the range of the two sources +/- :data:`TOL_NM`.
+
+In flexion with the knee straight the hamstrings dominate. Marshall & Siegler 2014 (BMC Musculoskelet
+Disord 15:223) measured the gravity-corrected torque of the passive straight leg raise in 45 men of
+84.2 kg (the reference person's mass; pelvis and lumbar spine fixed, ankle 90 deg): slope over 20-50
+deg 0.47 (SD 0.15) N m/deg, peak 43.6 (23.6) N m at 79.4 (17.8) deg.
 """
 
 from __future__ import annotations
@@ -131,3 +136,19 @@ def test_passive_hip_moment_in_extension() -> None:
 def test_passive_hip_moment_in_flexion() -> None:
     """Hip 45-60 deg flexion, knee 15 deg: inside both sources' range."""
     _check(FLEXION_DEG)
+
+
+SLR_SLOPE = (0.47, 0.15)
+"""Marshall & Siegler 2014, men: slope over 20-50 deg of hip flexion [N m/deg], mean and SD."""
+
+
+def test_straight_leg_raise_stiffness() -> None:
+    """Slope of the passive hip moment over 20-50 deg of flexion, knee straight, within 2 SD."""
+    from myosuite.biomechanics import joint_moment_curves as jc
+
+    cond = jc.Condition.make("passive", "hip_flexion", {"knee_angle": 0.0})
+    hips = np.arange(20.0, 51.0, 5.0)
+    slope = -float(np.polyfit(hips, jc.condition_torque(_model(), cond, hips), 1)[0])
+    mean, sd = SLR_SLOPE
+    print(f"model {slope:.2f}, measured {mean} +- {sd} N m/deg")
+    assert abs(slope - mean) <= 2 * sd
