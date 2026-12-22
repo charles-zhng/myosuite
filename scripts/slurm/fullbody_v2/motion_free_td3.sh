@@ -26,7 +26,8 @@ VENV=${MYOSUITE_VENV:-${MYOSUITE_ROOT:?set MYOSUITE_VENV or MYOSUITE_ROOT}/.venv
 cd "$REPO"
 source "$VENV/bin/activate" && command -v python >/dev/null || { echo "EXIT rc=1 cannot activate $VENV"; exit 1; }
 CACHE=$BASE/tmp/motion_free_${SLURM_JOB_ID:-local}
-# A caller's PYTHONPATH may hold copies of large packages on a faster file system.
+# A caller's PYTHONPATH may hold a copy of the packages on a faster file system; with
+# PYTHON="python -S" the environment's own site-packages are then left out.
 export PYTHONPATH=$REPO:$REPO/training/td3${PYTHONPATH:+:$PYTHONPATH}
 export MUJOCO_GL=egl TMPDIR=$CACHE/tmp
 export WARP_CACHE_PATH=$CACHE/warp TORCHINDUCTOR_CACHE_DIR=$CACHE/inductor
@@ -39,7 +40,7 @@ echo "== START $(date '+%F %T') $(git log -1 --format=%h) $RUN n=$NUM_ENVS seed=
 # reward, 0.22, over 1 - gamma is 36.7; v_min keeps their -1/3 of v_max.
 # init-action: every muscle starts at excitation 0.1. At their 0.5 this body pushes into its
 # joint limits (381 N m on average), so each step costs reward and an early fall pays.
-python -u -m myosuite_td3.train myoFullBodyDirectionalV2-v0 --out "$RUN" \
+${PYTHON:-python} -u -m myosuite_td3.train myoFullBodyDirectionalV2-v0 --out "$RUN" \
     --num-envs "$NUM_ENVS" --ctrl-dt 0.02 \
     --task-kwargs "{\"preset\": \"$PRESET\", \"body\": $BODY_JSON}" \
     --td3.gamma 0.994 --td3.v-min -12 --td3.v-max 37 --td3.init-action -0.8 --td3.seed "$SEED" "$@" &
