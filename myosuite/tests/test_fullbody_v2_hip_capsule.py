@@ -84,23 +84,41 @@ PALIT_EXTERNAL_DEG = (
 )
 """Palit Figs A2 (A) and A3 (A), mean of the cell centred at the flexion and adduction above."""
 
+DEFECT = {
+    "internal": "g146: the four straight capsule strands of the default reach 5 N m of internal-"
+    "rotation resistance at none of the 28 measured combinations (2.3 N m at 40 deg, hip 0; 1.0 N m "
+    "at 40 deg, hip 90) against 2-36 deg measured; fixed by fix_hip_capsule",
+    "external": "g146: the default's strands reach 5 N m of external-rotation resistance at 52 deg "
+    "with the hip 12 deg extended (measured 16) and never at 90 deg of flexion (measured 44); fixed "
+    "by fix_hip_capsule",
+    "total": "g146: at hip and knee 90 deg the default's whole passive moment against internal "
+    "rotation is 2.2 N m at the 40 deg joint limit; the capsule alone gives 5 N m at 21 deg "
+    "(van Arkel 2015) and passive rotation ends at 18-20 deg (Palit 2024); fixed by fix_hip_capsule",
+}
+
+
+def _config(body: str):  # noqa: ANN202
+    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig
+
+    return FullbodyV2SpecConfig(**({"fix_hip_capsule": True} if "+" in body else {}))
+
 
 @cache
-def _model() -> mujoco.MjModel:
-    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
+def _model(body: str) -> mujoco.MjModel:
+    from myosuite.core.fullbody_v2 import build_fullbody_v2_spec
     from myosuite.physics import elastic_muscle as em
 
-    return em.compile_spec(build_fullbody_v2_spec(FullbodyV2SpecConfig()))
+    return em.compile_spec(build_fullbody_v2_spec(_config(body)))
 
 
 def _capsule_moment(
-    axis: str, flexion: float, adduction: float, rotation: float, side: str
+    body: str, axis: str, flexion: float, adduction: float, rotation: float, side: str
 ) -> float:
     """Ligament moment [N m] about ``hip_<axis>`` at a hip posture [deg], knee 0."""
     from myosuite.core.fullbody_v2 import ligaments as lg
     from myosuite.core.fullbody_v2.data.ligament_params import coupled_qpos
 
-    model = _model()
+    model = _model(body)
     data = mujoco.MjData(model)
     angles = {"flexion": flexion, "adduction": adduction, "rotation": rotation}
     data.qpos[:] = coupled_qpos(
@@ -113,13 +131,16 @@ def _capsule_moment(
     return float(lg.ligament_qfrc(model, data)[dof])
 
 
-def _limit(axis: str, sign: int, posture: dict[str, float], side: str = "r") -> float:
+def _limit(
+    body: str, axis: str, sign: int, posture: dict[str, float], side: str = "r"
+) -> float:
     """Magnitude [deg] at which the capsule resists motion along ``sign * axis`` with 5 N m."""
     q = np.arange(-20.0, 90.1, 2.5)
     base = {"flexion": 0.0, "adduction": 0.0, "rotation": 0.0, **posture}
     m = np.array(
         [
-            -sign * _capsule_moment(axis, side=side, **{**base, axis: sign * float(x)})
+            -sign
+            * _capsule_moment(body, axis, side=side, **{**base, axis: sign * float(x)})
             for x in q
         ]
     )
@@ -150,6 +171,17 @@ def _palit(direction: str) -> list[tuple[float, float, float]]:
     ]
 
 
+def _bodies(key: str) -> list:
+    return [
+        pytest.param(
+            "default",
+            marks=pytest.mark.xfail(strict=True, reason=DEFECT[key]),
+            id="default",
+        ),
+        pytest.param("default+capsule", id="default+capsule"),
+    ]
+
+
 @pytest.mark.parametrize("direction", ["internal", "external"])
 def test_rotation_limit_references_agree(direction: str) -> None:
     """Both cadaver studies agree within one SD at 90 deg of flexion, neutral ab/adduction."""
@@ -159,12 +191,19 @@ def test_rotation_limit_references_agree(direction: str) -> None:
     assert abs(palit - row[FLEXION_DEG.index(90.0)]) <= TOL_DEG
 
 
-@pytest.mark.parametrize("direction", ["internal", "external"])
-def test_capsule_rotation_limits(direction: str) -> None:
+@pytest.mark.parametrize(
+    ("body", "direction"),
+    [
+        pytest.param(*p.values, d, marks=p.marks, id=f"{p.id}-{d}")
+        for d in ("internal", "external")
+        for p in _bodies(d)
+    ],
+)
+def test_capsule_rotation_limits(body: str, direction: str) -> None:
     """Rotation at 5 N m within one SD of van Arkel 2015 at all 28 hip positions."""
     sign = 1 if direction == "internal" else -1
     rows = [
-        (f, a, r, _limit("rotation", sign, {"flexion": f, "adduction": a}))
+        (f, a, r, _limit(body, "rotation", sign, {"flexion": f, "adduction": a}))
         for f, a, r in _van_arkel(direction)
     ]
     for f, a, r, m in rows:
@@ -172,7 +211,24 @@ def test_capsule_rotation_limits(direction: str) -> None:
     assert max(abs(m - r) for *_, r, m in rows) <= TOL_DEG
 
 
-def test_internal_rotation_is_resisted_with_the_hip_flexed() -> None:
+@pytest.mark.parametrize("direction", ["internal", "external"])
+def test_capsule_rotation_limits_held_out(direction: str) -> None:
+    """Palit 2024's 9 hips: mean difference within 5 deg, RMS difference within one SD."""
+    sign = 1 if direction == "internal" else -1
+    err = np.array(
+        [
+            _limit("default+capsule", "rotation", sign, {"flexion": f, "adduction": a})
+            - r
+            for f, a, r in _palit(direction)
+        ]
+    )
+    print(f"{direction}: bias {err.mean():.1f}, rms {np.sqrt((err**2).mean()):.1f} deg")
+    assert abs(err.mean()) <= 5.0
+    assert np.sqrt((err**2).mean()) <= TOL_DEG
+
+
+@pytest.mark.parametrize("body", _bodies("total"))
+def test_internal_rotation_is_resisted_with_the_hip_flexed(body: str) -> None:
     """Hip and knee 90 deg: all passive structures together give 5 N m before 31 deg (21 + 1 SD)."""
     from myosuite.biomechanics import joint_moment_curves as jc
 
@@ -180,6 +236,53 @@ def test_internal_rotation_is_resisted_with_the_hip_flexed() -> None:
         "passive", "hip_rotation", {"hip_flexion": 90.0, "knee_angle": 90.0}
     )
     angle = INTERNAL_DEG[2][FLEXION_DEG.index(90.0)] + TOL_DEG
-    moment = float(jc.condition_torque(_model(), cond, [angle])[0])
-    print(f"{moment:.1f} N m at {angle:.0f} deg internal rotation")
+    moment = float(jc.condition_torque(_model(body), cond, [angle])[0])
+    print(f"{body}: {moment:.1f} N m at {angle:.0f} deg internal rotation")
     assert moment <= -LIMIT_NM
+
+
+@pytest.mark.parametrize("side", ["r", "l"])
+def test_capsule_ab_adduction_limits(side: str) -> None:
+    """Ab/adduction at 5 N m within 5 deg of van Arkel 2015 at the six flexion angles."""
+    for sign, table in ((1, ADDUCTION_DEG), (-1, ABDUCTION_DEG)):
+        for f, want in zip(FLEXION_DEG, table, strict=True):
+            got = _limit("default+capsule", "adduction", sign, {"flexion": f}, side)
+            print(f"{side} hip {f:g}: model {sign * got:.1f}, measured {want:g} deg")
+            assert got == pytest.approx(abs(want), abs=5.0)
+
+
+def test_option_replaces_the_straight_strands() -> None:
+    """Off by default; on, the four straight strands per hip give way to the envelope tendons,
+    slack in mid-range, and nothing else in the model changes."""
+    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig
+    from myosuite.core.fullbody_v2 import ligaments as lg
+
+    assert not FullbodyV2SpecConfig().fix_hip_capsule
+    assert not FullbodyV2SpecConfig.rigid().fix_hip_capsule
+    off, on = _model("default"), _model("default+capsule")
+    names = [{m.tendon(t).name for t in range(m.ntendon)} for m in (off, on)]
+    strands = {f"lig_{s}_{e}" for s in lg.HIP_STRANDS for e in "rl"}
+    planes = {lg.hip_envelope_tendon(p.name, e) for p in lg.HIP_ENVELOPE for e in "rl"}
+    assert names[0] - names[1] == strands
+    assert names[1] - names[0] == planes
+    for side in "rl":
+        for axis in ("flexion", "adduction", "rotation"):
+            assert _capsule_moment("default+capsule", axis, 45, -5, -5, side) == 0.0
+    for f in ("actuator_gainprm", "actuator_biasprm", "body_mass", "jnt_range"):
+        np.testing.assert_array_equal(getattr(off, f), getattr(on, f), f)
+
+
+def test_both_sides_match() -> None:
+    for pose in ((90.0, 0.0, 30.0), (0.0, 5.0, -30.0), (60.0, -50.0, 0.0)):
+        for axis in ("flexion", "adduction", "rotation"):
+            r, left = (
+                _capsule_moment("default+capsule", axis, *pose, side) for side in "rl"
+            )
+            assert r == pytest.approx(left, abs=1e-6), (pose, axis)
+
+
+def test_needs_the_ligaments() -> None:
+    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig
+
+    with pytest.raises(ValueError, match="fix_hip_capsule"):
+        FullbodyV2SpecConfig.rigid(fix_hip_capsule=True, enable_ligaments=False)
