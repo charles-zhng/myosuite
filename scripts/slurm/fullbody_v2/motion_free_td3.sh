@@ -12,8 +12,7 @@
 # Submit from the repo (or worktree) root:
 #   scripts/slurm/fullbody_v2/submit.sh scripts/slurm/fullbody_v2/motion_free_td3.sh \
 #       RUN_DIR NUM_ENVS SEED [trainer options, e.g. --td3.max-hours 2]
-# BODY_JSON holds FullbodyV2SpecConfig fields (default: midfoot joint and heel pad; {} is
-# the default body); PRESET=fullbody_v2_motion_free_metabolic charges metabolic power.
+# BODY_JSON holds FullbodyV2SpecConfig fields (default: {}, the default body); PRESET=fullbody_v2_motion_free_metabolic charges metabolic power.
 # The same command resumes RUN_DIR, also after a preemption (the job is requeued). Lost
 # then: the work since the last checkpoint (10 min) and the replay buffer, which is
 # refilled with the current policy before the next update (--td3.save-buffer keeps it).
@@ -32,7 +31,7 @@ export PYTHONPATH=$REPO:$REPO/training/td3${PYTHONPATH:+:$PYTHONPATH}
 export MUJOCO_GL=egl TMPDIR=$CACHE/tmp
 export WARP_CACHE_PATH=$CACHE/warp TORCHINDUCTOR_CACHE_DIR=$CACHE/inductor
 mkdir -p "$RUN" "$TMPDIR" "$WARP_CACHE_PATH" "$TORCHINDUCTOR_CACHE_DIR"
-BODY_JSON=${BODY_JSON:-'{"enable_midfoot": true, "enable_heel_pad": true}'}
+BODY_JSON=${BODY_JSON:-'{}'}
 PRESET=${PRESET:-fullbody_v2_motion_free}
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 echo "== START $(date '+%F %T') $(git log -1 --format=%h) $RUN n=$NUM_ENVS seed=$SEED $*"
