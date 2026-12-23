@@ -101,6 +101,7 @@ def test_feature_args_become_wrapper_specs() -> None:
     assert noise.kwargs["motor_noise"] == {
         "signal_dependent_std": 0.103,
         "constant_std": 0.185,
+        "correlation_s": 0.0,
     }
 
 
