@@ -42,7 +42,11 @@ from myosuite.envs.myo.tasks.mimic.tracking.models import (
 from myosuite.physics.joint_coupling import project_joint_couplings
 from myosuite.terms.joint_limits import angle_shares
 from myosuite.terms.locomotion import banded_tracking
-from myosuite.tests.test_fullbody_v2_directional import _device, _parity, _violations
+from myosuite.tests.test_fullbody_v2_directional import (
+    parity_device,
+    parity_violations,
+    twin_parity,
+)
 
 pytestmark = pytest.mark.tier2
 
@@ -252,11 +256,11 @@ def test_twin_parity(body: str) -> None:
     """
     pytest.importorskip("mjlab")
     kw = {"body": BODIES[body], "preset": PRESET, "fixed": FIXED, "ctrl_dt": 0.02}
-    m = _parity(V2_MODEL, _device(), **kw)
+    m = twin_parity(V2_MODEL, parity_device(), **kw)
     allowed = set()
     if body == "midfoot_heel_pad" and m["obs0_touch"] < 0.01 * 84.3 * 9.81:
         allowed = {"obs0_touch"}
-    assert not _violations(m) - allowed, m
+    assert not parity_violations(m) - allowed, m
 
 
 @pytest.mark.mjlab
@@ -265,8 +269,8 @@ def test_parity_catches_a_changed_term() -> None:
     pytest.importorskip("mjlab")
     kw = {"preset": PRESET, "fixed": FIXED, "ctrl_dt": 0.02}
     for change in ({"reward.speed_tolerance": 0.075}, {"reward.alive": 0.0101}):
-        m = _parity(V2_MODEL, _device(), mj_overrides=change, **kw)
-        assert "reward0_rel" in _violations(m), (change, m)
+        m = twin_parity(V2_MODEL, parity_device(), mj_overrides=change, **kw)
+        assert "reward0_rel" in parity_violations(m), (change, m)
 
 
 @pytest.mark.mjlab
@@ -278,7 +282,7 @@ def test_twin_resets() -> None:
     cpu = make_env(EnvConfig(ID, task_kwargs=tk, ctrl_dt=0.02)).unwrapped
     mj = make_env(
         EnvConfig(ID, backend="mjlab", num_envs=16, task_kwargs=tk, ctrl_dt=0.02),
-        device=_device(),
+        device=parity_device(),
     )
     try:
         mj.reset()
@@ -306,7 +310,7 @@ def test_twin_limit_torque() -> None:
     torch = pytest.importorskip("torch")
     from myosuite.envs.myo.backends.mjlab.tasks.mdp import write_cpu_state
 
-    device = _device()
+    device = parity_device()
     tk = {"preset": PRESET, "overrides": FIXED}
     cpu = make_env(EnvConfig(ID, task_kwargs=tk, ctrl_dt=0.02)).unwrapped
     mj = make_env(
