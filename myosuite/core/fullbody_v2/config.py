@@ -89,6 +89,14 @@ class FullbodyV2SpecConfig:
             capsule wound over the femoral head
             (:data:`~myosuite.core.fullbody_v2.ligaments.HIP_CAPSULE_STIFFNESS`, van Arkel
             et al. 2015).
+        fix_hip_capsule: The capsule's measured rotation and ab/adduction limits over combined
+            hip positions (:data:`~myosuite.core.fullbody_v2.ligaments.HIP_ENVELOPE`, van Arkel
+            et al. 2015) instead of four straight strands per hip (needs ``enable_ligaments``;
+            default off).
+        fix_hip_extensor_passive: The hamstrings' and gluteus maximus' passive fibre curves
+            widened to the measured passive hip moment in flexion (Silder et al. 2007;
+            :mod:`~myosuite.core.fullbody_v2.hip_extensor_passive`; needs
+            ``enable_elastic_muscles``; default off).
         enable_deep_hip_rotators: The short external rotators of the hip (obturator
             internus with the gemelli, obturator externus), sized
             from measured volume and fibre architecture
@@ -356,6 +364,8 @@ class FullbodyV2SpecConfig:
     enable_ligaments: bool = True
     enable_knee_capsule: bool = True
     enable_hip_capsule: bool = True
+    fix_hip_capsule: bool = False
+    fix_hip_extensor_passive: bool = False
     enable_deep_hip_rotators: bool = True
     segment_passive_params: bool = True
     enable_elastic_muscles: bool = True
@@ -504,6 +514,12 @@ class FullbodyV2SpecConfig:
                 "fix_lumbar_range is the coupled alternative to enable_flexible_spine; "
                 "set one of them"
             )
+        if self.fix_hip_capsule and not self.enable_ligaments:
+            raise ValueError(
+                "fix_hip_capsule replaces capsule strands of enable_ligaments"
+            )
+        if self.fix_hip_extensor_passive and not self.enable_elastic_muscles:
+            raise ValueError("fix_hip_extensor_passive needs enable_elastic_muscles")
         if self.enable_heel_pad and (
             self.enable_flex_pads or not self.enable_elliptic_contacts
         ):

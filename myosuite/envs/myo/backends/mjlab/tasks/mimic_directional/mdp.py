@@ -17,9 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-import mujoco
 import torch
-import warp as wp
 from mjlab.managers.command_manager import CommandTerm, CommandTermCfg
 
 from myosuite.envs.myo.backends.mjlab.mjlab_env_base import (
@@ -27,11 +25,12 @@ from myosuite.envs.myo.backends.mjlab.mjlab_env_base import (
     normalize_mjlab_env_ids,
 )
 from myosuite.envs.myo.backends.mjlab.tasks.mdp import write_cpu_state
+from myosuite.envs.myo.backends.mjlab.tasks.mdp.rewards import limit_torque_from_sim
 from myosuite.envs.myo.backends.mjlab.tasks.mimic_tracking.commands import (
     EntityTrackState,
 )
 from myosuite.envs.myo.tasks.mimic.directional.config import DirectionalTaskCfg
-from myosuite.envs.myo.tasks.mimic.directional.env import angle_shares, start_poses
+from myosuite.envs.myo.tasks.mimic.directional.env import start_poses
 from myosuite.physics.quat import get_quat_ops, quat_yaw, yaw_quat
 from myosuite.terms import mimic_track as mt
 from myosuite.terms.base_reward import (
@@ -39,12 +38,8 @@ from myosuite.terms.base_reward import (
     root_uprightness,
     upright_posture_reward,
 )
-from myosuite.terms.locomotion import (
-    banded_tracking,
-    com_velocity,
-    facing,
-    joint_limit_torque,
-)
+from myosuite.terms.joint_limits import angle_shares
+from myosuite.terms.locomotion import banded_tracking, com_velocity, facing
 
 if TYPE_CHECKING:
     from mjlab.envs import ManagerBasedRlEnv
@@ -74,10 +69,8 @@ class VelocityCommand(CommandTerm):
         mj = env.sim.mj_model
         ids = self.robot.indexing.body_ids.cpu().numpy()
         self._mass = torch.tensor(mj.body_mass[ids], dtype=torch.float32, device=dev)
-        shares = angle_shares(self.body_state.info.m)
-        prefix = f"{cfg.entity_name}/"
-        names = [mj.joint(j).name.removeprefix(prefix) for j in range(mj.njnt)]
-        self._share = torch.tensor([shares.get(n, 0.0) for n in names], device=dev)
+        share = angle_shares(mj, name_prefix=f"{cfg.entity_name}/")
+        self._share = torch.tensor(share, dtype=torch.float32, device=dev)
         self._nv = int(self.body_state.info.m.nv)
         self._resample_steps = c.resample_steps(env.step_dt)
         self._cache: dict[str, tuple[int, Any]] = {}
@@ -171,19 +164,7 @@ class VelocityCommand(CommandTerm):
 
     def limit_torque(self) -> torch.Tensor:
         """CPU ``limit_torque``: the summed joint-limit torque in N m, ``(N,)``."""
-        # accepted: no entity.data API for the constraint rows
-        d = self._env.sim.wp_data
-        kind = wp.to_torch(d.efc.type)
-        rows = torch.arange(kind.shape[1], device=self.device)
-        return joint_limit_torque(
-            torch,
-            kind,
-            wp.to_torch(d.efc.id).long(),
-            wp.to_torch(d.efc.force),
-            rows < wp.to_torch(d.nefc)[:, None],
-            int(mujoco.mjtConstraint.mjCNSTR_LIMIT_JOINT),
-            self._share,
-        )
+        return limit_torque_from_sim(self._env.sim, self._share)
 
 
 @dataclass(kw_only=True)

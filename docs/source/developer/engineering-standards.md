@@ -170,6 +170,7 @@ domain):
 | `base_event.py` | Reset / event functions |
 | `base_termination.py` | Termination terms |
 | `cocontraction.py` | Wasted muscle torque (co-contraction) reward term |
+| `joint_limits.py` | Joint-limit torque and its price per joint |
 | `mimic_obs.py`, `mimic_reward.py` | MuscleMimic-specific terms |
 | `multiplayer/` | Multi-agent (chase-tag) terms |
 

@@ -127,15 +127,21 @@ class EffortCfg:
 
     Like :class:`RewardCfg`'s weights they are per ``RewardCfg.ref_dt`` of motion: a
     step costs ``(ctrl_dt / ref_dt) * (activation * mean_m a_m^2 + wasted_torque * W
-    + metabolic * P)`` with ``W`` the wasted muscle torque per body mass (N·m/kg,
-    :mod:`myosuite.terms.cocontraction`) and ``P`` the muscles' Umberger (2010)
-    metabolic power per body mass (W/kg, :mod:`myosuite.terms.metabolic_effort`). Zero
-    weights leave the reward unchanged.
+    + metabolic * P + limit_torque * sum_j p_j |M_j|)`` with ``W`` the wasted muscle
+    torque per body mass (N·m/kg, :mod:`myosuite.terms.cocontraction`), ``P`` the
+    muscles' Umberger (2010) metabolic power per body mass (W/kg,
+    :mod:`myosuite.terms.metabolic_effort`), ``M_j`` the moments of the joint limits and
+    ``p_j`` their price as mean squared activation
+    (:func:`myosuite.terms.joint_limits.activation_prices`). Zero weights leave the
+    reward unchanged.
 
     Attributes:
         activation: Weight of the mean squared muscle activation.
         wasted_torque: Weight of the wasted (co-contracted) torque.
         metabolic: Weight per W/kg of the muscles' metabolic power.
+        limit_torque: Weight of the joint-limit torque, in the units of ``activation``:
+            at the same weight, load on a limit costs no less than the activation that
+            would carry it.
         joints: Independent joints whose DOFs the wasted torque scores (``()``: the
             hips, knees and ankles, ``cocontraction.FULLBODY_LEG_JOINTS``).
         body_mass: Normaliser in kg (``None``: the model's total mass).
@@ -150,9 +156,10 @@ class EffortCfg:
     body_mass: float | None = None
     metabolic: float = 0.0
     metabolic_model: EnergyModelCfg = EnergyModelCfg()
+    limit_torque: float = 0.0
 
     def __post_init__(self) -> None:
-        for name in ("activation", "wasted_torque", "metabolic"):
+        for name in ("activation", "wasted_torque", "metabolic", "limit_torque"):
             w = getattr(self, name)
             if not (w >= 0 and w < float("inf")):
                 raise ValueError(f"effort.{name} must be finite and nonnegative")
@@ -163,6 +170,7 @@ class EffortCfg:
             "activation": self.activation,
             "wasted_torque": self.wasted_torque,
             "metabolic": self.metabolic,
+            "limit_torque": self.limit_torque,
         }
         return {n: w * ctrl_dt / ref_dt for n, w in weights.items() if w > 0}
 
@@ -337,8 +345,9 @@ class MimicTaskCfg:
         if self.effort == EffortCfg():  # keeps the fingerprints of earlier configs
             data.pop("effort")
         else:
-            if self.effort.metabolic == 0:
-                data["effort"].pop("metabolic")
+            for name in ("metabolic", "limit_torque"):
+                if getattr(self.effort, name) == 0:
+                    data["effort"].pop(name)
             if self.effort.metabolic_model == EnergyModelCfg():
                 data["effort"].pop("metabolic_model")
             elif self.effort.metabolic_model.slow_twitch == "uniform":
@@ -370,6 +379,19 @@ FULLBODY_V2_ACTIVATION = dataclasses.replace(
 """:data:`FULLBODY_V2` with the activation penalty only (wasted-torque weight 0): an
 ablation of the co-contraction penalty. Observations, actions and the failure rule are
 ``fullbody_v2``'s."""
+
+FULLBODY_V2_ACTIVATION_LIMIT = dataclasses.replace(
+    FULLBODY_V2_ACTIVATION,
+    effort=dataclasses.replace(
+        FULLBODY_V2_ACTIVATION.effort,
+        limit_torque=FULLBODY_V2_ACTIVATION.effort.activation,
+    ),
+)
+""":data:`FULLBODY_V2_ACTIVATION` that also charges the torque carried by joint limits.
+The weight equals the activation weight, so holding a joint on its limit costs no less
+than the least activation that would hold it there, up to the moment at which the
+strongest muscle is fully active (:mod:`myosuite.terms.joint_limits`). It is not tuned.
+Observations, actions and the failure rule are ``fullbody_v2``'s."""
 
 FULLBODY_V2_CONTACT = dataclasses.replace(
     FULLBODY_V2,
@@ -404,6 +426,7 @@ PRESETS: dict[str, MimicTaskCfg] = {
     "supermimic": SUPERMIMIC,
     "fullbody_v2": FULLBODY_V2,
     "fullbody_v2_activation": FULLBODY_V2_ACTIVATION,
+    "fullbody_v2_activation_limit": FULLBODY_V2_ACTIVATION_LIMIT,
     "fullbody_v2_contact": FULLBODY_V2_CONTACT,
     "fullbody_v2_metabolic": FULLBODY_V2_METABOLIC,
 }

@@ -6,7 +6,9 @@
 
 The state tuple is ``S = (p, R, v, w, q, qd, act, touch)``: root position, canonical root rotation
 matrix, world linear and angular velocity of the root link frame, the independent joint positions and
-velocities, the muscle activations and the foot touch values (one per foot body of the touch sensor). :class:`TrackingHeads` turns it into the
+velocities, the muscle activations and the foot touch values (one per foot body of the touch sensor), followed by the
+joint-limit cost of a task that charges it: both are constraint forces, which the world model predicts and the
+analytic heads cannot compute. :class:`TrackingHeads` turns the state into the
 task's :class:`~myosuite.terms.mimic_track.TrackState` with this method's differentiable kinematics and muscle
 geometry, and :func:`analytic` maps each term of the task's env cfg (through its ``func.pure``) to the task's
 pure function on that state, so the simulator and imagination score one MDP.
@@ -128,14 +130,16 @@ class TrackingHeads:
         fiber: The elastic muscles of a body that has them (their forces read the fiber lengths ``S[8]``).
         wasted_torque: The task's wasted-torque penalty (:class:`~.effort.WastedTorque`; ``None`` without one).
         metabolic: The task's metabolic cost (:class:`~.effort.MetabolicCost`; ``None`` without one).
+        num_touch: Foot touch values in ``S[7]``; the joint-limit cost follows them if the task has one (``None``: all).
     """
 
     def __init__(self, kin: SkeletonKinematics, motion: MotionLib, geometry: MuscleGeometry, lookahead: int = 5,
                  stride: int = 20, fiber: Any = None, wasted_torque: Any = None,
-                 metabolic: Any = None):  # fmt: skip
+                 metabolic: Any = None, num_touch: int | None = None):  # fmt: skip
         assert kin.tracked_on_root[0], (
             "the first tracked body must be rigid with the root"
         )
+        self.num_touch = num_touch
         self.kin, self.motion, self.geo, self.fiber = kin, motion, geometry, fiber
         self.wasted_torque, self.metabolic = wasted_torque, metabolic
         if fiber is not None:
@@ -225,7 +229,7 @@ class TrackingHeads:
             s = mt.TrackState(
                 root_pos=ctx.S[0], root_quat=mat_to_quat(Rp), root_qvel=qvel, joint_pos=q, joint_vel=qd,
                 body_pos=P, body_rot=R, body_lin_vel=V, body_ang_vel=W, act=ctx.S[6], excitation=ctx.a,
-                touch=ctx.S[7],
+                touch=ctx.S[7][..., : self.num_touch],
             )  # fmt: skip
             local = torch.cat(
                 (_mv(Rp.transpose(-1, -2), qvel[..., :3]), qvel[..., 3:]), -1

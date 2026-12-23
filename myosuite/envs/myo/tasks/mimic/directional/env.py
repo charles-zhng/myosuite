@@ -24,6 +24,7 @@ from myosuite.envs.muscle_stages import (
 )
 from myosuite.envs.myo.tasks.mimic.tracking.env import (
     body_indices,
+    effort_limit_prices,
     effort_metabolic_index,
     effort_metrics,
     effort_moment_index,
@@ -48,12 +49,8 @@ from myosuite.terms.base_reward import (
     root_uprightness,
     upright_posture_reward,
 )
-from myosuite.terms.locomotion import (
-    banded_tracking,
-    com_velocity,
-    facing,
-    joint_limit_torque,
-)
+from myosuite.terms.joint_limits import angle_shares, limit_torque_from_data
+from myosuite.terms.locomotion import banded_tracking, com_velocity, facing
 
 from .config import DEFAULT_PRESET, DirectionalTaskCfg, resolve_task
 
@@ -111,7 +108,7 @@ def start_poses(
     """Starting poses ``(K, nq)``: :func:`standing_qpos` with Gaussian joint noise.
 
     Every anatomical angle gets ``N(0, noise)`` rad (the spine's per region and axis,
-    :func:`angle_shares`), clipped to the joint ranges; the coupled joints follow and the
+    :func:`~myosuite.terms.joint_limits.angle_shares`), clipped to the joint ranges; the coupled joints follow and the
     feet are set on the ground. The draw is fixed, so both backends sample the same
     poses. Without noise the standing pose is the only one.
 
@@ -128,8 +125,7 @@ def start_poses(
     d, info = mujoco.MjData(m), ModelInfo(m)
     hinge = m.jnt_type[info.indep_ids] == mujoco.mjtJoint.mjJNT_HINGE
     adr, lo, hi = info.indep_qadr[hinge], info.q_lo[hinge], info.q_hi[hinge]
-    shares = angle_shares(m)
-    sd = noise * np.array([shares[n] for n, h in zip(info.indep_names, hinge) if h])
+    sd = noise * angle_shares(m)[np.asarray(info.indep_ids)[hinge]]
     rng = np.random.default_rng(0)
     poses = np.empty((count, m.nq))
     for k in range(count):
@@ -139,43 +135,6 @@ def start_poses(
         poses[k] = _set_on_ground(m, d, info, name)
     poses.setflags(write=False)
     return poses
-
-
-def angle_shares(m: mujoco.MjModel) -> dict[str, float]:
-    """Hinge name -> change of its angle per unit of the anatomical angle it belongs to.
-
-    One coordinate drives the coupled levels of the lumbar spine and one those of the
-    thoracic spine, about each axis; the anatomical angle is the region's total rotation,
-    the sum over its levels. A torque ``tau`` on level ``j`` is then a moment
-    ``share_j * tau`` on the total angle (virtual work). Every other hinge is an
-    anatomical angle of its own (share 1).
-
-    Raises:
-        ValueError: If a region's levels are coupled nonlinearly.
-    """
-    from myosuite.core.fullbody_v2 import anatomy_spine, thoracic_spine  # noqa: PLC0415
-
-    names = {m.joint(j).name: j for j in range(m.njnt)}
-    out = {
-        n: 1.0 for n, j in names.items() if m.jnt_type[j] == mujoco.mjtJoint.mjJNT_HINGE
-    }
-    coupled = ModelInfo(m).coupled
-    for region in (anatomy_spine, thoracic_spine):
-        for axis in ("FE", "LB", "AR"):
-            slopes: dict[int, dict[str, float]] = {}
-            for name in region.level_joints(axis):
-                if name not in names:
-                    continue
-                driver, coef = coupled.get(names[name], (names[name], (0.0, 1.0)))
-                if driver is None:
-                    continue
-                if np.any(coef[2:]):
-                    raise ValueError(f"{name} is not a linear function of its driver")
-                slopes.setdefault(driver, {})[name] = float(coef[1])
-            for levels in slopes.values():
-                total = sum(levels.values())
-                out.update({n: s / total for n, s in levels.items()})
-    return out
 
 
 class DirectionalEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
@@ -251,10 +210,7 @@ class DirectionalEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
         a = self.info.root_qadr + 3
         self._rest_yaw = float(quat_yaw(np, self.stand_qpos[a : a + 4]))
         self._bodies = np.flatnonzero(m.body_rootid == self.info.root_id)
-        shares = angle_shares(m)
-        self._share = np.array(
-            [shares.get(m.joint(j).name, 0.0) for j in range(m.njnt)]
-        )
+        self._share = angle_shares(m)
         motor = self.task.motor_noise
         if motor.enabled:
             self.add_ctrl_stage(
@@ -269,6 +225,7 @@ class DirectionalEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
         )
         self._moment_index = effort_moment_index(m, self.task.effort)
         self._metabolic_index = effort_metabolic_index(m, self.task.effort)
+        self._limit_prices = effort_limit_prices(m, self.task.effort)
         self._resample_steps = self.task.command.resample_steps(self._ctrl_dt)
         self.obs_dims = {
             **policy_dims(
@@ -313,19 +270,8 @@ class DirectionalEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
 
     def limit_torque(self) -> float:
         """Summed joint-limit torque of the current state in N m, the spine's as moments
-        on its regions' total angles (:func:`angle_shares`)."""
-        d = self.data
-        return float(
-            joint_limit_torque(
-                np,
-                d.efc_type,
-                d.efc_id,
-                d.efc_force,
-                np.ones(d.nefc, dtype=bool),
-                int(mujoco.mjtConstraint.mjCNSTR_LIMIT_JOINT),
-                self._share,
-            )
-        )
+        on its regions' total angles (:mod:`myosuite.terms.joint_limits`)."""
+        return limit_torque_from_data(self.data, self._share)
 
     def _get_obs_dict(self, accessor: CpuEnvAccessor) -> dict[str, np.ndarray]:
         s = self.track_state()
@@ -365,6 +311,7 @@ class DirectionalEnv(CtrlStageHost, MyoGymnasiumEnv, EzPickle):
             self._effort_weights,
             self._moment_index,
             self._metabolic_index,
+            self._limit_prices,
         )
         w = self._step_weights
         reward = (

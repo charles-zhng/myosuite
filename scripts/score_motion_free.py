@@ -339,14 +339,12 @@ def limit_report(model: Any, dof_names: Any, qfrc: np.ndarray) -> dict[str, Any]
         The mean of the summed torque in N m and, per hinge that touches a limit, the mean
         and peak torque and the share of time on the lower and on the upper limit. The
         spine's torques are moments on the lumbar and thoracic total angles
-        (:func:`~myosuite.envs.myo.tasks.mimic.directional.env.angle_shares`), as in the
-        task's penalty.
+        (:func:`~myosuite.terms.joint_limits.angle_shares`), as in the task's penalty.
     """
-    from myosuite.envs.myo.tasks.mimic.directional.env import (  # noqa: PLC0415
-        angle_shares,
-    )
+    from myosuite.terms.joint_limits import angle_shares  # noqa: PLC0415
 
-    shares, joints, total = angle_shares(model), {}, np.zeros(len(qfrc))
+    by_id, joints, total = angle_shares(model), {}, np.zeros(len(qfrc))
+    shares = {model.joint(j).name: s for j, s in enumerate(by_id) if s}
     for i, name in enumerate(str(n) for n in dof_names):
         if name not in shares or not np.any(qfrc[:, i]):
             continue

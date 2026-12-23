@@ -26,6 +26,11 @@ Hip anterior capsule (``enable_hip_capsule``, off by default): a pull-only fixed
 ``L = -hip_flexion`` per hip, linear above its engagement angle, with van Arkel et al.'s (2015)
 capsular stiffness and extension limit (:data:`HIP_CAPSULE_STIFFNESS`).
 
+Hip capsule envelope (``fix_hip_capsule``, off by default): replaces the four straight capsule
+strands per hip, whose estimated attachments let the hip rotate far past the capsule's limits, by
+pull-only fixed tendons fitted to van Arkel et al.'s (2015) measured 5 N m limits
+(:data:`HIP_ENVELOPE`).
+
 The passive joint damping/armature scheme is the separate pass
 :mod:`~myosuite.core.fullbody_v2.passive_params`.
 """
@@ -34,6 +39,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 
 import mujoco
 import numpy as np
@@ -105,6 +111,67 @@ the hip at 12 deg (van Arkel). This element is that wound-up capsule about the f
 """
 HIP_CAPSULE_JOINTS = ("hip_flexion_r", "hip_flexion_l")
 HIP_CAPSULE_PREFIX = "lig_hip_capsule_"
+
+
+HIP_STRANDS = ("IFL_sup", "IFL_inf", "ISFL", "PFL")
+"""Straight capsule strands per hip that :data:`HIP_ENVELOPE` replaces."""
+
+
+@dataclass(frozen=True)
+class EnvelopePlane:
+    """One pull-only fixed tendon of the hip capsule envelope.
+
+    The tendon length is ``c . q`` over hip flexion, adduction and internal rotation;
+    it gives 5 N m about its unit-coefficient axis where ``c . q = limit_deg``.
+
+    Attributes:
+        name: Tendon name part.
+        flexion: Coefficient of hip flexion.
+        adduction: Coefficient of hip adduction.
+        rotation: Coefficient of hip internal rotation.
+        limit_deg: ``c . q`` [deg] at 5 N m.
+    """
+
+    name: str
+    flexion: float
+    adduction: float
+    rotation: float
+    limit_deg: float
+
+
+HIP_ENVELOPE: tuple[EnvelopePlane, ...] = (
+    EnvelopePlane("ir1", -0.045, -0.580, 1.0, 39.248),
+    EnvelopePlane("ir2", 0.504, 0.377, 1.0, 65.795),
+    EnvelopePlane("ir3", -0.201, 0.322, 1.0, 32.957),
+    EnvelopePlane("er1", -0.334, 0.509, -1.0, 20.215),
+    EnvelopePlane("er2", 0.235, -0.455, -1.0, 73.005),
+    EnvelopePlane("add1", -0.410, 1.0, 0.0, 9.983),
+    EnvelopePlane("add2", 0.688, 1.0, 0.0, 88.360),
+    EnvelopePlane("abd1", -0.376, -1.0, 0.0, 29.316),
+    EnvelopePlane("abd2", 0.070, -1.0, 0.0, 54.495),
+)
+"""Planes fitted to van Arkel, Amis & Jeffers (2015) J Biomech 48:3803 (CC BY; 8 cadaver hips
+stripped to the capsule): rotation at 5 N m in 28 combinations of flexion and ab/adduction (Fig. 3)
+and ab/adduction at 5 N m at six flexion angles (Fig. 2). RMS residual 1.7 deg (internal), 2.8 deg
+(external), 1.9 deg (adduction) and 0.9 deg (abduction); leaving one position out, 2.5 deg
+(internal) and 3.6 deg (external). The ab/adduction limits take the rotation's stiffness."""
+
+
+def hip_envelope_stiffness() -> tuple[float, float]:
+    """``(k, x5)`` of the envelope law ``M = k x^3``: 5 N m and van Arkel's mean 0.8 N m/deg at ``x5`` [rad].
+
+    A cubic matches both and engages 18.75 deg before the 5 N m limit; the measured mean from the
+    slack boundary (0.03 N m/deg) to 5 N m is 17.4 deg, the cubic's 15.1 (a quadratic's 12.0).
+    """
+    x5 = math.radians(
+        3.0 * HIP_CAPSULE_LIMIT_MOMENT.value / HIP_CAPSULE_STIFFNESS.value
+    )
+    return HIP_CAPSULE_LIMIT_MOMENT.value / x5**3, x5
+
+
+def hip_envelope_tendon(plane: str, side: str) -> str:
+    """Tendon name of an envelope plane on *side* (``r`` or ``l``)."""
+    return f"lig_hip_envelope_{plane}_{side}"
 
 
 def hip_capsule_engage_deg() -> float:
@@ -225,6 +292,25 @@ def _add_hip_capsule(spec: mujoco.MjSpec) -> None:
         tendon.springlength = [-2.0 * math.pi, -engage]
 
 
+def _add_hip_envelope(spec: mujoco.MjSpec) -> None:
+    """The :data:`HIP_ENVELOPE` tendons on both hips."""
+    k, x5 = hip_envelope_stiffness()
+    for side in ("r", "l"):
+        for plane in HIP_ENVELOPE:
+            name = hip_envelope_tendon(plane.name, side)
+            tendon = spec.tendon(name)
+            if tendon is None:
+                tendon = spec.add_tendon(name=name)
+                for axis in ("flexion", "adduction", "rotation"):
+                    if coef := getattr(plane, axis):
+                        tendon.wrap_joint(f"hip_{axis}_{side}", coef)
+            tendon.stiffness = [0.0, 0.0, k]
+            tendon.springlength = [
+                -4.0 * math.pi,
+                math.radians(plane.limit_deg) - x5,
+            ]
+
+
 def _check_strand_targets(
     spec: mujoco.MjSpec, strands: Iterable[LigamentStrand]
 ) -> None:
@@ -236,8 +322,8 @@ def _check_strand_targets(
             raise ValueError(f"{s.name}: tendon {s.tendon!r} not found in the spec")
 
 
-def _add_ligaments(spec: mujoco.MjSpec) -> None:
-    strands = enabled_strands()
+def _add_ligaments(spec: mujoco.MjSpec, skip: tuple[str, ...] = ()) -> None:
+    strands = tuple(s for s in enabled_strands() if s.name[:-2] not in skip)
     _check_strand_targets(spec, strands)
     new = [s for s in strands if s.tendon or spec.tendon(tendon_name(s)) is None]
     add_ligament_tendons(spec, new, prefix=PREFIX)
@@ -248,6 +334,25 @@ def _add_ligaments(spec: mujoco.MjSpec) -> None:
 
 
 # -------------------------------------------------------------------- analysis
+
+
+def ligament_qfrc(model: mujoco.MjModel, data: mujoco.MjData) -> np.ndarray:
+    """Generalized force ``(nv,)`` of the taut ligaments at the tendon lengths in *data*.
+
+    Args:
+        model: Compiled model.
+        data: Data after the tendon stage of the position pass (``mj_tendon``).
+    """
+    out = np.zeros(model.nv)
+    for t in ligament_tendon_ids(model):
+        x = data.ten_length[t] - model.tendon_lengthspring[t, 1]
+        if x > 0:
+            coef = np.r_[model.tendon_stiffness[t], model.tendon_stiffnesspoly[t]]
+            force = float(coef @ (x ** np.arange(1, 4)))
+            adr, nnz = model.ten_J_rowadr[t], model.ten_J_rownnz[t]
+            cols = model.ten_J_colind[adr : adr + nnz]
+            out[cols] -= force * data.ten_J[adr : adr + nnz]
+    return out
 
 
 def passive_moment(
@@ -284,16 +389,7 @@ def passive_moment(
         data.qpos[:] = q
         mujoco.mj_forward(model, data)
         muscle = float(jac @ data.qfrc_actuator)
-        lig = np.zeros(model.nv)
-        for t in ligament_tendon_ids(model):
-            x = data.ten_length[t] - model.tendon_lengthspring[t, 1]
-            if x > 0:
-                coef = np.r_[model.tendon_stiffness[t], model.tendon_stiffnesspoly[t]]
-                force = float(coef @ (x ** np.arange(1, 4)))
-                adr, nnz = model.ten_J_rowadr[t], model.ten_J_rownnz[t]
-                cols = model.ten_J_colind[adr : adr + nnz]
-                lig[cols] -= force * data.ten_J[adr : adr + nnz]
-        ligament = float(jac @ lig)
+        ligament = float(jac @ ligament_qfrc(model, data))
         spring = float(jac @ data.qfrc_spring) - ligament
         data.qacc[:] = 0.0
         mujoco.mj_inverse(model, data)
@@ -310,7 +406,7 @@ def passive_moment(
 
 
 def ligament_tendon_ids(model: mujoco.MjModel) -> list[int]:
-    """Ids of the ligament tendons (:data:`LIGAMENTS`, knee and hip capsules) that *model* has.
+    """Ids of the ligament tendons (:data:`LIGAMENTS`, knee and hip capsules, hip envelope) of *model*.
 
     Args:
         model: Compiled model.
@@ -321,13 +417,15 @@ def ligament_tendon_ids(model: mujoco.MjModel) -> list[int]:
     names = {tendon_name(s) for s in LIGAMENTS}
     names |= {KNEE_CAPSULE_PREFIX + j[-1] for j in KNEE_CAPSULE_JOINTS}
     names |= {HIP_CAPSULE_PREFIX + j[-1] for j in HIP_CAPSULE_JOINTS}
+    names |= {hip_envelope_tendon(p.name, e) for p in HIP_ENVELOPE for e in ("r", "l")}
     return [t for t in range(model.ntendon) if model.tendon(t).name in names]
 
 
 def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
     """Add the enabled ligaments and the knee and hip capsules in place.
 
-    Toggles: ``enable_ligaments``, ``enable_knee_capsule``, ``enable_hip_capsule``.
+    Toggles: ``enable_ligaments``, ``enable_knee_capsule``, ``enable_hip_capsule`` and
+    ``fix_hip_capsule`` (:data:`HIP_ENVELOPE` instead of :data:`HIP_STRANDS`).
 
     Idempotent: existing ``lig_*`` tendons are reused, and stiffness and slack
     lengths are rewritten from the data.
@@ -343,7 +441,9 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
         ValueError: If a strand's bodies, a myo_sim tendon or a knee or hip joint are missing.
     """
     if cfg.enable_ligaments:
-        _add_ligaments(spec)
+        _add_ligaments(spec, HIP_STRANDS if cfg.fix_hip_capsule else ())
+    if cfg.fix_hip_capsule:
+        _add_hip_envelope(spec)
     if cfg.enable_knee_capsule:
         _add_knee_capsule(spec)
     if cfg.enable_hip_capsule:

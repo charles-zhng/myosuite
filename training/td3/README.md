@@ -12,13 +12,15 @@ for Humanoid Control*, [code](https://github.com/younggyoseo/FastTD3), MIT), bui
 
 | File | Source |
 |---|---|
-| `networks.py`, `agent.py` | adapted from FastTD3 as distributed with [msk_envs](https://github.com/willwng/msk_envs) (Apache-2.0, commit `0832c5c4`); notices in `LICENSE-FastTD3.txt` |
-| `config.py`, `buffer.py`, `runner.py`, `env.py`, `deploy.py`, `train.py` | new |
+| `networks.py`, `agent.py`, `config.py` | adapted from FastTD3 (MIT) as distributed with [msk_envs](https://github.com/willwng/msk_envs) (Apache-2.0, commit `0832c5c4`, `msk_envs/train`); each file says so in its header, notices in `LICENSE-FastTD3.txt`, Apache licence in `LICENSE` |
+| `buffer.py`, `runner.py`, `env.py`, `deploy.py`, `train.py` | new |
 
 Differences from FastTD3: each observation is stored once and in half precision; a transition
 that ends in a time-out is left out of the critic's loss instead of storing its last observation;
 exploration noise is clipped to the action range before it is stored; the observation statistics
-come from the collected observations only; updates per step follow from the number of envs.
+come from the collected observations only; updates per step follow from the number of envs; the
+twin networks, the value projection and the running statistics are rewritten more compactly;
+the action of the untrained policy can be set (`init_action`).
 
 ## Updates and the number of envs
 

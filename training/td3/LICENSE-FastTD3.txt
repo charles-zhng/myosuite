@@ -1,4 +1,4 @@
-myosuite_td3/networks.py and myosuite_td3/agent.py are adapted from FastTD3
+myosuite_td3/networks.py, myosuite_td3/agent.py and myosuite_td3/config.py are adapted from FastTD3
 (https://github.com/younggyoseo/FastTD3), as distributed with msk_envs
 (https://github.com/willwng/msk_envs, commit 0832c5c4, Apache License 2.0, see LICENSE).
 FastTD3's licence and the notices it carries for the TD3 code it builds on:

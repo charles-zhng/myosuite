@@ -2,6 +2,11 @@
 #
 # This source code is licensed under the Apache 2 license found in the
 # LICENSE file in the root directory of this source tree.
+#
+# Settings and default values adapted from FastTD3 (MIT, LICENSE-FastTD3.txt) as distributed
+# with msk_envs (Apache-2.0, github.com/willwng/msk_envs commit 0832c5c4,
+# msk_envs/train/td3/config.py). Changed: updates per transition instead of per step,
+# checkpoint, budget and initial-action settings added.
 """Settings of the TD3 trainer."""
 
 from __future__ import annotations

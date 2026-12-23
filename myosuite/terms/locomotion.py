@@ -40,38 +40,6 @@ def banded_tracking(xp: Any, velocity: Any, command: Any, tolerance: float) -> A
     return xp.exp(-excess * excess)
 
 
-def joint_limit_torque(
-    xp: Any,
-    efc_type: Any,
-    efc_id: Any,
-    efc_force: Any,
-    active: Any,
-    limit_type: int,
-    share: Any,
-) -> Any:
-    """Summed magnitude of the joint-limit torques in N m, ``(...)``.
-
-    The Jacobian row of a hinge limit is +-1 at its own dof, so the row's constraint
-    force is the torque on that coordinate. Where a coordinate moves several joints of one
-    anatomical angle (the coupled levels of the spine), *share* turns it into the moment
-    on that angle.
-
-    Args:
-        xp: Array module.
-        efc_type: ``(..., R)`` constraint types.
-        efc_id: ``(..., R)`` constrained object (a joint id for a joint limit).
-        efc_force: ``(..., R)`` constraint forces.
-        active: ``(..., R)`` whether the row is in use (Warp keeps stale rows).
-        limit_type: Value of ``mjCNSTR_LIMIT_JOINT``.
-        share: ``(njnt,)`` change of the joint's own angle per unit of the anatomical
-            angle it belongs to: 1 for a hinge of its own, 0 for joints that do not count.
-    """
-    row = active & (efc_type == limit_type)
-    joint = xp.where(row, efc_id, xp.zeros_like(efc_id))
-    torque = xp.abs(efc_force) * share[joint]
-    return xp.sum(xp.where(row, torque, xp.zeros_like(torque)), -1)
-
-
 def facing(xp: Any, root_quat: Any, rest_yaw: float, heading: Any) -> Any:
     """Cosine of the angle between the body's facing direction and *heading*.
 

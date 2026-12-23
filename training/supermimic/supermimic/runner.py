@@ -244,7 +244,10 @@ class SuperMimicRunner:
         self.env, self.device, self.log_dir = env, device, log_dir
         self.uenv = u = env.unwrapped
         self.cmd = TaskView(u, cfg.command_name, cfg.fiber_substeps, cfg.fiber_newton)
-        self.num_touch = len(self.cmd.touch_sensor.cfg.primary.pattern)
+        # the constraint forces the world model predicts: the foot touch, then the joint-limit cost if the task has one
+        self.num_touch = len(self.cmd.touch_sensor.cfg.primary.pattern) + (
+            self.cmd.limit_torque is not None
+        )
         self.fiber = (
             self.cmd.fiber
         )  # an elastic body's fiber dynamics (None for other bodies)

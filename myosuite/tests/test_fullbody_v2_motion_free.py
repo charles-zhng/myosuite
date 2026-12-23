@@ -25,8 +25,12 @@ from myosuite.core.fullbody_v2 import (
 from myosuite.core.fullbody_v2.anatomy_spine import MASTER_JOINTS
 from myosuite.envs.myo.tasks.challenge.challenge_common import joint_limit_forces
 from myosuite.envs.myo.tasks.mimic.directional import DIRECTIONAL_V2_ENV_ID
-from myosuite.envs.myo.tasks.mimic.directional.config import PRESETS, RewardCfg
-from myosuite.envs.myo.tasks.mimic.directional.env import angle_shares, start_poses
+from myosuite.envs.myo.tasks.mimic.directional.config import (
+    PRESETS,
+    RewardCfg,
+    resolve_task,
+)
+from myosuite.envs.myo.tasks.mimic.directional.env import start_poses
 from myosuite.envs.myo.tasks.mimic.tracking.config import PRESETS as TRACK_PRESETS
 from myosuite.envs.myo.tasks.mimic.tracking.models import (
     GROUND_BODY,
@@ -36,7 +40,8 @@ from myosuite.envs.myo.tasks.mimic.tracking.models import (
     resolve_model,
 )
 from myosuite.physics.joint_coupling import project_joint_couplings
-from myosuite.terms.locomotion import banded_tracking, joint_limit_torque
+from myosuite.terms.joint_limits import angle_shares
+from myosuite.terms.locomotion import banded_tracking
 from myosuite.tests.test_fullbody_v2_directional import _device, _parity, _violations
 
 pytestmark = pytest.mark.tier2
@@ -89,14 +94,25 @@ def test_speed_band_is_flat_then_falls() -> None:
     assert r[4] == pytest.approx(math.exp(-(1.10**2)))
 
 
-def test_limit_torque_counts_used_limit_rows_by_share() -> None:
-    """The slide joint (share 0), the contact and the stale row do not count."""
-    kind, ident = np.array([3, 3, 3, 1, 3]), np.array([0, 1, 2, 0, 0])
-    force = np.array([2.0, -5.0, 7.0, 11.0, 13.0])
-    used = np.array([True, True, True, True, False])
-    share = np.array([1.0, 0.1, 0.0])
-    got = joint_limit_torque(np, kind, ident, force, used, 3, share)
-    assert got == pytest.approx(2.5)
+def test_the_limit_torque_is_charged_once() -> None:
+    """The cost in N m and the cost priced as activation exclude each other, however the
+    second one is switched on; either one alone is accepted."""
+    priced = {"effort.limit_torque": 0.1}
+    both = dataclasses.replace(
+        PRESETS[PRESET], effort=TRACK_PRESETS["fullbody_v2_activation_limit"].effort
+    )
+    for args in (
+        (PRESET, priced),
+        (both,),
+        ("fullbody_v2", {**priced, "reward.limit_torque": 1e-4}),
+    ):
+        with pytest.raises(ValueError, match="same torque"):
+            resolve_task(*args)
+    with pytest.raises(ValueError, match="same torque"):
+        make_env(EnvConfig(ID, task_kwargs={"preset": PRESET, "overrides": priced}))
+    task = resolve_task(PRESET, {**priced, "reward.limit_torque": 0.0})
+    assert (task.reward.limit_torque, task.effort.limit_torque) == (0.0, 0.1)
+    assert resolve_task(PRESET).effort.limit_torque == 0.0
 
 
 @pytest.mark.parametrize("body", list(BODIES))
@@ -104,7 +120,8 @@ def test_spine_shares_are_the_kinematics(body: str) -> None:
     """A driving coordinate's share is its change per change of the region's total angle on
     the couplings; the shares of a region add up to 1 and every leg hinge has share 1."""
     m = compiled_scene(resolve_model(V2_MODEL, BODIES[body]))
-    share, couplings = angle_shares(m), ModelInfo(m).couplings
+    couplings = ModelInfo(m).couplings
+    share = {m.joint(j).name: s for j, s in enumerate(angle_shares(m))}
     drivers = {anatomy_spine: MASTER_JOINTS, thoracic_spine: {}}
     for region, masters in drivers.items():
         for axis in ("FE", "LB", "AR"):
@@ -121,7 +138,7 @@ def test_spine_shares_are_the_kinematics(body: str) -> None:
             assert sum(share[n] for n in levels) == pytest.approx(1.0)
     for name in ("hip_flexion_r", "knee_angle_l", "ankle_angle_r", "mtp_angle_l"):
         assert share[name] == 1.0
-    assert "knee_angle_translation1_r" not in share
+    assert share["knee_angle_translation1_r"] == 0.0
 
 
 def test_start_poses_are_noisy_stands_on_the_ground() -> None:

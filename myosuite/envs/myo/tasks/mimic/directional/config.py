@@ -67,7 +67,8 @@ class RewardCfg:
         alive: Bonus of every step.
         limit_torque: Penalty per N m of summed joint-limit torque, the spine's as moments
             on the lumbar and thoracic total angles
-            (:func:`myosuite.terms.locomotion.joint_limit_torque`).
+            (:func:`myosuite.terms.joint_limits.joint_limit_torque`). Not together with
+            ``effort.limit_torque``, which charges the same torque as muscle activation.
         ref_dt: Control step the weights are set for.
     """
 
@@ -224,6 +225,7 @@ def resolve_task(
 
     Raises:
         KeyError: For an unknown preset or field.
+        ValueError: If both joint-limit costs are on.
     """
     if isinstance(preset, DirectionalTaskCfg):
         cfg = preset
@@ -231,4 +233,10 @@ def resolve_task(
         cfg = PRESETS[preset]
     else:
         raise KeyError(f"unknown preset {preset!r}; choose from {sorted(PRESETS)}")
-    return apply_overrides(cfg, overrides)
+    cfg = apply_overrides(cfg, overrides)
+    if cfg.reward.limit_torque > 0 and cfg.effort.limit_torque > 0:
+        raise ValueError(
+            "reward.limit_torque and effort.limit_torque charge the same torque: "
+            "set one of them to 0"
+        )
+    return cfg
