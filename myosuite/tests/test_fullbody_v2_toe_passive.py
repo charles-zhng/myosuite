@@ -60,7 +60,11 @@ def passive_toe_moment(
     return jc.condition_torque(model, cond, [-d for d in dorsiflexion_deg])
 
 
-DEFAULT_DEFECT = pytest.mark.xfail(
+RIGID_FOOT = {"enable_midfoot": False}
+REFITTED = {**RIGID_FOOT, "fix_toe_passive_moment": True}
+"""The option is for a rigid arch; the default's midfoot joint gives the measured moment
+with the fascia unchanged (``test_fullbody_v2_midfoot_arch.py``)."""
+RIGID_FOOT_DEFECT = pytest.mark.xfail(
     strict=True,
     reason="g138: the plantar fascia, taut at 0 deg with the isolated aponeurosis' "
     "stiffness on a rigid arch, gives 2.53 / 4.61 / 6.09 / 7.41 / 9.14 N m at 10-50 deg "
@@ -71,8 +75,8 @@ DEFAULT_DEFECT = pytest.mark.xfail(
 @pytest.mark.parametrize(
     "fields",
     [
-        pytest.param({}, id="default", marks=DEFAULT_DEFECT),
-        pytest.param({"fix_toe_passive_moment": True}, id="fix_toe_passive_moment"),
+        pytest.param(RIGID_FOOT, id="rigid_foot", marks=RIGID_FOOT_DEFECT),
+        pytest.param(REFITTED, id="fix_toe_passive_moment"),
     ],
 )
 def test_unloaded_passive_toe_moment_inside_measured_band(fields: dict) -> None:
@@ -90,17 +94,17 @@ def test_unloaded_passive_toe_moment_inside_measured_band(fields: dict) -> None:
 def test_refitted_toes_resist_at_least_the_hallux_alone() -> None:
     """With ``fix_toe_passive_moment`` the five toes resist at least what the hallux
     alone does at Henry et al.'s laxity angle (54.1 deg: 0.86 - 0.35 N m)."""
-    (m,) = passive_toe_moment(_model(fix_toe_passive_moment=True), [54.1])
+    (m,) = passive_toe_moment(_model(**REFITTED), [54.1])
     assert m >= 0.859 - 0.351, m
 
 
 def test_option_is_off_by_default_and_needs_the_fascia_on_the_toes() -> None:
     assert not FullbodyV2SpecConfig().fix_toe_passive_moment
     with pytest.raises(ValueError, match="enable_midfoot"):
-        FullbodyV2SpecConfig(fix_toe_passive_moment=True, enable_midfoot=True)
+        FullbodyV2SpecConfig(fix_toe_passive_moment=True)
     with pytest.raises(ValueError, match="enable_ligaments"):
         FullbodyV2SpecConfig(
-            fix_toe_passive_moment=True,
+            **REFITTED,
             enable_ligaments=False,
             fix_windlass_pulley=False,
         )
@@ -108,7 +112,7 @@ def test_option_is_off_by_default_and_needs_the_fascia_on_the_toes() -> None:
 
 def test_option_changes_only_the_fascia_strands() -> None:
     """Same joints, bodies, geoms and every other tendon; only ``lig_PF`` differs."""
-    off, on = _model(), _model(fix_toe_passive_moment=True)
+    off, on = _model(**RIGID_FOOT), _model(**REFITTED)
     for f in (
         "jnt_range",
         "jnt_stiffness",

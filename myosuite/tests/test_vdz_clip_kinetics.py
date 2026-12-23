@@ -126,7 +126,7 @@ def _marker_slip(subject: int) -> dict[str, float]:
     coll = m.geom_contype.astype(bool) | m.geom_conaffinity.astype(bool)
     geoms = [
         [g for g in np.flatnonzero(coll) if m.body(int(m.geom_bodyid[g])).name in side]
-        for side in tc.FOOT_BODIES
+        for side in tc.foot_bodies(m)
     ]
     d = mujoco.MjData(m)
     low = np.empty((len(q), 2, 3))
@@ -186,32 +186,37 @@ TRANSFER = (
 )
 BRAKING_XFAIL = {
     (7, "r"): (
-        "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.0902 BW, outside "
-        "the subject's per-stride belt range [-0.1056, -0.1003] BW"
+        "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.0868 BW, outside "
+        "the subject's per-stride belt range [-0.1056, -0.1003] BW; the subject-body fit "
+        "of the same trial gives -0.1089 BW and fails too"
     ),
+    (
+        7,
+        "l",
+    ): "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.092 BW, outside "
+    "the subject's per-stride belt range [-0.126, -0.100] BW (-0.103 BW without the "
+    "midfoot joint, the default before 2026-12-22)" + TRANSFER.format("-0.119 BW"),
     (
         4,
         "r",
-    ): "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.139 BW, outside "
+    ): "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.141 BW, outside "
     "the subject's per-stride belt range [-0.122, -0.065] BW"
     + TRANSFER.format("-0.103 BW"),
     (
         4,
         "l",
-    ): "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.157 BW, outside "
+    ): "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.149 BW, outside "
     "the subject's per-stride belt range [-0.107, -0.094] BW"
-    + TRANSFER.format("-0.106 BW"),
+    + TRANSFER.format("-0.105 BW"),
 }
-LATE_ANKLE = {(4, "r"): (-1.89, -1.56), (4, "l"): (-2.13, -1.54), (7, "r"): (-1.78, -1.49),
-              (7, "l"): (-1.92, -1.63)}  # fmt: skip
+LATE_ANKLE = {(4, "l"): (-1.87, -1.48), (7, "l"): (-1.85, -1.58)}
 LATE_XFAIL = {
     k: f"DEFECT: clip ankle moment over 35-50 % of the cycle {a:.2f} N m/kg, below the "
     "walking population's lowest subject mean -1.74 N m/kg"
     + TRANSFER.format(f"{b:.2f} N m/kg")
     for k, (a, b) in LATE_ANKLE.items()
 }
-COP_IN_FOOT = {(4, "r"): (0.898, 0.973), (4, "l"): (0.871, 0.968), (7, "r"): (0.863, 0.993),
-               (7, "l"): (0.830, 0.989)}  # fmt: skip
+COP_IN_FOOT = {(7, "l"): (0.888, 0.993)}
 COP_XFAIL = {
     k: f"DEFECT: implied centre of pressure inside the foot on {a:.3f} of single-support "
     "frames, below 0.95" + TRANSFER.format(f"{b:.3f}")
@@ -220,19 +225,14 @@ COP_XFAIL = {
 PLATE_XFAIL = {
     (
         4,
-        "r",
-    ): "DEFECT: mid-stance ankle moment 0.179 N m/kg below Visual3D's, bound 0.155 "
-    + TRANSFER.format("+0.015 N m/kg"),
-    (
-        4,
         "l",
-    ): "DEFECT: mid-stance centre of pressure 30.8 mm behind the plate's, bound 23.4 "
-    "mm; the subject-body fit is 38.5 mm behind and fails too",
+    ): "DEFECT: mid-stance centre of pressure 31.1 mm behind the plate's, bound 23.4 "
+    "mm; the subject-body fit is 44.0 mm behind and fails too",
     (
         7,
         "l",
-    ): "DEFECT: mid-stance centre of pressure 36.1 mm behind the plate's, bound 23.4 "
-    "mm" + TRANSFER.format("2.4 mm behind"),
+    ): "DEFECT: mid-stance centre of pressure 39.2 mm behind the plate's, bound 23.4 "
+    "mm" + TRANSFER.format("6.7 mm behind"),
 }
 
 
@@ -284,15 +284,16 @@ def test_vdz_clip_centre_of_pressure_inside_the_foot(subject: int, side: str) ->
     assert got["cop_in_foot_frac"] >= COP_INSIDE
 
 
+SPEED = (
+    "; the subject-body fit walks at {} m/s: its joint angles on a body of other leg "
+    "lengths, with the stance feet held still, give another speed"
+)
 SLIP_XFAIL = {
-    4: "DEFECT: stance-foot forward slip mean +0.0258 m/s, above the +0.0155 m/s of the "
-    "same contact points carried by the foot markers alone (median 0.0453 vs 0.0463 and "
-    "midstance 0.037 vs 0.042 m/s pass); before the toes rested on the belt the clip "
-    "had median 0.0452 vs 0.0450 and forward +0.0235 vs +0.0203 m/s",
-    7: "DEFECT: stance-foot slip median 0.0320 m/s and forward mean +0.0400 m/s, above "
-    "the 0.0307 and +0.0219 m/s of the same contact points carried by the foot markers "
-    "alone (midstance 0.023 vs 0.026 m/s passes); before the toes rested on the belt "
-    "the clip had median 0.0375 vs 0.0299 and forward +0.034 vs +0.030 m/s",
+    4: "DEFECT: clip speed 1.294 m/s on the 1.25 m/s belt (limit 3 %; 1.286 before "
+    "2026-12-22) and stance-foot forward slip mean +0.0191 m/s, above the +0.0170 m/s of "
+    "the same contact points carried by the foot markers alone" + SPEED.format("1.245"),
+    7: "DEFECT: clip speed 1.042 m/s on the 1.25 m/s belt (limit 3 %; 1.034 before "
+    "2026-12-22); the slip passes" + SPEED.format("1.238"),
 }
 
 

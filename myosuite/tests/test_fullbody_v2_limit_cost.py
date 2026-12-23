@@ -21,7 +21,7 @@ from scipy.optimize import lsq_linear
 
 from myosuite import make_env
 from myosuite.core.config import EnvConfig
-from myosuite.core.fullbody_v2 import anatomy_spine, thoracic_spine
+from myosuite.core.fullbody_v2 import thoracic_spine
 from myosuite.core.fullbody_v2.passive_params import coupling_jacobian
 from myosuite.envs.myo.tasks.mimic.tracking import MIMIC_V2_ENV_ID
 from myosuite.envs.myo.tasks.mimic.tracking.models import V2_MODEL, compiled_body
@@ -37,7 +37,7 @@ PRESETS = (
         marks=pytest.mark.xfail(
             strict=True,
             raises=AssertionError,
-            reason="no limit cost: 2.3 N m on the stop save 0.8e-4 reward per step",
+            reason="no limit cost: 1.3 N m on the stop save 0.2e-4 reward per step",
         ),
     ),
 )
@@ -45,8 +45,6 @@ STOP, LUMBAR = "T7_T8_FE", "flex_extension"
 TRUNK = (LUMBAR, "lat_bending", "axial_rotation", STOP, "T7_T8_LB", "T7_T8_AR")
 CLIP_FLEXION = np.radians(-5.5)
 """Total thoracic flexion of the walking clips (4.9-6.1 deg)."""
-LUMBAR_EXTENSION = np.radians(7.0)
-"""Total lumbar extension with which the trained walkers balance the slump."""
 
 
 def _set_angles(m: mujoco.MjModel, qpos: np.ndarray, angles: dict[str, float]) -> None:
@@ -55,11 +53,11 @@ def _set_angles(m: mujoco.MjModel, qpos: np.ndarray, angles: dict[str, float]) -
     project_joint_couplings(JointCouplings.from_model(m), qpos)
 
 
-def _share(m: mujoco.MjModel, name: str) -> float:
-    """Change of the coordinate *name* per unit of its region's total angle."""
-    region = thoracic_spine if name == STOP else anatomy_spine
-    jac = coupling_jacobian(m, m.joint(name).id)
-    return 1.0 / sum(jac[m.joint(j).dofadr[0]] for j in region.level_joints("FE"))
+def _share(m: mujoco.MjModel) -> float:
+    """Change of :data:`STOP` per unit of total thoracic flexion."""
+    jac = coupling_jacobian(m, m.joint(STOP).id)
+    levels = thoracic_spine.level_joints("FE")
+    return 1.0 / sum(jac[m.joint(j).dofadr[0]] for j in levels)
 
 
 @pytest.fixture(scope="module")
@@ -70,7 +68,7 @@ def clip(tmp_path_factory: pytest.TempPathFactory) -> str:
     write_synthetic_clip(path, m, 1.5, 0.0, 0.0, 0, model_name=V2_MODEL)
     data = dict(np.load(path))
     for q in data["qpos"]:
-        _set_angles(m, q, {STOP: CLIP_FLEXION * _share(m, STOP)})
+        _set_angles(m, q, {STOP: CLIP_FLEXION * _share(m)})
     np.savez(path, **data)
     return str(path)
 
@@ -143,7 +141,7 @@ class Standing:
             "reward": out["dense"],
             "tracking": sum(w * out[f"r_{n}"] for n, w in u._step_weights.items()),
             "activation": out["effort_activation"],
-            "stop": gap[s] * _share(m, STOP) if on_stop else 0.0,
+            "stop": gap[s] * _share(m) if on_stop else 0.0,
         }
 
 
@@ -155,9 +153,10 @@ def standing(clip: str, request: pytest.FixtureRequest) -> Iterator[Any]:
 
 
 def _slump(m: mujoco.MjModel) -> dict[str, float]:
-    # just past the stop, so that MuJoCo makes its limit row
-    lumbar = LUMBAR_EXTENSION * _share(m, LUMBAR)
-    return {STOP: m.joint(STOP).range[0] - 1e-5, LUMBAR: lumbar}
+    """The thorax just past its stop, so that MuJoCo makes the limit row, over an upright
+    lumbar spine. The 7 deg of lumbar extension with which trained walkers balance the
+    slump leave the stop 0.6 N m."""
+    return {STOP: m.joint(STOP).range[0] - 1e-5}
 
 
 def test_the_stop_does_not_undercut_the_muscles(standing: Standing) -> None:

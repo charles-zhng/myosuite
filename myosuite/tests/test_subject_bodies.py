@@ -285,8 +285,14 @@ def test_config_defaults_and_validation():
         FullbodyV2SpecConfig(length_refit=("soleus_r",))
 
 
-GEOMETRY_FIXES = tuple(f for f in ANATOMY_FIXES if f != "enable_leg_inertia")
-"""The default's anatomy fixes that ``geometry_fields`` counts (all but leg inertia)."""
+NOT_GEOMETRY = (
+    "enable_leg_inertia",
+    "enable_heel_pad",
+    "fix_hip_extensor_passive",
+    "fix_trunk_com",
+)
+GEOMETRY_FIXES = tuple(f for f in ANATOMY_FIXES if f not in NOT_GEOMETRY)
+"""The default's anatomy fixes that ``geometry_fields`` counts."""
 TOE = {"fix_toe_range": True, "fix_windlass_pulley": True}
 RIGID_GEOMETRY = {
     "fix_toe_range": False,
@@ -303,7 +309,11 @@ def test_unscaled_config():
     )
     fixes = {f: True for f in GEOMETRY_FIXES if f != "fix_gastrocnemius_condyles"}
     assert unscaled_config(cfg) == FullbodyV2SpecConfig.rigid(
-        **TOE, **fixes, enable_leg_inertia=True
+        **TOE,
+        **fixes,
+        enable_leg_inertia=True,
+        enable_heel_pad=True,
+        fix_trunk_com=True,
     )
 
 
@@ -474,19 +484,19 @@ def test_subject_body_on_the_calf_elastic_body():
     assert cfg.passive_strain_shifts == calf.passive_strain_shifts
 
 
-def test_subject_body_on_the_midfoot_body():
-    """A subject body derived on the midfoot body (``enable_midfoot``) scales the
-    forefoot with the foot: the forefoot body sits at the foot factor times its place
-    in the calcaneus, the toes at that factor times theirs in the forefoot, and the
-    forefoot's contact capsules take the factor in every dimension. The body's mass is
-    the subject's. A record derived on the rigid foot is refused on the midfoot body
-    (its operating-range refit was checked on another geometry)."""
-    mid = FullbodyV2SpecConfig(enable_midfoot=True)
+def test_subject_body_scales_the_forefoot():
+    """A subject body scales the forefoot of the midfoot joint (``enable_midfoot``) with the
+    foot: the forefoot body sits at the foot factor times its place in the calcaneus, the
+    toes at that factor times theirs in the forefoot, and the forefoot's contact capsules
+    take the factor in every dimension. The body's mass is the subject's. A record derived
+    on a rigid foot is refused on the default body and the other way round (its
+    operating-range refit was checked on another geometry)."""
+    mid, rigid_foot = FullbodyV2SpecConfig(), FullbodyV2SpecConfig(enable_midfoot=False)
     data = SubjectData(
         subject="X01", height=1.6, mass=65.0, segment_lengths={"leg": 0.78}
     )
     body = subject_body(data, base=mid, check=False)
-    assert body.base == {"enable_midfoot": True}
+    assert body.base == {}
     ref = compile_spec(build_fullbody_v2_spec(mid))
     m = compile_spec(build_fullbody_v2_spec(body.config(mid)))
     f = body.segment_factors["foot"]
@@ -508,7 +518,9 @@ def test_subject_body_on_the_midfoot_body():
             )
             np.testing.assert_allclose(m.geom(name).pos, f * ref.geom(g).pos, rtol=1e-9)
     with pytest.raises(ValueError, match="enable_midfoot"):
-        subject_body(data, check=False).config(mid)
+        subject_body(data, base=rigid_foot, check=False).config(mid)
+    with pytest.raises(ValueError, match="enable_midfoot"):
+        body.config(rigid_foot)
 
 
 READERS = [

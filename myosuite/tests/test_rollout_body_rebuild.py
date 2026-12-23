@@ -80,6 +80,17 @@ def test_rebuild_refuses_a_body_with_other_muscles() -> None:
         _sjk().model_for(r)
 
 
+def test_rebuild_refuses_a_body_older_than_a_default() -> None:
+    """A recording without fields that are on by default now had them off; their passive
+    forces and mass positions are in none of the recorded constants."""
+    fields = ("fix_hip_extensor_passive", "fix_trunk_com")
+    old = FullbodyV2SpecConfig(**dict.fromkeys(fields, False))
+    r = _rollout(old, drop=fields)
+    with pytest.raises(ValueError, match="fix_hip_extensor_passive, fix_trunk_com"):
+        _sjk().model_for(r)
+    _sjk().model_for(_rollout(old))
+
+
 def test_rebuild_tells_apart_bodies_with_one_model_name() -> None:
     """Two recordings carrying the same ``env_model`` but different bodies (the model
     name of a default config is reused when the default body changes) each get their

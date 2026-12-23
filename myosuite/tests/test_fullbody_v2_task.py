@@ -44,13 +44,15 @@ from myosuite.envs.myo.tasks.mimic.tracking.motion import write_synthetic_clip
 pytestmark = pytest.mark.tier2
 
 MODELS = (V2_MODEL, V2_NATIVE_MODEL)
-POLICY_DIM = {V2_MODEL: 1227, V2_NATIVE_MODEL: 1079}
+POLICY_DIM = {V2_MODEL: 1233, V2_NATIVE_MODEL: 1079}
 GOAL_DIM = 277
 NU = {V2_MODEL: 390, V2_NATIVE_MODEL: 354}
-NV = {V2_MODEL: 126, V2_NATIVE_MODEL: 88}
+NV = {V2_MODEL: 128, V2_NATIVE_MODEL: 88}
 """The default (anatomy fixes: deep hip rotators, foot intrinsics, thoracic spine and
-transversospinalis, carpal rows) and the native body."""
+transversospinalis, carpal rows, midfoot joints) and the native body."""
 POLICY_DIM_RIGID, NU_RIGID = 1079, 354
+DEFAULT_PRESET = "fullbody_v2_activation_limit"
+"""The task's registered preset (since 2026-12-22)."""
 
 
 @pytest.fixture(scope="module")
@@ -127,6 +129,7 @@ def _names(cls: type) -> dict[str, str]:
             enable_thoracic_spine=False,
             fix_thoracic_erector_paths=False,
             fix_trunk_mass=False,
+            fix_trunk_com=False,
             enable_thoracic_extensors=False,
         ),
     }
@@ -140,7 +143,7 @@ def test_body_names_hash_changed_fields_only() -> None:
     assert names["default"] == V2_MODEL and names["native"] == V2_NATIVE_MODEL
     assert names["rigid"] == V2_RIGID_MODEL
     # pinned: these hashes must not move when a default-valued field is added
-    assert names["elastic"] == f"{V2_MODEL}@41966783b180"
+    assert names["elastic"] == f"{V2_MODEL}@4e96dd24c509"
     extended = dataclasses.make_dataclass(
         "Extended",
         [("new_option", bool, dataclasses.field(default=False))],
@@ -164,6 +167,18 @@ def test_body_names_hash_changed_fields_only() -> None:
         assert changed_fields(new) == changed_fields(value)
     assert changed_fields(outer(inner=inner())) == {"inner": {}}
     assert changed_fields(outer(inner=inner2(b=1))) == {"inner": {"b": 1}}
+
+
+def test_registered_presets() -> None:
+    """The v2 task charges activation and joint-limit torque; ``myoMimic-v0`` and the
+    directional v2 task keep their presets."""
+    import gymnasium as gym
+
+    from myosuite.envs.myo.tasks.mimic.directional import DIRECTIONAL_V2_ENV_ID
+
+    assert gym.spec(MIMIC_V2_ENV_ID).kwargs["preset"] == DEFAULT_PRESET
+    assert gym.spec(MIMIC_ENV_ID).kwargs["preset"] == "supermimic"
+    assert gym.spec(DIRECTIONAL_V2_ENV_ID).kwargs["preset"] == "fullbody_v2"
 
 
 def test_effort_preset_leaves_mimic_v0_alone() -> None:
@@ -343,11 +358,13 @@ def test_cpu_env_contract(clips: dict[str, str], model: str) -> None:
     out = env.step(np.full(NU[model], 0.1))
     assert len(out) == 5
     info = out[4]
-    assert {"effort_activation", "effort_wasted_torque"} <= set(info)
+    assert u.task.effort == PRESETS[DEFAULT_PRESET].effort
+    assert {"effort_activation", "effort_limit_torque"} <= set(info)
+    assert "effort_wasted_torque" not in info
     w = u.task.effort.step_weights(0.01, u.task.reward.ref_dt)
     tracking = sum(u._step_weights[k[2:]] * v for k, v in info.items() if k[:2] == "r_")
     penalty = w["activation"] * info["effort_activation"] + (
-        w["wasted_torque"] * info["effort_wasted_torque"]
+        w["limit_torque"] * info["effort_limit_torque"]
     )
     assert out[1] == pytest.approx(tracking - penalty)
     assert out[1] <= u.max_step_reward
@@ -388,13 +405,14 @@ def test_mjlab_cfg_from_body(clips: dict[str, str], model: str) -> None:
     assert (mj.integrator, mj.iterations, mj.ls_iterations) == ("discrete", 8, 12)
     assert mj.cone == ("elliptic" if model == V2_MODEL else "pyramidal")
     assert cfg.decimation == 5 and mj.timestep == pytest.approx(0.002)
-    ref_dt = PRESETS["fullbody_v2"].reward.ref_dt
-    effort = PRESETS["fullbody_v2"].effort
+    ref_dt = PRESETS[DEFAULT_PRESET].reward.ref_dt
+    effort = PRESETS[DEFAULT_PRESET].effort
+    assert "effort_wasted_torque" not in cfg.rewards
     assert cfg.rewards["effort_activation"].weight == pytest.approx(
         -effort.activation / ref_dt
     )
-    assert cfg.rewards["effort_wasted_torque"].weight == pytest.approx(
-        -effort.wasted_torque / ref_dt
+    assert cfg.rewards["effort_limit_torque"].weight == pytest.approx(
+        -effort.limit_torque / ref_dt
     )
     sensors = FullbodyV2SpecConfig(enable_jrf_sensors=True)
     cfg = rebuild_twin_cfg(

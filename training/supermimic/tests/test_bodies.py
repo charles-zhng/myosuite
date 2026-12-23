@@ -237,7 +237,8 @@ def test_toe_bodies_change_only_the_toe_limit_and_fascia_path(body: str) -> None
 def test_default_is_the_calf_elastic_geometry_with_the_toe_and_anatomy_fixes() -> None:
     """``myofullbody_v2`` is the geometry of ``myofullbody_v2_calf_elastic`` (elastic legs) with the toe
     fixes and the anatomy fixes, which add the deep hip rotators and foot intrinsics (14 muscles), the thoracic
-    transversospinalis (22 muscles) and the thoracic and carpal joints; every muscle of the calf body is kept."""
+    transversospinalis (22 muscles) and the thoracic, carpal and midfoot joints; every muscle of the calf body is
+    kept."""
     from supermimic.env import body_task
 
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig
@@ -250,7 +251,7 @@ def test_default_is_the_calf_elastic_geometry_with_the_toe_and_anatomy_fixes() -
         compiled_body(body_model("myofullbody_v2_calf_elastic")),
     )
     assert FullbodyV2SpecConfig().strength_calibration == "ref_male_pcsa"
-    assert (ours.nu, ours.nq) == (base.nu + 36, base.nq + 38)
+    assert (ours.nu, ours.nq) == (base.nu + 36, base.nq + 40)
     names = [base.actuator(i).name for i in range(base.nu)]
     assert {ours.actuator(i).name for i in range(ours.nu)} >= set(names)
 

@@ -54,17 +54,17 @@ AXIS_BODIES = [
 ]
 MIDFOOT_BODIES = [
     pytest.param(
-        {},
-        id="default",
+        {"enable_midfoot": False},
+        id="rigid_foot",
         marks=pytest.mark.xfail(
             strict=True,
-            reason="the default foot is rigid from heel to metatarsal heads (no midfoot "
-            "joint), against 7.8 deg peak midtarsal flattening and 10.9 deg recoil to "
+            reason="the foot without the midfoot joint is rigid from heel to metatarsal "
+            "heads, against 7.8 deg peak midtarsal flattening and 10.9 deg recoil to "
             "3.1 deg above standing at toe-off (Sanchis-Sales, 70 men) and 13.9 deg "
             "recoil from maximum flattening to maximum MTP dorsiflexion (Welte, n = 7)",
         ),
     ),
-    pytest.param({"enable_midfoot": True}, id="enable_midfoot"),
+    pytest.param({}, id="default"),
 ]
 
 
@@ -85,24 +85,22 @@ def _sphere(points: np.ndarray) -> tuple[np.ndarray, float]:
 
 def first_metatarsal_head(model: mujoco.MjModel) -> tuple[np.ndarray, float]:
     """Centre (``calcn_r`` frame) and radius [m] of the model's first metatarsal head."""
-    from myosuite.core.fullbody_v2.anatomy_midfoot_neck import geom_vertices
+    from myosuite.core.fullbody_v2.anatomy_midfoot_neck import foot_mesh_vertices
 
-    v = geom_vertices(model, "foot_r")
+    v = foot_mesh_vertices(model, "r")
     ray = v[(v[:, 2] > MEDIAL_RAY_Z[0]) & (v[:, 2] < MEDIAL_RAY_Z[1])]
     return _sphere(ray[ray[:, 0] > ray[:, 0].max() - HEAD_DEPTH])
 
 
 def toe_axis_offset(model: mujoco.MjModel) -> tuple[float, float]:
     """Distance [m] of the right MTP axis from the first metatarsal head's centre, and the head radius."""
-    toes = model.body("toes_r")
-    if model.body(int(toes.parentid[0])).name != "calcn_r":
-        raise ValueError("toes_r is not on calcn_r")
-    rot = np.zeros(9)
-    mujoco.mju_quat2Mat(rot, toes.quat)
-    j = model.joint("mtp_angle_r")
-    point = toes.pos + rot.reshape(3, 3) @ j.pos
-    axis = rot.reshape(3, 3) @ j.axis
-    axis = axis / np.linalg.norm(axis)
+    data = mujoco.MjData(model)
+    mujoco.mj_kinematics(model, data)
+    j = model.joint("mtp_angle_r").id
+    calcn = model.body("calcn_r").id
+    rot = data.xmat[calcn].reshape(3, 3)
+    point = rot.T @ (data.xanchor[j] - data.xpos[calcn])
+    axis = rot.T @ data.xaxis[j]
     centre, radius = first_metatarsal_head(model)
     v = centre - point
     return float(np.linalg.norm(v - (v @ axis) * axis)), radius

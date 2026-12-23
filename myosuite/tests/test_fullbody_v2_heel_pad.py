@@ -191,41 +191,42 @@ def unloaded_thickness_mm(**fields: object) -> float:
     return 1e3 * float(v[back, 2].min())
 
 
-HEEL_PAD = {"enable_heel_pad": True}
+NO_PAD = {"enable_heel_pad": False}
 
 
 def test_heel_compresses_like_the_standing_heel_pad() -> None:
-    got = compression_mm(STANDING_HEEL_BW, **HEEL_PAD)
+    got = compression_mm(STANDING_HEEL_BW)
     assert abs(got - STANDING_COMPRESSION_MM) <= TOL_MM, (got, STANDING_COMPRESSION_MM)
 
 
 @pytest.mark.parametrize("measured", WALKING_PEAK_MM)
 def test_heel_compresses_like_the_walking_heel_pad(measured: float) -> None:
-    got = compression_mm(WALKING_HEEL_BW, **HEEL_PAD)
+    got = compression_mm(WALKING_HEEL_BW)
     assert abs(got - measured) <= TOL_MM, (got, measured)
 
 
 @pytest.mark.parametrize("measured", UNLOADED_THICKNESS_MM)
 def test_unloaded_heel_pad_thickness(measured: tuple[float, float]) -> None:
     mean, sd = measured
-    got = unloaded_thickness_mm(**HEEL_PAD)
+    got = unloaded_thickness_mm()
     assert abs(got - mean) <= sd, (got, mean, sd)
 
 
-def test_heel_pad_keeps_the_loaded_bone_height_of_the_default_body() -> None:
+def test_heel_pad_keeps_the_loaded_bone_height() -> None:
     """With half the body weight on the foot the calcaneus sits within the standing
-    measurement's SD (9.1 +- 2.4 mm) above the floor, as on the default body."""
-    for fields in ({}, HEEL_PAD):
+    measurement's SD (9.1 +- 2.4 mm) above the floor, with and without the pad."""
+    for fields in ({}, NO_PAD):
         got = unloaded_thickness_mm(**fields) - compression_mm(
             STANDING_HEEL_BW, **fields
         )
         assert abs(got - 9.1) <= 2.4, (fields, got)
 
 
-def test_default_body_heel_is_unchanged() -> None:
+def test_heel_without_the_pad_has_the_plain_contact() -> None:
     from myosuite.core.fullbody_v2 import contacts
 
-    m = _scene()
+    assert FullbodyV2SpecConfig().enable_heel_pad
+    m = _scene(**NO_PAD)
     for side in "rl":
         for stem in contacts.SOLE_CAPSULES:
             g = m.geom(f"{stem}_{side}").id
@@ -236,7 +237,7 @@ def test_default_body_heel_is_unchanged() -> None:
 def test_heel_pad_changes_only_the_heel_capsules() -> None:
     from myosuite.core.fullbody_v2 import contacts
 
-    base, pad = _scene(), _scene(**HEEL_PAD)
+    base, pad = _scene(**NO_PAD), _scene()
     changed = {
         base.geom(g).name
         for g in range(base.ngeom)
@@ -257,12 +258,13 @@ def test_heel_pad_keeps_the_kinematic_fingerprint() -> None:
     )
 
     assert kinematic_fingerprint(
-        fullbody_v2_model(FullbodyV2SpecConfig(**HEEL_PAD))
+        fullbody_v2_model(FullbodyV2SpecConfig(**NO_PAD))
     ) == kinematic_fingerprint(fullbody_v2_model(FullbodyV2SpecConfig()))
 
 
 def test_heel_pad_keeps_subject_bodies() -> None:
-    """Contact parameters only: subject bodies derived on the default body scale it."""
+    """Contact parameters only: a subject body derived with the pad also scales the body
+    without it."""
     from myosuite.core.fullbody_v2.subject_bodies import geometry_fields
 
-    assert geometry_fields(FullbodyV2SpecConfig(**HEEL_PAD)) == {}
+    assert geometry_fields(FullbodyV2SpecConfig(**NO_PAD)) == {}

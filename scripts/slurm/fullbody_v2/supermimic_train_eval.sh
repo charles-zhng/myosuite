@@ -17,13 +17,13 @@
 # BODY: myofullbody_v2_native, myofullbody_v2, myofullbody_v2_calibrated,
 # myofullbody_v2_elastic, myofullbody_v2_calibrated_elastic, myofullbody_v2_native_calibrated,
 # myofullbody_v2_elastic_compliant, myofullbody_v2_wide, myofullbody_v2_wide_elastic
-# myofullbody_v2_calf_elastic, myofullbody_v2_elastic_toe, myofullbody_v2_calf_calibrated, myofullbody_v2_midfoot,
-# myofullbody_v2_midfoot_heel_pad or myofullbody_v2_rigid (see training/supermimic/README.md, "Bodies"). HOURS: training budget on the runner's clock,
+# myofullbody_v2_calf_elastic, myofullbody_v2_elastic_toe, myofullbody_v2_calf_calibrated
+# or myofullbody_v2_rigid (see training/supermimic/README.md, "Bodies"). HOURS: training budget on the runner's clock,
 # which starts after the env build and the first collection and includes the policy-update
 # compilation (about 17 min with cold caches on a network filesystem; default 0.5).
-# PRESET: supermimic (default), fullbody_v2 (effort and co-contraction penalties),
-# fullbody_v2_activation (effort penalty only), fullbody_v2_activation_limit (that plus the
-# joint-limit torque), fullbody_v2_contact (fullbody_v2 plus the measured foot contacts) or fullbody_v2_metabolic (metabolic power and a small activation
+# PRESET: the body's task default (fullbody_v2_activation_limit: activation and joint-limit
+# torque penalties), supermimic (no penalties), fullbody_v2 (activation and co-contraction),
+# fullbody_v2_activation (activation only), fullbody_v2_contact (fullbody_v2 plus the measured foot contacts) or fullbody_v2_metabolic (metabolic power and a small activation
 # cost). Training noise goes through EXTRA_ARGS ("--env.motor-noise 1 --env.target-noise 1"). Raise --time to about HOURS + 1 h for the evaluation.
 # SAVE_INTERVAL: iterations between checkpoints (default: the fast recipe's 250); every
 # checkpoint is evaluated afterwards at 15-50 s each. REFINE: test-time-refinement steps for
@@ -45,17 +45,18 @@ VENV=${MYOSUITE_VENV:-${MYOSUITE_ROOT:?set MYOSUITE_VENV or MYOSUITE_ROOT}/.venv
 BODY=${1:?usage: supermimic_train_eval.sh BODY SEED [HOURS] [PRESET]}
 SEED=${2:?usage: supermimic_train_eval.sh BODY SEED [HOURS] [PRESET]}
 HOURS=${3:-0.5}
-PRESET=${4:-supermimic}
+PRESET=${4:-}
 REFINE=${REFINE:-5}
 SAVE_ARGS=(${SAVE_INTERVAL:+--agent.save-interval "$SAVE_INTERVAL"})
 ITER_ARGS=(--agent.max-iterations "${ITERATIONS:-10000000}"
     ${ITERATIONS:+--agent.lr-decay-iters "$ITERATIONS"})
 SUBJECT=${SUBJECT:-}
 TAG=${SUBJECT:+_$(basename "$SUBJECT" .json)}
-OUT=${OUT:-$BASE/supermimic/${BODY}${TAG}_${PRESET}_s${SEED}_${SLURM_JOB_ID:-local}}
+OUT=${OUT:-$BASE/supermimic/${BODY}${TAG}${PRESET:+_$PRESET}_s${SEED}_${SLURM_JOB_ID:-local}}
 cd "$REPO"
 source "$VENV/bin/activate" && command -v python >/dev/null || { echo "EXIT rc=1 cannot activate $VENV or find python"; exit 1; }
-export PYTHONPATH=$REPO:$REPO/training/supermimic MUJOCO_GL=egl
+# a caller's PYTHONPATH may hold a copy of the packages on a faster file system
+export PYTHONPATH=$REPO:$REPO/training/supermimic${PYTHONPATH:+:$PYTHONPATH} MUJOCO_GL=egl
 export WARP_CACHE_PATH=$BASE/warp_cache
 # per-run compile caches: concurrent jobs sharing one on a network filesystem fail with stale
 # file handles
@@ -68,7 +69,7 @@ nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
 git log -1 --format='myosuite %H %s' | tee "$OUT/commit.txt"
 git status --porcelain --untracked-files=no | tee -a "$OUT/commit.txt"
 python -c "import myosuite, supermimic; print('myosuite at', myosuite.__file__, '| supermimic at', supermimic.__file__)"
-echo "body $BODY subject ${SUBJECT:-none} seed $SEED hours $HOURS preset $PRESET out $OUT"
+echo "body $BODY subject ${SUBJECT:-none} seed $SEED hours $HOURS preset ${PRESET:-default} out $OUT"
 SUBJ_ARGS=()
 EVAL_DEFAULT=AB06_treadmill_speed125
 if [[ -n $SUBJECT ]]; then
@@ -87,7 +88,7 @@ trap 'kill $SMI 2>/dev/null' EXIT
 python training/supermimic/scripts/body_clips.py --body "$BODY" "${SUBJ_ARGS[@]}" \
     --root "$REFS/clips" --out "$OUT/clips.txt" | tee "$OUT/body.json" || exit 1
 python -u training/supermimic/scripts/train.py --env.body "$BODY" ${SUBJECT:+--env.subject "$SUBJECT"} \
-    --env.preset "$PRESET" --env.motion-file "$OUT/clips.txt" --agent.seed "$SEED" \
+    ${PRESET:+--env.preset "$PRESET"} --env.motion-file "$OUT/clips.txt" --agent.seed "$SEED" \
     --agent.max-hours "$HOURS" "${ITER_ARGS[@]}" --agent.run-name "${BODY}${TAG}_s${SEED}" \
     "${SAVE_ARGS[@]}" ${EXTRA_ARGS:-} --log-root "$OUT" 2>&1 | tee "$OUT/train.log"
 echo "wall $(date +%s) training done"

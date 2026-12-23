@@ -25,6 +25,7 @@ SPINE = FullbodyV2SpecConfig(
     fix_trunk_muscle_paths=False,
     fix_thoracic_erector_paths=False,
     fix_trunk_mass=False,
+    fix_trunk_com=False,
     enable_thoracic_extensors=False,
 )
 COUPLED = dataclasses.replace(

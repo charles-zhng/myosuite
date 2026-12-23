@@ -15,8 +15,8 @@ from myosuite.envs.myo.tasks.mimic.tracking.models import (
 from myosuite.terms import mimic_track as mt
 
 
-def test_midfoot_body_touches_with_the_forefoot() -> None:
-    name = fullbody_v2_model(FullbodyV2SpecConfig(enable_midfoot=True))
+def test_default_body_touches_with_the_forefoot() -> None:
+    name = fullbody_v2_model()
     cfg = MODELS[name]
     m = compiled_scene(name, False)
     feet = sorted(cfg.foot_bodies, key=lambda n: m.body(n).id)
@@ -26,8 +26,8 @@ def test_midfoot_body_touches_with_the_forefoot() -> None:
     assert len(touch) == dims["touch"] == 6
 
 
-def test_default_body_touch_is_heel_and_toe() -> None:
-    cfg = MODELS[fullbody_v2_model()]
+def test_rigid_foot_touch_is_heel_and_toe() -> None:
+    cfg = MODELS[fullbody_v2_model(FullbodyV2SpecConfig(enable_midfoot=False))]
     assert cfg.foot_bodies == ("calcn_r", "toes_r", "calcn_l", "toes_l")
 
 

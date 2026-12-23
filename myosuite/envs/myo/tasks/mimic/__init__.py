@@ -15,7 +15,8 @@ This suite owns canonical Mimic IDs and their legacy aliases:
 - ``myoMimicFullbodyV2-v0`` (the same task on ``myofullbody_v2``; ``task_kwargs``
   ``{"body": FullbodyV2SpecConfig(...)}`` picks the variant, ``model=
   "myofullbody_v2_native"`` the unmodified body, ``model="myofullbody_v2_rigid"``
-  the default before 2026-12-13)
+  the default before 2026-12-13; preset ``fullbody_v2_activation_limit``, costs on muscle
+  activation and joint-limit torque)
 - ``myoFullBodyDirectionalV2-v0`` (walk at a commanded velocity, no clip, on the same
   bodies, :mod:`.directional`)
 """
@@ -108,15 +109,19 @@ _registry.register_env(
     kwargs={"frame_skip": 10, "preset": "supermimic", "model": "myofullbody"},
 )
 
-# 10 ms control (decimation 5 of v2's 2 ms ``discrete`` step); effort and co-contraction
-# penalties identical for every body variant (preset ``fullbody_v2``).
+# 10 ms control (decimation 5 of v2's 2 ms ``discrete`` step); costs on muscle activation
+# and joint-limit torque, identical for every body variant.
 _registry.register_env(
     env_id=MIMIC_V2_ENV_ID,
     entry_point="myosuite.envs.myo.tasks.mimic.tracking.env:MimicEnv",
     max_episode_steps=150_000,
     mjlab_task_kwargs=True,
     models=("myofullbody_v2", "myofullbody_v2_native", "myofullbody_v2_rigid"),
-    kwargs={"frame_skip": 5, "preset": "fullbody_v2", "model": "myofullbody_v2"},
+    kwargs={
+        "frame_skip": 5,
+        "preset": "fullbody_v2_activation_limit",
+        "model": "myofullbody_v2",
+    },
 )
 
 # 10 ms control on v2's 2 ms step; the env truncates itself at the task's time limit.

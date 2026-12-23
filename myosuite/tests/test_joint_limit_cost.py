@@ -78,7 +78,9 @@ def _forward(env: Any, qpos: np.ndarray) -> Any:
     return u
 
 
-PAST = {"T7_T8_FE": -np.radians(0.05), "knee_angle_r": -np.radians(0.3)}
+PAST = {"T7_T8_FE": -np.radians(0.05), "knee_angle_r": -np.radians(0.6)}
+"""Far enough past the stops that they push. The fibres keep the lengths of the reset pose;
+at 0.3 deg of extension their forces already bend the knee as fast as its stop would."""
 
 
 def test_the_preset_only_adds_the_limit_cost() -> None:

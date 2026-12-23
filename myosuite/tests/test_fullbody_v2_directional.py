@@ -41,7 +41,7 @@ pytestmark = pytest.mark.tier2
 
 ID = DIRECTIONAL_V2_ENV_ID
 POLICY_DIM = {
-    V2_MODEL: 1227,
+    V2_MODEL: 1233,
     V2_NATIVE_MODEL: 1079,
 }  # myoMimicFullbodyV2-v0's policy group
 COMMAND_DIM = 2
@@ -307,12 +307,12 @@ def _mj_env(model: str, num_envs: int, device: str, **overrides):
     )
 
 
-def _device() -> str:
+def parity_device() -> str:
     torch = pytest.importorskip("torch")
     return "cuda" if torch.cuda.is_available() else "cpu"
 
 
-def _parity(
+def twin_parity(
     model: str,
     device: str,
     body=None,
@@ -386,7 +386,7 @@ TOL = {"touch": 0.5, "joint_vel": 0.1, "root_vel": 0.1, "site_rvel": 0.1}
 _SCALAR = ("obs0", "obs0_touch", "reward0_rel", "reward_rel", "terminated_differs")
 
 
-def _violations(m: dict[str, float]) -> set[str]:
+def parity_violations(m: dict[str, float]) -> set[str]:
     out = {k for k in ("obs0", "reward0_rel") if m[k] > 1e-5}
     out |= {"obs0_touch"} if m["obs0_touch"] > TOL["touch"] else set()
     out |= {"reward_rel"} if m["reward_rel"] > 3e-3 else set()
@@ -401,8 +401,8 @@ def test_mjlab_twin_parity(model: str) -> None:
     CPU env: reset obs and reward to 1e-5, then 5 open-loop control steps within the
     myoMimicFullbodyV2-v0 bounds."""
     pytest.importorskip("mjlab")
-    m = _parity(model, _device())
-    assert not _violations(m), m
+    m = twin_parity(model, parity_device())
+    assert not parity_violations(m), m
 
 
 @pytest.mark.mjlab
@@ -414,7 +414,7 @@ def test_mjlab_twin_builds_while_an_elastic_cpu_env_is_open() -> None:
     assert cpu.unwrapped.model.na > NU[V2_MODEL]
     cpu.reset(seed=0)  # installs the callbacks
     try:
-        _mj_env(V2_MODEL, 1, _device()).close()
+        _mj_env(V2_MODEL, 1, parity_device()).close()
     finally:
         cpu.close()
 
@@ -425,11 +425,13 @@ def test_parity_tolerances_catch_mutations() -> None:
     bounds; full excitation (CPU 0.1) the reward bound, each term-specific bound and the
     default 2e-3 bound."""
     pytest.importorskip("mjlab")
-    device = _device()
-    m = _parity(V2_MODEL, device, mj_overrides={"command.speed_range": (1.101, 1.101)})
-    assert {"obs0", "reward0_rel"} <= _violations(m), m
-    m = _parity(V2_MODEL, device, mj_action=1.0)
-    bad = _violations(m)
+    device = parity_device()
+    m = twin_parity(
+        V2_MODEL, device, mj_overrides={"command.speed_range": (1.101, 1.101)}
+    )
+    assert {"obs0", "reward0_rel"} <= parity_violations(m), m
+    m = twin_parity(V2_MODEL, device, mj_action=1.0)
+    bad = parity_violations(m)
     assert {"reward_rel", *TOL} <= bad, ({"reward_rel", *TOL} - bad, m)
     assert bad - {"reward_rel", *TOL}, m  # at least one term on the 2e-3 bound
 
@@ -441,7 +443,7 @@ def test_mjlab_twin_parity_elastic() -> None:
     tracking)."""
     pytest.importorskip("mjlab")
     body = FullbodyV2SpecConfig.rigid(enable_elastic_muscles=True)
-    m = _parity(V2_MODEL, _device(), body=body)
+    m = twin_parity(V2_MODEL, parity_device(), body=body)
     assert m["obs0"] <= 1e-5 and m["reward0_rel"] <= 1e-5
     assert m["reward_rel"] <= 3e-3
 
@@ -452,7 +454,7 @@ def test_mjlab_command_resampling_and_reset() -> None:
     env up facing its command, and its draws cover the configured ranges."""
     pytest.importorskip("mjlab")
     torch = pytest.importorskip("torch")
-    device = _device()
+    device = parity_device()
     over = {"command.resample_s": 0.05, "reset.yaw_noise": 0.0}
     mj = _mj_env(V2_MODEL, 8, device, **over)
     try:
@@ -493,7 +495,7 @@ def test_mjlab_termination() -> None:
     torch = pytest.importorskip("torch")
     from myosuite.envs.myo.backends.mjlab.tasks.mdp import write_cpu_state
 
-    device = _device()
+    device = parity_device()
     mj = _mj_env(V2_MODEL, 3, device, **FIXED)
     try:
         u = mj.unwrapped

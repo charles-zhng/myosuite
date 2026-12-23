@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Raw MuJoCo Warp throughput of ``myofullbody_v2`` per optional body part.
 
-For each variant (default, default without the anatomy fixes, + midfoot, + neck, + flexible spine, + joint-load
+For each variant (default, default without the anatomy fixes, rigid foot, + neck, + flexible spine, + joint-load
 sensors, + fingers without / with the P2.9 hand pass, + elastic leg muscles,
 everything) and world count, one CUDA graph of ``mujoco_warp.step`` is launched
 ``--steps`` times after ``--warmup`` untimed launches (the body falls from its
@@ -43,6 +43,7 @@ FLEXIBLE_SPINE = {
     "enable_thoracic_spine": False,
     "fix_thoracic_erector_paths": False,
     "fix_trunk_mass": False,
+    "fix_trunk_com": False,
     "enable_thoracic_extensors": False,
 }
 """The flexible lumbar spine replaces the default's coupled lumbar and thoracic spine."""
@@ -56,14 +57,14 @@ ANATOMY_FIXES_OFF = {
             "enable_arm_inertia", "fix_wrist_range", "fix_wrist_wraps",
             "fix_trunk_muscle_paths", "fix_thoracic_erector_paths", "fix_clavicle_length",
             "fix_trunk_mass", "fix_spine_passive", "enable_thoracic_extensors", "fix_toe_axis",
-            "fix_shoulder_fibre_lengths",
+            "fix_shoulder_fibre_lengths", "enable_midfoot", "enable_heel_pad",
+            "fix_hip_extensor_passive", "fix_trunk_com",
         )
     },
     "strength_calibration": "ref_male_calf_elastic",
 }  # fmt: skip
 """The default before 2026-12-14: none of the anatomy fixes, the calf calibration."""
 ALL_PARTS = {
-    "enable_midfoot": True,
     "enable_neck": True,
     **FLEXIBLE_SPINE,
     "enable_jrf_sensors": True,
@@ -74,7 +75,7 @@ ALL_PARTS = {
 VARIANTS: dict[str, dict[str, Any]] = {
     "default": {},
     "no_anatomy_fixes": ANATOMY_FIXES_OFF,
-    "midfoot": {"enable_midfoot": True},
+    "rigid_foot": {"enable_midfoot": False},
     "neck": {"enable_neck": True},
     "flexible_spine": FLEXIBLE_SPINE,
     "joint_load_sensors": {

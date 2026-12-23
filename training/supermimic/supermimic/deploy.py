@@ -17,7 +17,7 @@ from typing import Any
 import numpy as np
 import torch
 
-from supermimic.env import settings_cfg, task_overrides
+from supermimic.env import settings_cfg, task_overrides, task_preset
 from supermimic.networks import ActionMap, Policy
 
 
@@ -66,5 +66,5 @@ def biomech_policy(path: str, device: str = "cpu") -> dict[str, Any]:
             )
         return pi(o[:, :split], o[:, split:])[0].double().cpu().numpy()
 
-    return {"preset": task.preset, "overrides": overrides, "ctrl_dt": task.ctrl_dt,
+    return {"preset": task_preset(task), "overrides": overrides, "ctrl_dt": task.ctrl_dt,
             "model": ck["contract"]["model"], "body": ck["contract"].get("body", ""), "policy": policy}  # fmt: skip

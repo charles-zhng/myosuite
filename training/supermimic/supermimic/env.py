@@ -29,8 +29,6 @@ Body = Literal[
     "myofullbody_v2_calf_elastic",
     "myofullbody_v2_elastic_toe",
     "myofullbody_v2_calf_calibrated",
-    "myofullbody_v2_midfoot",
-    "myofullbody_v2_midfoot_heel_pad",
 ]
 BODIES: tuple[str, ...] = Body.__args__
 """Bodies the method trains on: myo_sim's ``myofullbody`` (``myoMimic-v0``) and the ``myofullbody_v2`` family
@@ -41,14 +39,12 @@ unmodified body with its own calibration (``ref_male_native_rigid``), the elasti
 triceps-surae tendons (``COMPLIANT_TRICEPS_SURAE``), ``rigid`` with the leg refitted to joint-moment data
 (``ref_male_wide_rigid``, ``ref_male_wide_elastic``: strength, tendon slack, shortening speed and, elastic only,
 the passive curve), and the elastic one with soleus and gastrocnemius strength refitted to plantarflexion strength
-across knee angle (``ref_male_calf_elastic``); ``_midfoot`` is the default v2 with the midfoot (Chopart) joint
-(``enable_midfoot``: the arch bends under load, the forefoot is its own body), ``_midfoot_heel_pad`` that body with the
-calcaneal sole capsules compressing like the measured heel pad (``enable_heel_pad``: contact parameters only, so the
-midfoot body's clips and subject records); ``_elastic_toe`` is the elastic body with the measured toe
+across knee angle (``ref_male_calf_elastic``); ``_elastic_toe`` is the elastic body with the measured toe
 dorsiflexion limit and the plantar-fascia windlass pulley (``fix_toe_range``, ``fix_windlass_pulley``). The default
 v2 is the calf body's geometry with those and the anatomy fixes (capsules, deep hip rotators, foot intrinsics, forefoot
 contacts, gastrocnemius wrap, lumbar range and thoracic spine, trunk and erector paths, segment inertias, wrist range
-and wraps), calibrated with ``ref_male_pcsa`` (measured cross-sections); ``_calf_calibrated`` is the default
+and wraps; since 2026-12-22 the midfoot joint, so the forefoot is its own body, the heel pad, the hip extensors' passive
+stiffness and the trunk slices' centres of mass), calibrated with ``ref_male_pcsa`` (measured cross-sections); ``_calf_calibrated`` is the default
 anatomy with the ``ref_male_calf_elastic`` calibration instead (same kinematics, so the same clips); every
 ``rigid``-based body here lacks the anatomy fixes."""
 TOE_BODIES = {"myofullbody_v2_elastic_toe": "myofullbody_v2_elastic"}
@@ -115,14 +111,6 @@ def _base_task(body: str) -> tuple[str, str, Any]:
             env_id,
             model,
             dataclasses.replace(cfg, fix_toe_range=True, fix_windlass_pulley=True),
-        )
-    if body in ("myofullbody_v2_midfoot", "myofullbody_v2_midfoot_heel_pad"):
-        return (
-            MIMIC_V2_ENV_ID,
-            "myofullbody_v2",
-            FullbodyV2SpecConfig(
-                enable_midfoot=True, enable_heel_pad=body.endswith("_heel_pad")
-            ),
         )
     if body in DEFAULT_ANATOMY_CALIBRATIONS:
         return (
@@ -258,10 +246,13 @@ class TaskEnvCfg:
     """The body (:data:`BODIES`)."""
     subject: str = ""
     """A subject-body record (JSON, ``scripts/fullbody_v2/make_subject_body.py``): *body* scaled to that subject."""
-    preset: str = "supermimic"
-    """The task preset (``fullbody_v2`` adds the effort and co-contraction penalties, ``fullbody_v2_activation`` the
-    effort penalty only, ``fullbody_v2_activation_limit`` that and the joint-limit torque, ``fullbody_v2_contact`` the penalties and the measured foot-contact term,
-    ``fullbody_v2_metabolic`` the metabolic power and a small activation cost)."""
+    preset: str = ""
+    """The task preset (``""``: the one the body's task is registered with, :func:`task_preset`: ``supermimic`` for
+    ``myofullbody``, ``fullbody_v2_activation_limit`` for the ``myofullbody_v2`` family). ``supermimic`` is the tracking
+    reward alone, ``fullbody_v2`` adds the effort and co-contraction penalties, ``fullbody_v2_activation`` the
+    effort penalty only, ``fullbody_v2_activation_limit`` that and the joint-limit torque, ``fullbody_v2_contact`` the
+    penalties and the measured foot-contact term, ``fullbody_v2_metabolic`` the metabolic power and a small activation
+    cost."""
     motion_file: str = "kit_train"
     """A clip, a directory of clips, a ``.txt`` clip list or ``"kit_train"`` (myoMimic-v0's default: MuscleMimic's 972
     KIT training motions)."""
@@ -298,11 +289,19 @@ TIMESTEP = 0.002
 _MUSCLE_OBS = ("muscle_length", "muscle_velocity", "muscle_force")
 
 
+def task_preset(cfg: TaskEnvCfg) -> str:
+    """The name of the task preset *cfg* asks for (an empty ``preset``: the registered one of the body's task)."""
+    import gymnasium as gym  # noqa: PLC0415
+
+    return cfg.preset or gym.spec(_base_task(cfg.body)[0]).kwargs["preset"]
+
+
 def task_overrides(cfg: TaskEnvCfg) -> dict[str, Any]:
     """The task-config overrides (``MimicTaskCfg`` dotted keys) of the recipe's options."""
     from myosuite.envs.myo.tasks.mimic.tracking.config import PRESETS  # noqa: PLC0415
 
-    policy = tuple(n for n in PRESETS[cfg.preset].obs.policy if n not in _MUSCLE_OBS)
+    preset = PRESETS[task_preset(cfg)]
+    policy = tuple(n for n in preset.obs.policy if n not in _MUSCLE_OBS)
     if cfg.muscle_obs:  # MuscleMimic's order: after the joint velocities
         i = policy.index("joint_vel") + 1
         policy = policy[:i] + _MUSCLE_OBS + policy[i:]
@@ -363,7 +362,10 @@ def make_task_env(
 
     extra = {} if seed is None else {"seed": seed}
     env_id, model, body = body_task(cfg.body, cfg.subject)
-    task: dict[str, Any] = {"preset": cfg.preset, "overrides": task_overrides(cfg)}
+    task: dict[str, Any] = {
+        "preset": task_preset(cfg),
+        "overrides": task_overrides(cfg),
+    }
     if body is not None:
         task["body"] = body
     env = make_env(

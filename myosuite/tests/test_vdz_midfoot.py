@@ -31,11 +31,10 @@ def _bodies() -> tuple[mujoco.MjModel, mujoco.MjModel]:
         resolve_model,
     )
 
-    rigid = compiled_body(resolve_model("myofullbody_v2"))
-    mid = compiled_body(
-        resolve_model("myofullbody_v2", FullbodyV2SpecConfig(enable_midfoot=True))
+    rigid = compiled_body(
+        resolve_model("myofullbody_v2", FullbodyV2SpecConfig(enable_midfoot=False))
     )
-    return rigid, mid
+    return rigid, compiled_body(resolve_model("myofullbody_v2"))
 
 
 def _world(m: mujoco.MjModel, body: str, offset: np.ndarray) -> np.ndarray:

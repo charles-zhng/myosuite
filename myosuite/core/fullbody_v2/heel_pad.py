@@ -2,10 +2,10 @@
 #
 # This source code is licensed under the Apache 2 license found in the
 # LICENSE file in the root directory of this source tree.
-"""Heel-pad compliance of the calcaneal sole capsules (opt-in).
+"""Heel-pad compliance of the calcaneal sole capsules (``enable_heel_pad``).
 
-With :data:`~myosuite.core.fullbody_v2.contacts.CONTACT_SOLIMP` the heel of the
-default body compresses 2.5 mm under one body weight (BW) and its calcaneus sits
+With :data:`~myosuite.core.fullbody_v2.contacts.CONTACT_SOLIMP` alone the heel
+compresses 2.5 mm under one body weight (BW) and its calcaneus sits
 11.2 mm above the floor when the first force appears. The human heel pad measured
 barefoot in vivo is 16.9 +- 2.3 mm thick unloaded and 11.5, 9.1 and 8.2 mm thick
 with 8.4 %, 50 % and 80 % of the body weight on the foot (Matsumoto et al. 2025,
@@ -19,7 +19,7 @@ This pass gives ``foot_col1_{r,l}`` and ``foot_col3_{r,l}`` :data:`SOLIMP` and
 :data:`MARGIN`; ``solref``, geometry and every other geom are unchanged, so the
 kinematic fingerprint and the clips are those of the body without it. The two
 ``solimp`` parameters (``d0``, ``width``) are fitted to Matsumoto's three loaded
-points on the default body, the heel taking 60 % of the foot load (Cavanagh et
+points on the body with a rigid foot, the heel taking 60 % of the foot load (Cavanagh et
 al. 1987, Foot Ankle 7:262); residuals -0.01, +0.03, -0.02 mm. Held out, the
 model compresses 10.5 mm at 1.1 BW. The margin puts the calcaneus 16.9 mm above
 the floor at the first force: Matsumoto's unloaded thickness minus the 10.16 mm
@@ -30,7 +30,7 @@ behind the metatarsal heads, and their front ends carry the same law: the first
 metatarsal head is then 20.3 mm instead of 14.6 mm above the floor at the first
 force (15.2 mm of unloaded tissue under the second head; Cavanagh 1999, J Biomech
 32:623, 5 adults). With one body weight on the flat foot the bone heights are
-those of the default body within 0.2 mm. On the midfoot body the calcaneal
+those of the body without the pad within 0.2 mm. On the midfoot body the calcaneal
 capsules end at the Chopart joint, so only the heel changes.
 """
 

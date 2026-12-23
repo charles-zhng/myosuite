@@ -3,8 +3,8 @@
 The variant (:mod:`myosuite.core.fullbody_v2.muscle_pcsa`,
 :func:`~myosuite.core.fullbody_v2.strength_variants.pcsa_strength_factors`) has one
 fitted specific tension per region and no group multipliers or shifts. Joint strength
-is an outcome: each isometric norm the strength fits use is checked on the new
-geometry (``calibration_audit.new_geometry_config``) within ``exp(+-0.4)`` of the norm
+is an outcome: each isometric norm the strength fits use is checked on the default body
+(the fitted geometry, ``calibration_audit.new_geometry_config``, with the later fixes) within ``exp(+-0.4)`` of the norm
 (2 x the 0.2 log-SD between-study spread of mean strength the audit assumes); the
 directions outside it are strict xfails with the model value, the norm and the
 most likely measured cause.
@@ -236,12 +236,17 @@ def _joint_rows() -> list[dict]:
     import calibration_audit as cas  # noqa: PLC0415
     import make_strength_variants as msv  # noqa: PLC0415
 
+    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
+    from myosuite.core.fullbody_v2 import build_fullbody_v2_spec  # noqa: PLC0415
+    from myosuite.physics import elastic_muscle as em  # noqa: PLC0415
+
     items = [
         i
         for i in msv.items_for(msv.PERSONS["ref_male"])
         if i.target.velocity_deg_s == 0
     ]
-    rows, *_ = cas.per_target_ratios(_model(VARIANT), items)
+    model = em.compile_spec(build_fullbody_v2_spec(FullbodyV2SpecConfig()))
+    rows, *_ = cas.per_target_ratios(model, items)
     return rows
 
 

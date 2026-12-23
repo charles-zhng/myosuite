@@ -49,6 +49,7 @@ LUMPED = FullbodyV2SpecConfig(
     enable_thoracic_spine=False,
     fix_thoracic_erector_paths=False,
     fix_trunk_mass=False,
+    fix_trunk_com=False,
     enable_thoracic_extensors=False,
     fix_spine_passive=False,
 )

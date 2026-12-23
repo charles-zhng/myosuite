@@ -25,6 +25,9 @@ The van der Zee workflow (``retarget_vdz_markers.py``) with what this marker set
   belt, :func:`~myosuite.core.trajectory_contacts.rest_toes`; the toe markers'
   distance from their calibrated points is reported).
 
+On a body with the midfoot joint the fifth-metatarsal marker sits on the forefoot and each
+arch is held at its quasi-static angle under the plate load, as in the van der Zee workflow.
+
 Per subject the body is scaled once, from the 1.3 m/s level trial (trial 1), with
 :func:`~myosuite.core.fullbody_v2.subject_bodies.subject_body` (plate mass, reported
 length, leg length, ASIS width). Clips cover whole right-leg gait cycles of
@@ -113,14 +116,58 @@ def alias(name: str) -> str:
     return name
 
 
-def marker_bodies(labels: tuple[str, ...]) -> dict[str, str]:
-    """``marker -> body`` for the :data:`MARKER_BODIES` labels present in *labels*."""
+def marker_bodies(
+    labels: tuple[str, ...], m: mujoco.MjModel | None = None
+) -> dict[str, str]:
+    """``marker -> body`` for the :data:`MARKER_BODIES` labels present in *labels*; the
+    fifth-metatarsal marker on ``vanderzee2022.metatarsal_body`` of *m*."""
+    from myosuite.integrations import vanderzee2022 as vdz  # noqa: PLC0415
+
     out = {}
     for pattern, body in MARKER_BODIES.items():
         for s, side in (("L", "l"), ("R", "r")):
             name = pattern.format(s=s)
             if name in labels:
                 out[name] = body.format(side=side)
+                if pattern == "{s}MT5":
+                    out[name] = vdz.metatarsal_body(side, m)
+    return out
+
+
+def arch_priors(m: mujoco.MjModel, stance: str) -> tuple[tuple[str, float, float], ...]:
+    """Midfoot priors of a single-support frame (``[]`` without the midfoot joint): the
+    *stance* arch (``L``/``R``) at its quasi-static angle under the body weight at the
+    ankle, the other unloaded, toes flat (van der Zee's ``standing_arch`` on one leg)."""
+    from myosuite.core.fullbody_v2 import anatomy_midfoot_neck as amn  # noqa: PLC0415
+
+    wf = vdz_workflow()
+    bw = float(m.body_mass.sum()) * 9.81
+    return tuple(
+        (j, float(amn.arch_state(m, bw * (s.upper() == stance), side=s).angle), wf.ARCH_WEIGHT)
+        for j, s in zip(wf.midfoot_joints(m), "lr", strict=False)
+    )  # fmt: skip
+
+
+def cop_ahead_of_ankle(m: mujoco.MjModel, raw: Any, times: np.ndarray) -> np.ndarray:
+    """``(T, 2)`` plate centre of pressure (left, right) ahead of the malleoli midpoint [m]
+    at *times* [s] (NaN unloaded). The trials have the lateral malleolus marker only; the
+    model's distance from it to the midpoint is added."""
+    from myosuite.integrations import koelewijn2019 as kw  # noqa: PLC0415
+    from myosuite.integrations import vanderzee2022 as vdz  # noqa: PLC0415
+
+    d = mujoco.MjData(m)
+    mujoco.mj_kinematics(m, d)
+    tf = np.arange(len(raw.force)) / raw.force_rate
+    tm = np.arange(len(raw.markers)) / raw.marker_rate
+    near = np.clip(np.searchsorted(tf, times), 0, len(tf) - 1)
+    out = np.full((len(times), 2), np.nan)
+    for s, side in enumerate(("left", "right")):
+        S = side[0].upper()
+        off = vdz.anatomical_offsets(m, (f"{S}LML", f"{S}MML"))
+        rot = d.xmat[m.body(f"tibia_{side[0]}").id].reshape(3, 3)
+        mid = 0.5 * float((rot @ (off[f"{S}MML"] - off[f"{S}LML"]))[0])
+        ankle = np.interp(tf, tm, raw.marker(f"{S}LM")[:, 0]) + mid
+        out[:, s] = (raw.cop[:, kw.BELT_SIDES.index(side), 0] - ankle)[near]
     return out
 
 
@@ -149,7 +196,7 @@ def landmark_offsets(
     from myosuite.biomechanics.marker_ik import mesh_landmark  # noqa: PLC0415
     from myosuite.integrations import vanderzee2022 as vdz  # noqa: PLC0415
 
-    rules = vdz._mesh_landmarks("l") | vdz._mesh_landmarks("r")
+    rules = vdz._mesh_landmarks("l", m) | vdz._mesh_landmarks("r", m)
     return {n: mesh_landmark(m, rules[alias(n)]) for n in labels if alias(n) in rules}
 
 
@@ -379,7 +426,8 @@ def calibrate_frame(
 
     wf = vdz_workflow()
     labels = tuple(frame)
-    markers = [Landmark(n, b) for n, b in marker_bodies(labels).items() if n != "NAVE"]
+    bodies = marker_bodies(labels, m)
+    markers = [Landmark(n, b) for n, b in bodies.items() if n != "NAVE"]
     anat = {n: v for n, v in landmark_offsets(m, labels).items()
             if n[1:] in ("GTRO", "LEK", "LM")}  # fmt: skip
     vz = {
@@ -397,7 +445,7 @@ def calibrate_frame(
     feet = {n: p for n, p in wf.flat_foot_points(m, (f"{stance}CAL", f"{stance}5TH")).items()
             if n.startswith(stance)}  # fmt: skip
     back = {alias(n): n for n in labels}
-    pri = posture(m)
+    pri = (*posture(m), *arch_priors(m, stance))
     d = mujoco.MjData(m)
     cal = mik.calibrate_markers(m, frame, markers, anat, extra, posture=pri)
     floor = float(min(frame[f"{stance}HEE"][2], frame[f"{stance}MT5"][2])) - 0.03
@@ -461,7 +509,8 @@ def calibrate_walking(
                             weight=MARKER_WEIGHTS.get(lm.source, 1.0))
         for lm in base if lm.source not in NOT_FITTED
     )  # fmt: skip
-    lmap = LandmarkMap("markers", "1", landmarks, posture=posture(m))
+    arch = arch_priors(m, "L")  # the fit sets the angles frame by frame
+    lmap = LandmarkMap("markers", "1", landmarks, posture=(*posture(m), *arch))
     spread = {n: float(1e3 * np.median(np.linalg.norm(np.array(v) - np.median(v, axis=0), axis=1)))
               for n, v in offs.items()}  # fmt: skip
     toes = {
@@ -581,8 +630,13 @@ def fit_details(
     duration: float = 10.0, lowpass_hz: float | None = 6.0,
 ) -> Any:  # fmt: skip
     """Fit one trial; returns van der Zee's ``TrialFit`` (markers in the clip frame)."""
+    from myosuite.biomechanics import joint_kinetics as jk  # noqa: PLC0415
     from myosuite.biomechanics import marker_ik as mik  # noqa: PLC0415
-    from myosuite.biomechanics.retarget import RefitConfig, file_sha256  # noqa: PLC0415
+    from myosuite.biomechanics.retarget import (  # noqa: PLC0415
+        LandmarkIK,
+        RefitConfig,
+        file_sha256,
+    )
     from myosuite.core import trajectory_contacts as tc  # noqa: PLC0415
     from myosuite.core.fullbody_v2.reference_data import biomech_refs_root  # noqa: PLC0415
     from myosuite.envs.myo.tasks.mimic.tracking.models import (  # noqa: PLC0415
@@ -610,9 +664,23 @@ def fit_details(
     nominal = kw.TRIALS[trial][0]
     names = [lm.source for lm in cal.lmap.landmarks]
     tracks = {n: p.tracks[n] for n in names}
+    joints = wf.midfoot_joints(m)
+    priors = None
+    if joints:
+        tables = [wf.arch_table(m, side) for side in "lr"]
+        frames = p.frame0 + np.arange(len(p.stance))
+        tf = np.arange(len(raw.force)) / raw.force_rate
+        fz = jk.lowpass(raw.force[:, :, 2], raw.force_rate, STANCE_LOWPASS_HZ)
+        load = np.stack([np.interp(frames / rate, tf, fz[:, k]) for k in range(2)], 1)
+        cop = cop_ahead_of_ankle(m, raw, frames / rate)
+        order = [j for j, _, _ in cal.lmap.posture]
+        priors = np.tile([v for _, v, _ in cal.lmap.posture], (len(frames), 1))
+        theta = wf.arch_angles(tables, load, cop, np.zeros((len(frames), 2)))
+        priors[:, [order.index(j) for j in joints]] = theta
     ik_first = mik.fit_markers(m, cal.lmap, {n: v[:1] for n, v in tracks.items()}, cal.qpos,
-                               RefitConfig(max_iters=300, step_tol=1e-9))  # fmt: skip
-    fit = mik.fit_markers(m, cal.lmap, tracks, ik_first.qpos[0])
+                               RefitConfig(max_iters=300, step_tol=1e-9),
+                               None if priors is None else priors[:1])  # fmt: skip
+    fit = mik.fit_markers(m, cal.lmap, tracks, ik_first.qpos[0], posture=priors)
     a = round(p.start * rate) - p.frame0
     b = round(p.end * rate) - p.frame0
     start, end = (p.frame0 + a) / rate, (p.frame0 + b) / rate
@@ -629,9 +697,21 @@ def fit_details(
     lab_speed = float((qpos[-1, r] - qpos[0, r]) / (t[-1] - t[0]))
     qpos[:, r] += speed * t
     stance = p.stance[a : b + 1]
-    floor = wf.belt_floor(m, tc.rest_toes(m, qpos, None)[0], stance)
-    qpos[:, r + 2] -= floor
-    qpos, toes = tc.rest_toes(m, qpos, 0.0)
+    toe_adr, arch_adr = (
+        [m.jnt_qposadr[m.joint(j).id] for j in js]
+        for js in (("mtp_angle_l", "mtp_angle_r"), joints)
+    )
+    source = qpos
+    # toe placement and arch set each other, as in van der Zee's fit
+    for _ in range(wf.ARCH_ITERS if joints else 1):
+        qpos = source.copy()
+        floor = wf.belt_floor(m, tc.rest_toes(m, qpos, None)[0], stance)
+        qpos[:, r + 2] -= floor
+        qpos, toes = tc.rest_toes(m, qpos, 0.0)
+        if joints:
+            source[:, arch_adr] = wf.arch_angles(
+                tables, load[a : b + 1], cop[a : b + 1], qpos[:, toe_adr]
+            )
     events = vdz.belt_events(raw, STANCE_LOWPASS_HZ)
     ev = {
         k: [round(float(v - start), 4) for v in e if start - 1e-9 <= v <= end + 1e-9]
@@ -640,6 +720,12 @@ def fit_details(
     src = kw.trial_path(root, subject, trial)
     clip_tracks = {n: v[a : b + 1] + np.outer(speed * t, [1.0, 0.0, 0.0]) - [0.0, 0.0, floor]
                    for n, v in p.tracks.items()}  # fmt: skip
+    if joints:
+        # the arch moved after the IK: the marker error of the final clip
+        lik = LandmarkIK(m, cal.lmap)
+        pos = np.stack([clip_tracks[n] for n in names], 1)
+        e = [np.linalg.norm(lik.landmarks(q) - x, axis=1) for q, x in zip(qpos, pos, strict=True)]  # fmt: skip
+        err = dataclasses.replace(err, qpos=qpos, error_m=np.stack(e))
     toe_err = toe_marker_error(m, qpos, cal_info["toe_offsets"], clip_tracks)
     meta: dict[str, Any] = {
         "source": "dflow_markers",
@@ -903,7 +989,7 @@ def marker_bounded_slip(fit: Any) -> dict[str, float]:
     dt = 1.0 / float(fit.meta["frequency"])
     coll = m.geom_contype.astype(bool) | m.geom_conaffinity.astype(bool)
     geoms = [[g for g in np.flatnonzero(coll) if m.body(int(m.geom_bodyid[g])).name in side]
-             for side in tc.FOOT_BODIES]  # fmt: skip
+             for side in tc.foot_bodies(m)]  # fmt: skip
     d = mujoco.MjData(m)
     low = np.empty((len(q), 2, 3))
     for t, row in enumerate(q):
@@ -938,12 +1024,12 @@ def marker_bounded_slip(fit: Any) -> dict[str, float]:
 def floor_measures(fit: Any) -> dict[str, Any]:
     """Van der Zee's floor-test measures: midstance median and mid-swing minimum of each
     foot's lowest point [mm], the mid-swing minimum of the part the foot markers place
-    (the calcaneus body) [mm], stance peak MTP dorsiflexion [deg]."""
+    (all but the toes) [mm], stance peak MTP dorsiflexion [deg]."""
     from myosuite.core import trajectory_contacts as tc  # noqa: PLC0415
 
     m, q, stance = fit.model, fit.qpos, fit.stance
     h = tc.foot_contacts(m, q)[0]
-    foot = tc.foot_contacts(m, q, (("calcn_l",), ("calcn_r",)))[0]
+    foot = tc.foot_contacts(m, q, tuple(b[:-1] for b in tc.foot_bodies(m)))[0]
 
     def part(mask: np.ndarray, lo: float, hi: float) -> np.ndarray:
         out = np.zeros_like(mask)
