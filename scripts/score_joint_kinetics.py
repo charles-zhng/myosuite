@@ -76,6 +76,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from myosuite.biomechanics import emg_cohort as ec  # noqa: E402
 from myosuite.biomechanics import joint_kinetics as jk  # noqa: E402
 from myosuite.biomechanics.rollout_record import (  # noqa: E402
+    check_body_fields,
     check_rebuilt_body,
     load_rollout,
     swing_contacts,
@@ -166,6 +167,7 @@ def model_for(r: dict[str, Any]) -> tuple[Any, Any]:
     if key not in _MODELS:
         fields = json.loads(key[1])
         if fields:
+            check_body_fields(fields, label)
             fields = {
                 k: tuple(v) if isinstance(v, list) else v for k, v in fields.items()
             }

@@ -14,7 +14,8 @@ Every function here only reads ``MjData``; none changes the simulation state.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import dataclasses
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -320,6 +321,33 @@ MUSCLE_CONSTANTS = (
     "max_contraction_velocity",
 )
 """Recorded per-muscle constants a rebuilt body must reproduce."""
+
+
+def check_body_fields(fields: Mapping[str, Any], label: str) -> None:
+    """Raise if a rollout's ``body_json`` predates an option that is on by default now.
+
+    Building ``FullbodyV2SpecConfig(**fields)`` would switch the option on. Passive curves
+    and mass positions are in none of the constants :func:`check_rebuilt_body` compares.
+
+    Args:
+        fields: Parsed ``body_json``.
+        label: Name used in the error message.
+
+    Raises:
+        ValueError: Naming the missing fields.
+    """
+    from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
+
+    missing = [
+        f.name
+        for f in dataclasses.fields(FullbodyV2SpecConfig)
+        if f.default is True and f.name not in fields
+    ]
+    if missing:
+        raise ValueError(
+            f"{label}: body_json has no {', '.join(missing)}, on by default now; score "
+            "this rollout with the code it was recorded with"
+        )
 
 
 def check_rebuilt_body(

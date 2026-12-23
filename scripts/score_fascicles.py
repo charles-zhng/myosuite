@@ -514,7 +514,10 @@ def rollout_series(
 
 def run_rollout(args: argparse.Namespace) -> dict[str, Any]:
     """Rollouts against Hamard 2021 and the tendon measures."""
-    from myosuite.biomechanics.rollout_record import load_rollout  # noqa: PLC0415
+    from myosuite.biomechanics.rollout_record import (  # noqa: PLC0415
+        check_body_fields,
+        load_rollout,
+    )
 
     ham = hamard(refs_root(args))
     labels = args.label or [Path(f).stem for f in args.rollout]
@@ -524,6 +527,7 @@ def run_rollout(args: argparse.Namespace) -> dict[str, Any]:
         r = load_rollout(path)
         key = str(r["body_json"])
         if key not in models:
+            check_body_fields(json.loads(key), str(path))
             spec = "x=" + key
             models[key] = compile_model(build_config(spec)[1])
         s, p, checks = rollout_series(r, models[key], CALF)
