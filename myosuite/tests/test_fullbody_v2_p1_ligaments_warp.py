@@ -37,6 +37,10 @@ LENGTH_ATOL = 1e-5
 FORCE_RTOL, FORCE_ATOL = 1e-3, 0.05
 """Passive generalized force: stiffness up to 2e5 N/m times the length tolerance."""
 
+CPU_SLACK_ATOL, CPU_FORCE_ATOL = 1e-14, 1e-9
+"""Float64 rounding of a tendon length [m] at its slack length, and the generalized
+force that a 2e5 N/m spring makes of it."""
+
 WARP_NJMAX = 512
 """Constraint rows per world. mujoco-warp 4.1 fails to launch the Newton
 ``qfrc_constraint`` block kernel on this model with ``njmax = 2048`` (the
@@ -109,15 +113,15 @@ def _tendon_spring_force(
 
 def test_zero_force_when_slack_on_warp(model) -> None:
     """With both knees at 120 deg every ligament is slack and the CPU spring force is
-    exactly zero. The plantar fascia sits on its slack length at ``mtp_angle = 0`` by
-    design (taut from neutral), so Warp's float32 length can put it taut by rounding:
-    its overshoot stays within the length tolerance, and Warp's force is the spring
-    law on its own lengths."""
+    zero up to float64 rounding. The plantar fascia sits on its slack length at
+    neutral toe and midfoot angles by design (taut from neutral), so rounding can put
+    it taut: Warp's overshoot stays within the float32 length tolerance, and Warp's
+    force is the spring law on its own lengths."""
     data, wd = _forward(model, {"knee_angle_r": 2.09, "knee_angle_l": 2.09})
     ids = lg.ligament_tendon_ids(model)
     hi = model.tendon_lengthspring[ids, 1]
-    assert np.all(data.ten_length[ids] <= hi)
-    np.testing.assert_array_equal(data.qfrc_spring, 0.0)
+    assert np.all(data.ten_length[ids] - hi <= CPU_SLACK_ATOL)
+    np.testing.assert_allclose(data.qfrc_spring, 0.0, atol=CPU_FORCE_ATOL)
     length = wd.ten_length.numpy()[0].astype(float)
     assert np.all(length[ids] - hi.astype(np.float32) <= LENGTH_ATOL)
     np.testing.assert_allclose(
