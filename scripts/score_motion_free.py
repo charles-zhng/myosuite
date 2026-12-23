@@ -515,7 +515,8 @@ def cohort_references(
             else:
                 c = cohorts[source]
                 x = gc.emg_curves(c, "band", "R", ch)[gc.select(c)]
-            x = x[np.isfinite(x).all(1) & (np.nanmax(x, 1) > 0)]
+            x = x[np.isfinite(x).all(1)]
+            x = x[x.max(1) > 0]
             put(f"EMG {muscle}", source, ec.peak_normalize(x))
 
     table = bacek2024.read_free_walking(bacek2024.dataset_root(refs))
