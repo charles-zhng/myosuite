@@ -1,4 +1,4 @@
-"""The anatomy fixes the default ``myofullbody_v2`` body turned on on 2026-12-14 and 2026-12-16."""
+"""The anatomy fixes the default ``myofullbody_v2`` body turned on from 2026-12-14 to 2026-12-22."""
 
 from __future__ import annotations
 
@@ -25,9 +25,13 @@ ANATOMY_FIXES: tuple[str, ...] = (
     "enable_thoracic_extensors",
     "fix_toe_axis",
     "fix_shoulder_fibre_lengths",
+    "enable_midfoot",
+    "enable_heel_pad",
+    "fix_hip_extensor_passive",
+    "fix_trunk_com",
 )
-"""Config fields on in the default (since 2026-12-14; the last five since 2026-12-16)
-and off in :meth:`FullbodyV2SpecConfig.rigid`."""
+"""Config fields on in the default (since 2026-12-14; the last nine since 2026-12-16 and
+2026-12-22) and off in :meth:`FullbodyV2SpecConfig.rigid`."""
 
 
 OLD_CALIBRATION = "ref_male_calf_elastic"

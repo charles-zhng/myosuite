@@ -55,12 +55,12 @@ def riener1999_hip(hip: float, knee: float) -> float:
 
 
 def _config(body: str = "default", capsule: bool = True):  # noqa: ANN202
-    """The default body, :meth:`rigid` or the default with ``fix_hip_extensor_passive``
-    (``default+extensors``), with or without the capsule."""
+    """The default body, :meth:`rigid` or the default without ``fix_hip_extensor_passive``
+    (``source_curve``), with or without the capsule."""
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig
 
     make = FullbodyV2SpecConfig.rigid if body == "rigid" else FullbodyV2SpecConfig
-    options = {"fix_hip_extensor_passive": True} if "+" in body else {}
+    options = {"fix_hip_extensor_passive": False} if body == "source_curve" else {}
     return make(enable_hip_capsule=capsule, **options)
 
 
@@ -119,7 +119,7 @@ def _check(hips: tuple[float, ...], body: str = "default") -> None:
 @pytest.mark.xfail(
     strict=True,
     reason="g146: with the hip capsule the passive hip moment at knee 15 deg is 10.4 N m at 15 deg "
-    "extension (3.0 without) against 19.0 (Riener) to 34.4 (Silder, scaled); the muscles give 0.8 "
+    "extension (3.0 without) against 19.0 (Riener) to 34.4 (Silder, scaled); the muscles give 0.9 "
     "N m at hip 0 against 8.8 and 9.5",
 )
 @pytest.mark.biomech_refs(SILDER)
@@ -132,7 +132,7 @@ def test_passive_hip_moment_in_extension() -> None:
     "body",
     [
         pytest.param(
-            "default",
+            "source_curve",
             marks=pytest.mark.xfail(
                 strict=True,
                 reason="g146: passive hip moment at knee 15 deg is -27.1 N m at 45 deg flexion "
@@ -141,7 +141,7 @@ def test_passive_hip_moment_in_extension() -> None:
             ),
         ),
         pytest.param(
-            "default+extensors",
+            "default",
             marks=pytest.mark.xfail(
                 strict=True,
                 reason="g146: with fix_hip_extensor_passive -13.3 N m at 45 deg against -3.4 and "
@@ -167,7 +167,7 @@ SLR_PEAK_DEG = 79.4
     "body",
     [
         pytest.param(
-            "default",
+            "source_curve",
             marks=pytest.mark.xfail(
                 strict=True,
                 reason="g146: straight leg raise 1.49 N m/deg over 20-50 deg and 104 N m at 79 deg "
@@ -175,7 +175,7 @@ SLR_PEAK_DEG = 79.4
                 "fix_hip_extensor_passive",
             ),
         ),
-        "default+extensors",
+        "default",
     ],
 )
 def test_straight_leg_raise(body: str) -> None:
@@ -195,16 +195,17 @@ def test_straight_leg_raise(body: str) -> None:
 
 
 def test_extensor_option_changes_only_the_passive_strain() -> None:
-    """Off by default; on, only the passive strain of the six hip extensors per side moves."""
+    """On by default, off in rigid(); only the passive strain of the six hip extensors per side
+    moves."""
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig
     from myosuite.core.fullbody_v2 import hip_extensor_passive as hep
     from myosuite.physics import elastic_muscle as em
 
-    assert not FullbodyV2SpecConfig().fix_hip_extensor_passive
+    assert FullbodyV2SpecConfig().fix_hip_extensor_passive
     assert not FullbodyV2SpecConfig.rigid().fix_hip_extensor_passive
     with pytest.raises(ValueError, match="fix_hip_extensor_passive"):
         FullbodyV2SpecConfig.rigid(fix_hip_extensor_passive=True)
-    off, on = _model(), _model("default+extensors")
+    off, on = _model("source_curve"), _model()
     ids = [on.actuator(f"{m}_{s}").id for m in hep.MUSCLES for s in hep.SIDES]
     slot = em.GAINPRM_LAYOUT.index("passive_fiber_strain")
     np.testing.assert_allclose(on.actuator_gainprm[ids, slot], hep.PASSIVE_STRAIN)

@@ -26,14 +26,15 @@ READING_MM = 2.0
 """Reading error of the published figure, twice the 1 mm of one pixel."""
 
 
-OPTION = FullbodyV2SpecConfig(fix_trunk_com=True)
+DEFAULT = FullbodyV2SpecConfig()
+WITHOUT = FullbodyV2SpecConfig(fix_trunk_com=False)
 
 
 @pytest.fixture(scope="module")
 def models() -> dict[str, mujoco.MjModel]:
     return {
-        "default": build_fullbody_v2_spec(FullbodyV2SpecConfig()).compile(),
-        "option": build_fullbody_v2_spec(OPTION).compile(),
+        "default": build_fullbody_v2_spec(DEFAULT).compile(),
+        "without": build_fullbody_v2_spec(WITHOUT).compile(),
     }
 
 
@@ -61,12 +62,12 @@ def test_gating_levels() -> None:
     "mm by CT and 14.5-37.4 mm by biplanar radiographs, L1 46.2 against 34.4 and 29.3; "
     "fixed by fix_trunk_com",
 )
+def test_slice_centres_of_mass_without_the_fix(models) -> None:
+    _check(models["without"])
+
+
 def test_default_slice_centres_of_mass(models) -> None:
     _check(models["default"])
-
-
-def test_option_slice_centres_of_mass(models) -> None:
-    _check(models["option"])
 
 
 def _check(model: mujoco.MjModel) -> None:
@@ -88,8 +89,8 @@ def test_probe_reads_a_known_shift(models) -> None:
     np.testing.assert_allclose(change, expected, atol=1e-6)
 
 
-def test_option_moves_only_the_slice_centres_of_mass(models) -> None:
-    a, b = models["default"], models["option"]
+def test_fix_moves_only_the_slice_centres_of_mass(models) -> None:
+    a, b = models["without"], models["default"]
     for f in ("body_mass", "body_inertia", "body_pos", "body_quat", "jnt_pos",
               "jnt_stiffness", "jnt_range", "site_pos", "eq_data",
               "actuator_gainprm", "actuator_lengthrange", "tendon_length0"):  # fmt: skip
@@ -106,24 +107,22 @@ def test_option_moves_only_the_slice_centres_of_mass(models) -> None:
     np.testing.assert_allclose(shift, np.outer(shift @ forward, forward), atol=1e-12)
 
 
-def test_option_is_idempotent(models) -> None:
+def test_fix_is_idempotent(models) -> None:
     from myosuite.core.fullbody_v2 import trunk_com  # noqa: PLC0415
 
-    twice = trunk_com.apply(build_fullbody_v2_spec(OPTION), OPTION).compile()
-    np.testing.assert_allclose(twice.body_ipos, models["option"].body_ipos, atol=1e-12)
-    np.testing.assert_allclose(twice.body_mass, models["option"].body_mass, rtol=1e-12)
+    twice = trunk_com.apply(build_fullbody_v2_spec(DEFAULT), DEFAULT).compile()
+    np.testing.assert_allclose(twice.body_ipos, models["default"].body_ipos, atol=1e-12)
+    np.testing.assert_allclose(twice.body_mass, models["default"].body_mass, rtol=1e-12)
 
 
-def test_option_needs_thoracic_spine() -> None:
+def test_fix_needs_thoracic_spine() -> None:
     with pytest.raises(ValueError, match="fix_trunk_com"):
         FullbodyV2SpecConfig.rigid(fix_trunk_com=True)
-    assert not FullbodyV2SpecConfig().fix_trunk_com
+    assert DEFAULT.fix_trunk_com and not FullbodyV2SpecConfig.rigid().fix_trunk_com
 
 
-def test_option_keeps_the_standing_l4_l5_load_in_vivo() -> None:
-    spec = build_fullbody_v2_spec(
-        FullbodyV2SpecConfig(fix_trunk_com=True, enable_jrf_sensors=True)
-    )
+def test_standing_l4_l5_load_in_vivo() -> None:
+    spec = build_fullbody_v2_spec(FullbodyV2SpecConfig(enable_jrf_sensors=True))
     model = tn.trunk_spec(spec, tn.is_trunk_body).compile()
     load = tn.lumbar_load(model, tn.LoadCase("standing"))["compression_n"]
     lo, hi = tn.STANDING_LOAD_BAND_N

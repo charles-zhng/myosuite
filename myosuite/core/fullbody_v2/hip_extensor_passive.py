@@ -2,9 +2,9 @@
 #
 # This source code is licensed under the Apache 2 license found in the
 # LICENSE file in the root directory of this source tree.
-"""Passive stretch curve of the hip extensors from the measured hip moment (``fix_hip_extensor_passive``, opt-in).
+"""Passive stretch curve of the hip extensors from the measured hip moment (``fix_hip_extensor_passive``).
 
-The elastic leg muscles carry OpenSim's default passive fibre curve, which reaches the peak isometric
+Without it the elastic leg muscles all carry OpenSim's default passive fibre curve, which reaches the peak isometric
 force at a strain of 0.7. In flexion with the knee straight that makes the hamstrings and gluteus
 maximus several times too stiff: 54 N m of passive hip extension moment at hip 60, knee 15 deg
 against 9.1 (Silder et al. 2007, 20 adults, scaled) and 8.8 N m (Riener & Edrich 1999, 10 adults).

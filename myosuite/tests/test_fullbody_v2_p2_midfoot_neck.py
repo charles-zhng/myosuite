@@ -25,7 +25,8 @@ pytest.importorskip("myo_sim")
 pytestmark = pytest.mark.tier2
 
 BASE = FullbodyV2SpecConfig()
-MIDFOOT = FullbodyV2SpecConfig(enable_midfoot=True)
+MIDFOOT = BASE
+RIGID_FOOT = FullbodyV2SpecConfig(enable_midfoot=False)
 NECK = FullbodyV2SpecConfig(enable_neck=True)
 NECK_SOURCE_CLAVICLE = FullbodyV2SpecConfig(enable_neck=True, fix_clavicle_length=False)
 """The source neck model's clavicle: with ``fix_clavicle_length`` the clavicular and
@@ -38,8 +39,13 @@ def base() -> mujoco.MjModel:
 
 
 @pytest.fixture(scope="module")
-def midfoot() -> mujoco.MjModel:
-    return build_fullbody_v2_spec(MIDFOOT).compile()
+def midfoot(base: mujoco.MjModel) -> mujoco.MjModel:
+    return base
+
+
+@pytest.fixture(scope="module")
+def rigid_foot() -> mujoco.MjModel:
+    return build_fullbody_v2_spec(RIGID_FOOT).compile()
 
 
 @pytest.fixture(scope="module")
@@ -59,14 +65,15 @@ def _bodies(m: mujoco.MjModel) -> set[str]:
 # --------------------------------------------------------------------- config
 
 
-def test_toggles_default_off_and_pass_not_run(base: mujoco.MjModel) -> None:
-    """The default runs the pass only for its forefoot fixes; the rigid body skips it."""
-    assert not BASE.enable_midfoot and not BASE.enable_neck
+def test_midfoot_is_on_by_default_and_the_neck_off(base: mujoco.MjModel) -> None:
+    """The default has the midfoot joint and no neck; the rigid body skips the pass."""
+    assert BASE.enable_midfoot and not BASE.enable_neck
     assert BASE.fix_toe_range and BASE.fix_windlass_pulley
     rigid = FullbodyV2SpecConfig.rigid()
+    assert not rigid.enable_midfoot
     assert "anatomy_midfoot_neck" not in {e.module for e, _ in enabled_passes(rigid)}
     names = _bodies(base)
-    assert "forefoot_r" not in names and "cerv7" not in names and "neck" in names
+    assert "forefoot_r" in names and "cerv7" not in names and "neck" in names
 
 
 def test_params_are_cited() -> None:
@@ -102,7 +109,8 @@ def test_pass_is_idempotent(cfg: FullbodyV2SpecConfig) -> None:
 # -------------------------------------------------------------------- midfoot
 
 
-def test_midfoot_structure(base: mujoco.MjModel, midfoot: mujoco.MjModel) -> None:
+def test_midfoot_structure(rigid_foot: mujoco.MjModel, midfoot: mujoco.MjModel) -> None:
+    base = rigid_foot
     assert midfoot.nv == base.nv + 2 and midfoot.nu == base.nu
     assert midfoot.body_mass.sum() == pytest.approx(base.body_mass.sum(), abs=1e-9)
     for s in amn.SIDES:
@@ -117,10 +125,11 @@ def test_midfoot_structure(base: mujoco.MjModel, midfoot: mujoco.MjModel) -> Non
 
 
 def test_midfoot_neutral_geometry_is_unchanged(
-    base: mujoco.MjModel, midfoot: mujoco.MjModel
+    rigid_foot: mujoco.MjModel, midfoot: mujoco.MjModel
 ) -> None:
-    """At midfoot angle 0 every tendon (muscles, fascia) has its old length and
-    every site its old world position: the split only moves where things attach."""
+    """At midfoot angle 0 every tendon (muscles, fascia) has the rigid foot's length and
+    every site its world position: the split only moves where things attach."""
+    base = rigid_foot
     db, dm = mujoco.MjData(base), mujoco.MjData(midfoot)
     mujoco.mj_forward(base, db)
     mujoco.mj_forward(midfoot, dm)

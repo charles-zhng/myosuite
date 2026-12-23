@@ -2,9 +2,9 @@
 #
 # This source code is licensed under the Apache 2 license found in the
 # LICENSE file in the root directory of this source tree.
-"""Fore-aft position of the trunk slices' centres of mass (``fix_trunk_com``, opt-in).
+"""Fore-aft position of the trunk slices' centres of mass (``fix_trunk_com``).
 
-The thoracic slices keep the fore-aft line of myo_sim's one-piece torso and the lumbar
+Without it the thoracic slices keep the fore-aft line of myo_sim's one-piece torso and the lumbar
 ones Christophy et al. 2012's positions, so a slice's centre of mass does not follow
 the vertebra it belongs to. This pass moves the centre of mass of every T1-L5 body
 along the standing (``qpos0``) anterior direction to the measured distance in front of

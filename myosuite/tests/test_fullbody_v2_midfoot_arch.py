@@ -65,9 +65,7 @@ standing): hallux laxity angle [deg] and torque [N m] mean, SD."""
 
 @functools.cache
 def _model() -> mujoco.MjModel:
-    return compile_spec(
-        build_fullbody_v2_spec(FullbodyV2SpecConfig(enable_midfoot=True))
-    )
+    return compile_spec(build_fullbody_v2_spec(FullbodyV2SpecConfig()))
 
 
 def _bw(m: mujoco.MjModel) -> float:

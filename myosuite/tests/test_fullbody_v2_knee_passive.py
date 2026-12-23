@@ -158,8 +158,8 @@ def riener1999_hip(hip: float, knee: float) -> float:
 
 @pytest.mark.xfail(
     strict=True,
-    reason="g66: passive hip moment at knee 15 deg is 9.0 N m at 15 deg extension against 34.4 "
-    "(Silder, scaled) and 19.0 (Riener), and -9.3 N m at 45 deg flexion against -3.4 and -2.5",
+    reason="passive hip moment at knee 15 deg is 10.4 N m at 15 deg extension against 34.4 "
+    "(Silder, scaled) and 19.0 (Riener), and -13.3 N m at 45 deg flexion against -3.4 and -2.5",
 )
 @pytest.mark.biomech_refs(SILDER)
 def test_passive_hip_moment_at_the_range_ends() -> None:

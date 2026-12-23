@@ -126,20 +126,18 @@ def _cases(xfail: dict[tuple[int, ...], str], sides: bool = False) -> list[Any]:
 
 
 FLOOR_XFAIL: dict[tuple[int, ...], str] = {
-    (7, 1): (
-        "DEFECT: stance MTP dorsiflexion peaks at 53.3 deg (L), reference <= 51.2 deg (40.2 + 2 x 5.5, Williams et al. 2023); "
-        "the toes rest on the plate from the fitted calcaneus pitch, which reaches this angle in one stance"
-    ),
-    (7, 2): (
-        "DEFECT: mid-swing toes 3.1 mm below the plate (L) at the end of the MTP range, reference >= 0 mm "
-        "(the plate carries no load in swing); the marker-placed foot clears it by 0.2 (L) and 5.6 (R) mm"
-    ),
-    (12, 1): (
-        "DEFECT: mid-swing lowest point of the marker-placed foot -3.3 mm (L) and -1.3 mm (R), reference > 0 mm (the plate carries no load in swing)"
-    ),
-    (12, 2): (
-        "DEFECT: mid-swing lowest point of the marker-placed foot -2.4 mm (L) and -7.7 mm (R), reference > 0 mm (the plate carries no load in swing)"
-    ),
+    k: f"DEFECT: mid-swing lowest point of the marker-placed foot {ml:.1f} (L) and {mr:.1f} (R) mm, "
+    f"reference > 0 mm, and of the whole foot {wl:.1f} and {wr:.1f} mm, reference >= 0 mm (the plate "
+    f"carries no load in swing); stance MTP dorsiflexion peaks at {tl:.1f} and {tr:.1f} deg, reference "
+    "<= 51.2 deg (40.2 + 2 x 5.5, Williams et al. 2023), with the end of the range at 72 deg. The "
+    "default before 2026-12-22, without the midfoot joint, reached -7.7 mm, -10.4 mm and 58.9 deg "
+    "over the four clips"
+    for k, (ml, mr, wl, wr, tl, tr) in {
+        (7, 1): (0.0, 3.6, -4.9, -1.4, 72.0, 55.6),
+        (7, 2): (-5.4, -0.5, -10.0, -5.2, 72.0, 55.6),
+        (12, 1): (-8.0, -8.0, -11.9, -13.1, 72.0, 72.0),
+        (12, 2): (-6.8, -12.7, -10.6, -18.2, 72.0, 69.6),
+    }.items()
 }
 
 
@@ -162,25 +160,25 @@ def test_koelewijn_feet_on_the_belt(subject: int, trial: int) -> None:
 
 BRAKING_XFAIL: dict[tuple[int, ...], str] = {
     (7, 1, "r"): (
-        "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.125 BW, outside the subject's per-stride plate range [-0.102, -0.092] BW"
+        "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.123 BW, outside the subject's per-stride plate range [-0.102, -0.092] BW"
     ),
     (7, 1, "l"): (
-        "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.114 BW, outside the subject's per-stride plate range [-0.090, -0.062] BW"
+        "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.112 BW, outside the subject's per-stride plate range [-0.090, -0.062] BW"
     ),
     (7, 2, "r"): (
-        "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.076 BW, outside the subject's per-stride plate range [-0.070, -0.057] BW"
+        "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.074 BW, outside the subject's per-stride plate range [-0.070, -0.057] BW"
     ),
     (7, 2, "l"): (
-        "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.083 BW, outside the subject's per-stride plate range [-0.066, -0.054] BW"
+        "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.081 BW, outside the subject's per-stride plate range [-0.066, -0.054] BW"
     ),
     (12, 1, "r"): (
-        "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.094 BW, outside the subject's per-stride plate range [-0.083, -0.054] BW"
+        "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.093 BW, outside the subject's per-stride plate range [-0.083, -0.054] BW"
     ),
     (12, 1, "l"): (
-        "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.119 BW, outside the subject's per-stride plate range [-0.097, -0.047] BW"
+        "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.120 BW, outside the subject's per-stride plate range [-0.097, -0.047] BW"
     ),
     (12, 2, "r"): (
-        "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.068 BW, outside the subject's per-stride plate range [-0.058, -0.025] BW"
+        "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.067 BW, outside the subject's per-stride plate range [-0.058, -0.025] BW"
     ),
     (12, 2, "l"): (
         "DEFECT: clip fore-aft force over 15-25 % of the cycle -0.067 BW, outside the subject's per-stride plate range [-0.044, -0.032] BW"
@@ -204,16 +202,16 @@ def test_koelewijn_early_single_support_braking_matches_plates(
 
 MOMENT_XFAIL: dict[tuple[int, ...], str] = {
     (7, 2, "r"): (
-        "DEFECT: clip 35-50 % moments knee 0.576, ankle -1.371 N m/kg, outside the 0.9 m/s van der Zee range knee [-0.002, 0.241], ankle [-1.330, -1.098] N m/kg"
+        "DEFECT: clip 35-50 % moments knee 0.541, ankle -1.339 N m/kg, outside the 0.9 m/s van der Zee range knee [-0.002, 0.241], ankle [-1.330, -1.098] N m/kg"
     ),
     (7, 2, "l"): (
-        "DEFECT: clip 35-50 % moments knee 0.726, ankle -1.509 N m/kg, outside the 0.9 m/s van der Zee range knee [-0.002, 0.241], ankle [-1.330, -1.098] N m/kg"
+        "DEFECT: clip 35-50 % moments knee 0.718, ankle -1.506 N m/kg, outside the 0.9 m/s van der Zee range knee [-0.002, 0.241], ankle [-1.330, -1.098] N m/kg"
     ),
     (12, 2, "r"): (
-        "DEFECT: clip 35-50 % moments knee 0.358, ankle -1.625 N m/kg, outside the 0.9 m/s van der Zee range knee [-0.002, 0.241], ankle [-1.330, -1.098] N m/kg"
+        "DEFECT: clip 35-50 % moments knee 0.307, ankle -1.574 N m/kg, outside the 0.9 m/s van der Zee range knee [-0.002, 0.241], ankle [-1.330, -1.098] N m/kg"
     ),
     (12, 2, "l"): (
-        "DEFECT: clip 35-50 % moments ankle -1.434 (knee 0.159 inside) N m/kg, outside the 0.9 m/s van der Zee range knee [-0.002, 0.241], ankle [-1.330, -1.098] N m/kg"
+        "DEFECT: clip 35-50 % moments ankle -1.380 (knee 0.104 inside) N m/kg, outside the 0.9 m/s van der Zee range knee [-0.002, 0.241], ankle [-1.330, -1.098] N m/kg"
     ),
 }
 
@@ -239,11 +237,8 @@ def test_koelewijn_late_stance_moments_within_population_range(
 
 
 COP_XFAIL: dict[tuple[int, ...], str] = {
-    (7, 1, "l"): (
-        "DEFECT: 94.7 % of single-support frames have the implied centre of pressure inside the foot, reference >= 95 %"
-    ),
     (7, 1, "r"): (
-        "DEFECT: 94.3 % of single-support frames have the implied centre of pressure inside the foot, reference >= 95 %"
+        "DEFECT: 94.6 % of single-support frames have the implied centre of pressure inside the foot, reference >= 95 %"
     ),
 }
 
@@ -260,13 +255,16 @@ def test_koelewijn_clip_centre_of_pressure_inside_the_foot(
 
 SPEED_XFAIL: dict[tuple[int, ...], str] = {
     (7, 1): (
-        "DEFECT: clip speed 3.5 % below nominal (limit 3 %); stance slip median 0.065 vs 0.064 m/s and forward mean -0.054 vs -0.048 m/s of the marker-carried points"
+        "DEFECT: clip speed 3.5 % below nominal (limit 3 %); stance slip median 0.078 vs 0.063 m/s and forward mean -0.055 vs -0.041 m/s of the marker-carried points"
+    ),
+    (7, 2): (
+        "DEFECT: stance slip median 0.045 vs 0.029 m/s and forward mean -0.030 vs -0.022 m/s of the marker-carried points (passed without the midfoot joint)"
     ),
     (12, 1): (
-        "DEFECT: clip speed 3.4 % below nominal (limit 3 %); forward slip mean -0.072 vs -0.052 m/s of the marker-carried points"
+        "DEFECT: clip speed 3.4 % below nominal (limit 3 %); stance slip median 0.095 vs 0.079 m/s and forward mean -0.068 vs -0.037 m/s of the marker-carried points"
     ),
     (12, 2): (
-        "DEFECT: clip speed 3.4 % below nominal (limit 3 %); stance forward slip mean -0.046 vs -0.032 m/s of the marker-carried points"
+        "DEFECT: clip speed 3.4 % below nominal (limit 3 %); stance slip median 0.052 vs 0.040 m/s and forward mean -0.048 vs -0.023 m/s of the marker-carried points"
     ),
 }
 

@@ -68,7 +68,7 @@ folder of retargeted clips.
 
 `supermimic.env.make_task_env(TaskEnvCfg(...), device, seed)` builds the task with
 `make_env(EnvConfig("myoMimic-v0", ctrl_dt=..., task_kwargs={"preset": "supermimic", "overrides": {...}}), backend="mjlab")`.
-`TaskEnvCfg`'s defaults are the task's `supermimic` preset (the registered default): 50 Hz control, no muscle
+`TaskEnvCfg`'s defaults are the registered preset of `myoMimic-v0`, `supermimic`: 50 Hz control, no muscle
 observations, return-based resets with the reset-statistics fix and 30 % of the resets before recent failure points.
 
 ## Bodies
@@ -87,7 +87,7 @@ loads only with `accept_contract_mismatch`.
 |---|---|---|
 | `myofullbody` (default) | `myoMimic-v0` | myo_sim's MyoFullBody; the KIT benchmark |
 | `myofullbody_v2_native` | `myoMimicFullbodyV2-v0` | v2 with every pass off (`FullbodyV2SpecConfig.all_passes_off`) |
-| `myofullbody_v2` | `myoMimicFullbodyV2-v0` | v2 defaults (`FullbodyV2SpecConfig()`): elastic leg muscles, the `ref_male_pcsa` variant, the measured toe range and the windlass pulley, and the 20 anatomy fixes (since 2026-12-16 also the measured trunk mass, intervertebral curves, thoracic transversospinalis, toe axis and shoulder fibre lengths; 390 actuators) |
+| `myofullbody_v2` | `myoMimicFullbodyV2-v0` | v2 defaults (`FullbodyV2SpecConfig()`): elastic leg muscles, the `ref_male_pcsa` variant, the measured toe range and the windlass pulley, and the 24 anatomy fixes (since 2026-12-16 also the measured trunk mass, intervertebral curves, thoracic transversospinalis, toe axis and shoulder fibre lengths; since 2026-12-22 the midfoot joint with the forefoot as its own body (6 touch values), the heel pad, the hip extensors' stretch curve and the trunk centres of mass; 390 actuators) |
 | `myofullbody_v2_rigid` | `myoMimicFullbodyV2-v0` | the v2 default before 2026-12-13 (`FullbodyV2SpecConfig.rigid()`): rigid tendons, no strength variant, myo_sim's toe range, no pulley; the base of the bodies below |
 | `myofullbody_v2_calibrated` | `myoMimicFullbodyV2-v0` | rigid v2 with the `ref_male_rigid` strength variant |
 | `myofullbody_v2_elastic` | `myoMimicFullbodyV2-v0` | rigid v2 with elastic-tendon leg muscles (below) |
@@ -98,9 +98,7 @@ loads only with `accept_contract_mismatch`.
 | `myofullbody_v2_wide_elastic` | `myoMimicFullbodyV2-v0` | rigid v2 with elastic leg muscles and the `ref_male_wide_elastic` variant (also shifts the passive fiber curve) |
 | `myofullbody_v2_calf_elastic` | `myoMimicFullbodyV2-v0` | `myofullbody_v2_wide_elastic` with the `ref_male_calf_elastic` variant: soleus and gastrocnemius peak forces refitted so plantarflexion strength matches measurements with the knee extended and flexed |
 | `myofullbody_v2_elastic_toe` | `myoMimicFullbodyV2-v0` | `myofullbody_v2_elastic` with the measured toe dorsiflexion limit (`fix_toe_range`, -72 deg instead of -30 deg) and the plantar-fascia windlass pulley (`fix_windlass_pulley`); needs clips fitted to its toe range |
-| `myofullbody_v2_calf_calibrated` | `myoMimicFullbodyV2-v0` | the default anatomy (all 20 anatomy fixes) with the `ref_male_calf_elastic` variant instead of `ref_male_pcsa`; same kinematic fingerprint as `myofullbody_v2`, so it trains on the same clips |
-| `myofullbody_v2_midfoot` | `myoMimicFullbodyV2-v0` | the default v2 with the midfoot (Chopart) joint (`enable_midfoot`): the arch bends under load and the forefoot is its own body (6 touch values instead of 4); needs clips fitted to it |
-| `myofullbody_v2_midfoot_heel_pad` | `myoMimicFullbodyV2-v0` | `myofullbody_v2_midfoot` with the heel pad (`enable_heel_pad`): the calcaneal sole capsules compress like the measured heel pad; contact parameters only, so it trains on the midfoot body's clips and subject records |
+| `myofullbody_v2_calf_calibrated` | `myoMimicFullbodyV2-v0` | the default anatomy (all 24 anatomy fixes) with the `ref_male_calf_elastic` variant instead of `ref_male_pcsa`; same kinematic fingerprint as `myofullbody_v2`, so it trains on the same clips |
 
 There is no rigid calf body: with a rigid tendon, no choice of soleus and gastrocnemius strength and tendon
 slack meets the measured plantarflexion strength at both knee angles while keeping the fibres above 0.5 optimal
@@ -132,8 +130,9 @@ on every body; `tests/test_runner.py` checks the analytic terms against the env 
 
 ## Presets
 
-`TaskEnvCfg.preset` (`--env.preset`) selects the task's preset: `supermimic` (default; the tracking reward) or
-`fullbody_v2`, which adds the task's effort penalties (`EffortCfg`): the mean squared muscle activation and the wasted
+`TaskEnvCfg.preset` (`--env.preset`) selects the task's preset. Without it the body's task gives its registered one:
+`supermimic` (the tracking reward) for `myofullbody`, `fullbody_v2_activation_limit` for the `myofullbody_v2` bodies
+(since 2026-12-22; `supermimic` before). `fullbody_v2` adds the task's effort penalties (`EffortCfg`): the mean squared muscle activation and the wasted
 (co-contracted) muscle torque per body mass of `myosuite.terms.cocontraction`, on the hips, knees and ankles. The
 method differentiates both through imagination (`supermimic/effort.py`), with the env cfg's weights: the activation
 of the state; moment arms as the rates of the muscle lengths under unit velocities of the scored joints

@@ -26,7 +26,9 @@ scaling = pytest.importorskip("myo_sim.scaling")
 
 pytestmark = pytest.mark.tier2
 
-FLEX = FullbodyV2SpecConfig(variant="v2_flex", enable_flex_pads=True)
+FLEX = FullbodyV2SpecConfig(
+    variant="v2_flex", enable_flex_pads=True, enable_heel_pad=False
+)
 FLEX_FINGERS = dataclasses.replace(FLEX, enable_fingers=True)
 P = load_flex_pad_params()
 HEEL_SIZE = (P.heel.value("length"), P.heel.value("width"), P.heel.value("thickness"))

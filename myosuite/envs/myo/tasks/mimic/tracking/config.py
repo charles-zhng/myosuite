@@ -391,7 +391,8 @@ FULLBODY_V2_ACTIVATION_LIMIT = dataclasses.replace(
 The weight equals the activation weight, so holding a joint on its limit costs no less
 than the least activation that would hold it there, up to the moment at which the
 strongest muscle is fully active (:mod:`myosuite.terms.joint_limits`). It is not tuned.
-Observations, actions and the failure rule are ``fullbody_v2``'s."""
+Observations, actions and the failure rule are ``fullbody_v2``'s. The registered preset of
+``myoMimicFullbodyV2-v0`` since 2026-12-22 (``fullbody_v2`` before)."""
 
 FULLBODY_V2_CONTACT = dataclasses.replace(
     FULLBODY_V2,
@@ -431,6 +432,7 @@ PRESETS: dict[str, MimicTaskCfg] = {
     "fullbody_v2_metabolic": FULLBODY_V2_METABOLIC,
 }
 DEFAULT_PRESET = "supermimic"
+"""``myoMimic-v0``'s registered preset, and :class:`~.env.MimicEnv`'s default."""
 
 
 def _replace_path(obj: Any, path: list[str], value: Any) -> Any:

@@ -116,10 +116,11 @@ def test_contact_gradient_reaches_the_action(contact_setup: Any) -> None:
     reaches the action and lowers the reward as the left foot's load grows."""
     a, touch, _, ref, _ = _contact_step(contact_setup, 25.0)
     assert bool((ref[:, 0] == 1).all()) and bool((ref[:, 1] == 0).all())
-    assert bool((touch[:, 2:] > 0).all())
+    left = touch.shape[1] // 2
+    assert bool((touch[:, left:] > 0).all())
     assert a.grad is not None and bool(torch.isfinite(a.grad).all())
     assert float(a.grad.abs().max()) > 0
-    assert bool((touch.grad[:, 2:] < 0).all())
+    assert bool((touch.grad[:, left:] < 0).all())
 
 
 @pytest.mark.tier2

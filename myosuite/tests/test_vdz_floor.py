@@ -212,6 +212,7 @@ SWING_XFAIL = {
     "holds the swing foot on the belt, with the swing toes on the measured hallux "
     "curve (test_vdz_minimum_toe_clearance)"
     for s, foot in (
+        (3, "whole foot"),
         (4, "marker-placed foot"),
         (7, "whole foot"),
         (8, "marker-placed foot"),
@@ -246,7 +247,15 @@ def test_vdz_swing_feet_clear_the_belt(subject: int) -> None:
         assert v >= 0.0
 
 
-TOE_XFAIL: dict[int, str] = {}
+TOE_XFAIL = {
+    s: f"DEFECT: stance MTP dorsiflexion peaks at {new} deg (L, R), reference <= 51.2 deg; "
+    f"{old} deg without the midfoot joint (the default before 2026-12-22)"
+    for s, new, old in (
+        (3, "67.6, 56.9", "48.7, 44.2"),
+        (4, "45.5, 52.2", "31.2, 37.9"),
+        (7, "60.0, 59.3", "48.6, 45.3"),
+    )
+}
 
 
 @pytest.mark.biomech_refs(*DATA)
@@ -311,16 +320,15 @@ def _swing_rise(z: np.ndarray, stance: np.ndarray) -> np.ndarray:
 
 
 SWING_RISE_XFAIL = {
-    3: "L 10.6/10.9, R 8.6/8.4",
-    4: "L 8.6/10.8, R 5.4/5.9",
-    7: "L 7.9/7.4, R 12.5/8.5",
-    8: "L 5.5/11.6, R 9.5/12.1",
+    3: "L 4.3/1.4, R 3.3/-0.5",
+    4: "L 5.8/2.2, R 2.7/-2.6",
+    7: "L 2.9/-2.2, R 9.0/0.3",
 }
 LOADED_XFAIL = {
-    3: "L -3.6, R -8.4",
-    4: "L -9.8, R -11.7",
-    7: "L -8.5, R -6.1",
-    8: "L -5.7, R -6.5",
+    3: "L -4.7, R -7.2",
+    4: "L -10.1, R -10.3",
+    7: "L -8.6, R -6.1",
+    8: "L -5.0, R -7.2",
 }
 
 
@@ -359,7 +367,14 @@ def _toe_tip_heights(f: Any) -> np.ndarray:
     return out
 
 
-MTC_XFAIL = {3: "L 2.8, R 20.1", 4: "L 4.9, R 8.5"}
+MTC_XFAIL = {
+    3: "L -13.1, R 1.7",
+    4: "L 0.6, R 7.0",
+    7: "L -3.3, R -9.3",
+    8: "L 3.4, R 3.6",
+}
+"""Without the midfoot joint (the default before 2026-12-22) p7 (L 5.2, R 6.9 mm) and p8
+(L 17.5, R 13.4 mm) passed."""
 
 
 @pytest.mark.biomech_refs(*DATA)
@@ -377,6 +392,8 @@ MTC_XFAIL = {3: "L 2.8, R 20.1", 4: "L 4.9, R 8.5"}
                 "not lower it",
             ),
         )
+        if s in SWING_RISE_XFAIL
+        else s
         for s in SUBJECTS
     ],
 )

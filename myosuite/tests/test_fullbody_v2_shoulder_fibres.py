@@ -139,7 +139,9 @@ def test_pass_is_idempotent() -> None:
 
     cfg = _config("default", strength_calibration=None)
     spec = build_fullbody_v2_spec(
-        dataclasses.replace(cfg, enable_elastic_muscles=False)
+        dataclasses.replace(
+            cfg, enable_elastic_muscles=False, fix_hip_extensor_passive=False
+        )
     )
     once = spec.copy().compile()
     twice = sf.apply(spec, cfg).compile()

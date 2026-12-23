@@ -183,22 +183,19 @@ PLATE_LIMIT = pytest.mark.xfail(
     "0.77-0.86 mm above the floor, within the 1 mm touch tolerance, 9.6-10.7 mm behind "
     "the axis against the 3 mm criterion; clearing 1 mm at 5 deg needs 11.3 mm",
 )
-VARIANTS = (
-    ("plain", {"fix_forefoot_contacts": False, "fix_toe_axis": False}),
-    ("fix_forefoot_contacts", {"fix_forefoot_contacts": True, "fix_toe_axis": False}),
+VARIANTS = tuple(
     (
-        "fix_forefoot_contacts_midfoot",
-        {"fix_forefoot_contacts": True, "enable_midfoot": True, "fix_toe_axis": False},
-    ),
-    ("plain_toe_axis", {"fix_forefoot_contacts": False, "fix_toe_axis": True}),
-    (
-        "fix_forefoot_contacts_toe_axis",
-        {"fix_forefoot_contacts": True, "fix_toe_axis": True},
-    ),
-    (
-        "fix_forefoot_contacts_midfoot_toe_axis",
-        {"fix_forefoot_contacts": True, "enable_midfoot": True, "fix_toe_axis": True},
-    ),
+        name,
+        dict(fix_forefoot_contacts=contacts, enable_midfoot=midfoot, fix_toe_axis=axis),
+    )
+    for name, contacts, midfoot, axis in (
+        ("plain", False, False, False),
+        ("fix_forefoot_contacts", True, False, False),
+        ("fix_forefoot_contacts_midfoot", True, True, False),
+        ("plain_toe_axis", False, False, True),
+        ("fix_forefoot_contacts_toe_axis", True, False, True),
+        ("fix_forefoot_contacts_midfoot_toe_axis", True, True, True),
+    )
 )
 
 
@@ -361,6 +358,7 @@ def _rising_feet() -> mujoco.MjModel:
         </actuator></mujoco>"""
     )
     cfg = FullbodyV2SpecConfig(
+        enable_midfoot=False,
         fix_toe_range=False,
         fix_windlass_pulley=False,
         fix_forefoot_contacts=True,

@@ -54,7 +54,7 @@ ID = DIRECTIONAL_V2_ENV_ID
 PRESET = "fullbody_v2_motion_free"
 BODIES = {
     "default": None,
-    "midfoot_heel_pad": FullbodyV2SpecConfig(enable_midfoot=True, enable_heel_pad=True),
+    "rigid_foot": FullbodyV2SpecConfig(enable_midfoot=False, enable_heel_pad=False),
 }
 FIXED = {
     "reset.yaw_noise": 0.0,
@@ -147,7 +147,7 @@ def test_spine_shares_are_the_kinematics(body: str) -> None:
 
 def test_start_poses_are_noisy_stands_on_the_ground() -> None:
     """Feet on the ground, joints within range, spread as configured, the same every time."""
-    name = resolve_model(V2_MODEL, BODIES["midfoot_heel_pad"])
+    name = resolve_model(V2_MODEL)
     m = compiled_scene(name)
     info, d = ModelInfo(m), mujoco.MjData(m)
     q = start_poses(name, 0.03, 32)
@@ -249,7 +249,7 @@ def test_twin_parity(body: str) -> None:
     """The twin observes, scores and terminates like the CPU env at 50 Hz control, within
     the bounds of the directional and tracking twins.
 
-    One bound differs on the midfoot body: the foot forces of the reset pose. Standing on
+    One bound differs with the midfoot joint: the foot forces of the reset pose. Standing on
     three parts per foot, the load can be shared in nearly equivalent ways, and
     single-precision Warp shares it up to 3 N differently from the converged CPU solver, with
     the same total (measured 2026-12-22). There it is 1 % of body weight per part.
@@ -258,7 +258,7 @@ def test_twin_parity(body: str) -> None:
     kw = {"body": BODIES[body], "preset": PRESET, "fixed": FIXED, "ctrl_dt": 0.02}
     m = twin_parity(V2_MODEL, parity_device(), **kw)
     allowed = set()
-    if body == "midfoot_heel_pad" and m["obs0_touch"] < 0.01 * 84.3 * 9.81:
+    if body == "default" and m["obs0_touch"] < 0.01 * 84.3 * 9.81:
         allowed = {"obs0_touch"}
     assert not parity_violations(m) - allowed, m
 

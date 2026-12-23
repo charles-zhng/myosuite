@@ -72,6 +72,9 @@ def _model() -> mujoco.MjModel:
 
 def _default_qpos(model: mujoco.MjModel) -> np.ndarray:
     q = model.qpos0.copy()
+    for side in "rl":
+        # flat toes hold the plantar fascia at its taut point, where float32 decides its force
+        q[model.joint(f"mtp_angle_{side}").qposadr[0]] = -np.radians(10.0)
     project_joint_couplings(JointCouplings.from_model(model), q)
     return q
 

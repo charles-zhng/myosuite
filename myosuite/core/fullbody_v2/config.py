@@ -58,8 +58,9 @@ class FullbodyV2SpecConfig:
     range and wraps, and the measured clavicle length; since 2026-12-16 also the
     measured trunk mass profile, the measured intervertebral curves, the thoracic
     transversospinalis, the toe axis in the metatarsal heads and the measured
-    subscapularis and supraspinatus fibre lengths. :meth:`rigid` is the body before
-    all of these.
+    subscapularis and supraspinatus fibre lengths; since 2026-12-22 also the midfoot
+    joint, the heel pad, the hip extensors' measured passive stiffness and the trunk
+    slices' measured centres of mass. :meth:`rigid` is the body before all of these.
 
     Attributes:
         variant: ``"v2"``, or ``"v2_flex"`` with deformable pads.
@@ -96,7 +97,7 @@ class FullbodyV2SpecConfig:
         fix_hip_extensor_passive: The hamstrings' and gluteus maximus' passive fibre curves
             widened to the measured passive hip moment in flexion (Silder et al. 2007;
             :mod:`~myosuite.core.fullbody_v2.hip_extensor_passive`; needs
-            ``enable_elastic_muscles``; default off).
+            ``enable_elastic_muscles``); on by default since 2026-12-22.
         enable_deep_hip_rotators: The short external rotators of the hip (obturator
             internus with the gemelli, obturator externus), sized
             from measured volume and fibre architecture
@@ -140,7 +141,7 @@ class FullbodyV2SpecConfig:
             windlass, Welte et al. 2018's loaded arch angle;
             ``data/midfoot_params.json``); the plantar fascia keeps its cadaver
             stiffness and is taut at 0 deg. Not with ``fix_toe_passive_moment``,
-            the rigid-arch alternative.
+            the rigid-arch alternative; on by default since 2026-12-22.
         fix_toe_range: Toe (MTP) dorsiflexion limit at the measured passive
             range instead of -30 deg; on by default
             (:data:`~myosuite.core.fullbody_v2.anatomy_midfoot_neck.TOE_DORSIFLEXION_LIMIT_DEG`).
@@ -251,7 +252,7 @@ class FullbodyV2SpecConfig:
             in front of the vertebral bodies (Pearsall et al. 1996, CT; Fasser et al.
             2021, biplanar radiographs), 14-37 mm further back at T1-T8
             (:mod:`~myosuite.core.fullbody_v2.trunk_com`; needs
-            ``enable_thoracic_spine``).
+            ``enable_thoracic_spine``); on by default since 2026-12-22.
         fix_wrist_range: Wrist deviation range at measured norms with myo_sim's
             radial-positive sign, 40 deg ulnar to 25 deg radial instead of 10 deg
             ulnar to 25 deg radial (:mod:`~myosuite.core.fullbody_v2.wrist_range`).
@@ -296,7 +297,8 @@ class FullbodyV2SpecConfig:
             heel pad (16.9 mm thick unloaded, 7.8 mm compression at standing load,
             10.5 mm at 1.1 BW) instead of 2.5 mm under one body weight; contact
             parameters only, so the clips are kept
-            (:mod:`~myosuite.core.fullbody_v2.heel_pad`; default off).
+            (:mod:`~myosuite.core.fullbody_v2.heel_pad`; not with
+            ``enable_flex_pads``); on by default since 2026-12-22.
         enable_flex_pads: P3.13, deformable pads
             (:mod:`~myosuite.core.fullbody_v2.flex_pads`, experimental; needs
             ``integrator="discrete"``).
@@ -370,7 +372,7 @@ class FullbodyV2SpecConfig:
     enable_knee_capsule: bool = True
     enable_hip_capsule: bool = True
     fix_hip_capsule: bool = False
-    fix_hip_extensor_passive: bool = False
+    fix_hip_extensor_passive: bool = True
     enable_deep_hip_rotators: bool = True
     segment_passive_params: bool = True
     enable_elastic_muscles: bool = True
@@ -383,7 +385,7 @@ class FullbodyV2SpecConfig:
 
     enable_fingers: bool = False
     fix_hands: bool = True
-    enable_midfoot: bool = False
+    enable_midfoot: bool = True
     fix_toe_range: bool = True
     fix_windlass_pulley: bool = True
     fix_forefoot_contacts: bool = True
@@ -408,7 +410,7 @@ class FullbodyV2SpecConfig:
     enable_leg_inertia: bool = True
     enable_arm_inertia: bool = True
     fix_trunk_mass: bool = True
-    fix_trunk_com: bool = False
+    fix_trunk_com: bool = True
     fix_wrist_range: bool = True
     fix_wrist_wraps: bool = True
     fix_trunk_muscle_paths: bool = True
@@ -419,7 +421,7 @@ class FullbodyV2SpecConfig:
     enable_jrf_sensors: bool = False
     jrf_sensor_groups: tuple[str, ...] = ("joint_loads", "plantar")
 
-    enable_heel_pad: bool = False
+    enable_heel_pad: bool = True
     enable_flex_pads: bool = False
     flex_pad_regions: tuple[str, ...] = ("heel", "fingertip")
     flex_heel_counts: tuple[int, int, int] = (3, 3, 2)
@@ -602,6 +604,10 @@ class FullbodyV2SpecConfig:
             "enable_thoracic_extensors": False,
             "fix_toe_axis": False,
             "fix_shoulder_fibre_lengths": False,
+            "enable_midfoot": False,
+            "enable_heel_pad": False,
+            "fix_hip_extensor_passive": False,
+            "fix_trunk_com": False,
         }
         fields.update(changes)
         return dataclasses.replace(cls(), **fields)

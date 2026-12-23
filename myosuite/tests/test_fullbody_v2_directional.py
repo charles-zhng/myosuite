@@ -41,7 +41,7 @@ pytestmark = pytest.mark.tier2
 
 ID = DIRECTIONAL_V2_ENV_ID
 POLICY_DIM = {
-    V2_MODEL: 1227,
+    V2_MODEL: 1233,
     V2_NATIVE_MODEL: 1079,
 }  # myoMimicFullbodyV2-v0's policy group
 COMMAND_DIM = 2

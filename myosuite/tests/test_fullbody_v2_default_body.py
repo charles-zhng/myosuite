@@ -8,8 +8,9 @@ verified anatomy fixes and the measured-PCSA strength.
 The calf-elastic toe body has elastic leg muscles, the ``ref_male_calf_elastic``
 strength variant, the measured toe dorsiflexion limit and the windlass pulley (the
 body SuperMimic trained as ``myofullbody_v2_calf_elastic_toe`` before 2026-12-13);
-since 2026-12-14 the default adds the anatomy fixes (``ANATOMY_FIXES``) and is
-calibrated with ``ref_male_pcsa``. ``ref_male_calf_elastic`` stays selectable on it.
+since 2026-12-14 the default adds the anatomy fixes (``ANATOMY_FIXES``; the midfoot
+joint, heel pad, hip extensors' passive curve and trunk slices' centres of mass since
+2026-12-22) and is calibrated with ``ref_male_pcsa``. ``ref_male_calf_elastic`` stays selectable on it.
 """
 
 from __future__ import annotations
@@ -33,6 +34,14 @@ pytestmark = pytest.mark.tier2
 
 
 FIXES_OFF = dict.fromkeys(ANATOMY_FIXES, False)
+SINCE_FIT = (
+    "enable_midfoot",
+    "enable_heel_pad",
+    "fix_hip_extensor_passive",
+    "fix_trunk_com",
+)
+"""Fixes on by default since 2026-12-22, after ``ref_male_pcsa`` was fitted. None changes a
+peak force, a fibre length or a moment arm at the hip, knee, ankle, toes or trunk."""
 
 
 def _calf_elastic_toe() -> FullbodyV2SpecConfig:
@@ -48,7 +57,8 @@ def test_default_config_is_rigid_with_the_calibrated_elastic_legs_and_all_fixes(
 ):
     from myosuite.biomechanics import calibration_audit as ca  # noqa: PLC0415
 
-    assert FullbodyV2SpecConfig() == FullbodyV2SpecConfig.rigid(
+    default = FullbodyV2SpecConfig()
+    assert default == FullbodyV2SpecConfig.rigid(
         enable_elastic_muscles=True,
         strength_calibration="ref_male_pcsa",
         fix_toe_range=True,
@@ -56,8 +66,10 @@ def test_default_config_is_rigid_with_the_calibrated_elastic_legs_and_all_fixes(
         **dict.fromkeys(ANATOMY_FIXES, True),
     )
     assert not any(getattr(FullbodyV2SpecConfig.rigid(), f) for f in ANATOMY_FIXES)
-    # the geometry ref_male_pcsa was fitted on
-    assert FullbodyV2SpecConfig() == ca.new_geometry_config("ref_male_pcsa")
+    assert not default.fix_hip_capsule
+    # the geometry ref_male_pcsa was fitted on, before the fixes of 2026-12-22
+    fitted = dataclasses.replace(default, **dict.fromkeys(SINCE_FIT, False))
+    assert fitted == ca.new_geometry_config("ref_male_pcsa")
 
 
 def test_default_without_the_fixes_builds_the_calf_elastic_toe_body() -> None:
@@ -87,7 +99,7 @@ def test_calf_calibration_stays_selectable_on_the_default_geometry() -> None:
 
 OPTIONS = {
     "fingers": {"enable_fingers": True},
-    "midfoot": {"enable_midfoot": True},
+    "rigid_foot": {"enable_midfoot": False},
     "neck": {"enable_neck": True},
     "flexible_spine": {
         "enable_flexible_spine": True,
@@ -95,10 +107,15 @@ OPTIONS = {
         "enable_thoracic_spine": False,
         "fix_thoracic_erector_paths": False,
         "fix_trunk_mass": False,
+        "fix_trunk_com": False,
         "enable_thoracic_extensors": False,
     },
     "load_sensors": {"enable_jrf_sensors": True},
-    "flex_pads": {"variant": "v2_flex", "enable_flex_pads": True},
+    "flex_pads": {
+        "variant": "v2_flex",
+        "enable_flex_pads": True,
+        "enable_heel_pad": False,
+    },
 }
 
 
@@ -177,8 +194,7 @@ def test_parts_compose_with_the_default_and_rigid(body: str, option: str) -> Non
 
     make = FullbodyV2SpecConfig.rigid if body == "rigid" else FullbodyV2SpecConfig
     fields = OPT_IN[option]
-    plain = {k: v for k, v in fields.items() if k == "enable_midfoot"}
-    plain.update({k: False for k in fields if k in ANATOMY_FIXES})
+    plain = {k: k == "enable_midfoot" for k in fields if k in ANATOMY_FIXES}
     base_cfg = make(**plain)
     base = compile_spec(build_fullbody_v2_spec(base_cfg))
     model = compile_spec(build_fullbody_v2_spec(make(**fields)))

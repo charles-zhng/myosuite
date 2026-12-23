@@ -53,7 +53,7 @@ def test_locations_match_the_package() -> None:
     [
         {},
         {"enable_elastic_muscles": True},
-        {"enable_neck": True, "enable_midfoot": True, "enable_fingers": True},
+        {"enable_neck": True, "enable_fingers": True},
     ],
     ids=["default", "elastic_legs", "neck"],
 )

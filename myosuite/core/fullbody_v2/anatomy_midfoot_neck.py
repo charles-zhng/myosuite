@@ -2,7 +2,7 @@
 #
 # This source code is licensed under the Apache 2 license found in the
 # LICENSE file in the root directory of this source tree.
-"""P2.10: midfoot (Chopart) joint and muscled cervical spine, as opt-in toggles.
+"""P2.10: midfoot (Chopart) joint (on by default) and muscled cervical spine (opt-in).
 
 Neck (``enable_neck``). myo_sim's head is a rigid body on the torso (its
 ``neck`` body holds a single cervical mesh). This pass replaces it with
@@ -1350,7 +1350,7 @@ def _sphere_fit(points: np.ndarray) -> tuple[np.ndarray, float]:
     return x[:3], float(np.sqrt(x[3] + x[:3] @ x[:3]))
 
 
-def _foot_mesh_vertices(model: mujoco.MjModel, side: str) -> np.ndarray:
+def foot_mesh_vertices(model: mujoco.MjModel, side: str) -> np.ndarray:
     """Vertices of the ``foot_<side>`` mesh (whole or split) in the ``calcn`` frame."""
     stem = f"{FOOT_MESH_GEOM}_{side}"
     calcn = model.body(f"calcn_{side}").id
@@ -1384,7 +1384,7 @@ def metatarsal_head_spheres(
             or its pieces after the midfoot split.
         side: Foot.
     """
-    verts = _foot_mesh_vertices(model, side)
+    verts = foot_mesh_vertices(model, side)
     q = verts if side == "r" else verts * _MIRROR
     out = {}
     for ray, (lo, hi) in METATARSAL_HEAD_BANDS.items():

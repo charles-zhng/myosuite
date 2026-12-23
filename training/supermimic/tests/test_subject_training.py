@@ -22,8 +22,8 @@ pytest.importorskip("mjlab")
 
 pytestmark = pytest.mark.tier2
 
-BODIES = {"myofullbody_v2": {}, "myofullbody_v2_midfoot": {"enable_midfoot": True}}
-"""Each body and the geometry fields its subject records are derived on."""
+BODIES = {"myofullbody_v2": 6, "myofullbody_v2_rigid": 4}
+"""Each body and its touch values: heel, forefoot and toes per foot, or heel and toes of a rigid foot."""
 
 
 @pytest.fixture(scope="module", params=list(BODIES))
@@ -35,11 +35,13 @@ def subject(request: Any, tmp_path_factory: Any) -> tuple[str, Path, Path]:
     from myosuite.core.fullbody_v2.subject_bodies import (
         REFERENCE_MASS_KG,
         SubjectBody,
+        geometry_fields,
         write_record,
     )
     from myosuite.core.segment_lengths import SEGMENTS
     from myosuite.envs.myo.tasks.mimic.tracking.models import (
         compiled_body,
+        model_cfg,
         resolve_model,
     )
     from myosuite.envs.myo.tasks.mimic.tracking.motion import write_synthetic_clip
@@ -47,9 +49,10 @@ def subject(request: Any, tmp_path_factory: Any) -> tuple[str, Path, Path]:
     body = request.param
     d = tmp_path_factory.mktemp("subject")
     factors = dict.fromkeys(SEGMENTS, 1.0) | {"thigh": 1.1, "shank": 1.1, "trunk": 0.95}
+    base = geometry_fields(model_cfg(resolve_model(body)).body_cfg)
     rec = write_record(
         SubjectBody(subject="X01", dataset="synthetic", tier="segment_lengths", segment_factors=factors,
-                    total_mass=80.0, strength_scale=80.0 / REFERENCE_MASS_KG, base=BODIES[body]),
+                    total_mass=80.0, strength_scale=80.0 / REFERENCE_MASS_KG, base=base),
         d / f"X01_{body}.json",
     )  # fmt: skip
     clips = d / "clips"
@@ -121,11 +124,7 @@ def test_walking_recipe_trains_and_evaluates_on_a_subject_body(
             strict=True,
         )
     )
-    assert (
-        dims["touch"]
-        == (len(MODELS[model].foot_bodies),)
-        == (6 if BODIES[body] else 4,)
-    )
+    assert dims["touch"] == (len(MODELS[model].foot_bodies),) == (BODIES[body],)
     assert (
         kinematic_fingerprint(model)
         == json_meta(clips / "X01_a.npz")["model_fingerprint"]
@@ -172,7 +171,7 @@ def test_cpu_env_steps_on_a_subject_body(subject: tuple[str, Path, Path]) -> Non
     assert (
         u.obs_dims["touch"]
         == len(MODELS[resolve_model(model, cfg)].foot_bodies)
-        == (6 if BODIES[body] else 4)
+        == BODIES[body]
     )
     obs, _ = env.reset(seed=0)
     for _ in range(5):

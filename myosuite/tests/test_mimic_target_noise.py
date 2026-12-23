@@ -210,22 +210,22 @@ def _envs(clip: str):  # noqa: ANN202
     strict=True,
     reason="g94: the default's lumbar master range (-9.0/+3.6 deg) and thoracic levels "
     "(+/-2.9 deg) are narrow against the 1.5 deg drift: the reset clips the perturbed "
-    "joints to their ranges, so reset_qpos differs from the perturbed reference in 89 % "
-    "of frames (up to 0.195 rad, Abs_r3); reset deviation 0.0152 against < 0.1 x 0.1199",
+    "joints to their ranges. 27 of 60 resets deviate from the perturbed reference by more "
+    "than 0.1 of their deviation from the clean clip (32 of 60 before 2026-12-22)",
 )
 def test_reset_state_is_the_perturbed_reference(clip: str) -> None:
-    """Its reset state is the perturbed reference (deviation ~0 against it, not
+    """Its reset states are the perturbed reference (deviation ~0 against it, not
     against the clean clip)."""
     with _envs(clip) as (noisy, clean):
-        un, uc = noisy.unwrapped, clean.unwrapped
-        noisy.reset(seed=4)
-        f = un.frame
-        s, feats = un._state_features()
-        lib_c = uc.motion
-        fc = f % int(lib_c.clip_len[0]) + int(lib_c.clip_start[0])
-        dev_n = mt.deviation(np, s, feats, un.motion.ref(f), "rel_site")
-        dev_c = mt.deviation(np, s, feats, lib_c.ref(fc), "rel_site")
-        assert float(dev_n) < 0.1 * float(dev_c)
+        un, lib_c = noisy.unwrapped, clean.unwrapped.motion
+        for seed in range(10):
+            noisy.reset(seed=seed)
+            f = un.frame
+            s, feats = un._state_features()
+            fc = f % int(lib_c.clip_len[0]) + int(lib_c.clip_start[0])
+            dev_n = mt.deviation(np, s, feats, un.motion.ref(f), "rel_site")
+            dev_c = mt.deviation(np, s, feats, lib_c.ref(fc), "rel_site")
+            assert float(dev_n) < 0.1 * float(dev_c), seed
 
 
 def test_observation_and_reward_read_the_perturbed_library(clip: str) -> None:

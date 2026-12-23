@@ -54,27 +54,27 @@ PINNED_PLATFORM = ("4.1.0", "Linux", "x86_64")
 """``(mujoco version, system, machine)`` the digests were recorded on."""
 
 DIGESTS: dict[str, str] = {
-    "default": "78d842e5878536ae6ced6d214dd81110a884d4ee6c7bc4d5b06a867808fa7f3c",
+    "default": "f4006506a006f648d83a00aa2e1992ae68070498919e601f199dc1ad37417efe",
     "rigid": "efb96ad64eb6ca5a21fd543a26f3d66e2b9cc5a2a653b1c0e489b1739fa167e4",
-    "calf": "3ca961d43cd429de5153e94cf91a0df8e73d215200d1ac74c387660c3ec6f756",
-    "subject": "ff1c6bddf1e098c553faac1b3d26fa2e599d1b1974b57ed6da56140864b78830",
+    "calf": "ba44e5858809ecfb7e353d625b953676192ef32f11034724cb02966bab7e36ed",
+    "subject": "c910c7f155848cf77c0f4d19a37e896ad400d91f65b3236f04c416deb24c64db",
 }
 """SHA-256 of each body's compiled model (``mj_saveModel``), built with empty spec
 caches and one BLAS thread (the last bits of the build follow the BLAS thread
 count), whatever was built before it in the process. A change that alters a body
 on purpose updates these."""
 
-DEFAULT_FINGERPRINT = "e451555c5ceb1ea9"
+DEFAULT_FINGERPRINT = "a65195c2b04a06ec"
 
 HASH_SEED = "12"
 """``PYTHONHASHSEED`` of the fresh-interpreter builds: on CPython 3.12 it orders a
 set of segment names so that a sum over them once rounded the subject's trunk
 factor one bit off."""
 
-MAX_COMPILES = 52
+MAX_COMPILES = 58
 """Compiles of one cold build of the default body (84 before the build shared its
 spec before scaling with its reference bodies; 43 before the five passes turned on
-on 2026-12-16)."""
+on 2026-12-16, 52 before the four of 2026-12-22)."""
 
 
 def model_digest(model: mujoco.MjModel) -> str:
