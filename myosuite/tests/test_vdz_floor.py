@@ -115,8 +115,11 @@ def _heights(subject: int) -> tuple[np.ndarray, np.ndarray]:
     return tc.foot_contacts(f.model, f.qpos)[0], f.stance
 
 
-MARKER_FOOT = (("calcn_l",), ("calcn_r",))
-"""The bodies of each foot the foot markers place (the toes are set by the fit)."""
+def _marker_foot(m: mujoco.MjModel) -> tuple[tuple[str, ...], ...]:
+    """The bodies of each foot the foot markers place (the toes are set by the fit)."""
+    from myosuite.core import trajectory_contacts as tc  # noqa: PLC0415
+
+    return tuple(side[:-1] for side in tc.foot_bodies(m))
 
 
 def _phase_part(mask: np.ndarray, lo: float, hi: float) -> np.ndarray:
@@ -158,7 +161,7 @@ def _synthetic_standing() -> tuple[
         for s in "LR"
         for n in ("GTR", "LEP", "MEP", "LML", "MML", "CAL", "5TH", "AC", "EP", "WR")
     ) + ("LASI", "RASI", "SACR")
-    bodies = vdz.marker_bodies(labels)
+    bodies = vdz.marker_bodies(labels, m)
     off = vdz.anatomical_offsets(m, labels)
     static = {}
     for n in labels:
@@ -231,7 +234,7 @@ def test_vdz_swing_feet_clear_the_belt(subject: int) -> None:
 
     f = _fit(subject)
     h, stance = _heights(subject)
-    foot = tc.foot_contacts(f.model, f.qpos, MARKER_FOOT)[0]
+    foot = tc.foot_contacts(f.model, f.qpos, _marker_foot(f.model))[0]
     swing = _phase_part(~stance, 0.2, 0.8)
     low = [float(foot[swing[:, s], s].min()) for s in range(2)]
     toes = [float(h[swing[:, s], s].min()) for s in range(2)]

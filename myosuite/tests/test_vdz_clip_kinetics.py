@@ -126,7 +126,7 @@ def _marker_slip(subject: int) -> dict[str, float]:
     coll = m.geom_contype.astype(bool) | m.geom_conaffinity.astype(bool)
     geoms = [
         [g for g in np.flatnonzero(coll) if m.body(int(m.geom_bodyid[g])).name in side]
-        for side in tc.FOOT_BODIES
+        for side in tc.foot_bodies(m)
     ]
     d = mujoco.MjData(m)
     low = np.empty((len(q), 2, 3))
