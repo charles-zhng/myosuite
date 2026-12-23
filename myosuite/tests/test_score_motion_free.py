@@ -79,6 +79,20 @@ def test_force_measures_of_a_known_step(smf) -> None:
     assert m["vertical ground force"][10] == pytest.approx(1.2, abs=1e-6)
 
 
+def test_quick_strides_are_scored(smf) -> None:
+    """Strides of 0.5 s count: a policy without a reference clip may step faster than the
+    recorded walks behind the other scripts' 0.6 s minimum."""
+    hs = np.arange(2.0, 9.9, 0.5)
+    r = {
+        "heel_strike_r": hs, "toe_off_r": hs + 0.3, "time": np.arange(1, 501) * 0.02,
+        "gait_cycles_r": np.zeros((0, 2)),
+    }  # fmt: skip
+    cycles = smf.gait_cycles(r, "r", 2.0)
+    np.testing.assert_allclose(np.diff(cycles, axis=1), 0.5)
+    assert len(cycles) == len(hs) - 1
+    assert len(smf.cycles_and_stance(hs, hs + 0.3, 2.0, 10.0)[0]) == len(hs) - 1
+
+
 def test_records_an_episode_without_a_clip(smf, tmp_path) -> None:
     """The recorder writes the rollout layout without ``ref_*`` fields; on the midfoot body
     the foot force it takes the gait events from includes the forefoot."""
