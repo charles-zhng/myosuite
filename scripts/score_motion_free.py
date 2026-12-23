@@ -56,6 +56,9 @@ SPEED = 1.25
 SPEED_RANGE = (1.10, 1.40)
 """Command +- the flat band of the task's velocity reward [m/s]."""
 MIN_COMPLETE = 0.9
+CYCLE_S = (0.3, 2.0)
+"""Accepted gait-cycle durations [s]. The other scoring scripts start at 0.6 s, which
+recorded walks satisfy; a policy without a reference clip may step faster."""
 G = 9.81
 LOADING_WINDOW = 0.15
 """Share of stance searched for the loading rate."""
@@ -160,10 +163,18 @@ def cycles_and_stance(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Gait cycles ``(K, 2)`` inside ``[t0, t1]`` and the toe-off time inside each."""
     hs, to = np.asarray(hs, float), np.asarray(to, float)
-    cyc = sjk._cycles_in(hs, t0, t1)
+    cyc = gc.side_cycles(hs, t0, *CYCLE_S)
+    cyc = cyc[cyc[:, 1] <= t1]
     off = np.array([next((x for x in to if a < x < b), np.nan) for a, b in cyc])
     ok = np.isfinite(off)
     return cyc[ok], off[ok]
+
+
+def gait_cycles(r: dict[str, Any], side: str, skip_s: float) -> np.ndarray:
+    """Gait cycles ``(K, 2)`` of one foot of a rollout that start after *skip_s*, of any
+    duration in :data:`CYCLE_S` (the file's own ``gait_cycles_r`` leaves out those
+    shorter than 0.6 s)."""
+    return gc.side_cycles(r[f"heel_strike_{side}"], skip_s, *CYCLE_S)
 
 
 def force_measures(
@@ -222,6 +233,7 @@ def episode(r: dict[str, Any], skip_s: float) -> dict[str, Any]:
     r.setdefault("ref_qpos", np.full_like(r["qpos"], np.nan))
     r.setdefault("ref_qvel", np.full_like(r["qvel"], np.nan))
     r.setdefault("clip", "")
+    cycles_r = r["gait_cycles_r"] = gait_cycles(r, "r", skip_s)
     opts = argparse.Namespace(skip_s=skip_s, lowpass_hz=6.0)
     a = sjk.analyse_rollout(r, opts)
     model, _ = sjk.model_for(r)
@@ -282,7 +294,6 @@ def episode(r: dict[str, Any], skip_s: float) -> dict[str, Any]:
         np.nanmean(cc.window_mean(cop, *cc.MIDSTANCE))
     )
 
-    cycles_r = gc.side_cycles(r["heel_strike_r"], skip_s)
     seg = gc.anatomical_frames(model, np.asarray(r["qpos"]), gc.SEGMENT_BODIES)
     ranges = gc.curve_ranges(gc.model_motion(seg, t, cycles_r))
     for k in ROM:
