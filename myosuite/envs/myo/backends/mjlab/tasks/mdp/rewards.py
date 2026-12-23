@@ -114,6 +114,28 @@ class metabolic_power(ManagerTermBase):  # noqa: N801  (mjlab term style)
         )
 
 
+def limit_torque_from_sim(sim: Any, share: torch.Tensor) -> torch.Tensor:
+    """:func:`~myosuite.terms.joint_limits.joint_limit_torque` of every env, ``(N,)``.
+
+    Args:
+        sim: The mjlab simulation (after its ``forward``).
+        share: ``(njnt,)`` factor of each joint of the scene.
+    """
+    # accepted: no entity.data API for the constraint rows
+    d = sim.wp_data
+    kind = wp.to_torch(d.efc.type)
+    rows = torch.arange(kind.shape[1], device=kind.device)
+    return joint_limit_torque(
+        torch,
+        kind,
+        wp.to_torch(d.efc.id).long(),
+        wp.to_torch(d.efc.force),
+        rows < wp.to_torch(d.nefc)[:, None],
+        int(mujoco.mjtConstraint.mjCNSTR_LIMIT_JOINT),
+        share,
+    )
+
+
 class limit_torque(ManagerTermBase):  # noqa: N801  (mjlab term style)
     """Joint-limit torque priced as mean squared muscle activation, shape ``(N,)``.
 
@@ -139,16 +161,4 @@ class limit_torque(ManagerTermBase):  # noqa: N801  (mjlab term style)
 
     def __call__(self, env: ManagerBasedRlEnv, entity_name: str) -> torch.Tensor:
         del entity_name
-        # accepted: no entity.data API for the constraint rows
-        d = env.sim.wp_data
-        kind = wp.to_torch(d.efc.type)
-        rows = torch.arange(kind.shape[1], device=kind.device)
-        return joint_limit_torque(
-            torch,
-            kind,
-            wp.to_torch(d.efc.id).long(),
-            wp.to_torch(d.efc.force),
-            rows < wp.to_torch(d.nefc)[:, None],
-            int(mujoco.mjtConstraint.mjCNSTR_LIMIT_JOINT),
-            self._prices,
-        )
+        return limit_torque_from_sim(env.sim, self._prices)

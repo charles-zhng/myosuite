@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "myosuite-td3"
+version = "0.1.0"
+description = "TD3 with large batches and a distributional critic (FastTD3) for MyoSuite tasks on mjlab"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE", "LICENSE-FastTD3.txt"]
+# Trains registered MyoSuite tasks; install MyoSuite from the same checkout first.
+dependencies = ["myosuite[mjlab]", "numpy", "torch", "tyro"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+td3-train = "myosuite_td3.train:main"
+
+[tool.setuptools.packages.find]
+include = ["myosuite_td3*"]

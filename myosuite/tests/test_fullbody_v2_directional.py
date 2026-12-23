@@ -318,18 +318,28 @@ def _parity(
     body=None,
     mj_overrides: dict | None = None,
     mj_action: float = 0.1,
+    preset: str = "fullbody_v2",
+    fixed: dict | None = None,
+    ctrl_dt: float | None = None,
 ) -> dict[str, float]:
-    """Reset obs, reset-state reward and 5 open-loop control steps (25 physics steps),
-    CPU vs twin; *mj_overrides* / *mj_action* mutate the twin only."""
+    """Reset obs, reset-state reward and 5 open-loop control steps, CPU vs twin, from the
+    start state *fixed*; *mj_overrides* / *mj_action* mutate the twin only."""
     torch = pytest.importorskip("torch")
-    tk = {"overrides": dict(FIXED), **({"body": body} if body else {})}
-    mtk = {**tk, "overrides": {**FIXED, **(mj_overrides or {})}}
+    fixed = FIXED if fixed is None else fixed
+    tk = {
+        "preset": preset,
+        "overrides": dict(fixed),
+        **({"body": body} if body else {}),
+    }
+    mtk = {**tk, "overrides": {**fixed, **(mj_overrides or {})}}
     mj = make_env(
-        EnvConfig(ID, backend="mjlab", num_envs=1, task_kwargs=mtk),
+        EnvConfig(ID, backend="mjlab", num_envs=1, task_kwargs=mtk, ctrl_dt=ctrl_dt),
         model=model,
         device=device,
     )
-    cpu = make_env(EnvConfig(ID, task_kwargs=tk), model=model).unwrapped
+    cpu = make_env(
+        EnvConfig(ID, task_kwargs=tk, ctrl_dt=ctrl_dt), model=model
+    ).unwrapped
     try:
         obs_mj, _ = mj.reset()
         obs_cpu, _ = cpu.reset(seed=0)
