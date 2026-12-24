@@ -133,6 +133,27 @@ the OpenSim 4.5.2 settings it was computed with.
 
 ## Third-party notices
 
+### MoBL-ARMS upper-limb model: non-commercial use only
+
+The arm muscles of `myofullbody_v2` come from the MoBL-ARMS Dynamic Upper Limb model
+(https://simtk.org/projects/upexdyn), through `myo_sim` and through
+`muscle_params_native.csv` and `muscle_params_curves.json`, whose arm rows are fitted to it.
+Both files are read when the default body is built. The SimTK project page licenses MoBL-ARMS
+under BSD-3-Clause terms for **non-commercial use only**, asks for citation, and requires a
+separate licence for commercial use. The download holds no licence file, so its text is not
+reproduced here.
+
+Treat every body built by this package, and files derived from one, as limited to
+non-commercial use, although the code is Apache-2.0. Cite the arm model as "modified from Saul
+et al. (2015) as described by McFarland et al. (2019)" (references in the table above).
+
+### 2nd Hand model: licence not known
+
+The rows of the small finger muscles in the same two files are fitted to the 2nd Hand model
+(`second_hand`; the arm model does not contain these muscles). Its
+archive holds no licence and none was found when it was obtained. Check the licence before
+redistributing the body.
+
 ### Mortensen et al. (2018) head and neck model
 
 `neck_skeleton.json`, `neck_muscles.csv` and `neck_path_points.csv` are derived from

@@ -177,6 +177,10 @@ Full-body MuscleMimic: [5.1 Load Policy](tutorials/5.1_Fullbody_Load_Policy.ipyn
 
 [Apache License](LICENSE).
 
+The `myofullbody_v2` body model is limited to non-commercial use: its arm muscles derive from MoBL-ARMS, which is
+licensed for non-commercial use only. See the
+[third-party notices](myosuite/core/fullbody_v2/README.md#third-party-notices).
+
 ## Citation
 
 If you use MyoSuite, please cite the MyoSuite paper:
