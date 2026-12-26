@@ -195,6 +195,10 @@ class FullbodyV2SpecConfig:
             (Wang et al. 2021, knee 20 deg), which also puts the knee-extended
             slack angle at the elastography means
             (:mod:`~myosuite.core.fullbody_v2.calf_slack`); opt-in.
+        fix_vasti_tendon_strain: Tendon strain of the three vasti at peak force from
+            the stretch of the vastus lateralis tendon and aponeurosis measured by
+            ultrasound (:mod:`~myosuite.core.fullbody_v2.vasti_tendon`; needs
+            ``enable_elastic_muscles``); opt-in.
         enable_neck: P2.10, muscled cervical spine.
         enable_flexible_spine: P2.11, the lumbar spine pass
             (:mod:`~myosuite.core.fullbody_v2.anatomy_spine`); its stages are
@@ -396,6 +400,7 @@ class FullbodyV2SpecConfig:
     enable_foot_intrinsics: bool = True
     fix_gastrocnemius_condyles: bool = True
     fix_calf_slack: bool = False
+    fix_vasti_tendon_strain: bool = False
     enable_neck: bool = False
     enable_flexible_spine: bool = False
     spine_reconcile_kinematics: bool = True
@@ -530,6 +535,8 @@ class FullbodyV2SpecConfig:
             )
         if self.fix_hip_extensor_passive and not self.enable_elastic_muscles:
             raise ValueError("fix_hip_extensor_passive needs enable_elastic_muscles")
+        if self.fix_vasti_tendon_strain and not self.enable_elastic_muscles:
+            raise ValueError("fix_vasti_tendon_strain needs enable_elastic_muscles")
         if self.enable_heel_pad and (
             self.enable_flex_pads or not self.enable_elliptic_contacts
         ):

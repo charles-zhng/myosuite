@@ -56,14 +56,26 @@ BAND_DEFECTS = {
     "the vasti sit at fl 1.25-1.30 and rectus femoris at fl 0.58 at full activation",
 }
 
+BODIES: dict[str, dict[str, bool]] = {
+    "default": {},
+    "strain": {"fix_vasti_tendon_strain": True},
+}
+"""The default body and it with the opt-in quadriceps tendon options."""
+OPTION_DEFECTS = {
+    ("strain", "mid_range"): "g156: 1.95 N m/kg against 3.19 (2.92-3.45); default 1.90",
+    ("strain", "flexed"): "g156: 1.18 N m/kg against 2.78 (2.50-3.06); default 1.00",
+}
+"""Bands that still fail with an option on."""
+
 
 @cache
-def _model():  # noqa: ANN202
+def _model(body: str = "default"):  # noqa: ANN202
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
     from myosuite.core.fullbody_v2 import build_fullbody_v2_spec  # noqa: PLC0415
     from myosuite.physics import elastic_muscle as em  # noqa: PLC0415
 
-    return em.compile_spec(build_fullbody_v2_spec(FullbodyV2SpecConfig()))
+    cfg = FullbodyV2SpecConfig(**BODIES[body])
+    return em.compile_spec(build_fullbody_v2_spec(cfg))
 
 
 def knee_extension_torque(
@@ -105,6 +117,32 @@ def test_knee_extension_strength_within_the_pooled_norm(band: str) -> None:
     angles = np.arange(lo_deg, hi_deg + 1e-9, BAND_STEP_DEG)
     per_kg = float(knee_extension_torque(model, angles).mean() / model.body_mass.sum())
     assert lo <= per_kg <= hi, (band, round(per_kg, 2), (lo, hi))
+
+
+@pytest.mark.parametrize(
+    ("body", "band"),
+    [
+        pytest.param(
+            body,
+            band,
+            id=f"{body}-{band}",
+            marks=pytest.mark.xfail(strict=True, reason=OPTION_DEFECTS[(body, band)])
+            if (body, band) in OPTION_DEFECTS
+            else (),
+        )
+        for body in BODIES
+        if body != "default"
+        for band in SARABON_MEN_EXTENSION
+    ],
+)
+def test_knee_extension_strength_with_the_tendon_options(body: str, band: str) -> None:
+    """The same norm and limits with the opt-in quadriceps tendon options on."""
+    model = _model(body)
+    (lo_deg, hi_deg), _, (lo, hi) = SARABON_MEN_EXTENSION[band]
+    angles = np.arange(lo_deg, hi_deg + 1e-9, BAND_STEP_DEG)
+    per_kg = float(knee_extension_torque(model, angles).mean() / model.body_mass.sum())
+    print(f"{body} {band}: {per_kg:.2f} N m/kg, 95 % CI {(lo, hi)}")
+    assert lo <= per_kg <= hi, (body, band, round(per_kg, 2), (lo, hi))
 
 
 @pytest.mark.parametrize("band", list(SARABON_MEN_EXTENSION))

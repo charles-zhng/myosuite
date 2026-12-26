@@ -10,7 +10,8 @@
   groups pooled by size); 27 mm, Stafilidis et al. 2005 (Eur J Appl Physiol 94:317, 12
   sprinters, knee 65 deg; abstract); 19.6 (4.4) mm, Sasajima et al. 2026 (Physiol Rep
   14:e70859, Table 2, 15 untrained men, knee 90 deg). The model must lie in the range of
-  the three means.
+  the three means. ``fix_vasti_tendon_strain`` is set from their weighted mean, so this
+  check is not independent of it.
 * Between the trochlear bone and the tendon's centre line lie the cartilage, 2.60 mm in the
   intercondylar zone (Ouedraogo et al. 2026, BMC Rheumatol 10:94, ultrasound, 506 adults;
   1.9 mm in the thinnest healthy series they list), and half the tendon, 5.77 (0.36) mm
@@ -38,7 +39,10 @@ from myosuite.physics import elastic_muscle as em  # noqa: E402
 pytestmark = pytest.mark.tier2
 
 QUADRICEPS = ("vasmed", "vaslat", "vasint", "recfem")
-OPTIONS: dict[str, dict[str, Any]] = {"default": {}}
+OPTIONS: dict[str, dict[str, Any]] = {
+    "default": {},
+    "strain": {"fix_vasti_tendon_strain": True},
+}
 
 ELONGATION_MEANS_MM = (19.6, 23.7, 27.0)
 CLEARANCE_MM = (1.9 + 5.77 / 2 - 0.36, 2.6 + 5.77 / 2 + 0.36)
@@ -115,7 +119,9 @@ ON_THE_BONE = pytest.mark.xfail(
 )
 
 
-@pytest.mark.parametrize("body", [pytest.param("default", marks=STIFF_TENDON)])
+@pytest.mark.parametrize(
+    "body", [pytest.param("default", marks=STIFF_TENDON), "strain"]
+)
 def test_vastus_lateralis_tendon_stretches_as_measured(body: str) -> None:
     mm = _elongation_mm(body)
     print(f"{body}: {mm:.1f} mm; measured means {ELONGATION_MEANS_MM}")
@@ -130,3 +136,45 @@ def test_tendon_centre_line_clears_the_trochlea(body: str) -> None:
     lo, hi = CLEARANCE_MM
     if not lo - MESH_TOL_MM <= np.median(values) <= hi + MESH_TOL_MM:
         pytest.fail(f"median {np.median(values):.1f} mm outside {CLEARANCE_MM}")
+
+
+def _muscle_params(model: mujoco.MjModel) -> np.ndarray:
+    """Dynamics, gain and bias parameters of every actuator, side by side."""
+    return np.concatenate(
+        [model.actuator_dynprm, model.actuator_gainprm, model.actuator_biasprm], axis=1
+    )
+
+
+def test_strain_option_is_off_by_default() -> None:
+    assert not FullbodyV2SpecConfig().fix_vasti_tendon_strain
+    assert not FullbodyV2SpecConfig.rigid().fix_vasti_tendon_strain
+
+
+def test_strain_option_needs_elastic_muscles() -> None:
+    with pytest.raises(ValueError, match="fix_vasti_tendon_strain"):
+        FullbodyV2SpecConfig.rigid(fix_vasti_tendon_strain=True)
+
+
+def test_strain_option_changes_only_the_vasti_tendon_strain() -> None:
+    from myosuite.core.fullbody_v2 import vasti_tendon as vt
+
+    off, on = _model("default"), _model("strain")
+    slot = off.actuator_dynprm.shape[1] + em.GAINPRM_LAYOUT.index("tendon_strain")
+    want = _muscle_params(off)
+    ids = [on.actuator(f"{m}_{s}").id for m in vt.MUSCLES for s in vt.SIDES]
+    want[ids, slot] = vt.TENDON_STRAIN
+    np.testing.assert_array_equal(_muscle_params(on), want)
+    for f in ("geom_size", "geom_pos", "site_pos", "wrap_prm", "qpos0", "eq_data"):
+        np.testing.assert_array_equal(getattr(on, f), getattr(off, f), f)
+
+
+def test_a_named_tendon_strain_wins_over_the_option() -> None:
+    from myosuite.core.fullbody_v2 import vasti_tendon as vt
+
+    cfg = dataclasses.replace(
+        _config("strain"), elastic_tendon_strain=(("vaslat", 0.07),)
+    )
+    model = em.compile_spec(build_fullbody_v2_spec(cfg))
+    ids = [model.actuator(n).id for n in ("vaslat_r", "vasmed_r")]
+    strain = em.ElasticMuscleParams.from_model(model, ids).tendon_strain
+    np.testing.assert_allclose(strain, (0.07, vt.TENDON_STRAIN))
