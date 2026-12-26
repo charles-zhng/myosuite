@@ -76,6 +76,14 @@ PARASPINAL = pytest.mark.xfail(
     "thoracis and spinalis are absent",
 )
 
+LUMBAR_SITES = pytest.mark.xfail(
+    strict=True,
+    reason="g155: thoracic_extensors.apply writes torso-frame positions into the frames "
+    "of lumbar1 and lumbar2, so the TS sites on L1 and L2 sit 8.9 and 6.1 cm from the "
+    "measured centroid and TS_T10_L1 and TS_T11_L2 have an extension arm of -4.73 cm "
+    "at T12/L1 (4.75 cm at T11/T12)",
+)
+
 
 def _config(body: str):  # noqa: ANN202
     from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig  # noqa: PLC0415
@@ -359,3 +367,33 @@ def test_transversospinalis_arm_within_measured(level: str) -> None:
     mean = 0.5 * (refs[0][0].mean + refs[1][0].mean)
     sd = max(refs[0][0].sd, refs[1][0].sd)
     assert abs(cm - mean) <= sd, (level, round(cm, 2), round(mean, 2))
+
+
+@LUMBAR_SITES
+def test_path_sites_at_the_measured_centroid() -> None:
+    from myosuite.core.fullbody_v2 import thoracic_extensors as te  # noqa: PLC0415
+
+    m = _model("default")
+    d = mujoco.MjData(m)
+    mujoco.mj_kinematics(m, d)
+    torso = d.body("torso")
+    rot = torso.xmat.reshape(3, 3)
+    off = {
+        te.vertebra_name(k): float(
+            np.linalg.norm(rot.T @ (d.site(te.site_name(k, "r")).xpos - torso.xpos) - p)
+        )
+        for k, p in te.site_positions(m).items()
+    }
+    assert max(off.values()) < 1e-3, {k: round(v, 4) for k, v in off.items()}
+
+
+@LUMBAR_SITES
+def test_every_fascicle_extends_every_disc_it_crosses() -> None:
+    from myosuite.biomechanics import trunk_muscle_refs as tr  # noqa: PLC0415
+
+    m = _model("default")
+    ids = [a for a in range(m.nu) if m.actuator(a).name.startswith("TS_")]
+    for level, arms in tr.thoracic_level_moment_arms(m).items():
+        for a in ids:
+            arm = arms["FE"][a]
+            assert arm > -1e-6, (level, m.actuator(a).name, round(float(arm), 4))
