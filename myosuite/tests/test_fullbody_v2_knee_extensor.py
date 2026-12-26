@@ -66,16 +66,18 @@ def _model():  # noqa: ANN202
     return em.compile_spec(build_fullbody_v2_spec(FullbodyV2SpecConfig()))
 
 
-def knee_extension_torque(model, angles_deg: np.ndarray) -> np.ndarray:  # noqa: ANN001
-    """Active knee extension torque [N m] at full quadriceps activation, hip 90 deg."""
+def knee_extension_torque(
+    model,  # noqa: ANN001
+    angles_deg: np.ndarray,
+    hip_deg: float = HIP_FLEXION_DEG,
+) -> np.ndarray:
+    """Active knee extension torque [N m] at full quadriceps activation."""
     from myosuite.biomechanics import calibration_audit as ca  # noqa: PLC0415
     from myosuite.biomechanics import cmaes_calibration as cc  # noqa: PLC0415
     from myosuite.biomechanics import cmaes_calibration_refs as refs  # noqa: PLC0415
 
     targets = [
-        refs.StrengthTarget(
-            "knee_extension", float(a), 1.0, {"hip_flexion": HIP_FLEXION_DEG}
-        )
+        refs.StrengthTarget("knee_extension", float(a), 1.0, {"hip_flexion": hip_deg})
         for a in angles_deg
     ]
     protocol, ratios = refs.normative_protocol(model, targets)
@@ -103,6 +105,41 @@ def test_knee_extension_strength_within_the_pooled_norm(band: str) -> None:
     angles = np.arange(lo_deg, hi_deg + 1e-9, BAND_STEP_DEG)
     per_kg = float(knee_extension_torque(model, angles).mean() / model.body_mass.sum())
     assert lo <= per_kg <= hi, (band, round(per_kg, 2), (lo, hi))
+
+
+@pytest.mark.parametrize("band", list(SARABON_MEN_EXTENSION))
+def test_strength_at_the_angles_of_the_effort_is_reported(
+    band: str, record_property: pytest.RecordProperty
+) -> None:
+    """The same bands at the knee and hip angles people reach in the test
+    (:mod:`~myosuite.biomechanics.dynamometer_posture`). Reported next to the norm; the
+    comparison passes nothing."""
+    from myosuite.biomechanics import dynamometer_posture as dp  # noqa: PLC0415
+
+    model = _model()
+    (lo_deg, hi_deg), mean, _ = SARABON_MEN_EXTENSION[band]
+    angles = [
+        dp.knee_angle_in_effort(a)
+        for a in np.arange(lo_deg, hi_deg + 1e-9, BAND_STEP_DEG)
+    ]
+    torque = knee_extension_torque(
+        model, np.array(angles), dp.seated_hip_flexion(HIP_FLEXION_DEG)
+    )
+    per_kg = float(torque.mean() / model.body_mass.sum())
+    record_property("n_m_per_kg", per_kg)
+    print(f"{band}: {per_kg:.2f} N m/kg at the angles of the effort, norm {mean}")
+    assert per_kg > 0
+
+
+def test_angles_of_the_effort_follow_the_measurements() -> None:
+    """X-ray (Tsaopoulos 2011, Table 1, mean +- SD): 73.6 +- 7.5 deg with the dynamometer
+    at 90 deg and 8.2 +- 3.5 deg at 20 deg; seated pelvic tilt between the two studies."""
+    from myosuite.biomechanics import dynamometer_posture as dp  # noqa: PLC0415
+
+    assert abs(dp.knee_angle_in_effort(90.0) - 73.6) <= 7.5
+    assert abs(dp.knee_angle_in_effort(20.0) - 8.2) <= 3.5
+    assert dp.knee_angle_in_effort(5.0) == 0.0
+    assert 90.0 - 18.3 <= dp.seated_hip_flexion(90.0) <= 90.0 - 16.6
 
 
 @pytest.mark.xfail(
