@@ -79,6 +79,7 @@ PASSES: tuple[PassEntry, ...] = (
     PassEntry("symmetry", ("fix_symmetry",)),
     PassEntry("couplings", ("fix_couplings",)),
     PassEntry("wrapping", ("enable_v4_wraps",)),
+    PassEntry("quadriceps_path", ("fix_quadriceps_tendon_path",)),
     PassEntry(
         "ligaments",
         (
@@ -131,6 +132,7 @@ PASSES: tuple[PassEntry, ...] = (
     PassEntry(
         "hip_extensor_passive", ("fix_hip_extensor_passive",), after_scaling=True
     ),
+    PassEntry("vasti_tendon", ("fix_vasti_tendon_strain",), after_scaling=True),
     PassEntry("toe_flexors", ("fix_toe_flexor_strength",), after_scaling=True),
     PassEntry("knee_geometry", ("fix_gastrocnemius_condyles",), after_scaling=True),
     PassEntry("calf_slack", ("fix_calf_slack",), after_scaling=True),
@@ -161,6 +163,7 @@ STRENGTH_FIELDS: tuple[str, ...] = (
 MUSCLE_MODEL_FIELDS: tuple[str, ...] = (
     "enable_elastic_muscles",
     "fix_hip_extensor_passive",
+    "fix_vasti_tendon_strain",
     "fix_toe_flexor_strength",
     "fix_gastrocnemius_condyles",
     "fix_calf_slack",
@@ -237,6 +240,7 @@ def unscaled_config(cfg: FullbodyV2SpecConfig) -> FullbodyV2SpecConfig:
         strength_scale=None,
         enable_elastic_muscles=False,
         fix_hip_extensor_passive=False,
+        fix_vasti_tendon_strain=False,
         fix_toe_flexor_strength=False,
         fix_gastrocnemius_condyles=False,
         fix_calf_slack=False,
