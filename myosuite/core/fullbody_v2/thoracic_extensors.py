@@ -230,8 +230,9 @@ def add_muscle(
 def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
     """Add the sites, tendons and native muscles of the TS fascicles on both sides.
 
-    Idempotent. Left sites mirror the right ones in the torso frame (every
-    vertebra body shares it at ``qpos0``).
+    Idempotent. Left sites mirror the right ones in the torso frame; each site is
+    then written in the frame of its own body at ``qpos0`` (``lumbar1`` and
+    ``lumbar2`` do not share the torso's origin).
 
     Args:
         spec: Uncompiled spec with the thoracic spine, before scaling.
@@ -248,13 +249,19 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
         return spec
     model = spec.copy().compile()
     sites = site_positions(model)
+    kin = mujoco.MjData(model)
+    mujoco.mj_kinematics(model, kin)
+    torso = kin.body("torso")
     ratio, norm, sigma = fibre_template(model)
     force = sigma * fascicle_pcsa_cm2()
     for side in SIDES:
         for k, p in sites.items():
             q = p if side == "r" else MIRROR @ p
+            body = kin.body(vertebra_body(k))
+            world = torso.xpos + torso.xmat.reshape(3, 3) @ q
+            local = body.xmat.reshape(3, 3).T @ (world - body.xpos)
             site = spec.body(vertebra_body(k)).add_site(
-                name=site_name(k, side), pos=[float(x) for x in q], group=3
+                name=site_name(k, side), pos=local.tolist(), group=3
             )
             site.size = [0.002, 0.0, 0.0]
         template = spec.tendon(f"{TEMPLATE}_{side}_tendon")

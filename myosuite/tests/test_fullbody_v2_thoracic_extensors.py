@@ -57,8 +57,8 @@ NO_TS = pytest.mark.xfail(
 FLEXED_RATIO_EXT = pytest.mark.xfail(
     strict=True,
     reason="g128: the default (enable_thoracic_extensors) has flexed/standing L4-L5 "
-    "load 1028.9/887.9 = 1.16 against >= 2 (Wilke, Rohlmann, Nachemson): the standing "
-    "load is in band, but the flexed load stays low (1028.9 N); unexplained",
+    "load 958.9/828.7 = 1.16 against >= 2 (Wilke, Rohlmann, Nachemson): the standing "
+    "load is in band, but the flexed load stays low (958.9 N); unexplained",
 )
 PARASPINAL_EXT = pytest.mark.xfail(
     strict=True,
@@ -74,14 +74,6 @@ PARASPINAL = pytest.mark.xfail(
     "of erector spinae with transversospinalis in young men (Marras 2001; Pai 2021 13.3, "
     "14.7): the longissimus slips are small at their thoracic bellies and iliocostalis "
     "thoracis and spinalis are absent",
-)
-
-LUMBAR_SITES = pytest.mark.xfail(
-    strict=True,
-    reason="g155: thoracic_extensors.apply writes torso-frame positions into the frames "
-    "of lumbar1 and lumbar2, so the TS sites on L1 and L2 sit 8.9 and 6.1 cm from the "
-    "measured centroid and TS_T10_L1 and TS_T11_L2 have an extension arm of -4.73 cm "
-    "at T12/L1 (4.75 cm at T11/T12)",
 )
 
 
@@ -369,7 +361,6 @@ def test_transversospinalis_arm_within_measured(level: str) -> None:
     assert abs(cm - mean) <= sd, (level, round(cm, 2), round(mean, 2))
 
 
-@LUMBAR_SITES
 def test_path_sites_at_the_measured_centroid() -> None:
     from myosuite.core.fullbody_v2 import thoracic_extensors as te  # noqa: PLC0415
 
@@ -387,7 +378,6 @@ def test_path_sites_at_the_measured_centroid() -> None:
     assert max(off.values()) < 1e-3, {k: round(v, 4) for k, v in off.items()}
 
 
-@LUMBAR_SITES
 def test_every_fascicle_extends_every_disc_it_crosses() -> None:
     from myosuite.biomechanics import trunk_muscle_refs as tr  # noqa: PLC0415
 

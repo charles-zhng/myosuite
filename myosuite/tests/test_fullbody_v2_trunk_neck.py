@@ -116,7 +116,7 @@ ANATOMY_FLEXED_RATIO = pytest.mark.xfail(
     reason="g128: the default (thoracic spine and transversospinalis, trunk and "
     "thoracic erector paths, measured trunk mass, slice centres of mass and "
     "intervertebral curves, ref_male_pcsa) has flexed/standing L4-L5 load "
-    "1008.2/879.8 = 1.15 against >= 2 "
+    "958.9/828.7 = 1.16 against >= 2 "
     "(Wilke, Rohlmann, Nachemson); the default before 2026-12-16 had 1524/1586 = 0.96",
 )
 ANATOMY_AXIAL_ROTATION = pytest.mark.xfail(
