@@ -44,6 +44,7 @@ def _rows(knee: str = "pass", hip: str = "pass", bend: str = "pass") -> dict:
         "knee": _row(knee, "A1a"),
         "hip": _row(hip),
         "bend": _row(bend, "B1", region="trunk and neck"),
+        "effort": _row("pass", "B2", region="trunk and neck"),
         "stand": _row("pass", "B3", region="trunk and neck"),
         "reported": _row("fail", grade="informational"),
     }
@@ -96,7 +97,7 @@ def test_body_under_test_replaces_every_build(rc: ModuleType) -> None:
 def test_gates_of_a_body_that_passes_everything(rc: ModuleType) -> None:
     gates = rc.verdicts(_rows(), _rows())
     states = {g: s for g, s, _ in gates}
-    assert {states[g] for g in ("A1", "A1a", "A2", "A3", "B1", "B3")} == {"pass"}
+    assert {states[g] for g in ("A1", "A1a", "A2", "A3", "B1", "B2", "B3")} == {"pass"}  # fmt: skip
     assert {states[g] for g in rc.WITHOUT_CHECK} == {"not computed"}
     assert rc.overall(gates) == "not computed"
 

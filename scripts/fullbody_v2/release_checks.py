@@ -21,7 +21,8 @@ decide with their own references and limits, on the right side of the body.
 
 Each body runs in its own process, in which :func:`body_under_test` makes every body the
 tests build the one under test. The tests' expected-failure marks are ignored. A check
-whose tissue the body lacks is ``absent``; a test that cannot be evaluated although the
+whose tissue the body lacks is ``absent`` (the measured forward bends need thoracic
+joints, which the original body does not have); a test that cannot be evaluated although the
 tissue exists is ``error`` and counts as failed; missing reference data give ``skipped``.
 An informational test that records a value without judging it is ``reported``.
 """
@@ -54,7 +55,6 @@ ACCEPTED: dict[str, str] = {}
 NEVER_ACCEPTED = ("A1a", "B1", "B4")
 """Gates whose checks cannot be accepted (knee extension, bending, walking energy)."""
 WITHOUT_CHECK = {
-    "B2": "back-muscle effort in a forward lean",
     "B4": "metabolic power of the least-effort walk",
     "B5": "push-off of the least-effort walk",
     "B6": "hip contact force of the least-effort walk",
@@ -315,7 +315,7 @@ def verdicts(
         why = f"{len(bad)} of {len(keys)} {what} fail"
         return gate, state, why + (f", {len(waiting)} not computed" if waiting else "")
 
-    tagged = {g: [k for k, r in gating.items() if r["gate"] == g] for g in ("A1a", "B1", "B3")}  # fmt: skip
+    tagged = {g: [k for k, r in gating.items() if r["gate"] == g] for g in ("A1a", "B1", "B2", "B3")}  # fmt: skip
     count = {
         region: tuple(
             sum(r["grade"] == "gating" and r["region"] == region and failed(r) for r in c.values())
@@ -338,7 +338,8 @@ def verdicts(
             "fail" if worse else "pass",
             f"{len(worse)} checks pass on the original only",
         ),
-        judge("B1", tagged["B1"], "bending checks (the 30 deg lean has no check)"),
+        judge("B1", tagged["B1"], "bending load checks (leans of 30 and 40 deg)"),
+        judge("B2", tagged["B2"], "back-muscle effort checks"),
         judge("B3", tagged["B3"], "standing load checks"),
     ]
     out += [

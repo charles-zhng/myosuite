@@ -101,6 +101,10 @@ trunk and neck,gating,own,thoracic_extensors,test_transversospinalis_arm_within_
 trunk and neck,gating,independent,thoracic_extensors,test_paraspinal_area_within_young_adults,default-*,thoracic joints,
 trunk and neck,gating,independent,trunk_neck,test_standing_l4_l5_compression_within_measured,default,,B3
 trunk and neck,gating,independent,trunk_neck,test_flexed_over_standing_l4_l5_load,default,,B1
+trunk and neck,gating,independent,forward_bend,test_l4_l5_load_over_standing,*,thoracic joints,B1
+trunk and neck,gating,independent,forward_bend,test_lumbar_erector_activation,standing-*,,B2
+trunk and neck,gating,independent,forward_bend,test_lumbar_erector_activation,40?deg-* full?flexion-*,thoracic joints,B2
+trunk and neck,gating,independent,forward_bend,test_erectors_are_active_before_the_measured_onset_of_silence,*,thoracic joints,B2
 arm and hand,gating,independent,upper_limb,test_segment_mass_matches_de_leva,*-default+arm,,
 arm and hand,gating,independent,trunk_mass,test_limb_masses,default,,
 arm and hand,gating,own,upper_limb,test_segment_centre_of_mass_matches_de_leva,*-default+arm,,
