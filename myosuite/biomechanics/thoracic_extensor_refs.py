@@ -309,6 +309,19 @@ BAYOGLU_ELEMENTS: Mapping[str, tuple[DissectedElement, ...]] = {
 """Iliocostalis thoracis (rib to rib) and spinalis thoracis (spinous process to
 spinous process) of one side."""
 
+BAYOGLU_RIB_LATERAL_MM: Mapping[int, float] = {
+    3: 48.3,
+    4: 54.4,
+    5: 66.5,
+    9: 68.4,
+    10: 66.8,
+    11: 65.9,
+}
+"""Distance of the iliocostalis thoracis attachments on each rib from the midline."""
+
+BAYOGLU_SPINALIS_LATERAL_MM = 8.4
+"""The same for the spinalis thoracis attachments (7.1-10.2 mm, mean of 12)."""
+
 BAYOGLU_TS_DISC_CM2: tuple[float, ...] = (
     1.32, 1.47, 1.61, 1.56, 1.69, 1.71, 1.64, 1.73, 1.30, 1.31, 1.39, 1.29,
 )  # fmt: skip
@@ -333,6 +346,8 @@ __all__ = [
     "BAYOGLU2017",
     "BAYOGLU_ELEMENTS",
     "BAYOGLU_PERSON",
+    "BAYOGLU_RIB_LATERAL_MM",
+    "BAYOGLU_SPINALIS_LATERAL_MM",
     "BAYOGLU_TS_DISC_CM2",
     "DissectedElement",
     "ES_CSA_CM2",

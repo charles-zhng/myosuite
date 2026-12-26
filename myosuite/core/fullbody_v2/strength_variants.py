@@ -166,7 +166,7 @@ def strength_group(name: str) -> tuple[str, str]:
     if base in _foot_intrinsics():
         return "leg", "Foot-Intrinsic"
     fmg = MUSCLE_FMG.get(name, MUSCLE_FMG.get(base, "other"))
-    if base.startswith("TS_"):
+    if base.startswith(("TS_", "ICT_", "SPT_")):
         return "trunk", "Trunk-Extensor"
     if base in DEEP_HIP_ROTATORS:
         fmg = DEEP_HIP_ROTATOR_GROUP
