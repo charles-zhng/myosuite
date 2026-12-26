@@ -103,15 +103,23 @@ def test_force_deflection_matches_cpu(region: str) -> None:
 
 
 def test_full_body_matches_cpu_and_fits_buffers() -> None:
-    """100 passive steps from standing, one world: qpos within float32 drift of CPU.
+    """100 passive steps from standing, one world: qpos close to CPU.
 
-    The difference comes from where each backend's Newton solve stops, not from
-    float32. Starting the CPU from float32-rounded ``qpos`` changes it by under
-    1e-6. With the body's ``impratio`` 4, pad contact onset (step 18) needs up to
-    13 iterations. At the default 8, CPU and Warp stop at different points and
-    the pad vertices differ by 2e-3. With :data:`fp.CONVERGED_ITERATIONS` both
-    converge, and the measured maximum is 1.4e-4 (12 to 24 iterations), 7x
-    below the bound.
+    Two things separate the backends. The first is an unconverged Newton solve:
+    pad contact needs up to 16 iterations on CPU and 22 on Warp. At 16
+    iterations Warp stops early in some runs and the difference reaches 1.7e-3.
+    :data:`fp.CONVERGED_ITERATIONS` removes this.
+
+    The second is contact timing, which more iterations do not remove. Entering
+    step 21 a heel vertex is 0.6 um below the floor on CPU, and Warp differs by
+    7 um, not the same in every run. Where Warp puts the vertex above the floor,
+    its contact starts one step later and the pad joint differs by 6.4e-4.
+    Otherwise the maximum is 1.4e-5, or 3.5e-4 from the same effect at steps 93
+    and 94. 6.4e-4 is the largest measured value, 1.6x below the bound.
+
+    Other contact timings can exceed the bound with a converged solver. On CPU
+    alone, moving the start (knees excepted) by up to 1e-5 gives more than 1e-3
+    in 1 of 2000 runs, and by up to 3e-5 in 1095 of 2000.
     """
     cfg = dataclasses.replace(cpu.FLEX, iterations=fp.CONVERGED_ITERATIONS)
     model = build_fullbody_v2_spec(cfg).compile()

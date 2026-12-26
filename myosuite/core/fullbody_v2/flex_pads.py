@@ -29,10 +29,11 @@ height fields is not implemented in MuJoCo Warp 4.1: :func:`check_terrain`
 raises a clear error for such scenes.
 
 Solver iterations: with the body's ``impratio`` 4, the Newton solve at pad
-contact onset needs up to 13 iterations. At the default 8 it stops early, and
-the pad vertices then depend on where each backend stops (CPU and Warp differ
-by up to 2 mm). :data:`CONVERGED_ITERATIONS` removes that, at 14 % of Warp
-throughput.
+contact onset needs up to 16 iterations on CPU and 22 on Warp. At the default 8
+it stops early, and the motion then depends on where each backend stops (after
+100 steps of a passive drop, ``qpos`` differs by 4e-3 to 1.6e-2).
+:data:`CONVERGED_ITERATIONS` removes that, at about 35 % of Warp throughput
+(1024 and 4096 worlds, random excitation). No config uses it by default.
 """
 
 from __future__ import annotations
@@ -56,10 +57,12 @@ SIDES = ("r", "l")
 
 REGIONS = ("heel", "fingertip")
 
-CONVERGED_ITERATIONS = 16
+CONVERGED_ITERATIONS = 30
 """``FullbodyV2SpecConfig.iterations`` at which a passive drop onto the heel
-pads converges at every step on CPU (13 needed). CPU and Warp then agree to
-1.4e-4 over 100 steps, against 2e-3 at 8."""
+pads converges at every step on both backends (at most 16 iterations on CPU, 22
+on Warp). At 16, Warp stops early in some runs. The remaining CPU to Warp
+difference over 100 steps is up to 6.4e-4: rounding decides whether a vertex
+that just reaches the floor makes contact in one step or the next."""
 
 HEEL_BODY = "calcn"
 HEEL_GEOMS = ("foot_col1", "foot_col3")
