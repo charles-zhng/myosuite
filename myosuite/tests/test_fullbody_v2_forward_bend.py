@@ -19,7 +19,8 @@ pytestmark = pytest.mark.tier2
 CAUSE = (
     "the long erectors that run on to the sacrum also hold the thorax, whose own "
     "extensors have under half the measured cross-section; an ideal 15 N m extensor "
-    "confined to the thorax brings the four values inside their limits"
+    "confined to the thorax brought the four values inside their limits (computed before "
+    "the paths of the two lowest transversospinalis fascicles were corrected)"
 )
 
 
@@ -59,10 +60,10 @@ def test_split_reaches_the_measured_full_flexion() -> None:
     "t1_deg",
     [
         pytest.param(
-            30.0, marks=_xfail("L4-L5 load 966/892 N = 1.08 at 30 deg, 1.6-3.6")
+            30.0, marks=_xfail("L4-L5 load 962/838 N = 1.15 at 30 deg, 1.6-3.6")
         ),
         pytest.param(
-            40.0, marks=_xfail("L4-L5 load 1151/892 N = 1.29 at 40 deg, at least 2")
+            40.0, marks=_xfail("L4-L5 load 1143/838 N = 1.36 at 40 deg, at least 2")
         ),
     ],
 )
@@ -78,10 +79,10 @@ def test_l4_l5_load_over_standing(t1_deg: float) -> None:
     ("posture", "t1_deg"),
     [
         pytest.param(
-            "standing", 0.0, marks=_xfail("erectors at 9.3 % standing, at most 8 %")
+            "standing", 0.0, marks=_xfail("erectors at 8.04 % standing, at most 8 %")
         ),
         pytest.param(
-            "40 deg", 40.0, marks=_xfail("erectors at 32.2 % at 40 deg, 2.3-23.1 %")
+            "40 deg", 40.0, marks=_xfail("erectors at 28.9 % at 40 deg, 2.3-23.1 %")
         ),
         ("full flexion", None),
     ],
@@ -91,7 +92,7 @@ def test_lumbar_erector_activation(posture: str, t1_deg: float | None) -> None:
 
     held = _held(_full_flexion() if t1_deg is None else t1_deg)
     lo, hi = fb.ERECTOR_SHARE_LIMITS[posture]
-    assert lo <= held["erector_activation"] <= hi, round(held["erector_activation"], 3)
+    assert lo <= held["erector_activation"] <= hi, round(held["erector_activation"], 4)
 
 
 def test_erectors_are_active_before_the_measured_onset_of_silence() -> None:
