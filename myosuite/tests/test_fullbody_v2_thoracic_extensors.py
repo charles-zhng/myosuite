@@ -57,8 +57,8 @@ NO_TS = pytest.mark.xfail(
 FLEXED_RATIO_EXT = pytest.mark.xfail(
     strict=True,
     reason="g128: the default (enable_thoracic_extensors) has flexed/standing L4-L5 "
-    "load 1028.9/887.9 = 1.16 against >= 2 (Wilke, Rohlmann, Nachemson): the standing "
-    "load is in band, but the flexed load stays low (1028.9 N); unexplained",
+    "load 958.9/828.7 = 1.16 against >= 2 (Wilke, Rohlmann, Nachemson): the standing "
+    "load is in band, but the flexed load stays low (958.9 N); unexplained",
 )
 PARASPINAL_EXT = pytest.mark.xfail(
     strict=True,
@@ -359,3 +359,31 @@ def test_transversospinalis_arm_within_measured(level: str) -> None:
     mean = 0.5 * (refs[0][0].mean + refs[1][0].mean)
     sd = max(refs[0][0].sd, refs[1][0].sd)
     assert abs(cm - mean) <= sd, (level, round(cm, 2), round(mean, 2))
+
+
+def test_path_sites_at_the_measured_centroid() -> None:
+    from myosuite.core.fullbody_v2 import thoracic_extensors as te  # noqa: PLC0415
+
+    m = _model("default")
+    d = mujoco.MjData(m)
+    mujoco.mj_kinematics(m, d)
+    torso = d.body("torso")
+    rot = torso.xmat.reshape(3, 3)
+    off = {
+        te.vertebra_name(k): float(
+            np.linalg.norm(rot.T @ (d.site(te.site_name(k, "r")).xpos - torso.xpos) - p)
+        )
+        for k, p in te.site_positions(m).items()
+    }
+    assert max(off.values()) < 1e-3, {k: round(v, 4) for k, v in off.items()}
+
+
+def test_every_fascicle_extends_every_disc_it_crosses() -> None:
+    from myosuite.biomechanics import trunk_muscle_refs as tr  # noqa: PLC0415
+
+    m = _model("default")
+    ids = [a for a in range(m.nu) if m.actuator(a).name.startswith("TS_")]
+    for level, arms in tr.thoracic_level_moment_arms(m).items():
+        for a in ids:
+            arm = arms["FE"][a]
+            assert arm > -1e-6, (level, m.actuator(a).name, round(float(arm), 4))

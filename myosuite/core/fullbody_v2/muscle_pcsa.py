@@ -296,6 +296,7 @@ def _arm_groups() -> list[MuscleGroup]:
 
 def _trunk_groups() -> list[MuscleGroup]:
     from myosuite.biomechanics.trunk_neck_refs import PCSA_CM2  # noqa: PLC0415
+    from myosuite.core.fullbody_v2 import iliocostalis_spinalis  # noqa: PLC0415
     from myosuite.core.fullbody_v2.thoracic_extensors import (  # noqa: PLC0415
         muscle_group,
     )
@@ -314,6 +315,7 @@ def _trunk_groups() -> list[MuscleGroup]:
             for g, pattern in TRUNK_PATTERNS.items()
         ),
         muscle_group(),
+        *iliocostalis_spinalis.muscle_groups(),
     ]
 
 

@@ -24,6 +24,10 @@ vertebral body (``k`` = 1-12 for T1-T12, 13-14 for L1-L2):
 * Marras, Jorgensen, Granata & Wiand 2001, Clin Biomech 16:38, Table 2: supine
   MRI, 10 young men, fibre-angle corrected areas; their "erector spinae" holds
   ES and TS (Anderson 2012, Discussion).
+* Bayoglu, Geeraedts, Groenen, Verdonschot, Koopman & Homminga 2017, J Biomech
+  58:52, Table 1: dissection of one embalmed man (79 yr, 154 cm, 51 kg; right
+  side), per muscle element. The longissimus thoracis and iliocostalis lumborum
+  are in a companion paper that was not read.
 
 ``grade`` follows the repository rule: gating where two independent
 measurements agree (within the smaller SD) or one large-sample norm exists.
@@ -32,6 +36,7 @@ measurements agree (within the smaller SD) or one large-sample norm exists.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import NamedTuple
 
 import numpy as np
 
@@ -262,11 +267,89 @@ PARASPINAL_CSA_CM2: Mapping[int, tuple[Reference, ...]] = _paraspinal_refs()
 adults: Marras and Pai agree (12.96 / 13.26 and 13.91 / 14.67 cm2), gating."""
 
 
+BAYOGLU2017 = (
+    "Bayoglu, Geeraedts, Groenen, Verdonschot, Koopman & Homminga 2017, "
+    "J Biomech 58:52, Table 1"
+)
+BAYOGLU_PERSON = (0.0, 79.0, 154.0, 51.0)
+"""Sex (0 male), age [yr], height [cm] and mass [kg] of Bayoglu 2017's cadaver."""
+
+
+class DissectedElement(NamedTuple):
+    """One muscle element of Bayoglu 2017's Table 1.
+
+    ``upper`` and ``lower`` number the insertion and the origin: 1-12 for T1-T12 or
+    the rib of that number, 13 for L1.
+    """
+
+    upper: int
+    lower: int
+    fibre_mm: float
+    sarcomere_um: float
+    optimal_fibre_mm: float
+    tendon_mm: float
+    pcsa_cm2: float
+
+
+BAYOGLU_ELEMENTS: Mapping[str, tuple[DissectedElement, ...]] = {
+    "iliocostalis_thoracis": (
+        DissectedElement(5, 11, 147.5, 2.81, 141.6, 59.0, 0.19),
+        DissectedElement(4, 10, 147.5, 2.81, 141.6, 88.5, 0.19),
+        DissectedElement(3, 9, 147.5, 2.81, 141.6, 80.0, 0.19),
+    ),
+    "spinalis_thoracis": (
+        DissectedElement(6, 12, 25.0, 3.55, 19.0, 110.0, 0.01),
+        DissectedElement(5, 12, 54.0, 3.55, 41.1, 140.0, 0.07),
+        DissectedElement(4, 13, 41.3, 3.55, 31.4, 186.0, 0.16),
+        DissectedElement(4, 13, 47.0, 3.55, 35.8, 219.5, 0.21),
+        DissectedElement(3, 13, 53.0, 3.55, 40.3, 224.0, 0.24),
+        DissectedElement(7, 12, 20.0, 3.55, 15.2, 101.5, 0.02),
+    ),
+}
+"""Iliocostalis thoracis (rib to rib) and spinalis thoracis (spinous process to
+spinous process) of one side."""
+
+BAYOGLU_RIB_LATERAL_MM: Mapping[int, float] = {
+    3: 48.3,
+    4: 54.4,
+    5: 66.5,
+    9: 68.4,
+    10: 66.8,
+    11: 65.9,
+}
+"""Distance of the iliocostalis thoracis attachments on each rib from the midline."""
+
+BAYOGLU_SPINALIS_LATERAL_MM = 8.4
+"""The same for the spinalis thoracis attachments (7.1-10.2 mm, mean of 12)."""
+
+BAYOGLU_TS_DISC_CM2: tuple[float, ...] = (
+    1.32, 1.47, 1.61, 1.56, 1.69, 1.71, 1.64, 1.73, 1.30, 1.31, 1.39, 1.29,
+)  # fmt: skip
+"""Summed PCSA of the same cadaver's semispinalis thoracis, multifidus and rotatores
+elements crossing the disc below T1-T12 [cm2]."""
+
+
+def dissected_disc_cm2(muscle: str) -> tuple[float, ...]:
+    """Summed PCSA [cm2] of :data:`BAYOGLU_ELEMENTS`'s *muscle* crossing the disc
+    below T1-T12."""
+    return tuple(
+        sum(e.pcsa_cm2 for e in BAYOGLU_ELEMENTS[muscle] if e.upper <= k < e.lower)
+        for k in range(1, 13)
+    )
+
+
 __all__ = [
     "ANDERSON2012",
     "ANDERSON_ES_CSA",
     "ANDERSON_MALE_MEAN",
     "ANDERSON_TS",
+    "BAYOGLU2017",
+    "BAYOGLU_ELEMENTS",
+    "BAYOGLU_PERSON",
+    "BAYOGLU_RIB_LATERAL_MM",
+    "BAYOGLU_SPINALIS_LATERAL_MM",
+    "BAYOGLU_TS_DISC_CM2",
+    "DissectedElement",
     "ES_CSA_CM2",
     "MARRAS2001",
     "MARRAS_ES_CSA",
@@ -276,5 +359,6 @@ __all__ = [
     "PARASPINAL_CSA_CM2",
     "TS_REFS",
     "anderson",
+    "dissected_disc_cm2",
     "ts_value",
 ]

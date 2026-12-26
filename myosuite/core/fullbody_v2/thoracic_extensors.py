@@ -196,11 +196,43 @@ def fibre_template(model: mujoco.MjModel) -> tuple[float, float, float]:
     return float(np.mean(ratio)), float(np.mean(norm)), force / MULTIFIDUS_PCSA_CM2
 
 
+def add_muscle(
+    spec: mujoco.MjSpec, name: str, side: str, l0: float, slack: float, force: float
+) -> None:
+    """Add native muscle *name* on tendon ``<name>_tendon`` with :data:`TEMPLATE`'s
+    dynamics and curve shapes.
+
+    Args:
+        spec: Spec with the tendon, edited in place.
+        name: Actuator name.
+        side: ``"r"`` or ``"l"``, the template's side.
+        l0: Optimal fibre length [m].
+        slack: Tendon slack length [m].
+        force: Peak isometric force [N].
+    """
+    mf = spec.actuator(f"{TEMPLATE}_{side}")
+    r0, r1 = float(mf.gainprm[0]), float(mf.gainprm[1])
+    act = spec.add_actuator(name=name, target=f"{name}_tendon")
+    act.trntype = mujoco.mjtTrn.mjTRN_TENDON
+    act.dyntype = mf.dyntype
+    act.gaintype = mf.gaintype
+    act.biastype = mf.biastype
+    act.dynprm = list(mf.dynprm)
+    prm = [r0, r1, force, *list(mf.gainprm[3:10])]
+    act.gainprm = prm
+    act.biasprm = prm
+    act.lengthrange = [slack + r0 * l0, slack + r1 * l0]
+    act.ctrllimited = mujoco.mjtLimited.mjLIMITED_TRUE
+    act.ctrlrange = list(mf.ctrlrange)
+    act.group = mf.group
+
+
 def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
     """Add the sites, tendons and native muscles of the TS fascicles on both sides.
 
-    Idempotent. Left sites mirror the right ones in the torso frame (every
-    vertebra body shares it at ``qpos0``).
+    Idempotent. Left sites mirror the right ones in the torso frame; each site is
+    then written in the frame of its own body at ``qpos0`` (``lumbar1`` and
+    ``lumbar2`` do not share the torso's origin).
 
     Args:
         spec: Uncompiled spec with the thoracic spine, before scaling.
@@ -217,13 +249,19 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
         return spec
     model = spec.copy().compile()
     sites = site_positions(model)
+    kin = mujoco.MjData(model)
+    mujoco.mj_kinematics(model, kin)
+    torso = kin.body("torso")
     ratio, norm, sigma = fibre_template(model)
     force = sigma * fascicle_pcsa_cm2()
     for side in SIDES:
         for k, p in sites.items():
             q = p if side == "r" else MIRROR @ p
+            body = kin.body(vertebra_body(k))
+            world = torso.xpos + torso.xmat.reshape(3, 3) @ q
+            local = body.xmat.reshape(3, 3).T @ (world - body.xpos)
             site = spec.body(vertebra_body(k)).add_site(
-                name=site_name(k, side), pos=[float(x) for x in q], group=3
+                name=site_name(k, side), pos=local.tolist(), group=3
             )
             site.size = [0.002, 0.0, 0.0]
         template = spec.tendon(f"{TEMPLATE}_{side}_tendon")
@@ -238,28 +276,13 @@ def apply(spec: mujoco.MjSpec, cfg: FullbodyV2SpecConfig) -> mujoco.MjSpec:
     data = mujoco.MjData(model)
     mujoco.mj_fwdPosition(model, data)
     for side in SIDES:
-        mf = spec.actuator(f"{TEMPLATE}_{side}")
-        r0, r1 = float(mf.gainprm[0]), float(mf.gainprm[1])
         for j, o in fascicles():
             name = muscle_name(j, o, "r")
             length = float(data.ten_length[model.tendon(f"{name}_tendon").id])
             l0 = ratio * length
-            lt = length - norm * l0
-            act = spec.add_actuator(
-                name=muscle_name(j, o, side), target=f"{muscle_name(j, o, side)}_tendon"
+            add_muscle(
+                spec, muscle_name(j, o, side), side, l0, length - norm * l0, force
             )
-            act.trntype = mujoco.mjtTrn.mjTRN_TENDON
-            act.dyntype = mf.dyntype
-            act.gaintype = mf.gaintype
-            act.biastype = mf.biastype
-            act.dynprm = list(mf.dynprm)
-            prm = [r0, r1, force, *list(mf.gainprm[3:10])]
-            act.gainprm = prm
-            act.biasprm = prm
-            act.lengthrange = [lt + r0 * l0, lt + r1 * l0]
-            act.ctrllimited = mujoco.mjtLimited.mjLIMITED_TRUE
-            act.ctrlrange = list(mf.ctrlrange)
-            act.group = mf.group
     return spec
 
 
@@ -268,6 +291,7 @@ __all__ = [
     "INSERTIONS",
     "PATTERN",
     "SPAN",
+    "add_muscle",
     "apply",
     "centroid_cm",
     "fascicle_pcsa_cm2",

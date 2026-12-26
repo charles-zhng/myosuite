@@ -54,10 +54,10 @@ PINNED_PLATFORM = ("4.1.0", "Linux", "x86_64")
 """``(mujoco version, system, machine)`` the digests were recorded on."""
 
 DIGESTS: dict[str, str] = {
-    "default": "f4006506a006f648d83a00aa2e1992ae68070498919e601f199dc1ad37417efe",
+    "default": "d6ea467ebde3f4c83dd914ba14bcffb38ef31b49b869b6060392d4cb88a82b93",
     "rigid": "efb96ad64eb6ca5a21fd543a26f3d66e2b9cc5a2a653b1c0e489b1739fa167e4",
-    "calf": "ba44e5858809ecfb7e353d625b953676192ef32f11034724cb02966bab7e36ed",
-    "subject": "c910c7f155848cf77c0f4d19a37e896ad400d91f65b3236f04c416deb24c64db",
+    "calf": "9e164f699faf4f0a09a51d6124144a1819120ede7d7e24f3b967b207dfb241dc",
+    "subject": "7b2b104bd663450e63c8cd0d695683c6e67d3027cfa9d01fb86e6073306971ce",
 }
 """SHA-256 of each body's compiled model (``mj_saveModel``), built with empty spec
 caches and one BLAS thread (the last bits of the build follow the BLAS thread

@@ -279,6 +279,12 @@ class FullbodyV2SpecConfig:
             insertion vertebra T1-T11 per side at the measured centroid and
             cross-section (:mod:`~myosuite.core.fullbody_v2.thoracic_extensors`;
             needs ``enable_thoracic_spine``).
+        enable_iliocostalis_spinalis: Iliocostalis thoracis (ribs 9-11 to 3-5) and
+            spinalis thoracis (T12-L1 to T3-T5), three fascicles each per side, on
+            the model's bones, with a dissected man's cross-sections carried to the
+            reference person by the size of the transversospinalis
+            (:mod:`~myosuite.core.fullbody_v2.iliocostalis_spinalis`; needs
+            ``enable_thoracic_spine``).
         fix_clavicle_length: Both clavicles at the measured adult male length for
             the body's stature (CT morphometry), which moves the scapula and arm
             laterally to the measured shoulder breadth; neutral fibre lengths kept
@@ -416,6 +422,7 @@ class FullbodyV2SpecConfig:
     fix_trunk_muscle_paths: bool = True
     fix_thoracic_erector_paths: bool = True
     enable_thoracic_extensors: bool = True
+    enable_iliocostalis_spinalis: bool = False
     fix_clavicle_length: bool = True
     fix_shoulder_fibre_lengths: bool = True
     enable_jrf_sensors: bool = False
@@ -504,6 +511,10 @@ class FullbodyV2SpecConfig:
         if self.enable_thoracic_extensors and not self.enable_thoracic_spine:
             raise ValueError(
                 "enable_thoracic_extensors needs enable_thoracic_spine=True"
+            )
+        if self.enable_iliocostalis_spinalis and not self.enable_thoracic_spine:
+            raise ValueError(
+                "enable_iliocostalis_spinalis needs enable_thoracic_spine=True"
             )
         if self.fix_spine_passive and not (
             self.fix_lumbar_range or self.enable_flexible_spine
