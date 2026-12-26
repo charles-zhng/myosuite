@@ -21,8 +21,10 @@ decide with their own references and limits, on the right side of the body.
 
 Each body runs in its own process, in which :func:`body_under_test` makes every body the
 tests build the one under test. The tests' expected-failure marks are ignored. A check
-whose tissue the body lacks is ``absent``; a test that cannot be evaluated although the
+whose tissue the body lacks is ``absent`` (the measured forward bends need thoracic
+joints, which the original body does not have); a test that cannot be evaluated although the
 tissue exists is ``error`` and counts as failed; missing reference data give ``skipped``.
+An informational test that records a value without judging it is ``reported``.
 """
 
 from __future__ import annotations
@@ -53,7 +55,6 @@ ACCEPTED: dict[str, str] = {}
 NEVER_ACCEPTED = ("A1a", "B1", "B4")
 """Gates whose checks cannot be accepted (knee extension, bending, walking energy)."""
 WITHOUT_CHECK = {
-    "B2": "back-muscle effort in a forward lean",
     "B4": "metabolic power of the least-effort walk",
     "B5": "push-off of the least-effort walk",
     "B6": "hip contact force of the least-effort walk",
@@ -209,6 +210,9 @@ class _Column:
         row = self.rows[pyfuncitem.stash[_KEY]]
         if outcome.excinfo is None:
             row["status"] = "pass"
+            if row["grade"] == "informational" and pyfuncitem.user_properties:
+                row["status"] = "reported"
+                row["message"] = ", ".join(f"{k} {v:.2f}" for k, v in pyfuncitem.user_properties)  # fmt: skip
             return
         err = outcome.excinfo[1]
         text = " ".join(str(err).split())
@@ -246,8 +250,7 @@ def run_column(cfg: Any) -> dict[str, dict[str, str]]:
     """Outcome of every check on the body of *cfg*, by check id.
 
     Raises:
-        RuntimeError: If a gating line of the table covers no test, or a check has no
-            outcome.
+        RuntimeError: If a line of the table covers no test, or a check has no outcome.
     """
     from myosuite.core.fullbody_v2 import build_fullbody_v2_spec  # noqa: PLC0415
     from myosuite.physics import elastic_muscle as em  # noqa: PLC0415
@@ -262,10 +265,9 @@ def run_column(cfg: Any) -> dict[str, dict[str, str]]:
             [*files, "-q", "--tb=no", "--no-header", "-rN", "-p", "no:cacheprovider"],
             plugins=[column],
         )
-    lost = [c for c in column.unmatched if c.grade == "gating"]
     open_ = [k for k, r in column.rows.items() if not r["status"]]
-    if lost or open_:
-        raise RuntimeError(f"no test for {lost}; no outcome for {open_}")
+    if column.unmatched or open_:
+        raise RuntimeError(f"no test for {column.unmatched}; no outcome for {open_}")
     return column.rows
 
 
@@ -313,7 +315,7 @@ def verdicts(
         why = f"{len(bad)} of {len(keys)} {what} fail"
         return gate, state, why + (f", {len(waiting)} not computed" if waiting else "")
 
-    tagged = {g: [k for k, r in gating.items() if r["gate"] == g] for g in ("A1a", "B1", "B3")}  # fmt: skip
+    tagged = {g: [k for k, r in gating.items() if r["gate"] == g] for g in ("A1a", "B1", "B2", "B3")}  # fmt: skip
     count = {
         region: tuple(
             sum(r["grade"] == "gating" and r["region"] == region and failed(r) for r in c.values())
@@ -336,7 +338,8 @@ def verdicts(
             "fail" if worse else "pass",
             f"{len(worse)} checks pass on the original only",
         ),
-        judge("B1", tagged["B1"], "bending checks (the 30 deg lean has no check)"),
+        judge("B1", tagged["B1"], "bending load checks (leans of 30 and 40 deg)"),
+        judge("B2", tagged["B2"], "back-muscle effort checks"),
         judge("B3", tagged["B3"], "standing load checks"),
     ]
     out += [
@@ -366,6 +369,10 @@ def _cell(
     return f"{n['pass']} / {n['fail']} / {n['absent']}{skipped}"
 
 
+def _reported(row: Mapping[str, str]) -> str:
+    return row["message"] if row["status"] == "reported" else row["status"]
+
+
 def summary(result: Mapping[str, Any]) -> str:
     """The markdown report of :func:`main`'s result."""
     body, original = result["checks"][result["body"]], result["checks"][ORIGINAL]
@@ -392,7 +399,7 @@ def summary(result: Mapping[str, Any]) -> str:
             text = r["message"].replace("|", "\\|")
             lines.append(f"| `{k}` | {r['basis']} | {original[k]['status']} | {text} |")  # fmt: skip
     lines += ["", "## Informational checks", ""]
-    lines += [f"- `{k}`: {r['status']} (original {original[k]['status']})" for k, r in body.items() if r["grade"] != "gating"]  # fmt: skip
+    lines += [f"- `{k}`: {_reported(r)} (original {_reported(original[k])})" for k, r in body.items() if r["grade"] != "gating"]  # fmt: skip
     return "\n".join(lines) + "\n"
 
 

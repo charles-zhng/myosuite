@@ -45,8 +45,8 @@ leg,gating,independent,knee_passive,test_passive_knee_moment_near_extension_dors
 leg,gating,independent,knee_passive,test_passive_hip_moment_at_the_range_ends,*,,
 leg,informational,independent,moment_arms,test_v2_within_measured_spread,*,,
 leg,gating,own,pcsa_strength,test_joint_strength_within_norm,ankle*|fit hip*|fit knee*|fit,,
-leg,gating,independent,pcsa_strength,test_joint_strength_within_norm,ankle*|heldout hip_a*|heldout,,
-leg,informational,independent,pcsa_strength,test_joint_strength_within_norm,hip_flexion|heldout knee_extension|heldout,,
+leg,gating,independent,pcsa_strength,test_joint_strength_within_norm,hip_a*|heldout,,
+leg,informational,independent,pcsa_strength,test_norms_without_a_stated_angle_are_reported,ankle_dorsiflexion hip_flexion knee_extension,,
 leg,gating,own,toe_flexors,test_toe_flexors_have_their_measured_size_relative_to_the_triceps,r-fix_toe_flexor_strength,,
 leg,gating,independent,toe_flexors,test_toe_flexion_strength_matches_dynamometry,enable_foot_intrinsics,,
 leg,informational,independent,pushoff,test_plantarflexor_capacity_reaches_measured_pushoff,default,,
@@ -101,6 +101,10 @@ trunk and neck,gating,own,thoracic_extensors,test_transversospinalis_arm_within_
 trunk and neck,gating,independent,thoracic_extensors,test_paraspinal_area_within_young_adults,default-*,thoracic joints,
 trunk and neck,gating,independent,trunk_neck,test_standing_l4_l5_compression_within_measured,default,,B3
 trunk and neck,gating,independent,trunk_neck,test_flexed_over_standing_l4_l5_load,default,,B1
+trunk and neck,gating,independent,forward_bend,test_l4_l5_load_over_standing,*,thoracic joints,B1
+trunk and neck,gating,independent,forward_bend,test_lumbar_erector_activation,standing-*,,B2
+trunk and neck,gating,independent,forward_bend,test_lumbar_erector_activation,40?deg-* full?flexion-*,thoracic joints,B2
+trunk and neck,gating,independent,forward_bend,test_erectors_are_active_before_the_measured_onset_of_silence,*,thoracic joints,B2
 arm and hand,gating,independent,upper_limb,test_segment_mass_matches_de_leva,*-default+arm,,
 arm and hand,gating,independent,trunk_mass,test_limb_masses,default,,
 arm and hand,gating,own,upper_limb,test_segment_centre_of_mass_matches_de_leva,*-default+arm,,
@@ -118,6 +122,8 @@ arm and hand,gating,own,upper_limb,test_elbow_fibre_length_within_murray2000,*-d
 arm and hand,gating,own,shoulder_fibres,test_optimal_fibre_length_within_measured_mean,default-*-,,
 arm and hand,gating,own,calibration_audit,test_arm_volume_share_within_mri,default,,
 arm and hand,gating,own,pcsa_strength,test_joint_strength_within_norm,shoulder*|fit elbow*|fit wrist*|fit,,
-arm and hand,gating,independent,pcsa_strength,test_joint_strength_within_norm,shoulder*|heldout elbow*|heldout wrist*|heldout,,
-arm and hand,gating,own,upper_limb,test_calibrated_isometric_strength_within_two_studies,calf+arm-*,,
+arm and hand,gating,independent,pcsa_strength,test_joint_strength_within_norm,elbow*|heldout wrist*|heldout,,
+arm and hand,informational,independent,pcsa_strength,test_norms_without_a_stated_angle_are_reported,shoulder_abduction elbow_flexion wrist_flexion,,
+arm and hand,gating,own,upper_limb,test_isometric_strength_within_measured,default+arm-*,,
+arm and hand,informational,independent,upper_limb,test_strength_without_a_stated_angle_is_reported,default+arm-*,,
 arm and hand,informational,independent,p3_scapula,test_rhythm_against_ludewig,*,,

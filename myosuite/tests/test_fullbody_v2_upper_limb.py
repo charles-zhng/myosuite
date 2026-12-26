@@ -3,7 +3,8 @@
 The references, their samples and the grading are in
 :mod:`myosuite.biomechanics.upper_limb_refs`; ``scripts/fullbody_v2/upper_limb_validation.py``
 reports every check, informational ones included. A reference gates a test when at least two
-independent measurements agree (their ±2 SD intervals overlap) or it is one large-sample norm.
+independent measurements agree (their ±2 SD intervals overlap) or it is one large-sample norm;
+isometric strength follows ``STRENGTH_GATES``, where one study may decide alone.
 Known failures are strict xfails carrying the measured and reference numbers.
 """
 
@@ -148,45 +149,77 @@ def test_wrist_arm_at_neutral_within_cadaver(body: str, muscle: str, axis: str) 
     )
 
 
-@pytest.mark.biomech_refs(
-    "joint_strength/holzbaur2007_upper_limb",
-    "joint_strength/harbo2012",
-    "joint_strength/delp1996_wrist",
-)
-@pytest.mark.parametrize(
-    "action",
-    ("shoulder_abduction", "elbow_flexion", "wrist_flexion", "wrist_extension"),
-)
-@pytest.mark.parametrize("body", ("calf", "calf+arm"))
-def test_calibrated_isometric_strength_within_two_studies(
-    action: str, body: str
-) -> None:
-    """Pairs of independent isometric studies that agree; the model is within 2 SD of one.
-
-    ``ref_male_pcsa`` (the default) is checked against its norms in
-    ``test_fullbody_v2_pcsa_strength.py``."""
+def _strength(body: str, key: str):  # noqa: ANN202
+    """Model moment [N m] and the measurement of the isometric check *key*."""
     from myosuite.biomechanics import upper_limb_refs as ul  # noqa: PLC0415
 
-    checks = {c.key: c for c in ul.STRENGTH_CHECKS}
+    c = next(c for c in ul.STRENGTH_CHECKS if c.key == key)
+    xs = (
+        np.arange(c.peak_over_deg[0], c.peak_over_deg[1] + 0.1, 5.0)
+        if c.peak_over_deg
+        else [c.angle_deg]
+    )
     model = _model(body)
-    refs, vals = [], []
-    for key in ul.STRENGTH_PAIRS[action]:
-        c = checks[key]
-        refs.append(ul.strength_measurement(c))
-        xs = (
-            np.arange(c.peak_over_deg[0], c.peak_over_deg[1] + 0.1, 5.0)
-            if c.peak_over_deg
-            else [c.angle_deg]
-        )
-        vals.append(
-            max(ul.isometric_moment(model, c.action, x, c.posture_deg) for x in xs)
-        )
-    assert ul.agree(refs)
+    moment = max(ul.isometric_moment(model, c.action, x, c.posture_deg) for x in xs)
+    return moment, ul.strength_measurement(c)
+
+
+DEFAULT_STRENGTH_FAILS = {
+    "shoulder_abduction": "shoulder abduction 49.1 N m against 73.5 +/- 10.7 (Holzbaur 2007, "
+    "60 deg); passed until 2026-12-26 on Harbo 2012 alone",
+    "elbow_flexion": "elbow flexion 111.4 N m against 78.5 +/- 8.0 (Holzbaur 2007, 90 deg)",
+}
+
+
+def _strength_cases() -> list:
+    cases = []
+    for body in ("calf", "calf+arm", "default+arm"):
+        for action in (
+            "shoulder_abduction",
+            "elbow_flexion",
+            "wrist_flexion",
+            "wrist_extension",
+        ):
+            why = DEFAULT_STRENGTH_FAILS.get(action) if body == "default+arm" else None
+            marks = pytest.mark.xfail(strict=True, reason=f"g157: {why}") if why else ()
+            cases.append(pytest.param(body, action, marks=marks, id=f"{body}-{action}"))
+    return cases
+
+
+@pytest.mark.biomech_refs(
+    "joint_strength/holzbaur2007_upper_limb", "joint_strength/delp1996_wrist"
+)
+@pytest.mark.parametrize(("body", "action"), _strength_cases())
+def test_isometric_strength_within_measured(body: str, action: str) -> None:
+    """Within 2 SD of a study with a stated posture; where there are two, they agree.
+
+    Muscle and joint passive forces count. ``test_fullbody_v2_pcsa_strength.py`` checks
+    the default's active moments against the calibration's norms."""
+    from myosuite.biomechanics import upper_limb_refs as ul  # noqa: PLC0415
+
+    vals, refs = zip(
+        *(_strength(body, k) for k in ul.STRENGTH_GATES[action]), strict=True
+    )
+    assert len(refs) == 1 or ul.agree(refs)
     assert any(ul.within_any(v, [r]) for v, r in zip(vals, refs, strict=True)), (
         action,
         [round(v, 1) for v in vals],
         [(round(r.mean, 1), round(r.sd, 1)) for r in refs],
     )
+
+
+@pytest.mark.biomech_refs("joint_strength/harbo2012")
+@pytest.mark.parametrize(
+    "key", ("shoulder_abduction/harbo", "elbow_flexion/harbo", "wrist_flexion/harbo")
+)
+@pytest.mark.parametrize("body", ("calf", "calf+arm", "default+arm"))
+def test_strength_without_a_stated_angle_is_reported(
+    key: str, body: str, record_property: pytest.RecordProperty
+) -> None:
+    """Records model / measured; the ratio itself is not judged."""
+    moment, ref = _strength(body, key)
+    record_property("model_over_norm", moment / ref.mean)
+    assert moment > 0
 
 
 WRIST_ULNAR_ROM = pytest.mark.xfail(
