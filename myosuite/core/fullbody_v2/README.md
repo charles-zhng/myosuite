@@ -16,6 +16,20 @@ evaluation (`scripts/eval_fullbody_v2_biomech.py`) need reference data that is n
 distributed with the repository: the OpenSim source models, the tables derived from them,
 and gait, strength and joint-load data.
 
+## Release checks against human measurements
+
+```bash
+python scripts/fullbody_v2/release_checks.py --out OUT [--body NAME] [--set FIELD=JSON ...]
+```
+
+runs the tests that compare a body with human data on that body and on the original one
+(`myofullbody_v2_native`), and writes `OUT/release_checks.md` and `.json`: pass, fail and
+absent per region, the checks independent of the data the body was built from, what only the
+original passes, and a verdict per release gate (`not computed` where no check exists). The
+tests hold the references and limits; `release_checks.csv` only lists them, so a new check
+is a test plus one line there. Accepted errors go into `ACCEPTED` in the script. It needs
+the reference data below, two cores and about 12 GB, and exits with 1 unless every gate passes.
+
 ## Stepping the elastic body without an environment
 
 `make_env` and the mjlab reset event put the elastic muscles' fibres at static equilibrium.
