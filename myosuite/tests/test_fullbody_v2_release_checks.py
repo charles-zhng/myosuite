@@ -64,10 +64,19 @@ def test_every_line_names_a_test(rc: ModuleType) -> None:
 
 
 def test_norms_without_a_stated_angle_do_not_gate(rc: ModuleType) -> None:
-    """Harbo 2012 does not state its test angles, so it judges neither knee nor hip."""
-    for case in ("knee_extension|heldout", "hip_flexion|heldout"):
-        found = [c.grade for c in rc.load_checks() if c.matches("pcsa_strength", "test_joint_strength_within_norm", case)]  # fmt: skip
-        assert found == ["informational"], case
+    """Harbo 2012 does not state its test angles: listed as reported, judges nothing."""
+    from myosuite.biomechanics.upper_limb_refs import STRENGTH_GATES  # noqa: PLC0415
+
+    def grades(file: str, test: str, case: str) -> list[str]:
+        return [c.grade for c in rc.load_checks() if c.matches(file, test, case)]
+
+    for action in ("ankle_dorsiflexion", "hip_flexion", "knee_extension", "shoulder_abduction", "elbow_flexion", "wrist_flexion"):  # fmt: skip
+        found = grades("pcsa_strength", "test_norms_without_a_stated_angle_are_reported", action)  # fmt: skip
+        assert found == ["informational"], action
+    for action in ("shoulder_abduction", "elbow_flexion", "wrist_flexion"):
+        found = grades("upper_limb", "test_strength_without_a_stated_angle_is_reported", f"default+arm-{action}/harbo")  # fmt: skip
+        assert found == ["informational"], action
+    assert not [k for keys in STRENGTH_GATES.values() for k in keys if "harbo" in k]
 
 
 def test_body_under_test_replaces_every_build(rc: ModuleType) -> None:

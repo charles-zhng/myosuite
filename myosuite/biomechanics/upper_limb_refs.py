@@ -22,6 +22,8 @@ Grading (agent rules of the project): a reference is ``gating`` when at least
 two independent measurements agree (their mean +/- 2 SD intervals overlap) or
 one large-sample norm exists; otherwise ``informational``. A gating check passes
 when the model lies within 2 SD of at least one of the agreeing measurements.
+Isometric strength follows :data:`STRENGTH_GATES`: a study that does not state its
+joint angles decides nothing, and the one that does then decides alone.
 """
 
 from __future__ import annotations
@@ -676,13 +678,17 @@ STRENGTH_CHECKS: tuple[StrengthCheck, ...] = (
 )
 """Isometric checks (postures as the strength calibration poses them)."""
 
-STRENGTH_PAIRS: dict[str, tuple[str, ...]] = {
-    "shoulder_abduction": ("shoulder_abduction/holzbaur", "shoulder_abduction/harbo"),
-    "elbow_flexion": ("elbow_flexion/holzbaur", "elbow_flexion/harbo"),
-    "wrist_flexion": ("wrist_flexion/holzbaur", "wrist_flexion/harbo"),
+STRENGTH_GATES: dict[str, tuple[str, ...]] = {
+    "shoulder_abduction": ("shoulder_abduction/holzbaur",),
+    "elbow_flexion": ("elbow_flexion/holzbaur",),
+    "wrist_flexion": ("wrist_flexion/holzbaur",),
     "wrist_extension": ("wrist_extension/holzbaur", "wrist_extension/delp_peak"),
 }
-"""Actions measured isometrically by two independent studies (gating if they agree)."""
+"""Action -> the checks with a stated posture that decide it (two must agree).
+
+Harbo 2012 gives no joint angles ("neutral joint positions"): the ``/harbo`` postures
+are assumed, so those checks are reported and decide nothing.
+"""
 
 
 def strength_rows(folder: str) -> list[dict[str, str]]:

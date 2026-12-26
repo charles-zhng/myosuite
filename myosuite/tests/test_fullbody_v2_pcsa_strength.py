@@ -7,8 +7,8 @@ is an outcome: each isometric norm the strength fits use is checked on the defau
 (the fitted geometry, ``calibration_audit.new_geometry_config``, with the later fixes) within ``exp(+-0.4)`` of the norm
 (2 x the 0.2 log-SD between-study spread of mean strength the audit assumes); the
 directions outside it are strict xfails with the model value, the norm and the
-most likely measured cause. Norms whose test angle the source does not state are
-reported and pass nothing (:data:`REPORTED_ONLY`).
+most likely measured cause. Harbo 2012's norms, whose test angles the source does not
+state, are reported and pass nothing (:data:`REPORTED_ONLY`).
 """
 
 from __future__ import annotations
@@ -165,9 +165,8 @@ OUTSIDE_NORM = {
     "elbow_extension|fit": _G + "0.653 against Holzbaur 2007 (59.8 Nm at 90 deg; model "
     "39.0 Nm). Moment arm and operating length: triceps arm 16.2 mm, long head at fl 0.58 "
     "(g73 audit)",
-    "elbow_flexion|heldout": _G
-    + "3.29 over 5 Chen 2026 / Harbo 2012 targets (median model "
-    "110.1 Nm). Norms disagree: the fit norm (Holzbaur 2007, 78.5 Nm at 90 deg) gives "
+    "elbow_flexion|heldout": _G + "3.30 over 4 Chen 2026 targets. Norms "
+    "disagree: the fit norm (Holzbaur 2007, 78.5 Nm at 90 deg) gives "
     "1.43; the arm specific tension (69.75 N/cm2) is raised by the weak shoulder and triceps",
     "hip_adduction|heldout": _G
     + "1.79 against Goncalves 2021 (108.5 Nm; model 194.5 Nm) "
@@ -180,8 +179,7 @@ OUTSIDE_NORM = {
     "rotation arm, obturator externus gives 4.0 Nm, adductor magnus 6.1 Nm",
     "wrist_extension|heldout": _G + "1.56 over 13 Delp 1996 targets while the fit norm "
     "(Holzbaur 2007, 13.8 Nm) gives 0.81: the norms conflict",
-    "wrist_flexion|heldout": _G
-    + "1.75 over 14 Delp 1996 / Harbo 2012 targets while the "
+    "wrist_flexion|heldout": _G + "1.87 over 13 Delp 1996 targets while the "
     "fit norm (Holzbaur 2007) gives 0.85: the norms conflict",
     "wrist_radial_deviation|fit": _G + "1.75 over 3 Delp 1996 targets (median norm "
     "7.5 Nm, model 13.2 Nm; g95: ECRL 8.6 Nm on a 23.6 mm arm). The shared arm specific "
@@ -190,18 +188,21 @@ OUTSIDE_NORM = {
 }
 """Joint directions (``action|role``) whose median model / norm is outside the band."""
 
+REPORTED_SOURCE = "harbo2012"
 REPORTED_ONLY = {
-    "hip_flexion|heldout": "Harbo 2012 (180.7 Nm) tested hip flexion at a 'neutral joint "
-    "position' without an angle; the target's 90 deg hip and knee flexion is assumed",
-    "knee_extension|heldout": "Harbo 2012 (286.7 Nm) tested knee extension at a 'neutral "
-    "joint position' without an angle; the target's 90 deg knee and hip flexion is assumed. "
-    "Sarabon 2021, whose angles are stated, judges it (test_fullbody_v2_knee_extensor)",
+    "ankle_dorsiflexion": "ankle 0, knee 30, hip 90 deg",
+    "elbow_flexion": "elbow 90 deg, forearm neutral",
+    "hip_flexion": "hip and knee 90 deg",
+    "knee_extension": "knee and hip 90 deg",
+    "shoulder_abduction": "shoulder 0, elbow 90 deg",
+    "wrist_flexion": "wrist 0, elbow 90 deg",
 }
-"""Joint directions reported without a pass mark -> why the norm cannot judge them."""
+"""Actions Harbo 2012 tested at "neutral joint positions" without an angle -> the posture
+we assume. Reported without a pass mark and left out of every norm above and below; Sarabon
+2021, whose angles are stated, judges knee extension (``test_fullbody_v2_knee_extensor``)."""
 
 INSIDE_NORM: tuple[str, ...] = (
     "ankle_dorsiflexion|fit",
-    "ankle_dorsiflexion|heldout",
     "ankle_eversion|fit",
     "elbow_flexion|fit",
     "hip_abduction|fit",
@@ -213,7 +214,6 @@ INSIDE_NORM: tuple[str, ...] = (
     "knee_extension|fit",
     "knee_flexion|fit",
     "shoulder_abduction|fit",
-    "shoulder_abduction|heldout",
     "shoulder_adduction|fit",
     "shoulder_flexion|fit",
     "trunk_axial_rotation|fit",
@@ -253,12 +253,14 @@ def _joint_rows() -> list[dict]:
     return rows
 
 
-def _median_ratio(direction: str) -> float:
-    action, role = direction.split("|")
+def _median_ratio(action: str, role: str, *, reported: bool = False) -> float:
     ratios = [
         r["ratio"]
         for r in _joint_rows()
-        if r["action"] == action and r["role"] == role and r["target_nm"] > 0
+        if r["action"] == action
+        and r["role"] == role
+        and r["target_nm"] > 0
+        and (r["source"] == REPORTED_SOURCE) == reported
     ]
     assert ratios
     return float(np.median(ratios))
@@ -283,17 +285,17 @@ def _directions() -> list[str]:
     ],
 )
 def test_joint_strength_within_norm(direction: str) -> None:
-    med = _median_ratio(direction)
+    med = _median_ratio(*direction.split("|"))
     assert RATIO_BAND[0] <= med <= RATIO_BAND[1], (direction, round(med, 2))
 
 
 @pytest.mark.biomech_refs("joint_strength", "manifest.json")
-@pytest.mark.parametrize("direction", sorted(REPORTED_ONLY))
+@pytest.mark.parametrize("action", sorted(REPORTED_ONLY))
 def test_norms_without_a_stated_angle_are_reported(
-    direction: str, record_property: pytest.RecordProperty
+    action: str, record_property: pytest.RecordProperty
 ) -> None:
-    """Records the median model / norm; the ratio itself is not judged."""
-    med = _median_ratio(direction)
-    record_property("model_over_norm", med)
-    print(f"{direction}: model / norm {med:.2f}. {REPORTED_ONLY[direction]}")
-    assert med > 0
+    """Records model / norm; the ratio itself is not judged."""
+    ratio = _median_ratio(action, "heldout", reported=True)
+    record_property("model_over_norm", ratio)
+    print(f"{action}: model / norm {ratio:.2f}, assumed {REPORTED_ONLY[action]}")
+    assert ratio > 0

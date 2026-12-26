@@ -201,12 +201,12 @@ def strength(model: mujoco.MjModel) -> dict[str, Any]:
             "ratio": tot / meas.mean,
             "within_2sd": ul.within_any(tot, [meas]),
         }
-    pairs = {}
-    for action, keys in ul.STRENGTH_PAIRS.items():
+    gates = {}
+    for action, keys in ul.STRENGTH_GATES.items():
         refs = [ul.Measurement(**out[k]["ref"]) for k in keys]
         vals = [out[k]["model_total_nm"] for k in keys]
-        pairs[action] = {
-            "gating": ul.agree(refs),
+        gates[action] = {
+            "gating": len(refs) == 1 or ul.agree(refs),
             "model_nm": vals,
             "pass": any(ul.within_any(v, [r]) for v, r in zip(vals, refs, strict=True)),
         }
@@ -337,7 +337,7 @@ def strength(model: mujoco.MjModel) -> dict[str, Any]:
             "model_angles_deg": xs,
             "model_span_reachable_deg": (min(xs), max(xs)),
         }
-    return {"isometric": out, "pairs": pairs, "curves": curves, "concentric": conc}
+    return {"isometric": out, "gates": gates, "curves": curves, "concentric": conc}
 
 
 def rom(model: mujoco.MjModel) -> dict[str, Any]:
@@ -724,7 +724,7 @@ def markdown(res: dict[str, Any]) -> str:
             ],
         )
         md += _table(
-            ["pair (gating if the studies agree)", "model", "grade", "pass"],
+            ["studies with a stated posture", "model", "grade", "pass"],
             [
                 [
                     k,
@@ -732,7 +732,7 @@ def markdown(res: dict[str, Any]) -> str:
                     "gating" if v["gating"] else "informational",
                     v["pass"],
                 ]
-                for k, v in s["pairs"].items()
+                for k, v in s["gates"].items()
             ],
         )
         c = s["curves"]["shoulder_flexion_aronis"]
