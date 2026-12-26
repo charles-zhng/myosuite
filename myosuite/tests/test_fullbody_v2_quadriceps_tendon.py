@@ -42,6 +42,8 @@ QUADRICEPS = ("vasmed", "vaslat", "vasint", "recfem")
 OPTIONS: dict[str, dict[str, Any]] = {
     "default": {},
     "strain": {"fix_vasti_tendon_strain": True},
+    "path": {"fix_quadriceps_tendon_path": True},
+    "both": {"fix_vasti_tendon_strain": True, "fix_quadriceps_tendon_path": True},
 }
 
 ELONGATION_MEANS_MM = (19.6, 23.7, 27.0)
@@ -120,7 +122,7 @@ ON_THE_BONE = pytest.mark.xfail(
 
 
 @pytest.mark.parametrize(
-    "body", [pytest.param("default", marks=STIFF_TENDON), "strain"]
+    "body", [pytest.param("default", marks=STIFF_TENDON), "strain", "both"]
 )
 def test_vastus_lateralis_tendon_stretches_as_measured(body: str) -> None:
     mm = _elongation_mm(body)
@@ -128,7 +130,9 @@ def test_vastus_lateralis_tendon_stretches_as_measured(body: str) -> None:
     assert min(ELONGATION_MEANS_MM) <= mm <= max(ELONGATION_MEANS_MM)
 
 
-@pytest.mark.parametrize("body", [pytest.param("default", marks=ON_THE_BONE)])
+@pytest.mark.parametrize(
+    "body", [pytest.param("default", marks=ON_THE_BONE), "path", "both"]
+)
 def test_tendon_centre_line_clears_the_trochlea(body: str) -> None:
     rows = {k: _clearance_mm(body, k) for k in CLEARANCE_KNEE_DEG}
     values = [v for r in rows.values() for v in r.values()]
@@ -178,3 +182,63 @@ def test_a_named_tendon_strain_wins_over_the_option() -> None:
     ids = [model.actuator(n).id for n in ("vaslat_r", "vasmed_r")]
     strain = em.ElasticMuscleParams.from_model(model, ids).tendon_strain
     np.testing.assert_allclose(strain, (0.07, vt.TENDON_STRAIN))
+
+
+def test_path_option_is_off_by_default() -> None:
+    assert not FullbodyV2SpecConfig().fix_quadriceps_tendon_path
+    assert not FullbodyV2SpecConfig.rigid().fix_quadriceps_tendon_path
+
+
+def test_path_option_changes_only_the_trochlear_wrap() -> None:
+    from myosuite.core.fullbody_v2 import quadriceps_path as qp
+
+    off, on = _model("default"), _model("path")
+    geoms = np.flatnonzero(np.any(on.geom_size != off.geom_size, axis=1))
+    assert {on.geom(i).name for i in geoms} == {qp.geom_name(s) for s in qp.SIDES}
+    np.testing.assert_allclose(on.geom_size[geoms, 0], qp.WRAP_RADIUS, atol=1e-12)
+    sites = np.flatnonzero(np.any(on.site_pos != off.site_pos, axis=1))
+    assert {on.site(i).name for i in sites} == {
+        qp.side_site_name(m, s) for m in qp.QUADRICEPS for s in qp.SIDES
+    }
+    np.testing.assert_allclose(_muscle_params(on), _muscle_params(off), rtol=1e-9)
+    for f in ("geom_pos", "geom_quat", "body_mass", "qpos0", "eq_data"):
+        np.testing.assert_array_equal(getattr(on, f), getattr(off, f), f)
+
+
+def test_path_option_leaves_the_tendons_alone_up_to_seventy_degrees() -> None:
+    from myosuite.biomechanics import calibration_audit as ca
+
+    names = [f"{m}_{s}" for m in QUADRICEPS for s in "rl"]
+    lengths = {}
+    for body in ("default", "path"):
+        model = _model(body)
+        data = mujoco.MjData(model)
+        ids = [model.actuator(n).id for n in names]
+        rows = []
+        for knee in range(0, 71, 10):
+            data.qpos[:] = ca.posture_qpos(model, {"knee_angle": float(knee)})
+            mujoco.mj_fwdPosition(model, data)
+            rows.append(data.actuator_length[ids].copy())
+        lengths[body] = np.array(rows)
+    np.testing.assert_allclose(lengths["path"], lengths["default"], atol=1e-9)
+
+
+def test_path_pass_is_idempotent_mirrored_and_scales_with_the_femur() -> None:
+    from myosuite.core.fullbody_v2 import quadriceps_path as qp
+
+    cfg = _config("path")
+    once = _model("path")
+    twice = em.compile_spec(qp.apply(build_fullbody_v2_spec(cfg), cfg))
+    np.testing.assert_allclose(twice.geom_size, once.geom_size, atol=1e-12)
+    np.testing.assert_allclose(twice.site_pos, once.site_pos, atol=1e-12)
+    for m in qp.QUADRICEPS:
+        right, left = (
+            once.site_pos[once.site(qp.side_site_name(m, s)).id] for s in qp.SIDES
+        )
+        np.testing.assert_allclose(left, right * [1.0, 1.0, -1.0], atol=1e-12)
+    scales = {"femur_r": 1.1, "femur_l": 1.1}
+    scaled = em.compile_spec(
+        build_fullbody_v2_spec(dataclasses.replace(cfg, scales=scales))
+    )
+    radius = scaled.geom_size[scaled.geom(qp.geom_name("r")).id, 0]
+    assert radius == pytest.approx(1.1 * qp.WRAP_RADIUS)

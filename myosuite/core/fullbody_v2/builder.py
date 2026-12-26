@@ -79,6 +79,7 @@ PASSES: tuple[PassEntry, ...] = (
     PassEntry("symmetry", ("fix_symmetry",)),
     PassEntry("couplings", ("fix_couplings",)),
     PassEntry("wrapping", ("enable_v4_wraps",)),
+    PassEntry("quadriceps_path", ("fix_quadriceps_tendon_path",)),
     PassEntry(
         "ligaments",
         (

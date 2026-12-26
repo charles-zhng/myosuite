@@ -199,6 +199,9 @@ class FullbodyV2SpecConfig:
             the stretch of the vastus lateralis tendon and aponeurosis measured by
             ultrasound (:mod:`~myosuite.core.fullbody_v2.vasti_tendon`; needs
             ``enable_elastic_muscles``); opt-in.
+        fix_quadriceps_tendon_path: The quadriceps tendons over the trochlea lifted off
+            the bone by the measured cartilage and half the tendon's thickness
+            (:mod:`~myosuite.core.fullbody_v2.quadriceps_path`); opt-in.
         enable_neck: P2.10, muscled cervical spine.
         enable_flexible_spine: P2.11, the lumbar spine pass
             (:mod:`~myosuite.core.fullbody_v2.anatomy_spine`); its stages are
@@ -401,6 +404,7 @@ class FullbodyV2SpecConfig:
     fix_gastrocnemius_condyles: bool = True
     fix_calf_slack: bool = False
     fix_vasti_tendon_strain: bool = False
+    fix_quadriceps_tendon_path: bool = False
     enable_neck: bool = False
     enable_flexible_spine: bool = False
     spine_reconcile_kinematics: bool = True

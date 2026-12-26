@@ -59,11 +59,15 @@ BAND_DEFECTS = {
 BODIES: dict[str, dict[str, bool]] = {
     "default": {},
     "strain": {"fix_vasti_tendon_strain": True},
+    "both": {"fix_vasti_tendon_strain": True, "fix_quadriceps_tendon_path": True},
 }
-"""The default body and it with the opt-in quadriceps tendon options."""
+"""The default body and it with the opt-in quadriceps tendon options. The path option acts
+from 75 deg of knee flexion only, so alone it leaves the extended band at the default's value."""
 OPTION_DEFECTS = {
     ("strain", "mid_range"): "g156: 1.95 N m/kg against 3.19 (2.92-3.45); default 1.90",
     ("strain", "flexed"): "g156: 1.18 N m/kg against 2.78 (2.50-3.06); default 1.00",
+    ("both", "mid_range"): "g156: 1.95 N m/kg against 3.19 (2.92-3.45); default 1.90",
+    ("both", "flexed"): "g156: 1.37 N m/kg against 2.78 (2.50-3.06); default 1.00",
 }
 """Bands that still fail with an option on."""
 
