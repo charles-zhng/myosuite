@@ -243,7 +243,7 @@ def _load(case: str) -> dict[str, float]:
 
 @pytest.mark.xfail(
     strict=True,
-    reason="g155: with the option flexed/standing L4-L5 load is 1.39 (1.15 without) "
+    reason="g155: with the option flexed/standing L4-L5 load is 1.41 (1.16 without) "
     "against >= 2 (Wilke, Rohlmann, Nachemson); no plausible size of the two muscles "
     "reaches it",
 )
