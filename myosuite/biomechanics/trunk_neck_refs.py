@@ -20,7 +20,8 @@ Probes (CPU MuJoCo, float64):
 * :func:`kinematic_range` and :func:`pure_moment_rotation`: lumbar (or, with
   the thoracic spine, thoracic) range of motion and passive rotation under a
   pure moment.
-* :func:`lumbar_load`: L4-L5 joint contact force from static optimisation.
+* :func:`lumbar_load`: L4-L5 joint contact force and lumbar erector activation from
+  static optimisation; :func:`hang_arms` poses the arms for it.
 * :func:`segment_mass`: trunk and head-neck mass fractions and the trunk centre
   of mass.
 
@@ -1265,6 +1266,8 @@ class LoadCase:
         pelvic_tilt_deg: Forward pelvic tilt [deg], emulated by tilting gravity.
         hand_load_kg: Mass held, split between the two hands.
         abdominal_floor: Minimum activation of the abdominal muscles.
+        thoracic_flexion_deg: Total thoracic flexion on the model's rhythm [deg]
+            (needs a thoracic spine).
     """
 
     name: str
@@ -1272,9 +1275,48 @@ class LoadCase:
     pelvic_tilt_deg: float = 0.0
     hand_load_kg: float = 0.0
     abdominal_floor: float = 0.0
+    thoracic_flexion_deg: float = 0.0
 
 
 ABDOMINAL = r"^(rect_abd|EO\d|IO\d)_[rl]$"
+LONG_ERECTORS = r"^(IL_|LTp)"
+"""Iliocostalis and longissimus fascicles."""
+
+
+def hang_arms(
+    spec: mujoco.MjSpec, thorax_deg: float, elbow_deg: float = 10.0
+) -> mujoco.MjSpec:
+    """A copy of *spec* whose arms hang down when the thorax leans forward by *thorax_deg*.
+
+    :func:`trunk_spec` welds the arms at their body frames. This sets those frames
+    to the pose with the shoulders flexed by *thorax_deg* against the thorax.
+
+    Args:
+        spec: Built full-body spec (not edited).
+        thorax_deg: Forward inclination of the thorax [deg].
+        elbow_deg: Elbow flexion [deg].
+    """
+    out = spec.copy()
+    model = spec.copy().compile()
+    data = mujoco.MjData(model)
+    pose = {"elv_angle": 90.0, "shoulder_elv": thorax_deg, "elbow_flexion": elbow_deg}
+    for side in ("r", "l"):
+        for name, deg in pose.items():
+            adr = model.jnt_qposadr[model.joint(f"{name}_{side}").id]
+            data.qpos[adr] = np.radians(deg)
+    project_joint_couplings(JointCouplings.from_model(model), data.qpos)
+    mujoco.mj_kinematics(model, data)
+    for b in range(1, model.nbody):
+        p = model.body_parentid[b]
+        pos = data.xmat[p].reshape(3, 3).T @ (data.xpos[b] - data.xpos[p])
+        inverse, quat = np.zeros(4), np.zeros(4)
+        mujoco.mju_negQuat(inverse, data.xquat[p])
+        mujoco.mju_mulQuat(quat, inverse, data.xquat[b])
+        turned = abs(quat @ model.body_quat[b]) < 1.0 - 1e-9
+        if turned or not np.allclose(pos, model.body_pos[b], atol=1e-7):
+            body = out.body(model.body(b).name)
+            body.pos, body.quat = pos, quat
+    return out
 
 
 def flexed_qpos(model: mujoco.MjModel, flexion_deg: float) -> np.ndarray:
@@ -1312,7 +1354,9 @@ def lumbar_load(
 
     Returns:
         ``compression_n`` (+y of the cut frame), ``shear_n`` (x), activation sum
-        of squares, the largest activation and |reserve| [N m], ``max |qacc|``.
+        of squares, the largest activation and |reserve| [N m], ``max |qacc|``, and
+        ``erector_activation``, the peak-force-weighted mean activation of the
+        :data:`LONG_ERECTORS` crossing L2-L3.
     """
     import re  # noqa: PLC0415
 
@@ -1340,6 +1384,12 @@ def lumbar_load(
         ]
     )
     q = flexed_qpos(m, case.lumbar_flexion_deg)
+    if case.thoracic_flexion_deg:
+        from myosuite.core.fullbody_v2 import thoracic_spine  # noqa: PLC0415
+
+        thoracic = -np.radians(case.thoracic_flexion_deg)
+        q = thoracic_spine.rhythm_qpos(m, "FE", thoracic, q)
+        project_joint_couplings(JointCouplings.from_model(m), q)
     d = mujoco.MjData(m)
     d.qpos[:] = q
     mujoco.mj_forward(m, d)
@@ -1372,7 +1422,15 @@ def lumbar_load(
     mujoco.mj_forward(m, d)
     adr = m.sensor_adr[_force_sensor(m, cut)]
     force = d.sensordata[adr : adr + 3]
+    arms = moment_arms(m, anatomy_spine.level_joint("L2_L3", "FE"), q)
+    erectors = [
+        a
+        for a in range(m.nu)
+        if abs(arms[a]) > 1e-3 and re.match(LONG_ERECTORS, m.actuator(a).name)
+    ]
+    peak = np.array([fp.peak_isometric_force(m, a) for a in erectors])
     return {
+        "erector_activation": float(peak @ res.activation[erectors] / peak.sum()),
         "compression_n": float(force[1]),
         "shear_n": float(force[0]),
         "lateral_n": float(force[2]),
