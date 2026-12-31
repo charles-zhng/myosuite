@@ -183,7 +183,7 @@ def _projected(model: mujoco.MjModel, qpos: np.ndarray, height: float) -> np.nda
     return q
 
 
-def _peak_qvel(
+def peak_qvel(
     model: mujoco.MjModel, qpos: np.ndarray, seconds: float, hold: int | None
 ) -> float:
     """Peak |qvel| of a rollout from *qpos*; ``ctrl ~ U(0, 1)`` every *hold* steps."""
@@ -213,7 +213,7 @@ def _rollout_peak(
     return peak
 
 
-def _pose(model: mujoco.MjModel, pose: str) -> np.ndarray:
+def contact_pose(model: mujoco.MjModel, pose: str) -> np.ndarray:
     from myosuite.tests.test_fullbody_v2_p1_contacts import pose_qpos  # noqa: PLC0415
 
     return _projected(model, pose_qpos(model, pose), 0.01)
@@ -226,7 +226,7 @@ def test_contact_poses_are_stable(integrator: str, pose: str) -> None:
     model = build_fullbody_v2_spec(
         dataclasses.replace(ON, integrator=integrator)
     ).compile()
-    assert _peak_qvel(model, _pose(model, pose), 2.0, hold=10) < MAX_QVEL
+    assert peak_qvel(model, contact_pose(model, pose), 2.0, hold=10) < MAX_QVEL
 
 
 def _default_cases() -> list:
@@ -256,7 +256,7 @@ def test_default_contact_poses_are_stable(
     base = FullbodyV2SpecConfig() if body == "default" else without_fixes()
     cfg = dataclasses.replace(base, integrator=integrator)
     model = em.compile_spec(build_fullbody_v2_spec(cfg))
-    assert _peak_qvel(model, _pose(model, pose), 2.0, hold=10) < MAX_QVEL
+    assert peak_qvel(model, contact_pose(model, pose), 2.0, hold=10) < MAX_QVEL
 
 
 @pytest.mark.slow
@@ -267,7 +267,7 @@ def test_five_seconds_are_stable(integrator: str, excite: bool) -> None:
         dataclasses.replace(ON, integrator=integrator)
     ).compile()
     q = _projected(model, model.qpos0, 0.05)
-    assert _peak_qvel(model, q, 5.0, hold=25 if excite else None) < MAX_QVEL
+    assert peak_qvel(model, q, 5.0, hold=25 if excite else None) < MAX_QVEL
 
 
 def test_proportional_armature_alone_fails_the_bound() -> None:
@@ -279,4 +279,4 @@ def test_proportional_armature_alone_fails_the_bound() -> None:
         model.dof_armature[model.joint(name).dofadr[0]] = max(
             pp.ARMATURE_FRACTION * i, 1e-4
         )
-    assert _peak_qvel(model, _pose(model, "standing"), 2.0, hold=10) > MAX_QVEL
+    assert peak_qvel(model, contact_pose(model, "standing"), 2.0, hold=10) > MAX_QVEL

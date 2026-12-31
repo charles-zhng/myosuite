@@ -104,6 +104,12 @@ class FullbodyV2SpecConfig:
             (:mod:`~myosuite.core.fullbody_v2.deep_hip_rotators`).
         segment_passive_params: P1.5, segment-scaled joint damping/armature
             and joint-limit parameters (``passive_params`` pass).
+        fix_shoulder_damping: Shoulder damping on the humerus' real rotation, 0.4 N m s/rad
+            for a swing in any direction and 0.33 for axial rotation (relaxed people),
+            by damping-only tendons instead of joint damping, which resists a swing
+            of the hanging arm by up to 1.05 / sin(elevation)^2
+            (:mod:`~myosuite.core.fullbody_v2.shoulder_damping`; needs
+            ``segment_passive_params``); opt-in.
         enable_elastic_muscles: P1.6, elastic-tendon muscles (OpenSim's damped
             Millard 2012 muscle with Rajagopal's curves); on by default.
         elastic_muscle_substeps: Backward-Euler fibre-length substeps per physics
@@ -388,6 +394,7 @@ class FullbodyV2SpecConfig:
     fix_hip_extensor_passive: bool = True
     enable_deep_hip_rotators: bool = True
     segment_passive_params: bool = True
+    fix_shoulder_damping: bool = False
     enable_elastic_muscles: bool = True
     elastic_muscle_substeps: int = 8
     elastic_muscle_sources: tuple[str, ...] = ("rajagopal2016",)
@@ -550,6 +557,8 @@ class FullbodyV2SpecConfig:
             )
         if self.fix_hip_extensor_passive and not self.enable_elastic_muscles:
             raise ValueError("fix_hip_extensor_passive needs enable_elastic_muscles")
+        if self.fix_shoulder_damping and not self.segment_passive_params:
+            raise ValueError("fix_shoulder_damping needs segment_passive_params")
         if self.fix_vasti_tendon_strain and not self.enable_elastic_muscles:
             raise ValueError("fix_vasti_tendon_strain needs enable_elastic_muscles")
         if self.enable_heel_pad and (

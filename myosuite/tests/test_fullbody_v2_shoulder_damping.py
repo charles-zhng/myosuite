@@ -9,6 +9,7 @@ men); 0.61 +- 0.22 in ab/adduction, 0.46 +- 0.16 in horizontal flexion/extension
 
 from __future__ import annotations
 
+import dataclasses
 import math
 
 import mujoco
@@ -17,7 +18,14 @@ import pytest
 
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig, build_fullbody_v2_spec
 from myosuite.core.fullbody_v2 import passive_params as pp
+from myosuite.core.fullbody_v2 import shoulder_damping as sd
+from myosuite.core.fullbody_v2 import symmetry
 from myosuite.core.fullbody_v2.data.ligament_params import coupled_qpos
+from myosuite.tests.test_fullbody_v2_p1_passive import (
+    MAX_QVEL,
+    contact_pose,
+    peak_qvel,
+)
 
 pytest.importorskip("myo_sim")
 
@@ -31,13 +39,21 @@ PLANES_DEG = (0.0, 45.0, 90.0)
 JOINTS = ("elv_angle", "shoulder_elv", "shoulder_rot")
 
 
+NATIVE = FullbodyV2SpecConfig(
+    enable_elastic_muscles=False, fix_hip_extensor_passive=False
+)
+"""The default body with rigid leg tendons, which leaves the arms as they are."""
+
+
 @pytest.fixture(scope="module")
 def default_body() -> mujoco.MjModel:
-    return build_fullbody_v2_spec(
-        FullbodyV2SpecConfig(
-            enable_elastic_muscles=False, fix_hip_extensor_passive=False
-        )
-    ).compile()
+    return build_fullbody_v2_spec(NATIVE).compile()
+
+
+@pytest.fixture(scope="module")
+def option_body() -> mujoco.MjModel:
+    cfg = dataclasses.replace(NATIVE, fix_shoulder_damping=True)
+    return build_fullbody_v2_spec(cfg).compile()
 
 
 def cartesian_damping(
@@ -108,5 +124,67 @@ def _assert_measured(model: mujoco.MjModel) -> None:
     assert not outside, f"outside {SWING_RANGE} N m s/rad: {outside}"
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="elv_angle's 1.05 N m s/rad resists a swing across the plane of elevation with "
+    "138, 34.7, 9.0 and 4.2 N m s/rad at 5, 10, 20 and 30 deg against 0.30-0.83 measured; "
+    "fix_shoulder_damping (off by default) corrects it",
+)
 def test_hanging_arm_swing_damping_matches_relaxed_people(default_body) -> None:
     _assert_measured(default_body)
+
+
+def test_option_matches_relaxed_people(option_body) -> None:
+    _assert_measured(option_body)
+
+
+@pytest.mark.parametrize("plane", [-60.0, 0.0, 45.0, 90.0])
+@pytest.mark.parametrize("elevation", [2.0, 10.0, 45.0, 90.0, 120.0])
+def test_option_damps_the_real_rotation_in_every_posture(
+    option_body, plane: float, elevation: float
+) -> None:
+    """The matrix is ``swing (I - u u^T) + axial u u^T`` about the long axis ``u``."""
+    matrix, shaft, _ = cartesian_damping(option_body, "r", plane, elevation)
+    along = np.outer(shaft, shaft)
+    expected = sd.SWING_DAMPING.value * (np.eye(3) - along)
+    expected += sd.AXIAL_DAMPING.value * along
+    np.testing.assert_allclose(matrix, expected, atol=0.03 * sd.AXIAL_DAMPING.value)
+
+
+def test_option_changes_only_shoulder_damping(default_body, option_body) -> None:
+    replaced = [default_body.joint(f"{j}_{s}").dofadr[0] for j in JOINTS for s in "rl"]
+    expected = default_body.dof_damping.copy()
+    expected[replaced] = 0.0
+    np.testing.assert_array_equal(option_body.dof_damping, expected)
+    np.testing.assert_array_equal(option_body.dof_armature, default_body.dof_armature)
+    np.testing.assert_array_equal(option_body.body_mass, default_body.body_mass)
+    n = default_body.ntendon
+    added = [option_body.tendon(t).name for t in range(n, option_body.ntendon)]
+    assert added == [t for s in "rl" for t in sd.tendon_names(s)]
+    assert not np.any(option_body.tendon_stiffness[n:])
+    assert option_body.stat.extent == pytest.approx(default_body.stat.extent, rel=1e-9)
+
+
+def test_option_keeps_the_body_symmetric(option_body) -> None:
+    violations, _, _ = symmetry.symmetry_violations(option_body)
+    assert violations == [], "\n".join(violations)
+
+
+def test_option_needs_the_passive_pass() -> None:
+    with pytest.raises(ValueError, match="fix_shoulder_damping"):
+        FullbodyV2SpecConfig(fix_shoulder_damping=True, segment_passive_params=False)
+
+
+def test_option_keeps_explicit_damping_stable(default_body, option_body) -> None:
+    before, _ = pp.explicit_damping_step_limit(default_body)
+    after, _ = pp.explicit_damping_step_limit(option_body)
+    assert after > 0.999 * before
+    assert after > 1.5 * option_body.opt.timestep
+
+
+@pytest.mark.parametrize("integrator", ["euler", "implicitfast", "discrete"])
+@pytest.mark.parametrize("pose", ["standing", "supine_arms_folded", "all_fours"])
+def test_option_is_stable_under_excitation(integrator: str, pose: str) -> None:
+    cfg = dataclasses.replace(NATIVE, fix_shoulder_damping=True, integrator=integrator)
+    model = build_fullbody_v2_spec(cfg).compile()
+    assert peak_qvel(model, contact_pose(model, pose), 2.0, hold=10) < MAX_QVEL
