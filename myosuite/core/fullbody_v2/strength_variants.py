@@ -369,7 +369,7 @@ def is_pcsa_record(record: Mapping[str, Any]) -> bool:
 def uncalibrated_config(cfg: FullbodyV2SpecConfig) -> FullbodyV2SpecConfig:
     """*cfg* as the reference person without any strength setting: no subject
     scaling, strength calibration, strength factors, in-vivo trunk cross-sections
-    (``fix_trunk_pcsa``) or muscle-mechanics changes."""
+    (``fix_trunk_pcsa``, ``fix_back_muscle_area``) or muscle-mechanics changes."""
     return dataclasses.replace(
         cfg,
         scales=None,
@@ -383,6 +383,7 @@ def uncalibrated_config(cfg: FullbodyV2SpecConfig) -> FullbodyV2SpecConfig:
         max_velocity_factors=None,
         passive_strain_shifts=None,
         fix_trunk_pcsa=False,
+        fix_back_muscle_area=False,
     )
 
 
