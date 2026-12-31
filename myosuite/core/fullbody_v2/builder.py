@@ -128,6 +128,7 @@ PASSES: tuple[PassEntry, ...] = (
     PassEntry("scapula_glide", ("enable_scapula_glide",)),
     PassEntry("foot_intrinsics", ("enable_foot_intrinsics",), reads_muscle_model=True),
     PassEntry("passive_params", ("segment_passive_params",), after_scaling=True),
+    PassEntry("shoulder_damping", ("fix_shoulder_damping",), after_scaling=True),
     PassEntry("elastic_muscles", ("enable_elastic_muscles",), after_scaling=True),
     PassEntry(
         "hip_extensor_passive", ("fix_hip_extensor_passive",), after_scaling=True

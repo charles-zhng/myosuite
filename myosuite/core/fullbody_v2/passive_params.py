@@ -249,18 +249,32 @@ def segment_inertia(model: mujoco.MjModel) -> dict[str, float]:
     return out
 
 
+def _damping_matrix(model: mujoco.MjModel) -> np.ndarray:
+    """Joint-space damping of joints and tendons [``nv, nv``] at the coupled ``qpos0``."""
+    data = mujoco.MjData(model)
+    data.qpos[:] = coupled_qpos(model, {})
+    mujoco.mj_fwdPosition(model, data)
+    out = np.empty((model.nv, model.nv))
+    for d in range(model.nv):
+        data.qvel[:] = 0.0
+        data.qvel[d] = 1.0
+        mujoco.mj_fwdVelocity(model, data)
+        out[:, d] = -data.qfrc_damper
+    return 0.5 * (out + out.T)
+
+
 def explicit_damping_step_limit(model: mujoco.MjModel) -> tuple[float, str]:
-    """Largest stable explicit-Euler timestep [s] for the joint damping, and its mode.
+    """Largest stable explicit-Euler timestep [s] for the passive damping, and its mode.
 
     Explicit damping is stable while ``dt * lambda_max < 2``, with
     ``lambda_max`` the largest generalized eigenvalue of ``(B, M)`` (``B`` the
-    diagonal dof damping, ``M`` the inertia at the coupled ``qpos0`` with
-    armature). The mode string names the two DoFs with the largest share of
+    joint and tendon damping, ``M`` the inertia, both at the coupled ``qpos0``,
+    with armature). The mode string names the two DoFs with the largest share of
     that eigenvector.
     """
     from scipy.linalg import eigh  # noqa: PLC0415
 
-    vals, vecs = eigh(np.diag(model.dof_damping), _mass_matrix(model, {}))
+    vals, vecs = eigh(_damping_matrix(model), _mass_matrix(model, {}))
     k = int(np.argmax(vals))
     names = []
     for d in np.argsort(-np.abs(vecs[:, k]))[:2]:
