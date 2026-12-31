@@ -35,7 +35,8 @@ leg,gating,own,hip_rotators,test_rotator_volume_share_within_mri,*,obturators,
 leg,gating,independent,hip_rotators,test_rotation_moment_arm_within_delp,obtint*,obturators,
 leg,gating,independent,hip_rotators,test_rotation_moment_arm_within_delp,piri*,,
 leg,gating,independent,hip_rotators,test_external_rotation_strength_sitting,default,,
-leg,gating,independent,knee_extensor,test_knee_extension_strength_within_the_pooled_norm,*,,A1a
+leg,gating,independent,knee_extensor,test_knee_extension_strength_at_the_measured_angle,*,,A1a
+leg,informational,independent,knee_extensor,test_knee_extension_*_is_reported,*,,
 leg,gating,independent,knee_extensor,test_patellar_flexion_follows_the_measured_ratio,*,,
 leg,gating,independent,knee_geometry,test_gastrocnemius_knee_arm_at_extension_within_published_range,*-default,,
 leg,gating,independent,knee_geometry,test_gastrocnemius_knee_arm_within_the_measured_studies,*-default,,

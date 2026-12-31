@@ -1,15 +1,27 @@
-"""Knee extension strength by angle band and patellar flexion of the default body against measurements.
+"""Knee extension strength by true knee angle and patellar flexion against measurements.
 
 Sources:
 
-* Šarabon, Kozinc & Perman 2021 (Front Physiol 12:767941, CC BY), Table 1: random-effects pooled
-  isometric knee extension torque of adult (18-65 years) non-athlete men, normalised to body mass,
-  in three knee-flexion bands: extended 10-45 deg, 1.79 N m/kg (95 % CI 1.34-2.23; 10 studies,
-  286 participants), mid-range 50-70 deg, 3.19 (2.92-3.45; 15 studies, 937), flexed 80-110 deg,
-  2.78 (2.50-3.06; 27 studies, 3718). 93.6 % of the pooled studies sat the subject at 90 deg hip
-  flexion, so the test posture is hip 90 deg; the review does not state gravity correction. A
-  large-sample norm, so it gates: the model's mean active torque over the band's angles, over its
-  mass, must lie in the pooled mean's 95 % CI.
+* Isometric maximal voluntary knee extension of seated men at the knee angle measured during the
+  effort (0 deg = straight), net torque over body mass, by study [N m at deg]. "Fig" values are
+  read off the figure (reading error 1 N m):
+
+  - Lanza et al. 2017 (Exp Physiol 102:962, Fig 2; 16 men, 73 (5) kg, hip 65 deg, video): 124 (33),
+    251 (31), 269 (34), 215 (38) at 25, 50, 80, 106.
+  - Lanza et al. 2019 (Eur J Appl Physiol 119:1849, Fig 2a; 28 men, 74 (7) kg, hip 65 deg, video):
+    161 (31), 240 (43), 282 (48), 239 (43), 208 (39) at 33, 50, 62, 78, 91 (angles measured in the
+    same chair, Lanza et al. 2019, doi 10.1007/s00421-019-04229-z).
+  - Kooistra et al. 2007 (doi 10.1007/s00421-007-0425-8, Table 1; 7 men, 69-83 kg, hip 70 deg,
+    goniometer on the contracting leg): 186 (37), 278 (45), 190 (20) at 30, 60, 90.
+  - Bakenecker et al. 2020 (doi 10.1007/s00421-020-04488-1, Table 1; 11 men, 80.8 (8.5) kg, hip
+    100 deg, inertial sensors): 291 (69), 268 (73) at 39.8, 69.3.
+  - Tsaopoulos et al. 2011 (J Appl Physiol 111:68, Fig 6; 6 men, 72.3 (4.7) kg, X-ray video):
+    132 (32), 177 (14) at 8.2, 73.6.
+
+  Interpolated within each study and pooled by size, the limits are the mean +- 2 SD of people
+  (within and between studies; the SD of a ratio takes a torque-mass correlation of 0.5). At least
+  two laboratories agree at 30-90 deg, which gate; 10 and 100 deg rest on one study and are
+  reported.
 * Patellar flexion relative to the femur grows linearly with knee flexion at 0.66 x the knee angle
   in vivo (Hamai et al. 2013, Int Orthop 37:1477, lateral radiographs of 9 men in a weight-bearing
   lunge, R^2 = 0.992) and 0.7 x in 8 cadaver knees flexed against quadriceps tension (Amis,
@@ -17,12 +29,16 @@ Sources:
   the slope gates within :data:`PATELLAR_FLEXION_RATIO`.
 
 The model torque is the active torque of every knee extensor at full activation (passive force
-removed), with the protocol of the strength fits (``cmaes_calibration_refs.normative_protocol``).
+removed, as the studies zeroed the resting torque), with the protocol of the strength fits
+(``cmaes_calibration_refs.normative_protocol``), pelvis and trunk neutral. People reached some 80 %
+activation near extension and 95 % at 80 deg (Lanza 2017), so a fully active model may exceed the
+voluntary means; the means over the measured activation are reported.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from functools import cache
 
 import numpy as np
@@ -32,44 +48,89 @@ pytest.importorskip("myo_sim")
 
 pytestmark = pytest.mark.tier2
 
-SARABON_MEN_EXTENSION = {
-    "extended": ((10.0, 45.0), 1.79, (1.34, 2.23)),
-    "mid_range": ((50.0, 70.0), 3.19, (2.92, 3.45)),
-    "flexed": ((80.0, 110.0), 2.78, (2.50, 3.06)),
+KNEE_EXTENSION_LIMITS = {
+    30: (1.18, 3.16),
+    40: (1.54, 4.17),
+    50: (2.27, 4.42),
+    60: (2.46, 4.75),
+    70: (2.00, 4.80),
+    80: (2.09, 4.50),
+    90: (1.73, 4.21),
 }
-"""Band -> knee-flexion range [deg], pooled mean and 95 % CI [N m/kg] (Šarabon 2021, Table 1)."""
-HIP_FLEXION_DEG = 90.0
-BAND_STEP_DEG = 5.0
+"""True knee flexion [deg] -> mean +- 2 SD of men [N m/kg]."""
+STUDY_MEANS = {
+    30: (2.05, 2.45),
+    40: (2.62, 3.60),
+    50: (3.25, 3.50),
+    60: (3.40, 3.72),
+    70: (2.45, 3.60),
+    80: (2.88, 3.68),
+    90: (2.49, 3.40),
+}
+"""Lowest and highest mean of a study [N m/kg]; reported, never judged."""
+FULL_ACTIVATION_MEANS = {
+    30: 2.53,
+    40: 3.25,
+    50: 3.96,
+    60: 4.00,
+    70: 3.79,
+    80: 3.59,
+    90: 3.27,
+}
+"""Mean torque over measured voluntary activation [N m/kg] (Lanza 2017 and Kooistra 2007, 23 men)."""
+ONE_STUDY_LIMITS = {10: (1.02, 2.61), 100: (2.25, 3.99)}
+"""Angles only one study covers: mean +- 2 SD [N m/kg]."""
+PEAK_LIMITS = (2.65, 4.81)
+"""Peak torque at any angle, 103 men of four laboratories, mean +- 2 SD [N m/kg]."""
+PEAK_GRID_DEG = np.arange(0.0, 121.0, 5.0)
+HIP_FLEXION_DEG = 65.0
+"""Setting of 44 of the 62 men behind the seven angles."""
+HIP_SENSITIVITY_DEG = 100.0
+"""Setting of Bakenecker 2020; reported."""
 PATELLAR_FLEXION_RATIO = (0.61, 0.75)
 """Hamai 2013 (0.66) and Amis 2006 (0.7), each +/- 0.05."""
 PATELLAR_FIT_DEG = (0.0, 100.0)
 """Knee range of the slope fit: Amis report the ratio up to 100 deg."""
 
-BAND_DEFECTS = {
-    "extended": "g114: 2.29 N m/kg against 1.79 (1.34-2.23): too strong near extension; the vasti "
-    "work at fl 0.80-1.02 with 39-45 mm arms at hip 90 deg",
-    "mid_range": "g114: 1.90 N m/kg against 3.19 (2.92-3.45): the quadriceps excursion arm falls "
-    "from 36-43 mm at 50 deg to 28-35 mm at 70 deg and the vasti pass onto the descending limb "
-    "(fl 1.08-1.21 at full activation)",
-    "flexed": "g114: 1.00 N m/kg against 2.78 (2.50-3.06): the quadriceps excursion arm is 18.5-23.3 "
-    "mm at 90 deg (Rajagopal 2016's patella mechanism; whole-tendon excursion studies 26.3-27.8 mm), "
-    "the vasti sit at fl 1.25-1.30 and rectus femoris at fl 0.58 at full activation",
+DEFECTS: dict[tuple[str, int], str] = {
+    (
+        "default",
+        60,
+    ): "g160: 2.11 N m/kg against 2.46-4.75; quadriceps force 5.1 kN at 60 deg",
+    (
+        "default",
+        70,
+    ): "g160: 1.73 N m/kg against 2.00-4.80; from 60 to 90 deg the mean quadriceps arm falls 40 %, the force 14 %",
+    (
+        "default",
+        80,
+    ): "g160: 1.35 N m/kg against 2.09-4.50; from 60 to 90 deg the mean quadriceps arm falls 40 %, the force 14 %",
+    (
+        "default",
+        90,
+    ): "g160: 1.08 N m/kg against 1.73-4.21; from 60 to 90 deg the mean quadriceps arm falls 40 %, the force 14 %",
+    ("strain", 60): "g160: 2.18 N m/kg against 2.46-4.75",
+    ("strain", 70): "g160: 1.90 N m/kg against 2.00-4.80",
+    ("strain", 80): "g160: 1.54 N m/kg against 2.09-4.50",
+    ("strain", 90): "g160: 1.26 N m/kg against 1.73-4.21",
+    ("path", 60): "g160: 2.11 N m/kg against 2.46-4.75",
+    ("path", 70): "g160: 1.73 N m/kg against 2.00-4.80",
+    ("path", 80): "g160: 1.43 N m/kg against 2.09-4.50",
+    ("path", 90): "g160: 1.24 N m/kg against 1.73-4.21",
+    ("both", 60): "g160: 2.18 N m/kg against 2.46-4.75",
+    ("both", 70): "g160: 1.90 N m/kg against 2.00-4.80",
+    ("both", 80): "g160: 1.65 N m/kg against 2.09-4.50",
+    ("both", 90): "g160: 1.47 N m/kg against 1.73-4.21",
 }
+"""(body, knee angle) outside the limit -> measured and reference number."""
 
 BODIES: dict[str, dict[str, bool]] = {
     "default": {},
     "strain": {"fix_vasti_tendon_strain": True},
+    "path": {"fix_quadriceps_tendon_path": True},
     "both": {"fix_vasti_tendon_strain": True, "fix_quadriceps_tendon_path": True},
 }
-"""The default body and it with the opt-in quadriceps tendon options. The path option acts
-from 75 deg of knee flexion only, so alone it leaves the extended band at the default's value."""
-OPTION_DEFECTS = {
-    ("strain", "mid_range"): "g156: 1.95 N m/kg against 3.19 (2.92-3.45); default 1.90",
-    ("strain", "flexed"): "g156: 1.18 N m/kg against 2.78 (2.50-3.06); default 1.00",
-    ("both", "mid_range"): "g156: 1.95 N m/kg against 3.19 (2.92-3.45); default 1.90",
-    ("both", "flexed"): "g156: 1.37 N m/kg against 2.78 (2.50-3.06); default 1.00",
-}
-"""Bands that still fail with an option on."""
+"""The default body and it with the opt-in quadriceps tendon options."""
 
 
 @cache
@@ -106,70 +167,75 @@ def knee_extension_torque(
     )
 
 
-@pytest.mark.parametrize(
-    "band",
-    [
-        pytest.param(b, marks=pytest.mark.xfail(strict=True, reason=BAND_DEFECTS[b]))
-        if b in BAND_DEFECTS
-        else b
-        for b in SARABON_MEN_EXTENSION
-    ],
-)
-def test_knee_extension_strength_within_the_pooled_norm(band: str) -> None:
-    model = _model()
-    (lo_deg, hi_deg), _, (lo, hi) = SARABON_MEN_EXTENSION[band]
-    angles = np.arange(lo_deg, hi_deg + 1e-9, BAND_STEP_DEG)
-    per_kg = float(knee_extension_torque(model, angles).mean() / model.body_mass.sum())
-    assert lo <= per_kg <= hi, (band, round(per_kg, 2), (lo, hi))
+def _per_kg(
+    body: str, angles_deg: Sequence[float], hip_deg: float = HIP_FLEXION_DEG
+) -> np.ndarray:
+    model = _model(body)
+    torque = knee_extension_torque(model, np.asarray(angles_deg, float), hip_deg)
+    return torque / model.body_mass.sum()
 
 
-@pytest.mark.parametrize(
-    ("body", "band"),
-    [
+def _cases(bodies: Sequence[str]) -> list:
+    return [
         pytest.param(
             body,
-            band,
-            id=f"{body}-{band}",
-            marks=pytest.mark.xfail(strict=True, reason=OPTION_DEFECTS[(body, band)])
-            if (body, band) in OPTION_DEFECTS
+            angle,
+            id=f"{body}-{angle}",
+            marks=pytest.mark.xfail(strict=True, reason=DEFECTS[(body, angle)])
+            if (body, angle) in DEFECTS
             else (),
         )
-        for body in BODIES
-        if body != "default"
-        for band in SARABON_MEN_EXTENSION
-    ],
-)
-def test_knee_extension_strength_with_the_tendon_options(body: str, band: str) -> None:
-    """The same norm and limits with the opt-in quadriceps tendon options on."""
-    model = _model(body)
-    (lo_deg, hi_deg), _, (lo, hi) = SARABON_MEN_EXTENSION[band]
-    angles = np.arange(lo_deg, hi_deg + 1e-9, BAND_STEP_DEG)
-    per_kg = float(knee_extension_torque(model, angles).mean() / model.body_mass.sum())
-    print(f"{body} {band}: {per_kg:.2f} N m/kg, 95 % CI {(lo, hi)}")
-    assert lo <= per_kg <= hi, (body, band, round(per_kg, 2), (lo, hi))
-
-
-@pytest.mark.parametrize("band", list(SARABON_MEN_EXTENSION))
-def test_strength_at_the_angles_of_the_effort_is_reported(
-    band: str, record_property: pytest.RecordProperty
-) -> None:
-    """The same bands at the knee and hip angles people reach in the test
-    (:mod:`~myosuite.biomechanics.dynamometer_posture`). Reported next to the norm; the
-    comparison passes nothing."""
-    from myosuite.biomechanics import dynamometer_posture as dp  # noqa: PLC0415
-
-    model = _model()
-    (lo_deg, hi_deg), mean, _ = SARABON_MEN_EXTENSION[band]
-    angles = [
-        dp.knee_angle_in_effort(a)
-        for a in np.arange(lo_deg, hi_deg + 1e-9, BAND_STEP_DEG)
+        for body in bodies
+        for angle in KNEE_EXTENSION_LIMITS
     ]
-    torque = knee_extension_torque(
-        model, np.array(angles), dp.seated_hip_flexion(HIP_FLEXION_DEG)
-    )
-    per_kg = float(torque.mean() / model.body_mass.sum())
+
+
+def _check(body: str, angle: int) -> None:
+    lo, hi = KNEE_EXTENSION_LIMITS[angle]
+    per_kg = float(_per_kg(body, [angle])[0])
+    assert lo <= per_kg <= hi, (body, angle, round(per_kg, 2), (lo, hi))
+
+
+@pytest.mark.parametrize(("body", "angle"), _cases(["default"]))
+def test_knee_extension_strength_at_the_measured_angle(body: str, angle: int) -> None:
+    _check(body, angle)
+
+
+@pytest.mark.parametrize(("body", "angle"), _cases(["strain", "path", "both"]))
+def test_knee_extension_strength_with_the_tendon_options(body: str, angle: int) -> None:
+    """The same limits with the opt-in quadriceps tendon options on."""
+    _check(body, angle)
+
+
+@pytest.mark.parametrize("angle", list(KNEE_EXTENSION_LIMITS))
+def test_knee_extension_against_the_study_means_is_reported(
+    angle: int, record_property: pytest.RecordProperty
+) -> None:
+    """Position in the range of the study means, the means at full activation and the
+    torque at the other hip angle. Judges nothing."""
+    per_kg = float(_per_kg("default", [angle])[0])
+    lo, hi = STUDY_MEANS[angle]
     record_property("n_m_per_kg", per_kg)
-    print(f"{band}: {per_kg:.2f} N m/kg at the angles of the effort, norm {mean}")
+    record_property("lowest_study_mean", lo)
+    record_property("highest_study_mean", hi)
+    record_property("mean_at_full_activation", FULL_ACTIVATION_MEANS[angle])
+    record_property(
+        "n_m_per_kg_hip_100", float(_per_kg("default", [angle], HIP_SENSITIVITY_DEG)[0])
+    )
+    assert per_kg > 0
+
+
+@pytest.mark.parametrize("case", ["10", "100", "peak"])
+def test_knee_extension_outside_the_gating_angles_is_reported(
+    case: str, record_property: pytest.RecordProperty
+) -> None:
+    """Angles of one study and the peak at any angle. Judges nothing."""
+    grid = PEAK_GRID_DEG if case == "peak" else [int(case)]
+    lo, hi = PEAK_LIMITS if case == "peak" else ONE_STUDY_LIMITS[int(case)]
+    per_kg = float(_per_kg("default", grid).max())
+    record_property("n_m_per_kg", per_kg)
+    record_property("lower_limit", lo)
+    record_property("upper_limit", hi)
     assert per_kg > 0
 
 

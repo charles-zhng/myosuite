@@ -326,7 +326,7 @@ def verdicts(
     worse = [k for k in regressions(body, original) if k not in accepted]
     out = [
         judge("A1", list(gating), "gating checks"),
-        judge("A1a", tagged["A1a"], "knee extension ranges"),
+        judge("A1a", tagged["A1a"], "knee extension angles"),
         (
             "A2",
             "fail" if any(a > b for a, b in count.values()) else "pass",
