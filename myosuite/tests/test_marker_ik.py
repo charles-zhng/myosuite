@@ -142,3 +142,18 @@ def test_functional_joint_centre_recovers_a_known_centre() -> None:
     assert np.linalg.norm(err - (err @ w) * w) < 2e-3
     assert abs(err @ w - 0.03 * w[1]) < 5e-3
     assert fit.rms_m < 5e-3
+
+
+def test_circle_joint_centre_recovers_a_known_centre() -> None:
+    """The knee's path gives the hip centre in the plane; the axis component keeps the prior."""
+    from scipy.spatial.transform import Rotation
+
+    centre = np.array([0.02, 0.09, -0.08])
+    ph = np.linspace(0.0, 12 * np.pi, 600)
+    rp = Rotation.from_euler("z", 0.3 * np.sin(ph)[:, None]).as_matrix()
+    tp = np.c_[0.01 * ph, 0 * ph, 0.02 * np.sin(2 * ph)]
+    rel = Rotation.from_euler("y", 0.4 * np.sin(ph)[:, None]).as_matrix()
+    knee = np.einsum("tij,tj->ti", rp, centre + rel @ [0.0, 0.0, -0.4]) + tp
+    prior = centre + [0.01, 0.03, -0.02]
+    got = mik.circle_joint_centre((rp, tp), knee, prior, np.array([0.0, 2.0, 0.0]))
+    np.testing.assert_allclose(got, [centre[0], prior[1], centre[2]], atol=1e-9)
