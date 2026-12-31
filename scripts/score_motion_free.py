@@ -394,12 +394,11 @@ def _muscles(source: str, channel: str) -> tuple[str, ...]:
 
 def _net_power(r: dict[str, Any], e: dict[str, Any], model: Any) -> float:
     """Umberger 2010 muscle power above the same body's standing power, dimensionless."""
-    from myosuite.biomechanics.metabolics import EnergyModelCfg  # noqa: PLC0415
     from myosuite.biomechanics.standing_energetics import (  # noqa: PLC0415
         standing_muscle_power,
     )
 
-    standing = standing_muscle_power(model, EnergyModelCfg())["umberger2010"]
+    standing = standing_muscle_power(model)["umberger2010"]
     net = e["umberger2010"]["muscle_power_w_per_kg"] - float(standing)
     return float(ms.dimensionless_power(net, float(r["leg_length_m"])))
 

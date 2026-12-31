@@ -145,9 +145,9 @@ class EffortCfg:
         joints: Independent joints whose DOFs the wasted torque scores (``()``: the
             hips, knees and ankles, ``cocontraction.FULLBODY_LEG_JOINTS``).
         body_mass: Normaliser in kg (``None``: the model's total mass).
-        metabolic_model: Options of the metabolic energy model (muscle masses), the
-            same :class:`~myosuite.biomechanics.metabolics.EnergyModelCfg` the scorers
-            take.
+        metabolic_model: Options of the metabolic energy model (muscle masses). The
+            scorers do not read it: they take measured masses
+            (:data:`~myosuite.biomechanics.metabolics.SCORING_ENERGY`).
     """
 
     activation: float = 0.0
@@ -155,7 +155,7 @@ class EffortCfg:
     joints: tuple[str, ...] = ()
     body_mass: float | None = None
     metabolic: float = 0.0
-    metabolic_model: EnergyModelCfg = EnergyModelCfg()
+    metabolic_model: EnergyModelCfg = EnergyModelCfg(muscle_mass="force_over_tension")
     limit_torque: float = 0.0
 
     def __post_init__(self) -> None:

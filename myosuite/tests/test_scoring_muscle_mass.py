@@ -13,13 +13,22 @@ bound: the model has no trapezius, serratus anterior, rhomboids or hand muscles.
 
 from __future__ import annotations
 
+import inspect
+
 import mujoco
 import numpy as np
 import pytest
 
 from myosuite.biomechanics import calibration_audit as ca
-from myosuite.biomechanics.metabolics import mujoco_muscle_inputs
+from myosuite.biomechanics import metabolic_speed as ms
+from myosuite.biomechanics.metabolics import (
+    MUSCLE_DENSITY_KG_M3,
+    SCORING_ENERGY,
+    mujoco_muscle_inputs,
+)
+from myosuite.biomechanics.standing_energetics import standing_muscle_power
 from myosuite.core.fullbody_v2.muscle_pcsa import measured_pcsa
+from myosuite.core.fullbody_v2.reference_data import biomech_refs_path
 from myosuite.envs.myo.tasks.mimic.tracking.models import (
     V2_MODEL,
     V2_NATIVE_MODEL,
@@ -65,3 +74,39 @@ def test_default_muscle_mass_within_mri(scored: tuple, part: str) -> None:
     assert lo <= got <= hi, (
         f"{part}: {got:.1%} of body mass, measured {lo:.1%}-{hi:.1%}"
     )
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="the lumbar fascicles Ps_* get the psoas cross-section on top of the measured "
+    "volume the leg's psoas carries: 1.77 x the MRI volume, 3.24 x on the native body",
+)
+def test_psoas_mass_within_mri(scored: tuple) -> None:
+    """All model parts of psoas major together weigh the MRI volume (Handsfield 2014,
+    24 young adults; the same share of the leg in Riem 2026), +/- 2 SD (16 % each)."""
+    names, share, _ = scored
+    reg = ca.handsfield_regressions(biomech_refs_path(ca.HANDSFIELD_DOCX))
+    b1, b2 = reg["psoas major"]
+    want = 2 * (b1 * 84.3 * 1.70 + b2) * 1e-6 * MUSCLE_DENSITY_KG_M3 / 84.3
+    psoas = np.array([n.startswith(("psoas", "Ps_")) for n in names])
+    assert share[psoas].sum() / want == pytest.approx(1.0, abs=0.32)
+
+
+def test_scorers_refuse_a_muscle_without_a_measurement() -> None:
+    """No scorer takes the force estimate silently: an unmeasured muscle is named."""
+    r = {k: np.ones((2, 2)) for k in ("excitation", "activation", "fiber_length",
+         "fiber_velocity", "active_fiber_force", "passive_fiber_force",
+         "active_force_length")}  # fmt: skip
+    r |= {k: np.ones(2) for k in ("max_isometric_force", "optimal_fiber_length",
+          "max_contraction_velocity")}  # fmt: skip
+    r |= {"muscle_names": np.array(["soleus_r", "FDS5"]), "body_mass_kg": 84.3}
+    with pytest.raises(ValueError, match="FDS5"):
+        ms.muscle_inputs(r)
+
+
+def test_every_scorer_defaults_to_measured_masses() -> None:
+    """One default energy model for the state, rollout and standing scorers."""
+    assert SCORING_ENERGY.muscle_mass == "measured_volume"
+    for f in (mujoco_muscle_inputs, ms.muscle_inputs, ms.window_metabolics,
+              ms.rollout_energetics, standing_muscle_power):  # fmt: skip
+        assert inspect.signature(f).parameters["energy"].default is SCORING_ENERGY, f

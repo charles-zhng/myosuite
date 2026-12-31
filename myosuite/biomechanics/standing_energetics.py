@@ -41,6 +41,7 @@ Dof friction loss is not used to hold the posture.
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any
 
 import mujoco
@@ -293,7 +294,7 @@ def _solve(model: mujoco.MjModel, index: Any, qpos: np.ndarray,
 
 def standing_muscle_power(
     model: mujoco.MjModel,
-    energy: mb.EnergyModelCfg | None = None,
+    energy: mb.EnergyModelCfg = mb.SCORING_ENERGY,
     *,
     ankle_angles_deg: tuple[float, ...] = ANKLE_ANGLES_DEG,
     relinearisations: int = 6,
@@ -318,11 +319,17 @@ def standing_muscle_power(
 
     Raises:
         RuntimeError: If no scanned posture can be held.
+        ValueError: If *energy* takes measured masses and a muscle has none.
     """
     from myosuite.terms.metabolic_effort import MetabolicIndex  # noqa: PLC0415
 
     index = MetabolicIndex.from_model(model, energy=energy)
     body_mass = mujoco.mj_getTotalmass(model)
+    p = index.params
+    names = [model.actuator(int(i)).name for i in index.actuator_ids]
+    mass = mb.muscle_masses(names, p.max_isometric_force, p.optimal_fiber_length,
+                            body_mass, energy, require_measured=True)  # fmt: skip
+    index = dataclasses.replace(index, params=dataclasses.replace(p, mass=mass))
     best, by_angle = None, {}
     for ang in ankle_angles_deg:
         sol = _solve(model, index, standing_posture(model, ang), relinearisations)
@@ -338,7 +345,6 @@ def standing_muscle_power(
     if best is None:
         raise RuntimeError("no scanned standing posture can be held")
     act = best["act"]
-    names = [model.actuator(int(i)).name for i in index.actuator_ids]
     top = np.argsort(-act)[:10]
     return {
         "umberger2010": best["umberger2010"],

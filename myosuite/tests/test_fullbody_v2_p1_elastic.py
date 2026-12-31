@@ -410,7 +410,9 @@ def test_metabolic_inputs_use_the_muscle_state() -> None:
         em.initialize_fiber_lengths(model, data)
         data.act[model.actuator_actadr[ids]] *= 1.01
         mujoco.mj_forward(model, data)
-        state, params = metabolics.mujoco_muscle_inputs(model, data)
+        state, params = metabolics.mujoco_muscle_inputs(
+            model, data, energy=metabolics.EnergyModelCfg()
+        )
     p = em.ElasticMuscleParams.from_model(model)
     lm = np.where(
         p.rigid,

@@ -20,6 +20,7 @@ import numpy as np
 import pytest
 
 from myosuite.biomechanics.metabolics import (
+    EnergyModelCfg,
     MuscleEnergyRates,
     MuscleParameters,
     MuscleState,
@@ -425,7 +426,10 @@ def test_mujoco_muscle_inputs() -> None:
     data.act[:] = 0.6
     data.ctrl[:] = [1.3, 0.0]
     mujoco.mj_forward(model, data)
-    state, params = mujoco_muscle_inputs(model, data, slow_twitch_fraction=0.7)
+    force = EnergyModelCfg(muscle_mass="force_over_tension")
+    state, params = mujoco_muscle_inputs(
+        model, data, slow_twitch_fraction=0.7, energy=force
+    )
     np.testing.assert_allclose(params.optimal_fiber_length, [0.4])
     np.testing.assert_allclose(params.max_isometric_force, [200.0])
     np.testing.assert_allclose(
@@ -441,7 +445,7 @@ def test_mujoco_muscle_inputs() -> None:
     data.qpos[0] = 0.08
     data.qvel[0] = -0.3
     mujoco.mj_forward(model, data)
-    state, _ = mujoco_muscle_inputs(model, data)
+    state, _ = mujoco_muscle_inputs(model, data, energy=force)
     np.testing.assert_allclose(state.fiber_length, [0.48])
     np.testing.assert_allclose(state.fiber_velocity, [-0.3])
     assert state.passive_fiber_force[0] > 0.0

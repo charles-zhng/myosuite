@@ -78,7 +78,7 @@ def _rollout(names: list[str]) -> dict:
 
 def test_scorer_changes_only_the_measured_muscles() -> None:
     r = _rollout(["soleus_r", "recfem_r"])
-    s0, p0 = ms.muscle_inputs(r)
+    s0, p0 = ms.muscle_inputs(r, energy=mb.EnergyModelCfg())
     s1, p1 = ms.muscle_inputs(r, energy=MEASURED)
     np.testing.assert_allclose(p1.slow_twitch_fraction, [0.75, 0.5])
     np.testing.assert_array_equal(p1.mass, p0.mass)
@@ -111,7 +111,7 @@ def test_reward_index_and_scoring_inputs_agree() -> None:
     index = MetabolicIndex.from_model(model, energy=MEASURED)
     np.testing.assert_allclose(params.slow_twitch_fraction, [0.75, 0.5])
     np.testing.assert_allclose(index.params.slow_twitch_fraction, [0.75, 0.5])
-    _, base = mb.mujoco_muscle_inputs(model, data)
+    _, base = mb.mujoco_muscle_inputs(model, data, energy=mb.EnergyModelCfg())
     np.testing.assert_allclose(base.slow_twitch_fraction, [0.5, 0.5])
 
 

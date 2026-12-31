@@ -64,10 +64,12 @@ def test_zero_baseline_report(ev, clip: Path, tmp_path: Path) -> None:
     cpu = rep["backends"]["cpu"]
     assert cpu["tracking"]["steps"] == 20 and cpu["tracking"]["mpjpe_mm"] >= 0
     assert cpu["effort"]["mean_sq_activation"] == pytest.approx(0.0, abs=1e-6)
-    mb = cpu["metabolics"]["umberger2010"]
-    assert mb["gross_power_w_per_kg"] > cpu["metabolics"]["basal_w_per_kg"] - 1e-6
     assert {"mpjpe_mm", "grf", "jrf", "power", "cot"} <= set(rep["units"])
     missing = _metrics(rep)
+    assert ("metabolics" in cpu) != ("metabolics" in missing)
+    if "metabolics" in cpu:
+        gross = cpu["metabolics"]["umberger2010"]["gross_power_w_per_kg"]
+        assert gross > cpu["metabolics"]["basal_w_per_kg"] - 1e-6
     assert {"camargo_reference", "jrf", "emg"} <= missing
     assert all(n["reason"] for n in rep["not_computable"])
     assert len(rep["limitations"]) >= 3 and "stronger" in rep["limitations"][0]
@@ -78,20 +80,19 @@ def test_zero_baseline_report(ev, clip: Path, tmp_path: Path) -> None:
 )
 def test_net_metabolic_power_is_against_standing(ev, clip: Path) -> None:
     """Net metabolic power is the muscle power minus the same body's standing muscle power,
-    both with the run's muscle masses (the task's ``effort.metabolic_model``); the
+    both with measured muscle masses although the task trains on force masses; the
     measured reference is Baček 2024's net power at 1.1 m/s, read from the dataset."""
+    from myosuite.biomechanics.metabolics import SCORING_ENERGY  # noqa: PLC0415
     from myosuite.terms.metabolic_effort import MetabolicIndex  # noqa: PLC0415
 
-    kw = ev.task_kwargs(str(clip), "myofullbody_v2", None, False)
-    kw["overrides"]["effort.metabolic_model.muscle_mass"] = "measured_volume"
-    env = ev.make_cpu_env(kw)
+    env = ev.make_cpu_env(ev.task_kwargs(str(clip), "myofullbody_v2", None, False))
     try:
-        energy = ev.energy_model(env)
-        assert energy.muscle_mass == "measured_volume"
+        trained = env.unwrapped.task.effort.metabolic_model
+        assert trained.muscle_mass == "force_over_tension"
         ro = ev.rollout_cpu(env, ev.zero_policy(env.unwrapped.model.nu), 10)
         standing = ev.standing_reference(env)
         met = ev.analyse(env, ro, ev.Report(), None, None, 1.2, standing)["metabolics"]
-        index = MetabolicIndex.from_model(env.unwrapped.model, energy=energy)
+        index = MetabolicIndex.from_model(env.unwrapped.model, energy=SCORING_ENERGY)
     finally:
         env.close()
     assert met["energy_model"]["muscle_mass"] == "measured_volume"

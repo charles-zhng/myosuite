@@ -68,7 +68,7 @@ def clip(tmp_path_factory: pytest.TempPathFactory) -> str:
 def _scored(
     m: mujoco.MjModel, d: mujoco.MjData, energy: EnergyModelCfg | None = None
 ) -> float:
-    state, params = mujoco_muscle_inputs(m, d, energy=energy)
+    state, params = mujoco_muscle_inputs(m, d, energy=energy or EnergyModelCfg())
     return float(umberger2010(state, params).total_w.sum() / mujoco.mj_getTotalmass(m))
 
 
@@ -212,7 +212,7 @@ def test_muscle_state_matches_scoring_inputs(recorded) -> None:
     m, steps, energy = recorded
     index = MetabolicIndex.from_model(m, energy=energy)
     _, d, _ = steps[-1]
-    ref, _ = mujoco_muscle_inputs(m, d, energy=energy)
+    ref, _ = mujoco_muscle_inputs(m, d, energy=energy or EnergyModelCfg())
     ids = index.actuator_ids
     mine = muscle_state(np, index, d.actuator_length[ids], d.actuator_velocity[ids],
                         d.act[index.act_adr], d.ctrl[ids], d.act[index.fib_adr])  # fmt: skip
