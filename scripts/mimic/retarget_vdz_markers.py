@@ -289,7 +289,14 @@ def subject_hip_centres(
 
     path = Path(out_dir) / f"p{subject}_hip_centres.json"
     if path.is_file():
-        return json.loads(path.read_text())
+        record = json.loads(path.read_text())
+        if "knee_path" not in record:
+            raise ValueError(
+                f"{path} has no 'knee_path' (written before the pelvic tilt's uncertainty "
+                "used it). Delete this file and run the fit again: the record is made "
+                "from the marker trials."
+            )
+        return record
     root = vdz.dataset_root(biomech_refs_root())
     static = static_markers(vdz.raw_trial(root, subject, "standing"))
     from myosuite.envs.myo.tasks.mimic.tracking.models import (  # noqa: PLC0415
