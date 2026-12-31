@@ -133,6 +133,14 @@ PELVIS_CLUSTER = ("LASI", "RASI", "SACR")
 """Pelvis markers, a rigid cluster on bone."""
 THIGH_CLUSTER = ("TH1", "TH2", "TH3", "LEP", "MEP")
 """Thigh markers of the functional hip centre (side prefix ``L``/``R``)."""
+KNEE_PATH_TILT_BIAS_DEG = -13.7
+"""Mean of (true minus estimated) ``tilt_deg`` when the hip centres come from the knee's
+path (:func:`~myosuite.biomechanics.marker_ik.circle_joint_centre`): the estimated
+pelvis is this much too posterior. Fitted on 24 adults walking at 1.2 and 1.6 m/s whose
+four pelvic markers give the tilt directly (Schreiber & Moissenet 2019, Sci Data 6:111);
+-13.7 deg in 23 others too."""
+KNEE_PATH_TILT_SD_DEG = 7.5
+"""RMS error left after removing that mean, same 24 adults (6.2 deg in the 23 others)."""
 HJC_MIN_FRAMES = 1200
 """Fewest complete frames of a trial used for the functional hip centres."""
 
@@ -206,7 +214,9 @@ def functional_hip_centres(
     Returns:
         ``trials`` (per trial: centres, SCoRE residual, normalised singular values,
         weak axis), ``HJC_L``/``HJC_R`` (mean over trials), ``sd_mm`` (per side and
-        axis, across trials), ``regression`` (Harrington's centres).
+        axis, across trials), ``regression`` (Harrington's centres), ``knee_path``
+        (centres of the epicondyle midpoints' sagittal circles about the hips, mean over
+        trials: an estimate without the thigh cluster, for :func:`pelvis_report`).
     """
     from myosuite.biomechanics import joint_kinetics as jk  # noqa: PLC0415
     from myosuite.biomechanics import marker_ik as mik  # noqa: PLC0415
@@ -215,13 +225,16 @@ def functional_hip_centres(
     prior = hip_prior(static, asis_hip_ratio)
     regression = joint_centres(static)
     ref_p = np.stack([static[n] for n in PELVIS_CLUSTER])
+    asis_line = static["LASI"] - static["RASI"]
     per: dict[str, Any] = {}
+    knee_path: dict[str, list[np.ndarray]] = {"HJC_L": [], "HJC_R": []}
     for tr in trials:
         check = vdz.check_trial(root, subject, tr, MAX_GAP_S)
         if not check.usable:
             continue
         raw = vdz.relabel(vdz.raw_trial(root, subject, tr), check.relabel)
         rec: dict[str, Any] = {}
+        path: dict[str, np.ndarray] = {}
         for s in "LR":
             names = [*PELVIS_CLUSTER, *(f"{s}{n}" for n in THIGH_CLUSTER)]
             names = [n for n in names if n in raw.marker_names and n in static]
@@ -245,13 +258,20 @@ def functional_hip_centres(
             rec[f"rms_mm_{s}"] = 1e3 * fit.rms_m
             rec[f"singular_values_{s}"] = fit.singular_values.tolist()
             rec[f"weak_axis_{s}"] = fit.weak_axis.tolist()
+            knee = pos[:, [names.index(f"{s}LEP"), names.index(f"{s}MEP")]].mean(1)
+            path[f"HJC_{s}"] = mik.circle_joint_centre(
+                (rp, tp), knee, prior[f"HJC_{s}"], asis_line
+            )
         if len(rec) == 8:
             per[str(tr)] = rec
+            for k, c in path.items():
+                knee_path[k].append(c)
     if not per:
         raise ValueError(f"p{subject}: no trial gives functional hip centres")
     out: dict[str, Any] = {
         "trials": per,
         "regression": {k: regression[k].tolist() for k in ("HJC_L", "HJC_R")},
+        "knee_path": {k: np.mean(c, 0).tolist() for k, c in knee_path.items()},
     }
     for s in "LR":
         x = np.array([r[f"HJC_{s}"] for r in per.values()])
@@ -269,7 +289,14 @@ def subject_hip_centres(
 
     path = Path(out_dir) / f"p{subject}_hip_centres.json"
     if path.is_file():
-        return json.loads(path.read_text())
+        record = json.loads(path.read_text())
+        if "knee_path" not in record:
+            raise ValueError(
+                f"{path} has no 'knee_path' (written before the pelvic tilt's uncertainty "
+                "used it). Delete this file and run the fit again: the record is made "
+                "from the marker trials."
+            )
+        return record
     root = vdz.dataset_root(biomech_refs_root())
     static = static_markers(vdz.raw_trial(root, subject, "standing"))
     from myosuite.envs.myo.tasks.mimic.tracking.models import (  # noqa: PLC0415
@@ -1014,8 +1041,16 @@ def pelvis_report(
     """Pelvis and upper-body calibration measures.
 
     ``tilt_deg`` (:func:`pelvic_tilt` on the mean hip centres) with ``tilt_sd_deg``
-    over the per-trial centres, ``tilt_depth_sd_deg`` from :data:`ASIS_DEPTH_SD_M`
-    and their root sum of squares ``tilt_uncertainty_deg``; ``calibrated_tilt_deg``
+    over the per-trial centres and ``tilt_depth_sd_deg`` from :data:`ASIS_DEPTH_SD_M`;
+    ``tilt_knee_path_deg``, the tilt from the knee's path less its known mean error
+    (:data:`KNEE_PATH_TILT_BIAS_DEG`); ``tilt_uncertainty_deg``, the root sum of squares
+    of both SDs, of :data:`KNEE_PATH_TILT_SD_DEG` and of the difference between the two
+    tilts: skin sliding on the thigh repeats in every trial, so the trials alone do not
+    show it. The thigh cluster's own error, measured on 12 people of Scherpereel et al.
+    2023 (Sci Data 10:924) at 1.2 m/s: estimated pelvis 12.6 deg too posterior on
+    average, RMS 13.6 deg. That bias is not removed: relative to the estimates without
+    thigh markers, the cluster behaves differently in van der Zee's people.
+    ``calibrated_tilt_deg``
     (pitch of the model's ASIS/mid-PSIS frame against the markers' frame in the
     calibrated pose); ``sacrum_line_deg`` (the sacral-to-ASIS marker line above
     horizontal); ``hjc_error_mm`` (femur origins from the functional centres) and
@@ -1030,6 +1065,10 @@ def pelvis_report(
     per = [pelvic_tilt(m, static, r)["tilt_deg"] for r in hjc["trials"].values()]
     sd = float(np.std(per, ddof=1)) if len(per) > 1 else 0.0
     dep = abs(base["depth_deg_per_mm"]) * ASIS_DEPTH_SD_M * 1e3
+    path = (
+        pelvic_tilt(m, static, hjc["knee_path"])["tilt_deg"] + KNEE_PATH_TILT_BIAS_DEG
+    )
+    method = np.hypot(KNEE_PATH_TILT_SD_DEG, base["tilt_deg"] - path)
     w = model_landmarks(m, cal.qpos)
     _, rm = vdz.pelvis_frame(static["LASI"], static["RASI"], static["SACR"])
     _, rb = vdz.pelvis_frame(w["LASI"], w["RASI"], w["SACR"])
@@ -1041,7 +1080,8 @@ def pelvis_report(
         "tilt_trials_deg": per,
         "tilt_sd_deg": sd,
         "tilt_depth_sd_deg": dep,
-        "tilt_uncertainty_deg": float(np.hypot(sd, dep)),
+        "tilt_knee_path_deg": path,
+        "tilt_uncertainty_deg": float(np.sqrt(sd**2 + dep**2 + method**2)),
         "n_trials": len(per),
         "calibrated_tilt_deg": float(np.degrees(np.arctan2(rel[2, 0], rel[0, 0]))),
         "sacrum_line_deg": float(np.degrees(np.arctan2(line[2], line[0]))),

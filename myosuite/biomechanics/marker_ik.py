@@ -178,6 +178,36 @@ def functional_joint_centre(
     )
 
 
+def circle_joint_centre(
+    proximal: tuple[np.ndarray, np.ndarray],
+    points: np.ndarray,
+    prior: np.ndarray,
+    axis: np.ndarray,
+) -> np.ndarray:
+    """Centre of the circle a distal point describes about a joint, in the plane normal to *axis*.
+
+    Uses no rotation of the distal segment (e.g. the knee's path about the hip).
+
+    Args:
+        proximal: ``(R, t)`` of the proximal cluster (:func:`cluster_poses`).
+        points: ``(T, 3)`` distal point [m].
+        prior: ``(3,)`` prior centre in the proximal reference frame; its component
+            along *axis* is kept [m].
+        axis: ``(3,)`` rotation axis in the proximal reference frame.
+
+    Returns:
+        The centre in the proximal reference frame [m].
+    """
+    r, t = (np.asarray(a, float) for a in proximal)
+    n = np.asarray(axis, float) / np.linalg.norm(axis)
+    plane = np.linalg.svd(n[None])[2][1:]
+    prior = np.asarray(prior, float)
+    x = (np.einsum("tji,tj->ti", r, np.asarray(points, float) - t) - prior) @ plane.T
+    a = np.c_[2.0 * x, np.ones(len(x))]
+    c = np.linalg.lstsq(a, (x**2).sum(1), rcond=None)[0][:2]
+    return prior + c @ plane
+
+
 @dataclass(frozen=True)
 class MeshLandmark:
     """A bony landmark: the vertex of *body*'s meshes furthest along *direction*.
