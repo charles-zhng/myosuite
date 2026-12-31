@@ -182,6 +182,12 @@ class FullbodyV2SpecConfig:
             that cross-section over the cadaver one ``ref_male_pcsa`` uses
             (:mod:`~myosuite.core.fullbody_v2.trunk_pcsa`), after strength factors
             and subject scaling; opt-in, the trunk specific tension is not refitted.
+        fix_back_muscle_area: Peak forces of the erector spinae and lumbar
+            multifidus from their anatomical area per vertebra in MRI of young adults
+            (T8-L5), at one force per area for all back muscles that keeps the trunk
+            extension strength (:mod:`~myosuite.core.fullbody_v2.back_muscle_area`;
+            needs ``enable_thoracic_spine`` and the ``ref_male_pcsa`` calibration);
+            opt-in.
         enable_foot_intrinsics: Plantar intrinsic foot muscles (abductor
             hallucis, flexor digitorum brevis, abductor digiti minimi, quadratus
             plantae, flexor hallucis brevis) from measured architecture
@@ -406,6 +412,7 @@ class FullbodyV2SpecConfig:
     fix_toe_passive_moment: bool = False
     fix_toe_flexor_strength: bool = False
     fix_trunk_pcsa: bool = False
+    fix_back_muscle_area: bool = False
     enable_foot_intrinsics: bool = True
     fix_gastrocnemius_condyles: bool = True
     fix_calf_slack: bool = False
@@ -525,6 +532,8 @@ class FullbodyV2SpecConfig:
             raise ValueError(
                 "enable_iliocostalis_spinalis needs enable_thoracic_spine=True"
             )
+        if self.fix_back_muscle_area and not self.enable_thoracic_spine:
+            raise ValueError("fix_back_muscle_area needs enable_thoracic_spine=True")
         if self.fix_spine_passive and not (
             self.fix_lumbar_range or self.enable_flexible_spine
         ):

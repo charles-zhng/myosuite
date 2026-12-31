@@ -138,6 +138,7 @@ PASSES: tuple[PassEntry, ...] = (
     PassEntry("calf_slack", ("fix_calf_slack",), after_scaling=True),
     PassEntry("spine_passive", ("fix_spine_passive",), after_scaling=True),
     PassEntry("trunk_pcsa", ("fix_trunk_pcsa",), after_scaling=True),
+    PassEntry("back_muscle_area", ("fix_back_muscle_area",), after_scaling=True),
     PassEntry("toe_passive", ("fix_toe_passive_moment",), after_scaling=True),
 )
 """Every toggled pass, in build order."""
@@ -168,6 +169,7 @@ MUSCLE_MODEL_FIELDS: tuple[str, ...] = (
     "fix_gastrocnemius_condyles",
     "fix_calf_slack",
     "fix_trunk_pcsa",
+    "fix_back_muscle_area",
 )
 """Toggles of passes after scaling, which the reference bodies of a build turn off
 (:func:`unscaled_config`); before scaling only the passes marked
@@ -245,6 +247,7 @@ def unscaled_config(cfg: FullbodyV2SpecConfig) -> FullbodyV2SpecConfig:
         fix_gastrocnemius_condyles=False,
         fix_calf_slack=False,
         fix_trunk_pcsa=False,
+        fix_back_muscle_area=False,
         passive_strain_shifts=None,
     )
 
