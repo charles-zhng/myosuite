@@ -20,8 +20,9 @@ model joint during the effort:
   2012, J Orthop Sci 17:682, 50 adults; abstract), radiographs. No study read here
   measured the pelvis strapped into a dynamometer seat.
 
-Results at these angles are reported next to a norm; the strength checks keep the norm's
-nominal angles.
+For studies that state only the nominal angles. The strength checks keep a norm's nominal
+angles; the knee extension limits come from studies that measured the angle in the effort and
+need no correction.
 """
 
 from __future__ import annotations

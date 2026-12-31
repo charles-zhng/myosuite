@@ -198,8 +198,8 @@ REPORTED_ONLY = {
     "wrist_flexion": "wrist 0, elbow 90 deg",
 }
 """Actions Harbo 2012 tested at "neutral joint positions" without an angle -> the posture
-we assume. Reported without a pass mark and left out of every norm above and below; Sarabon
-2021, whose angles are stated, judges knee extension (``test_fullbody_v2_knee_extensor``)."""
+we assume. Reported without a pass mark and left out of every norm above and below;
+studies that measured the knee angle judge knee extension (``test_fullbody_v2_knee_extensor``)."""
 
 INSIDE_NORM: tuple[str, ...] = (
     "ankle_dorsiflexion|fit",
