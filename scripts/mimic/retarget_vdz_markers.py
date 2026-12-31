@@ -1046,7 +1046,11 @@ def pelvis_report(
     (:data:`KNEE_PATH_TILT_BIAS_DEG`); ``tilt_uncertainty_deg``, the root sum of squares
     of both SDs, of :data:`KNEE_PATH_TILT_SD_DEG` and of the difference between the two
     tilts: skin sliding on the thigh repeats in every trial, so the trials alone do not
-    show it (the thigh cluster's own error is not measured); ``calibrated_tilt_deg``
+    show it. The thigh cluster's own error, measured on 12 people of Scherpereel et al.
+    2023 (Sci Data 10:924) at 1.2 m/s: estimated pelvis 12.6 deg too posterior on
+    average, RMS 13.6 deg. That bias is not removed: relative to the estimates without
+    thigh markers, the cluster behaves differently in van der Zee's people.
+    ``calibrated_tilt_deg``
     (pitch of the model's ASIS/mid-PSIS frame against the markers' frame in the
     calibrated pose); ``sacrum_line_deg`` (the sacral-to-ASIS marker line above
     horizontal); ``hjc_error_mm`` (femur origins from the functional centres) and
