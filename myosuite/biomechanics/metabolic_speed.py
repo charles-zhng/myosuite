@@ -117,7 +117,7 @@ def displacement_speed(
 def muscle_inputs(
     r: Mapping[str, Any],
     slow_twitch_fraction: float = mb.OPENSIM_SLOW_TWITCH_FRACTION,
-    energy: mb.EnergyModelCfg | None = None,
+    energy: mb.EnergyModelCfg = mb.SCORING_ENERGY,
 ) -> tuple[mb.MuscleState, mb.MuscleParameters]:
     """Metabolic-model inputs ``(T, M)`` rebuilt from a rollout's recorded muscle states.
 
@@ -126,6 +126,9 @@ def muscle_inputs(
     :func:`~myosuite.biomechanics.metabolics.muscle_masses` under *energy* (the function
     the metabolic reward's index uses), with the rollout's body mass, and slow-twitch
     fractions from :func:`~myosuite.biomechanics.metabolics.slow_twitch_fractions`.
+
+    Raises:
+        ValueError: If *energy* takes measured masses and a muscle has none.
     """
     state = mb.MuscleState(
         excitation=np.clip(np.asarray(r["excitation"], float), 0.0, 1.0),
@@ -138,13 +141,10 @@ def muscle_inputs(
     )
     fmax = np.asarray(r["max_isometric_force"], float)
     lopt = np.asarray(r["optimal_fiber_length"], float)
-    slow = np.full(fmax.shape, slow_twitch_fraction)
-    if energy is None or energy == mb.EnergyModelCfg():
-        mass = mb.muscle_mass(fmax, lopt)
-    else:
-        names = [str(n) for n in r["muscle_names"]]
-        mass = mb.muscle_masses(names, fmax, lopt, float(r["body_mass_kg"]), energy)
-        slow = mb.slow_twitch_fractions(names, energy, default=slow_twitch_fraction)
+    names = [str(n) for n in r["muscle_names"]]
+    mass = mb.muscle_masses(names, fmax, lopt, float(r["body_mass_kg"]), energy,
+                            require_measured=True)  # fmt: skip
+    slow = mb.slow_twitch_fractions(names, energy, default=slow_twitch_fraction)
     params = mb.MuscleParameters(
         max_isometric_force=fmax,
         optimal_fiber_length=lopt,
@@ -157,7 +157,7 @@ def muscle_inputs(
 
 def window_metabolics(
     r: Mapping[str, Any], t0: float, t1: float, distance_m: float, basal_w_per_kg: float,
-    standing_w_per_kg: float, energy: mb.EnergyModelCfg | None = None,
+    standing_w_per_kg: float, energy: mb.EnergyModelCfg = mb.SCORING_ENERGY,
     standing_muscle_w_per_kg: Mapping[str, float] | None = None,
 ) -> dict[str, dict[str, float]]:  # fmt: skip
     """Gross, net and muscle power [W/kg] and CoT [J/(kg m)] per model over ``(t0, t1]``.
@@ -202,7 +202,7 @@ def window_metabolics(
 
 def rollout_energetics(
     r: Mapping[str, Any], skip_s: float = 1.0, basal_w_per_kg: float = 1.2,
-    standing_w_per_kg: float = 1.4, energy: mb.EnergyModelCfg | None = None,
+    standing_w_per_kg: float = 1.4, energy: mb.EnergyModelCfg = mb.SCORING_ENERGY,
     standing_muscle_w_per_kg: Mapping[str, float] | None = None,
 ) -> dict[str, Any]:  # fmt: skip
     """Realised gait and metabolic cost of one rollout over its whole gait cycles.

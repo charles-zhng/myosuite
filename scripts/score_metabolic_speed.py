@@ -20,7 +20,8 @@ Method (:mod:`myosuite.biomechanics.metabolic_speed`):
 * Model: per rollout, over whole right gait cycles starting after ``--skip-s``, the
   realised speed (root displacement along the forward axis over time), stride frequency,
   and gross/net metabolic power and cost of transport with the Umberger 2010 and
-  Bhargava 2004 models (gross = muscles + ``--basal``, net = gross - ``--standing``).
+  Bhargava 2004 models with measured muscle masses (gross = muscles + ``--basal``, net =
+  gross - ``--standing``).
 * People: per subject and free-walking test, the steady-state net power (last 20 % of
   breaths) and the median stride time; gross = net + the subject's resting rate.
 * Comparison under dynamic similarity, with each walker's own leg length: speed
@@ -53,6 +54,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from myosuite.biomechanics import metabolic_speed as ms  # noqa: E402
+from myosuite.biomechanics.metabolics import SCORING_ENERGY  # noqa: E402
 from myosuite.biomechanics.emg_cohort import summarize  # noqa: E402
 from myosuite.biomechanics.rollout_record import load_rollout  # noqa: E402
 from myosuite.integrations import bacek2024  # noqa: E402
@@ -483,6 +485,7 @@ def main(argv: list[str] | None = None) -> int:
         "scaling": "dynamic similarity with each walker's leg length: v/sqrt(gL), "
                    "f sqrt(L/g), P/(g sqrt(gL)); CoT/g",
         "metabolic_models": list(ms.MODELS),
+        "muscle_mass": SCORING_ENERGY.muscle_mass,
         "settings": {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()
                      if k not in ("rollout", "refs", "files", "label")},
         "checks": dataset_checks(table, pop), "ceiling": ceil,

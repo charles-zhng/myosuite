@@ -154,7 +154,8 @@ activation, without the wasted torque; the method evaluates the power on its sta
 an elastic body's fiber lengths) and the excitations applied in the step (`EffortCfg.metabolic`, `--env.metabolic`
 sets its weight; `tests/test_energy_noise.py`). `--env.muscle-mass measured_volume` charges the muscle masses of
 measured volumes and cross-sections (`EnergyModelCfg.muscle_mass`) instead of peak force over one specific tension, in
-the env's reward term, the method's term and evaluation (the checkpoint records it).
+the env's reward term and the method's term (the checkpoint records it). The energy scorers always take the measured
+masses, whatever a policy was trained on.
 
 Two training-only noises are opt-in and off in evaluation. `--env.motor-noise K` adds signal-dependent motor noise of
 K times the size matched to isometric force variability (`MotorNoiseCfg.isometric_force_cv()`: a multiplicative

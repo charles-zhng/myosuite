@@ -47,8 +47,8 @@ through ``mj_forward`` on the CPU model, so both backends are scored by the same
   means; hip and knee peaks against the published OrthoLoad
   peaks, knee curve shape against Davico 2024 and the stance curve against the Grand
   Challenge 6th eTibia: need the joint-load sensors (``enable_jrf_sensors``);
-* metabolics (Umberger 2010 and Bhargava 2004), with the muscle masses of the task's
-  energy model (``effort.metabolic_model``; a policy loader passes the run's): gross
+* metabolics (Umberger 2010 and Bhargava 2004), with measured muscle masses whatever the
+  policy was trained with (``metabolics.SCORING_ENERGY``; needs the reference data): gross
   power (W/kg) and CoT (J/(kg m)) with the basal rate given on the command line, and
   net power and CoT against standing, the muscle power minus the same body's muscle
   power standing quietly (:mod:`myosuite.biomechanics.standing_energetics`), against
@@ -150,10 +150,9 @@ LIMITATIONS = [
     "listed). A stronger muscle needs less activation for the same torque, so "
     "activation amplitudes (and therefore EMG-like amplitudes) are biased low; only "
     "the timing/shape of the EMG comparison (r after peak normalisation) is meaningful.",
-    "Umberger/Bhargava heat rates scale with muscle mass (F_max * l_opt) and with "
-    "activation; with inflated F_max the muscle mass is inflated while activation "
-    "falls, and the two do not cancel (activation enters with exponents 0.6-2), so "
-    "absolute metabolic power and CoT are not comparable with human values.",
+    "Umberger/Bhargava heat rates scale with muscle mass. The masses are measured "
+    "volumes for legs and arms; the trunk's are measured cross-sections times the "
+    "model's fibre lengths (too long on the native body), and psoas is counted twice.",
     "Co-contraction (wasted torque) and joint contact forces depend on how much "
     "antagonist force the policy uses; with stronger muscles the same co-activation "
     "produces larger forces, so JRF amplitudes are not interpretable in BW; their "
@@ -257,19 +256,23 @@ def make_mjlab_env(
     return env
 
 
-def energy_model(env: Any) -> Any:
-    """The CPU env's metabolic energy model (``EnergyModelCfg``: its muscle masses)."""
-    return env.unwrapped.task.effort.metabolic_model
-
-
-def standing_reference(env: Any) -> dict[str, Any]:
-    """The CPU env's body standing quietly, with its energy model's muscle masses
-    (:func:`~myosuite.biomechanics.standing_energetics.standing_muscle_power`)."""
+def standing_reference(env: Any) -> dict[str, Any] | None:
+    """The CPU env's body standing quietly
+    (:func:`~myosuite.biomechanics.standing_energetics.standing_muscle_power`; ``None``
+    without the measured muscle volumes under the reference-data root)."""
+    from myosuite.biomechanics.calibration_audit import (  # noqa: PLC0415
+        HANDSFIELD_DOCX,
+    )
     from myosuite.biomechanics.standing_energetics import (  # noqa: PLC0415
         standing_muscle_power,
     )
+    from myosuite.core.fullbody_v2.reference_data import (  # noqa: PLC0415
+        missing_biomech_refs,
+    )
 
-    return standing_muscle_power(env.unwrapped.model, energy_model(env))
+    if missing_biomech_refs(str(HANDSFIELD_DOCX)):
+        return None
+    return standing_muscle_power(env.unwrapped.model)
 
 
 def net_power_reference() -> dict[str, Any] | None:
@@ -556,7 +559,10 @@ def replay(env: Any, ro: Rollout, record: bool = False) -> Replay:
     they only read the state, so every other output is unchanged. An env without a
     reference motion (``myoFullBodyDirectionalV2-v0``) has no tracking errors.
     """
-    from myosuite.biomechanics.metabolics import mujoco_muscle_inputs  # noqa: PLC0415
+    from myosuite.biomechanics.metabolics import (  # noqa: PLC0415
+        EnergyModelCfg,
+        mujoco_muscle_inputs,
+    )
     from myosuite.envs.myo.tasks.mimic.tracking.metrics import (  # noqa: PLC0415
         tracking_errors,
     )
@@ -589,7 +595,8 @@ def replay(env: Any, ro: Rollout, record: bool = False) -> Replay:
         rec_jrf = [m.sensor(i).name for i in range(m.nsensor)
                    if m.sensor(i).name.startswith("jrf_")]  # fmt: skip
     states = []
-    energy = energy_model(env)
+    # metabolics_summary replaces these masses; the recording does not need the volumes
+    force_masses = EnergyModelCfg(muscle_mass="force_over_tension")
     for k in range(len(ro.frame)):
         d.qpos[:], d.qvel[:], d.act[:], d.ctrl[:] = (
             ro.qpos[k], ro.qvel[k], ro.act[k], ro.ctrl[k],
@@ -623,7 +630,7 @@ def replay(env: Any, ro: Rollout, record: bool = False) -> Replay:
                 for side in "rl":
                     add(f"jrf_{j}_{side}", _sensor(m, d, f"jrf_{j}_{side}_force"))
         add("root", d.qpos[info.root_qadr : info.root_qadr + 3])
-        states.append(mujoco_muscle_inputs(m, d, energy=energy))
+        states.append(mujoco_muscle_inputs(m, d, energy=force_masses))
         if record:
             _record_step(m, d, rec_feet, rec_jrf, add, arms)
     arr = {k: np.stack(v) for k, v in out.items()}
@@ -1089,17 +1096,20 @@ def jrf_summary(rep: Replay, cyc: np.ndarray) -> dict[str, Any]:
 
 
 def metabolics_summary(
-    rep: Replay, dt: float, basal: float, standing: dict[str, Any], energy: Any
+    rep: Replay, dt: float, basal: float, standing: dict[str, Any]
 ) -> dict[str, Any]:
     """Umberger 2010 and Bhargava 2004 gross power and CoT, and net power and CoT
-    against the body's own *standing* muscle power (:func:`standing_reference`, the
-    same *energy* model)."""
+    against the body's own *standing* muscle power (:func:`standing_reference`), both
+    with the scorers' measured muscle masses."""
     from myosuite.biomechanics import metabolics as mb  # noqa: PLC0415
 
     fields = [f.name for f in dataclasses.fields(mb.MuscleState)]
     state = mb.MuscleState(**{k: np.stack([getattr(s[0], k) for s in rep.metabolic_state])
                               for k in fields})  # fmt: skip
     params = rep.metabolic_state[0][1]
+    mass = mb.muscle_masses(rep.names, params.max_isometric_force, params.optimal_fiber_length,
+                            rep.body_mass, mb.SCORING_ENERGY, require_measured=True)  # fmt: skip
+    params = dataclasses.replace(params, mass=mass)
     dist = float(np.linalg.norm(rep.root[-1, :2] - rep.root[0, :2]))
     keep = (
         "ankle_deg",
@@ -1110,7 +1120,7 @@ def metabolics_summary(
     )
     out: dict[str, Any] = {
         "distance_m": dist, "duration_s": len(rep.t) * dt, "basal_w_per_kg": basal,
-        "energy_model": dataclasses.asdict(energy),
+        "energy_model": dataclasses.asdict(mb.SCORING_ENERGY),
         "standing": {k: standing[k] for k in keep},
         "literature": {**LITERATURE, "net_vs_standing_power_w_per_kg": net_power_reference()},
     }  # fmt: skip
@@ -1136,10 +1146,10 @@ def metabolics_summary(
 
 
 def analyse(env: Any, ro: Rollout, report: Report, cam: CamargoRef | None,
-            t0: float | None, basal: float, standing: dict[str, Any],
+            t0: float | None, basal: float, standing: dict[str, Any] | None,
             keep: dict[str, Replay] | None = None) -> dict[str, Any]:  # fmt: skip
     """Every metric of one rollout (with *keep*, its recording replay is stored there;
-    *standing*: :func:`standing_reference` of the env)."""
+    *standing*: :func:`standing_reference` of the env, ``None``: no metabolics)."""
     b = ro.backend
     rep = replay(env, ro, record=keep is not None)
     if keep is not None:
@@ -1153,11 +1163,13 @@ def analyse(env: Any, ro: Rollout, report: Report, cam: CamargoRef | None,
     }  # fmt: skip
     if ro.overflow is not None:
         out["warp_buffers"] = ro.overflow
-    out["metabolics"] = metabolics_summary(
-        rep, ro.dt, basal, standing, energy_model(env)
-    )
-    if out["metabolics"]["distance_m"] <= 0.5:
-        report.missing("cot", b, "the root travelled <= 0.5 m: CoT undefined")
+    if standing is None:
+        report.missing("metabolics", b, "the measured muscle volumes (Handsfield 2014) "
+                       "are not under the reference-data root")  # fmt: skip
+    else:
+        out["metabolics"] = metabolics_summary(rep, ro.dt, basal, standing)
+        if out["metabolics"]["distance_m"] <= 0.5:
+            report.missing("cot", b, "the root travelled <= 0.5 m: CoT undefined")
     out["swing_contacts"] = swing_contact_summary(rep)
     cyc, src = gait_cycles(rep, cam, t0)
     out["gait_cycles"] = {"n": len(cyc), "source": src}
@@ -1527,20 +1539,19 @@ def markdown(rep: dict[str, Any]) -> str:
                   f"tracked to end {tr['tracked_to_end']}",
                   f"- effort: mean a^2 {_fmt(r['effort']['mean_sq_activation'], '.4f')}, wasted "
                   f"torque {_fmt(r['effort']['wasted_torque_n_m_per_kg'], '.3f')} N m/kg"]  # fmt: skip
-        met = r["metabolics"]
-        mb, ref = (
-            met["umberger2010"],
-            met["literature"]["net_vs_standing_power_w_per_kg"],
-        )
-        lit = (
-            "n/a"
-            if ref is None
-            else f"{ref['mean']:.2f} +/- {ref['sd']:.2f} at {ref['speed_m_per_s']} m/s"
-        )
-        lines.append(f"- Umberger 2010 ({met['energy_model']['muscle_mass']} masses): gross "
-                     f"{_fmt(mb['gross_power_w_per_kg'], '.2f')} W/kg (lit. {LITERATURE['gross_power_w_per_kg']}), "
-                     f"net vs standing {_fmt(mb['net_vs_standing_power_w_per_kg'], '.2f')} W/kg "
-                     f"(standing {_fmt(mb['standing_muscle_power_w_per_kg'], '.2f')}; measured net {lit})")  # fmt: skip
+        met = r.get("metabolics")
+        if met:
+            mb = met["umberger2010"]
+            ref = met["literature"]["net_vs_standing_power_w_per_kg"]
+            lit = (
+                "n/a"
+                if ref is None
+                else f"{ref['mean']:.2f} +/- {ref['sd']:.2f} at {ref['speed_m_per_s']} m/s"
+            )
+            lines.append(f"- Umberger 2010 ({met['energy_model']['muscle_mass']} masses): gross "
+                         f"{_fmt(mb['gross_power_w_per_kg'], '.2f')} W/kg (lit. {LITERATURE['gross_power_w_per_kg']}), "
+                         f"net vs standing {_fmt(mb['net_vs_standing_power_w_per_kg'], '.2f')} W/kg "
+                         f"(standing {_fmt(mb['standing_muscle_power_w_per_kg'], '.2f')}; measured net {lit})")  # fmt: skip
         sc = r.get("swing_contacts")
         if sc:
             lines.append("- swing contacts (> 5 % BW): " + "; ".join(

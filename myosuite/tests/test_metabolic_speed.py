@@ -222,6 +222,7 @@ def _rollout(
                                 "root_qy", "root_qz", "knee", "ankle"]),
         "gait_cycles_r": np.stack([hs[:-1], hs[1:]], 1), "terminated": False,
         "leg_length_m": 0.9, "body_mass_kg": 70.0,
+        "muscle_names": np.array([f"m{i}" for i in range(M)]),
         "excitation": act + 0.05, "activation": act,
         "fiber_length": np.full((T, M), 0.1), "fiber_velocity": rng.normal(0, 0.2, (T, M)),
         "active_fiber_force": act * 800.0, "passive_fiber_force": np.full((T, M), 5.0),
@@ -231,9 +232,15 @@ def _rollout(
     }  # fmt: skip
 
 
+FORCE = mb.EnergyModelCfg(muscle_mass="force_over_tension")
+"""The synthetic muscles have no measured mass."""
+
+
 def test_rollout_energetics_speed_frequency_and_metabolics() -> None:
     r = _rollout()
-    e = ms.rollout_energetics(r, skip_s=1.0, basal_w_per_kg=1.2, standing_w_per_kg=1.4)
+    e = ms.rollout_energetics(
+        r, skip_s=1.0, basal_w_per_kg=1.2, standing_w_per_kg=1.4, energy=FORCE
+    )
     assert e["window_s"] == [pytest.approx(1.35), pytest.approx(4.35)]
     assert e["n_cycles"] == 3
     assert e["speed_m_s"] == pytest.approx(1.2, rel=1e-9)
@@ -243,7 +250,7 @@ def test_rollout_energetics_speed_frequency_and_metabolics() -> None:
     t = r["time"]
     sel = (t > 1.355) & (t <= 4.355)
     assert sel.sum() == 300
-    state, params = ms.muscle_inputs(r)
+    state, params = ms.muscle_inputs(r, energy=FORCE)
     state = mb.MuscleState(**{k: v[sel] for k, v in vars(state).items()})
     want = mb.integrate_metabolics(mb.umberger2010(state, params), 0.01, 70.0, 3.6,
                                    basal_w_per_kg=1.2, standing_w_per_kg=1.4)  # fmt: skip
@@ -263,7 +270,7 @@ def test_rollout_energetics_speed_frequency_and_metabolics() -> None:
 def test_rollout_without_cycles_uses_time_window() -> None:
     r = _rollout()
     r["gait_cycles_r"] = np.zeros((0, 2))
-    e = ms.rollout_energetics(r, skip_s=1.0)
+    e = ms.rollout_energetics(r, skip_s=1.0, energy=FORCE)
     assert e["n_cycles"] == 0 and np.isnan(e["stride_frequency_hz"])
     assert e["speed_m_s"] == pytest.approx(1.2, rel=1e-3)
 
@@ -271,7 +278,7 @@ def test_rollout_without_cycles_uses_time_window() -> None:
 def test_muscle_inputs_clip_excitation() -> None:
     r = _rollout(M=2)
     r["excitation"][:] = 1.5
-    state, params = ms.muscle_inputs(r)
+    state, params = ms.muscle_inputs(r, energy=FORCE)
     assert state.excitation.max() == 1.0
     np.testing.assert_allclose(params.mass, mb.muscle_mass(1000.0, 0.1))
 

@@ -16,7 +16,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from myosuite.biomechanics import calibration_audit as ca
 from myosuite.biomechanics import metabolic_speed as ms
+from myosuite.biomechanics.metabolics import EnergyModelCfg
 from myosuite.biomechanics.standing_energetics import standing_muscle_power
 from myosuite.envs.myo.tasks.mimic.tracking.models import (
     V2_MODEL,
@@ -32,6 +34,7 @@ def standing() -> dict:
     return standing_muscle_power(compiled_body(resolve_model(V2_MODEL)))
 
 
+@pytest.mark.biomech_refs(str(ca.HANDSFIELD_DOCX))
 def test_standing_holds_the_posture(standing: dict) -> None:
     """The static optimisation balances gravity (residual, after re-linearising the
     tendon tensions, below 1 % of body weight in N or N m), carries the body weight on
@@ -67,7 +70,8 @@ def test_net_vs_standing_is_walking_minus_standing() -> None:
     """``net_vs_standing`` = muscle power - the standing value; the old ``net`` is kept."""
     r = _rollout()
     stand = {"umberger2010": 0.5, "bhargava2004": 0.4}
-    e = ms.rollout_energetics(r, 0.0, standing_muscle_w_per_kg=stand)
+    force = EnergyModelCfg(muscle_mass="force_over_tension")
+    e = ms.rollout_energetics(r, 0.0, energy=force, standing_muscle_w_per_kg=stand)
     for name, s in stand.items():
         o = e[name]
         assert o["net_vs_standing_power_w_per_kg"] == pytest.approx(
@@ -81,7 +85,7 @@ def test_net_vs_standing_is_walking_minus_standing() -> None:
         )
     assert (
         "net_vs_standing_power_w_per_kg"
-        not in ms.rollout_energetics(r, 0.0)["umberger2010"]
+        not in ms.rollout_energetics(r, 0.0, energy=force)["umberger2010"]
     )
 
 
@@ -104,6 +108,7 @@ def _midfoot_muscles(m) -> list[str]:  # noqa: ANN001
     ]
 
 
+@pytest.mark.biomech_refs(str(ca.HANDSFIELD_DOCX))
 def test_stands_on_its_forefoot(standing: dict) -> None:
     """In quiet standing each foot's forefoot and toes bear load and no muscle that crosses
     the arch or the toes is held at full activation: the forefoot carries about 28 % and

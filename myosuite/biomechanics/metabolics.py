@@ -82,6 +82,9 @@ REFERENCE_STATURE_M: float = 1.70
 class EnergyModelCfg:
     """Options of the muscle energy model, shared by the metabolic reward and scoring.
 
+    The field defaults are the training cost's (``EffortCfg.metabolic_model``); the
+    scorers default to :data:`SCORING_ENERGY`.
+
     Attributes:
         muscle_mass: ``"force_over_tension"``: :func:`muscle_mass` from ``F_max`` (the
             OpenSim convention); ``"measured_volume"``: volume times density, the
@@ -90,7 +93,7 @@ class EnergyModelCfg:
             Holzbaur 2007), else the measured cross-section times the optimal fibre
             length (trunk, deep hip rotators, foot intrinsics; the cross-sections the
             ``ref_male_pcsa`` strength is set from), ``F_max`` over tension for muscles
-            with neither (neck, fingers).
+            with neither (neck, fingers; the scorers refuse those).
         stature_m: Stature [m] for the volume regressions.
         slow_twitch: ``"uniform"``: every muscle has the OpenSim default slow-twitch
             fraction; ``"measured"``: the measured fraction of
@@ -111,6 +114,11 @@ class EnergyModelCfg:
             raise ValueError(
                 f"slow_twitch {self.slow_twitch!r} not in {SLOW_TWITCH_SOURCES}"
             )
+
+
+SCORING_ENERGY = EnergyModelCfg(muscle_mass="measured_volume")
+"""Default energy model of every scorer: measured muscle masses, whatever a policy was
+trained with."""
 
 
 def slow_twitch_fractions(
@@ -298,6 +306,7 @@ def muscle_masses(
     *,
     specific_tension_pa: float = SPECIFIC_TENSION_PA,
     density_kg_m3: float = MUSCLE_DENSITY_KG_M3,
+    require_measured: bool = False,
 ) -> np.ndarray:
     """Muscle masses [kg] of named muscles under ``energy.muscle_mass``.
 
@@ -310,9 +319,14 @@ def muscle_masses(
         energy: Energy-model options (``None``: the defaults).
         specific_tension_pa: Specific tension for :func:`muscle_mass`, in Pa.
         density_kg_m3: Muscle density, in kg/m^3.
+        require_measured: With ``"measured_volume"``, refuse muscles without a
+            measurement instead of taking :func:`muscle_mass` for them (the scorers).
 
     Returns:
         ``(M,)`` float64 masses.
+
+    Raises:
+        ValueError: With *require_measured*, naming the muscles without a measurement.
     """
     energy = energy or EnergyModelCfg()
     f = np.asarray(max_isometric_force, float)
@@ -331,6 +345,12 @@ def muscle_masses(
         vol = np.where(
             np.isnan(vol), cross_section_volumes_cm3(names, f, lo, body_mass_kg), vol
         )
+        unmeasured = [n for n, v in zip(names, vol, strict=True) if np.isnan(v)]
+        if require_measured and unmeasured:
+            raise ValueError(
+                f"no measured volume or cross-section for {', '.join(unmeasured)}: "
+                "their mass cannot be scored"
+            )
         mass = np.where(np.isnan(vol), mass, vol * 1e-6 * density_kg_m3)
     return mass
 
@@ -635,9 +655,7 @@ def mujoco_muscle_inputs(
     *,
     actuator_ids: Sequence[int] | None = None,
     slow_twitch_fraction: Any = OPENSIM_SLOW_TWITCH_FRACTION,
-    specific_tension_pa: float = SPECIFIC_TENSION_PA,
-    density_kg_m3: float = MUSCLE_DENSITY_KG_M3,
-    energy: EnergyModelCfg | None = None,
+    energy: EnergyModelCfg = SCORING_ENERGY,
 ) -> tuple[MuscleState, MuscleParameters]:
     """Muscle state and parameters of native MuJoCo muscles at the current step.
 
@@ -669,14 +687,15 @@ def mujoco_muscle_inputs(
         actuator_ids: Muscle actuator indices; default all muscle-gain and elastic
             muscle actuators.
         slow_twitch_fraction: Slow-twitch fraction, scalar or ``(M,)``.
-        specific_tension_pa: Specific tension for :func:`muscle_mass`, in Pa.
-        density_kg_m3: Muscle density for :func:`muscle_mass`, in kg/m^3.
         energy: Energy-model options for the muscle masses (:func:`muscle_masses`;
             body mass ``mj_getTotalmass``) and the measured slow-twitch fractions,
             which replace *slow_twitch_fraction* where they exist.
 
     Returns:
         ``(state, params)`` as NumPy float64 arrays of shape ``(M,)``.
+
+    Raises:
+        ValueError: If *energy* takes measured masses and a muscle has none.
     """
     import mujoco  # noqa: PLC0415
 
@@ -735,42 +754,24 @@ def mujoco_muscle_inputs(
         optimal_fiber_length=l_opt,
         max_contraction_velocity=gain_prm[:, 6].copy(),
         slow_twitch_fraction=slow_twitch[~elastic],
-        mass=muscle_mass(
-            f_max,
-            l_opt,
-            specific_tension_pa=specific_tension_pa,
-            density_kg_m3=density_kg_m3,
-        ),
+        mass=None,
     )
     if elastic.any():
         state, params = _with_elastic_muscles(
-            model,
-            data,
-            all_ids,
-            elastic,
-            state,
-            params,
-            slow_twitch,
-            specific_tension_pa,
-            density_kg_m3,
+            model, data, all_ids, elastic, state, params
         )
-    if energy is not None and energy != EnergyModelCfg():
-        names = [model.actuator(int(i)).name for i in all_ids]
-        mass = muscle_masses(
-            names,
-            params.max_isometric_force,
-            params.optimal_fiber_length,
-            mujoco.mj_getTotalmass(model),
-            energy,
-            specific_tension_pa=specific_tension_pa,
-            density_kg_m3=density_kg_m3,
-        )
-        slow = params.slow_twitch_fraction
-        if energy.slow_twitch != "uniform":
-            fixed = slow_twitch_fractions(names, energy, default=np.nan)
-            slow = np.where(np.isnan(fixed), slow, fixed)
-        params = dataclasses.replace(params, mass=mass, slow_twitch_fraction=slow)
-    return state, params
+    names = [model.actuator(int(i)).name for i in all_ids]
+    mass = muscle_masses(
+        names,
+        params.max_isometric_force,
+        params.optimal_fiber_length,
+        mujoco.mj_getTotalmass(model),
+        energy,
+        require_measured=True,
+    )
+    fixed = slow_twitch_fractions(names, energy, default=np.nan)
+    slow = np.where(np.isnan(fixed), slow_twitch, fixed)
+    return state, dataclasses.replace(params, mass=mass, slow_twitch_fraction=slow)
 
 
 def _with_elastic_muscles(
@@ -780,11 +781,9 @@ def _with_elastic_muscles(
     elastic: np.ndarray,
     state: MuscleState,
     params: MuscleParameters,
-    slow_twitch: np.ndarray,
-    specific_tension_pa: float,
-    density_kg_m3: float,
 ) -> tuple[MuscleState, MuscleParameters]:
-    """Merge the elastic muscles' own fiber state into the native-muscle inputs."""
+    """Merge the elastic muscles' own fiber state into the native-muscle inputs (the
+    caller sets the masses and slow-twitch fractions)."""
     from myosuite.physics import elastic_muscle as em  # noqa: PLC0415
 
     fs = em.fiber_state(model, data, ids[elastic])
@@ -804,18 +803,10 @@ def _with_elastic_muscles(
         passive_fiber_force=merge(state.passive_fiber_force, fs.passive_fiber_force),
         active_force_length=merge(state.active_force_length, fs.active_force_length),
     )
-    f_max = merge(params.max_isometric_force, p.f_max)
-    l_opt = merge(params.optimal_fiber_length, p.l_opt)
-    params = MuscleParameters(
-        max_isometric_force=f_max,
-        optimal_fiber_length=l_opt,
+    params = dataclasses.replace(
+        params,
+        max_isometric_force=merge(params.max_isometric_force, p.f_max),
+        optimal_fiber_length=merge(params.optimal_fiber_length, p.l_opt),
         max_contraction_velocity=merge(params.max_contraction_velocity, p.v_max),
-        slow_twitch_fraction=slow_twitch,
-        mass=muscle_mass(
-            f_max,
-            l_opt,
-            specific_tension_pa=specific_tension_pa,
-            density_kg_m3=density_kg_m3,
-        ),
     )
     return state, params
