@@ -13,6 +13,7 @@ trials cannot show the error it causes.
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -111,3 +112,14 @@ def test_true_tilt_lies_within_two_reported_uncertainties(
     assert abs(rep["tilt_deg"]) > 5.0, "the sliding cluster must cause a tilt error"
     assert rep["tilt_sd_deg"] < 1.0, "the error must repeat over trials"
     assert abs(rep["tilt_deg"]) < 2.0 * rep["tilt_uncertainty_deg"]
+
+
+def test_hip_centre_record_without_knee_path_names_the_remedy(
+    wf: ModuleType, tmp_path: Path
+) -> None:
+    """A record written before the knee path was stored says which file to delete and rerun."""
+    record = tmp_path / "p4_hip_centres.json"
+    record.write_text(json.dumps({"trials": {}, "HJC_L": [0, 0, 0]}))
+    with pytest.raises(ValueError, match="knee_path") as e:
+        wf.subject_hip_centres(4, tmp_path)
+    assert str(record) in str(e.value) and "delete" in str(e.value).lower()
