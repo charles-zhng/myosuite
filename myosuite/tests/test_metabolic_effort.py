@@ -24,14 +24,17 @@ from myosuite.biomechanics import calibration_audit as ca
 from myosuite.biomechanics.metabolics import (
     EnergyModelCfg,
     mujoco_muscle_inputs,
+    muscle_mass,
     umberger2010,
 )
 from myosuite.core.config import EnvConfig
 from myosuite.core.fullbody_v2 import FullbodyV2SpecConfig
 from myosuite.envs.myo.tasks.mimic.tracking import MIMIC_V2_ENV_ID
 from myosuite.envs.myo.tasks.mimic.tracking.config import PRESETS, EffortCfg
+from myosuite.envs.myo.tasks.mimic.tracking.env import effort_metabolic_index
 from myosuite.envs.myo.tasks.mimic.tracking.models import (
     V2_MODEL,
+    V2_NATIVE_MODEL,
     compiled_body,
     resolve_model,
 )
@@ -128,6 +131,39 @@ def test_metabolic_preset_is_activation_cost_plus_metabolic_cost() -> None:
     assert {k: PRESETS[k].fingerprint() for k in pinned} == pinned
     assert met.fingerprint() not in pinned.values()
     assert all(p.effort.metabolic == 0.0 for k, p in PRESETS.items() if p is not met)
+
+
+@pytest.mark.parametrize(
+    ("body", "mass_kg", "power"),
+    [
+        (V2_MODEL, 42.780251566886726, 38.953274250859415),
+        (V2_NATIVE_MODEL, 69.74036330327492, 39.903133381814534),
+    ],
+)
+def test_training_cost_keeps_the_force_masses(
+    body: str, mass_kg: float, power: float
+) -> None:
+    """The preset charges ``F_max / 25 N/cm2`` masses whatever the scorers use: total
+    mass, power on a fixed state and config fingerprint recorded before the scorers
+    took measured volumes."""
+    met = PRESETS["fullbody_v2_metabolic"]
+    assert met.fingerprint() == "a59d64a117ca7edc"
+    assert met.effort.metabolic_model.muscle_mass == "force_over_tension"
+    m = compiled_body(resolve_model(body))
+    index = effort_metabolic_index(m, met.effort)
+    p = index.params
+    np.testing.assert_array_equal(
+        p.mass, muscle_mass(p.max_isometric_force, p.optimal_fiber_length)
+    )
+    assert float(np.sum(p.mass)) == pytest.approx(mass_kg, rel=1e-9)
+    d = mujoco.MjData(m)
+    mujoco.mj_forward(m, d)
+    act = np.full(m.na, 0.3)
+    act[index.fib_adr] = 1.0
+    got = metabolic_power_from_data(
+        np, index, d.actuator_length, np.zeros(m.nu), act, np.full(m.nu, 0.4)
+    )
+    assert float(got) == pytest.approx(power, rel=1e-6)
 
 
 def test_cpu_cost_matches_scoring_on_recorded_states(recorded) -> None:
